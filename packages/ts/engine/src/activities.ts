@@ -7,13 +7,12 @@ import { ACTIVITY_META, OUTCOME_C } from "./catalog.js";
 
 export { ACTIVITY_META, OUTCOME_C } from "./catalog.js";
 
-/** How demanding an activity is, ∈ [0,1] (deep focus high, rest ≈ 0). */
+/** Demand ∈ [0,1]. */
 export function requirementFor(type: ActivityType): number {
   return ACTIVITY_META[type].requirement;
 }
 
-/** Expected energy delta an activity leaves behind (the kernel magnitude
- *  before outcome). */
+/** The kernel magnitude, before outcome. */
 export function defaultDelta(type: ActivityType): number {
   return ACTIVITY_META[type].expectedDelta;
 }

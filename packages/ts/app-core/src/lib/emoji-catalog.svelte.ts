@@ -1,10 +1,9 @@
-// Reactive cache of custom emoji + sticker catalogs, keyed BY USER — mirroring
-// syren's `resolveEmojis(did)`. A message bubble resolves the SENDER's catalog
-// (`resolve(message.sender.id)`) so recipients render the sender's custom emoji;
-// the composer + pickers use the viewer's own (`self()`). Each user's set is
-// cached in a SvelteMap so a component reading it inside `$derived` re-renders
-// when the fetch lands. Server-bound: latches `unavailable` on ServerRequiredError
-// (local/on-device) so things degrade to "no custom emoji" instead of looping.
+// Reactive cache of custom emoji and sticker catalogs, keyed BY USER: a message
+// bubble resolves the SENDER's catalog so recipients render the sender's custom
+// emoji, while the composer and pickers use the viewer's own. A SvelteMap, so a
+// component reading it inside `$derived` re-renders when the fetch lands. Server-
+// bound: `unavailable` latches on ServerRequiredError so on-device degrades to
+// "no custom emoji" instead of looping.
 import { SvelteMap } from 'svelte/reactivity';
 import type { EmojiCatalogEntry } from '@pendi/types';
 import { api, ServerRequiredError } from './api.js';
@@ -12,7 +11,7 @@ import { auth } from './auth.svelte.js';
 
 export interface EmojiBundle {
 	entries: EmojiCatalogEntry[];
-	/** `shortcode -> entry` for O(1) lookups in the renderer + suggestion. */
+	/** `shortcode -> entry`. */
 	map: Map<string, EmojiCatalogEntry>;
 	loading: boolean;
 	error: boolean;
@@ -28,8 +27,8 @@ class EmojiCatalogStore {
 	#cache = new SvelteMap<string, EmojiBundle>();
 	#inflight = new Map<string, Promise<void>>();
 
-	/** The catalog for a specific user (their own emoji + global items). Cached;
-	 *  kicks off a background fetch on first miss. Safe to call inside `$derived`. */
+	/** Their own emoji plus the global items. Kicks off a background fetch on the
+	 *  first miss, and is safe to call inside `$derived`. */
 	resolve(userId: string): EmojiBundle {
 		if (!userId) return emptyBundle();
 		const cached = this.#cache.get(userId);
@@ -40,7 +39,7 @@ class EmojiCatalogStore {
 		return emptyBundle(true);
 	}
 
-	/** The current viewer's catalog (composer, pickers, autocomplete). */
+	/** The current viewer's catalog. */
 	self(): EmojiBundle {
 		return this.resolve(auth.user?.id ?? '');
 	}
@@ -49,7 +48,7 @@ class EmojiCatalogStore {
 		this.resolve(userId);
 	}
 
-	/** Re-pull a user's catalog after a mutation (e.g. the viewer added an item). */
+	/** Re-pull a user's catalog after a mutation. */
 	refresh(userId: string): void {
 		if (!userId) return;
 		this.#cache.delete(userId);
@@ -78,7 +77,7 @@ class EmojiCatalogStore {
 		}
 	}
 
-	/** Filter the VIEWER's catalog by shortcode OR keyword (the `:`-autocomplete). */
+	/** Filter the VIEWER's catalog by shortcode OR keyword. */
 	search(query: string, limit = 8): EmojiCatalogEntry[] {
 		const { entries } = this.self();
 		const q = query.trim().toLowerCase();

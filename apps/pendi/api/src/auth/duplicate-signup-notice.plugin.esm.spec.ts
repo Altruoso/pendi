@@ -8,10 +8,10 @@ import {
 } from './duplicate-signup-notice.plugin';
 
 /**
- * Exercised against a real Better Auth instance (memory adapter), because the
- * behaviour under test IS the interaction with its sign-up route — specifically
- * that a duplicate signup keeps returning its synthetic, indistinguishable
- * response while an email nonetheless reaches the address owner.
+ * Exercised against a REAL Better Auth instance, because the behaviour under
+ * test is the interaction with its sign-up route: a duplicate signup keeps
+ * returning the synthetic, indistinguishable response while an email
+ * nonetheless reaches the address owner.
  */
 
 type Store = Record<string, unknown[]>;
@@ -104,7 +104,7 @@ describe('duplicate-signup-notice plugin', () => {
       expect(h.notices).toHaveLength(1);
       expect(h.notices[0].to).toBe('returning@example.com');
       expect(h.notices[0].subject).toMatch(/already have a Pendi account/i);
-      // Actionable: it must carry the way back in, not just the bad news.
+      // It must carry the way back in, not just the bad news.
       expect(h.notices[0].html).toContain('https://app.example.com/login');
     });
 
@@ -144,8 +144,8 @@ describe('duplicate-signup-notice plugin', () => {
         Object.keys(fresh.body).sort(),
       );
       expect(duplicate.body.token).toBe(fresh.body.token);
-      // Better Auth's synthetic user: a fresh id, so nothing correlates back to
-      // the real account. The plugin must not have disturbed that.
+      // Better Auth's synthetic user takes a fresh id, so nothing correlates
+      // back to the real account, and the plugin must not disturb that.
       expect(duplicate.body.user.id).not.toBe(fresh.body.user.id);
     });
 
@@ -203,8 +203,8 @@ describe('duplicate-signup-notice plugin', () => {
       await settle();
       h.notices.length = 0;
 
-      // Age the cooldown marker rather than the clock: the marker is the
-      // mechanism, so expiring it is what the next attempt actually reads.
+      // Age the MARKER rather than the clock: it is the mechanism, and what the
+      // next attempt actually reads.
       for (const row of h.db.verification as {
         identifier: string;
         expiresAt: Date;
@@ -242,8 +242,8 @@ describe('duplicate-signup-notice plugin', () => {
       await settle();
       h.notices.length = 0;
 
-      // Same mailbox, different spelling: must hit the same cooldown, or the
-      // cap is trivially bypassed by varying the case.
+      // Same mailbox, different spelling: it must hit the same cooldown, or the
+      // cap is bypassed by varying the case.
       await signUp(h.auth, 'Mixed@Example.com');
       await settle();
       await signUp(h.auth, '  mixed@example.com  ');

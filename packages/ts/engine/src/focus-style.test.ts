@@ -1,10 +1,9 @@
 /**
  * Attention-style dials (docs/ATTENTION_STYLE.md) — engine effects.
  *
- * THE ONE INVARIANT ABOVE ALL: an absent `focusStyle` (or an empty `{}`)
- * reproduces today's engine output EXACTLY, byte for byte. The guard test
- * below was written and snapshotted against the pre-dial engine and must
- * stay green forever.
+ * The invariant above all: an absent `focusStyle` (or an empty `{}`) reproduces
+ * the engine's output EXACTLY, byte for byte. The guard below stays green
+ * forever.
  */
 import { describe, it, expect } from "vitest";
 import type {
@@ -112,9 +111,8 @@ describe("THE GUARD: absent focusStyle is byte-identical to today", () => {
     }
   });
 
-  // The snapshot pins the no-dial baseline. It moves ONLY on intentional,
-  // universal engine changes (regenerate with -u and say why in the commit);
-  // the hard invariant is the undefined ≡ {} equality above.
+  // The snapshot moves ONLY on an intentional, universal engine change:
+  // regenerate with -u and say why in the commit.
   it("matches the pre-change snapshot of the engine's output", () => {
     for (const date of DATES) {
       const plan = generateDayPlan(profile, date);
@@ -170,11 +168,11 @@ describe("focusWindow: trapezoid-with-tail energy kernel (§6)", () => {
   it("has the documented shape: ramp, +0.1 hold, exponential tail", () => {
     const k = focusWindowBoosts(fw);
     expect(k[idx(9)]).toBeCloseTo(0, 12); // before the window (tail ≈ 0 by wrap)
-    expect(k[idx(10)]).toBeCloseTo((0.1 * 30) / 45, 10); // rising
-    expect(k[idx(11)]).toBeCloseTo(0.1, 10); // hold
+    expect(k[idx(10)]).toBeCloseTo((0.1 * 30) / 45, 10);
+    expect(k[idx(11)]).toBeCloseTo(0.1, 10);
     expect(k[idx(13, 30)]).toBeCloseTo(0.1, 10); // hold to s+d
-    expect(k[idx(14)]).toBeCloseTo(0.1 * Math.exp(-30 / 36), 10); // taper
-    expect(k[idx(14)]).toBeGreaterThan(k[idx(15)]); // decaying
+    expect(k[idx(14)]).toBeCloseTo(0.1 * Math.exp(-30 / 36), 10);
+    expect(k[idx(14)]).toBeGreaterThan(k[idx(15)]);
     expect(k[idx(15)]).toBeGreaterThan(0);
   });
 
@@ -196,7 +194,7 @@ describe("focusWindow: trapezoid-with-tail energy kernel (§6)", () => {
       expect(boosted[i]).toBeCloseTo(Math.min(1, bare[i] + k[i]), 10);
       expect(boosted[i]).toBeLessThanOrEqual(1);
     }
-    expect(boosted[idx(11)]).toBeGreaterThan(bare[idx(11)]); // rises in-window
+    expect(boosted[idx(11)]).toBeGreaterThan(bare[idx(11)]);
   });
 
   it("absent window → the identical curve", () => {
@@ -209,8 +207,7 @@ describe("focusWindow: trapezoid-with-tail energy kernel (§6)", () => {
 describe("activation 'hard': scaffolds + placement (§1)", () => {
   it("scaffolds are task-specific: have-to work gets one, a chosen hobby never does", () => {
     const plan = generateDayPlan(withStyle({ activation: "hard" }), DATE);
-    // The obligated work commitment is the classic wall: scaffolded, with an
-    // if-then cued on the block ending nearest before it.
+    // The if-then is cued on the block ending nearest before the work block.
     const work = plan.blocks.find((b) => b.uid.startsWith("commit-"))!;
     expect(work.activationCost).toBeGreaterThanOrEqual(0.7);
     expect(work.activation?.firstStep).toBeTruthy();
@@ -222,17 +219,14 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
     expect(
       work.activation!.ifThen!.startsWith(`When ${prev.title} ends,`),
     ).toBe(true);
-    // Warm and em-dash-free.
     expect(work.activation!.firstStep).not.toContain("—");
     expect(work.activation!.ifThen).not.toContain("—");
-    // A practice the person CHOSE (their own interest) is not hard to start
-    // by default: no patronizing "start small" on someone's passion.
+    // A practice the person chose is not hard to start by default.
     const piano = plan.blocks.find((b) => b.interest === "piano")!;
     expect(piano.activation).toBeUndefined();
   });
 
   it("appeal is the per-task override: dread scaffolds a hobby, love unscaffolds anything", () => {
-    // The same chosen practice, but the person says this one fights back.
     const dreadProfile = withStyle({ activation: "hard" });
     const dreadGoals = dreadProfile.goals.map((g) =>
       g.label === "piano" ? { ...g, appeal: "dread" as const } : g,
@@ -241,7 +235,6 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
     const piano = plan.blocks.find((b) => b.interest === "piano")!;
     expect(piano.appeal).toBe("dread");
     expect(piano.activation?.ifThen).toBeTruthy();
-    // And a loved obligation stops being a wall.
     expect(
       activationCostOf({ kind: "work", activityType: "focus", appeal: "love" }),
     ).toBeLessThan(0.7);
@@ -266,8 +259,8 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
     const work = plan.blocks.find((b) => b.uid.startsWith("commit-"))!;
     expect(work.appeal).toBe("dread");
     expect(work.activation?.ifThen).toBeTruthy();
-    // Fast to leave: a dreaded block is never treated as absorbing, so no
-    // surfacing cue even with the sticky dial on too.
+    // A dreaded block is never treated as absorbing, so it gets no surfacing
+    // cue even with the sticky dial on too.
     const both = generateDayPlan(
       {
         ...dreaded,
@@ -282,13 +275,10 @@ describe("activation 'hard': scaffolds + placement (§1)", () => {
   });
 
   it("declared cadence is honored across day-groups: three daily practices around a 9-5 all land daily", () => {
-    // The real-world report that drove this: cadence-7 practices collapsing
-    // to weekends because no SINGLE clock time was free all week. Coverage is
-    // the user's call: the same practice may sit at different times on
-    // different day-groups, and with loadShape shorter-varied a day that
-    // can't hold the full length gets a shorter burst, never a silent skip
-    // (Lally 2010: automaticity tracks repetition frequency, a short
-    // repetition still counts; Cepeda 2006: distributed beats massed).
+    // A practice may sit at different times on different day-groups, and with
+    // loadShape shorter-varied a day that can't hold the full length gets a
+    // shorter burst rather than a silent skip (Lally 2010: automaticity tracks
+    // repetition frequency; Cepeda 2006: distributed beats massed).
     const p: OnboardingProfile = {
       ...profile,
       goals: [
@@ -461,7 +451,6 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
         end: `${DATE}T23:00:00Z`,
         activityType: "leisure",
         category: "play",
-        // Absorption is per-task and declared: THIS game is the magnet.
         appeal: "love",
       }),
     ];
@@ -480,13 +469,13 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
     const wd = sticky.blocks.find((b) => b.uid === "wind-down")!;
     expect(wd.start.slice(11, 16)).toBe("23:00"); // lands after the game
     const game = sticky.blocks.find((b) => b.uid === "goal-game")!;
-    expect(game.start.slice(11, 16)).toBe("21:30"); // the game stays put
+    expect(game.start.slice(11, 16)).toBe("21:30");
     expect(sticky.conflictNotes.some((n) => n.includes("Game night"))).toBe(
       true,
     );
     expect(sticky.effectiveSleepMin).toBeGreaterThan(bare.effectiveSleepMin);
-    // The same block DREADED never chases: a hated event gets escaped as
-    // fast as possible, not overrun (the whole point of per-task appeal).
+    // The same block DREADED never chases: a hated event is escaped as fast as
+    // possible, not overrun.
     const dreadBlocks = blocks.map((b) =>
       b.uid === "goal-game" ? { ...b, appeal: "dread" as const } : b,
     );
@@ -559,10 +548,8 @@ describe("disengagement 'sticky': buffers, honest wind-down, soft cues (§2)", (
     expect(game.recommendation).toContain(cue);
     expect(game.recommendation).toMatch(/, then .+\./); // names the next block
     expect(game.recommendation.split(cue).length - 1).toBe(1); // appended once
-    // Non-prone blocks stay untouched.
     const piano = plan.blocks.find((b) => b.interest === "piano")!;
     expect(piano.recommendation).not.toContain(cue);
-    // Absent → no cue anywhere (also pinned by THE GUARD).
     const bare = generateDayPlan(profile, DATE);
     for (const b of bare.blocks) {
       expect(b.recommendation).not.toContain(cue);
@@ -589,7 +576,6 @@ describe("intra-block phases: ease in, focused core, land (§7)", () => {
     expect(game.phases?.wrapUp).not.toContain("—");
     expect(game.phases?.wrapUp).not.toContain("–");
     expect(game.phases?.warmUpMin).toBeUndefined();
-    // The pause cue still rides recommendation exactly once.
     expect(
       game.recommendation.split("A good place to pause when you are ready")
         .length - 1,
@@ -658,8 +644,8 @@ describe("intra-block phases: ease in, focused core, land (§7)", () => {
 
 describe("recharge 'engaged': mastery minutes satisfy the leisure lens (§3)", () => {
   it("the lens counts practice/create minutes at 0.45, targets untouched", () => {
-    // Drop the read goal so the bare day's leisure sits thin (30 min) — the
-    // point here is the lens LIFT, so start below the floor.
+    // Drop the read goal so the bare day's leisure starts thin (30 min), below
+    // the floor, since the point here is the LIFT.
     const thin = {
       ...profile,
       goals: profile.goals.filter((g) => g.label !== "read"),
@@ -683,15 +669,13 @@ describe("recharge 'engaged': mastery minutes satisfy the leisure lens (§3)", (
     expect(engaged.quota!.leisure!.plannedMin).toBe(
       bare.quota!.leisure!.plannedMin + Math.round(0.45 * masteryMin),
     );
-    // Floors/ceilings and every other budget stay exactly as they were.
     expect(engaged.quota!.leisure!.floorMin).toBe(
       bare.quota!.leisure!.floorMin,
     );
     expect(engaged.quota!.leisure!.ceilMin).toBe(bare.quota!.leisure!.ceilMin);
     expect(engaged.quota!.youTime).toEqual(bare.quota!.youTime);
     expect(engaged.quota!.movement).toEqual(bare.quota!.movement);
-    // Never a new deficit: minutes only ever rise, so the dial can lift a
-    // lens (here thin → ok) but can never push one down the ladder.
+    // Minutes only ever rise: the dial can lift a lens, never push one down.
     expect(bare.quota!.leisure!.state).toBe("thin"); // game alone (30 min)
     expect(engaged.quota!.leisure!.state).toBe("ok"); // 30 + 34 mastery ≥ 60
   });
@@ -779,13 +763,10 @@ describe("loadShape placement: interleave vs consolidate (§4)", () => {
   it("same-category goals interleave under shorter-varied, consolidate under fewer-longer", () => {
     const consolidated = choreDistance("fewer-longer");
     const interleaved = choreDistance("shorter-varied");
-    // The scorer term flips sign between the two shapes: the same pair of
-    // goals sits back-to-back (40 min + the two 10-min pads) when
-    // consolidating and pushes apart when interleaving.
+    // Back-to-back is 40 min plus the two 10-min pads.
     expect(consolidated).toBe(60);
     expect(interleaved).toBeGreaterThan(consolidated);
-    // Absent → the neutral placement (no consolidation promise; also pinned
-    // by THE GUARD's snapshot).
+    // Absent → the neutral placement, promising no consolidation either way.
     expect(choreDistance(undefined)).toBe(105);
   });
 });

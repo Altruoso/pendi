@@ -1,62 +1,16 @@
 <script lang="ts">
-	// The Weather widget — the day's conditions in its own dashboard tile.
+	// The Weather widget — the day's conditions in its own dashboard tile, as one
+	// ranked list against one row budget. DESIGN.md §"The tier ladder" and the
+	// content rules are the calibration; every size here comes from the MEASURED
+	// box, and the day's facts are ranked once by what changes a plan so each tier
+	// shows the top N that fit WHOLE.
 	//
-	// ONE TILE, A LIST OF PLACES. Page one is HOME, and it is free: `ctx.plan`
-	// already carries that reading (the SAME consensus-corrected summary the
-	// timeline uses), so the tile every board has always shown does no fetching and
-	// needs no config. Places added beyond it have no plan to ride in on, so each
-	// is a lazy read through `ctx.weatherAt` — the page being looked at, once per
-	// place per date. Nothing here reaches an API client; the app owns that.
-	//
-	// The extra places are a READOUT and nothing more. The plan's own weather stays
-	// the profile location's, which is what stops a place someone added on this
-	// tile from reaching the amenity substitutions, the rhythm correlation, or the
-	// day.
-	//
-	// ONE RANKED LIST, ONE ROW BUDGET. Every size is decided by the MEASURED box
-	// the shell hands the body, never by the size token and never by a fresh
-	// `cw < 150` (that gate is what put the hero + stretch list + sunrise/sunset
-	// footer inside a 159 px phone tile and clipped two of the three). The day's
-	// facts are ranked once, by what actually changes a plan, and each tier shows
-	// the top N that fit WHOLE (DESIGN.md rule 2):
-	//
-	//   micro  the headline, the condition in two words, and — paid for out of the
-	//          headline's OWN surplus, see below — the top fact and the refresh.
-	//   strip  the headline on the left, the facts in a column down the right.
-	//   rail   the headline stacked over the same facts, whose rows breathe into
-	//          whatever the headline leaves (rule 6).
-	//   card   the same, with room for each stretch's own phrasing.
-	//   rich   plus sunrise/sunset as a footer pair — the extra a three-cell box
-	//          has the room for, and the reason the sun leaves the fact list there.
-	//
-	// The HEADLINE takes whatever the facts and the footer leave, and the glyph and
-	// temperature scale to it, so a 616 px iPad tile is a bold reading of the day
-	// rather than a phone tile floating in a dead box.
-	//
-	// WHY `micro` IS NOT JUST A NUMBER. The default mobile board places weather as a
-	// 1×1, so `micro` is what a phone user actually gets — and there the headline is
-	// bound ACROSS, not down: at 159 px the temperature tops out at 45 px on the
-	// width with ~35 px of height it cannot use. That surplus is real estate, not a
-	// margin, so the tile spends it on the fact that ranks first (a stretch of rain
-	// moves what you do) and on the refresh, in that order, and spends it only where
-	// it exists — {@link heroCeilingPx} is the line under which the number would
-	// have to shrink to pay, and there they are dropped instead (rule 2: the
-	// headline whole beats three things squeezed).
-	//
-	// WHICH SKY. The caption names the PLACE beside the condition, because a
-	// temperature with no subject is the one thing the tile was missing — nothing
-	// on it said whose weather this is, and the number is only trustworthy once you
-	// can see it is your city (see {@link place}, and `WeatherSummary.place`, which
-	// carries the label the reading was actually fetched against).
-	//
-	// WHAT THE TILE NO LONGER SAYS. The tense ("Right now" / "Forecast") spent a
-	// whole line glossing a number that is already the number for the day on
-	// screen. The header names the WIDGET at every tense — a title reading "That
-	// day" tells a rail, whose header is the only chrome it has, nothing at all —
-	// and the one tense that changes how the number should be read (a day that
-	// hasn't happened yet) rides the caption where there is width for it. Weather
-	// has no detail surface, so nothing else was cut — every fact still reaches the
-	// tile at the first size that can hold it.
+	// ONE TILE, A LIST OF PLACES. Page one is HOME and rides in on `ctx.plan` —
+	// the same consensus-corrected summary the timeline uses — so a tile with no
+	// config fetches nothing. Every other place is a lazy `ctx.weatherAt` read, and
+	// a READOUT only: the plan's own weather stays the profile location's, which is
+	// what keeps a place added here out of the amenity substitutions, the rhythm
+	// correlation, and the day.
 	import type { Component } from 'svelte';
 	import type { WeatherPlaceRef, WidgetProps } from '../../types.js';
 	import type { WeatherSummary, WeatherEvent } from '@pendi/types';
@@ -95,12 +49,8 @@
 	/** A lucide glyph, as a value we can put in a table. */
 	type Glyph = Component<{ class?: string; size?: number | string }>;
 
-	// ── the places this tile holds ───────────────────────────────────────────
-	//
-	// One list, in the order it pages through. Home is always index 0 and always
-	// present ({@link normalizeWeatherPlaces}), so a tile with no config at all is
-	// the single-place tile every board has shown until now — same layout, same
-	// reading, no pager, nothing to migrate.
+	/** The pages, in order. Home is always index 0 and always present, so an
+	 *  unconfigured tile has one page and no pager. */
 	const places = $derived(
 		normalizeWeatherPlaces((ctx.config as { places?: unknown } | undefined)?.places)
 	);
@@ -116,9 +66,7 @@
 	 *  added, so moving city renames the page rather than leaving it lying. */
 	const homeLabel = $derived(ctx.profile?.location?.label ?? '');
 
-	// The widget OWNS its config UI: the board's edit-mode gear flips
-	// `configuring`; we open the modal and tell the board when it closes (the
-	// same handshake Motivator and the Showcase use).
+	// The widget owns its config UI; the board's gear only flips `configuring`.
 	let configOpen = $state(false);
 	let prevConfigOpen = false;
 	$effect(() => {
@@ -130,17 +78,13 @@
 	});
 
 	/**
-	 * Readings for the places that are not home, keyed by place AND date.
+	 * Readings for the places that are not home, keyed by place AND date. Home
+	 * never appears here — it rides in on the plan.
 	 *
-	 * Home never appears here: it rides in on the plan, already fetched, already
-	 * consensus-corrected. Everything else is a network read, so it is done
-	 * LAZILY — only the page being looked at, and only once per place per date.
-	 * Stepping a week across five places would otherwise be thirty-five requests
-	 * nobody asked for.
-	 *
-	 * A rejection resolves to `null`, the same value a date outside the upstream's
-	 * range gives: both mean "no reading", and the tile has one honest state for
-	 * that rather than a broken page.
+	 * Fetched LAZILY, only for the page being looked at: stepping a week across
+	 * five places would otherwise be thirty-five requests nobody asked for. A
+	 * rejection resolves to `null`, the same value a date outside the upstream's
+	 * range gives, so the tile has ONE state for "no reading".
 	 */
 	let fetched = $state<Record<string, { loading: boolean; summary: WeatherSummary | null }>>({});
 	$effect(() => {
@@ -160,34 +104,17 @@
 		current.source === 'home' ? null : fetched[weatherPlaceKey(current, ctx.date)]
 	);
 
-	// Reload: re-poll the weather (force, bypassing the server's cache) for when
-	// the last poll is too old — the app rebuilds the plan and ctx.plan.weather
-	// updates.
-	//
-	// It is a SECONDARY control WHILE THERE IS A READING (rule 7, not rule 8):
-	// weather is a readout, the plan re-polls on its own, and this is the recovery
-	// affordance for a reading that has gone stale — the tile's reason to exist is
-	// the reading, not the button. From `strip` up it lives in the shell's header,
-	// where it costs the body nothing. At `micro` there is no header, so it rides
-	// the fact row's right edge instead — but only out of the headline's own
-	// surplus, and at full `TAP_MIN_PX` or not at all. On the narrowest phones (a
-	// 124/144 px tile) that surplus isn't there and it drops to the next size up,
-	// which is what rule 7 licenses and the reason `allowedSizes` keeps every one
-	// of them.
-	//
-	// WITH NO READING IT IS THE WHOLE TILE. An unavailable day has no datum to be
-	// secondary to, so the control is the only thing on it that does anything —
-	// see {@link canRefresh}, which is why it is no longer gated on the reading,
-	// and {@link emptyLayout}, which finds it a row at `micro` where the shell
-	// renders no header.
+	// A SECONDARY control while there is a reading (rule 7, not rule 8) — the tile
+	// exists for the reading, not the button — and the WHOLE TILE without one, so
+	// an unavailable day is never a dead end. From `strip` up it lives in the
+	// shell's header; at `micro` there is no header and it rides the fact row out
+	// of the headline's own surplus, at a full `TAP_MIN_PX` or not at all.
 	let refreshing = $state(false);
 	async function reload(e: MouseEvent) {
 		e.stopPropagation();
 		if (refreshing || editing || loading) return;
-		// Refresh what is ON SCREEN. On home that means the plan, whose weather is
-		// the one the day was built from; on any other page the plan has nothing to
-		// do with the reading, and re-polling it would spin the button while the
-		// page it was pressed on stayed exactly as stale as it was.
+		// Refresh what is ON SCREEN. Re-polling the plan from any other page would
+		// spin the button while the page it was pressed on stayed as stale as it was.
 		if (current.source === 'home') {
 			if (!ctx.refreshPlan) return;
 			refreshing = true;
@@ -230,17 +157,11 @@
 	 *  reading is simply what it was, and today's needs no marker at all. */
 	const ahead = $derived(!ctx.isToday && ctx.date > todayStr);
 	/**
-	 * Is there anything to refresh? Whether THIS page has a source, and nothing
-	 * else about it.
-	 *
-	 * It used to also require a reading (`ctx.refreshPlan && weather`), which took
-	 * the control away in the one state where forcing a re-poll is the only useful
-	 * thing left to do — a tile reading "No weather for this day" and offering no
-	 * way to ask again. Rule 7 lets a size drop a control only because it survives
-	 * at a larger size, in the detail or in config; weather declares no `detail`,
-	 * so a STATE-gated drop has no escape at all and simply deletes the
-	 * capability. Same condition the shell's `action` is passed under, so the
-	 * header control, the `micro` one and the unavailable tile's can't disagree.
+	 * Is there anything to refresh? Whether THIS page has a source, and NOTHING
+	 * about whether it has a reading — weather declares no `detail`, so a
+	 * state-gated drop has no escape (rule 7) and simply deletes the capability on
+	 * the one tile whose only useful move is to ask again. The same condition the
+	 * shell's `action` is passed under, so the three renderings cannot disagree.
 	 */
 	const canRefresh = $derived(current.source === 'home' ? !!ctx.refreshPlan : !!ctx.weatherAt);
 
@@ -266,26 +187,16 @@
 	}
 
 	/**
-	 * WHERE the reading is from, as short as the place can be said.
+	 * WHERE the reading is from, as short as the place can be said — the LOCALITY,
+	 * not the whole label. The picker returns "Sector 70, Mohali, Punjab, India",
+	 * and the region and country behind the first segment would clip the condition
+	 * to buy a country the user has not left.
 	 *
-	 * A tile that says "28° · Light drizzle" and nothing else is a number with no
-	 * subject: the first thing a weather surface owes you is which sky it is
-	 * describing, and this one never said. It rides the caption, beside the
-	 * condition, because that line is already the place for what qualifies the
-	 * number ({@link captionOf}).
-	 *
-	 * The LOCALITY, not the whole label. Places arrive from the picker as
-	 * "Sector 70, Mohali, Punjab, India" — the first segment is the part that
-	 * identifies the reading, and the region and country behind it would take the
-	 * line and clip the condition to buy a country the user has not left.
-	 *
-	 * WHICH NAME WINS, and why it is not always the reading's own. A page the
-	 * person added is called what THEY called it, so an added place keeps its name
-	 * even before its reading lands, and a coordinates-only place never shows the
-	 * tile a pair of decimals as a name. Home has no such name — it is a pointer at
-	 * the profile — so there `weather.place` (the label the summary was actually
-	 * fetched against) leads, with the profile behind it for a plan cached by a
-	 * client before that field existed.
+	 * An ADDED page is called what the person called it, so it keeps its name
+	 * before its reading lands and a coordinates-only place never shows a pair of
+	 * decimals. Home has no such name — it is a pointer at the profile — so there
+	 * `weather.place` leads, with the profile behind it for a plan cached before
+	 * that field existed.
 	 */
 	const place = $derived(
 		(current.source === 'home'
@@ -301,8 +212,6 @@
 	const tempText = $derived(weather ? `${Math.round(weather.tempC)}°` : '');
 	const hasSun = $derived(!!(weather && (weather.sunrise || weather.sunset)));
 
-	// ── the facts ────────────────────────────────────────────────────────────
-
 	/** A stretch's glyph and its one-word name — what a 98 px rail row can say
 	 *  when the server's own phrasing ("Rain through the afternoon") has nowhere
 	 *  to go. All three are always available; the measured row picks one. */
@@ -317,9 +226,8 @@
 		breezy: Wind,
 		gusty: Wind
 	};
-	// One word, because the whole row — glyph, name and time — has 98 px to live
-	// in on a 1×2 phone tile, and a name that ellipses to "Bree…" says less than
-	// the glyph beside it already did.
+	// One word: the whole row — glyph, name and time — has 98 px on a 1×2 phone
+	// tile, and a name ellipsed to "Bree…" says less than the glyph beside it.
 	const EVENT_WORD: Record<WeatherEvent['kind'], string> = {
 		cloudy: 'Cloud',
 		fog: 'Fog',
@@ -414,17 +322,11 @@
 
 	/**
 	 * Stretches ranked by what the clock makes relevant: happening NOW, then still
-	 * ahead of you, then already over.
-	 *
-	 * The smallest tile has room for exactly one fact, so array order was handing
-	 * it the day's FIRST stretch — "Rain 2–4pm" at six in the evening, an hour of
-	 * weather that is finished, while the shower starting at seven went unsaid.
-	 * The sun pair already got this treatment (`ordered`, below, ranks sunset over
-	 * sunrise for exactly this reason); the stretches were left on array order.
+	 * ahead of you, then already over. The smallest tile has room for exactly one
+	 * fact, and array order hands it the day's FIRST stretch.
 	 *
 	 * A past stretch still ranks above nothing — on a quiet evening "Rain 2–4pm"
-	 * is a true thing about the day — it just ranks last, and most-recent first so
-	 * the one you may have just walked through comes before the morning's.
+	 * is a true thing about the day — it just ranks last, most-recent first.
 	 */
 	function byRelevance(list: WeatherEvent[]): WeatherEvent[] {
 		const now = nowMin;
@@ -448,10 +350,8 @@
 
 	/**
 	 * The day's facts under the headline, ranked by what changes a plan: a stretch
-	 * of rain moves what you do, then the light (sunset first — by the time anyone
-	 * glances at a board, sunrise has usually happened), then wind, which is worth
-	 * knowing but rarely worth re-planning around. The row budget takes the top N,
-	 * so a smaller tile shows fewer facts WHOLE rather than all of them clipped.
+	 * of rain, then the light (sunset first — by the time anyone glances at a
+	 * board, sunrise has usually happened), then wind.
 	 *
 	 * `withSun` is false at `rich`, where the pair has its own footer and would
 	 * otherwise be said twice.
@@ -468,9 +368,8 @@
 			tone: EVENT_TONE[e.kind],
 			at: clockMin(e.startLocal)
 		});
-		// `Sets`/`Rises` rather than `Sunset`/`Sunrise`: with the glyph in front of
-		// it the verb is unambiguous, and the long form ellipsed to "Su…" on both
-		// rows — two facts made indistinguishable by four pixels.
+		// `Sets`/`Rises`, not `Sunset`/`Sunrise`: the long forms both ellipse to
+		// "Su…" on a narrow row, which makes two facts indistinguishable.
 		const sun: Fact[] = [];
 		if (withSun && w.sunset)
 			sun.push({
@@ -500,18 +399,13 @@
 	/**
 	 * Ranked for the CUT, ordered for the EYE.
 	 *
-	 * Sunset outranks sunrise so that a tile with room for only one of them shows
-	 * the one that is still ahead of you — but when both survive the budget,
-	 * reading "Sets 7:44pm" above "Rises 6:12am" is just the day backwards. So the
-	 * pair is put back in chronological order once it is known both are staying.
+	 * Relevance decides which facts survive the row budget — a shower still ahead
+	 * of you outranks one from this morning. Once both are staying, reading the
+	 * evening above the morning is the day backwards, so the survivors go back
+	 * into clock order in the slots the ranking won them.
 	 */
 	function ordered(facts: Fact[]): Fact[] {
 		const out = facts.slice();
-		// Same argument for the stretches: they were RANKED by what the clock makes
-		// relevant, so a shower still ahead of you can outrank one from this
-		// morning and survive a cut that drops it. Once both are staying, reading
-		// the evening above the morning is the day backwards — so the survivors go
-		// back into clock order, in the slots the ranking won them.
 		const slots = out.map((f, i) => (f.at == null ? -1 : i)).filter((i) => i >= 0);
 		if (slots.length > 1) {
 			const byClock = slots.map((i) => out[i]).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
@@ -524,10 +418,8 @@
 		return out;
 	}
 
-	// ── the ladder's own metrics ─────────────────────────────────────────────
-	// Component measurements, not density thresholds: the tier still comes from
-	// `contentBox`, and these only answer "how much room does my own chrome take"
-	// so `rowsThatFit` can be given an honest budget (rule 2's `reserve`).
+	// This widget's own chrome, in pixels — the `reserve` side of rule 2, never a
+	// second density ladder. The tier still comes from `contentBox`.
 
 	/** A fact row's minimum height, per tier: one text line at `strip`/`rail`, a
 	 *  roomier one at `card`, a chip at `rich`. A big box wants rows with presence,
@@ -538,9 +430,8 @@
 		strip: 16,
 		rail: 16,
 		card: 24,
-		// A chip: `py-1.5` around one `text-sm` line. Deliberately not the 40 it
-		// looks like it wants — at 40 a tablet `panel` had room for exactly one
-		// fact and dropped the other, and two whole rows beat one roomy one.
+		// A chip (`py-1.5` around one `text-sm` line). NOT the 40 it looks like it
+		// wants: at 40 a tablet `panel` holds exactly one fact and drops the other.
 		rich: 32
 	};
 	/** How far a row may stretch into the space the headline left, as a multiple
@@ -555,10 +446,9 @@
 		card: 2.4,
 		rich: 1.6
 	};
-	/** A headline is bound by the box ACROSS: past about this much of the width
-	 *  the glyph and the number have nowhere left to grow, and every further pixel
-	 *  of height is dead air above them. A 300 × 932 column is the case — a 3-span
-	 *  height on a 2-column phone board — and there the rows take the surplus
+	/** A headline is bound by the box ACROSS: past this much of the width the glyph
+	 *  and the number cannot grow, and every further pixel of height is dead air
+	 *  above them (a 300 × 932 column is the case). The rows take that surplus
 	 *  instead, up to {@link ROW_MAX_GROWTH}. */
 	const HERO_MAX_ASPECT = 1.25;
 	/** The ceiling on that: past 4× its own height a row is a banner with a word
@@ -586,30 +476,19 @@
 	};
 	/** The fact column beside a headline: a share of the box, never under the width
 	 *  of a glyph and a time. Arithmetic rather than a second measurement inside
-	 *  the shell's body — the headline's own scale is computed from what it
-	 *  leaves. */
+	 *  the shell's body. */
 	const FACT_COL_MIN_PX = 96;
 	const FACT_COL_MAX_PX = 240;
 	const FACT_COL_SHARE = 0.42;
 	/**
-	 * How wide one character runs, as a share of the font size — the widest string
-	 * this widget renders, measured in each face the app ships at `text-[11px]`
-	 * (the names and the clock forms, ellipsis excluded).
+	 * How wide one character runs as a share of the font size, MEASURED in each
+	 * face the app ships at `text-[11px]` on the strings this widget renders.
 	 *
-	 * KEYED BY THE FACE, because one number cannot be right for two of them. Four
-	 * of the five sit inside 8% of each other; OpenDyslexic runs 39% wider than
-	 * Inter, and calibrating on either alone breaks the other:
-	 *
-	 *   - at 0.67 a 124 px OpenDyslexic rail believed four names fitted and
-	 *     ellipsed every one to a letter — `R… / Ri… / S… / W…`, four facts made
-	 *     to look the same, which is the exact failure {@link MIN_NAME_CHARS}
-	 *     exists to prevent and which {@link labelIn}'s `'none'` branch (the
-	 *     glyph, with the word still spoken) was written to catch;
-	 *   - at 0.92 every Inter board would spend 39% of each row on width it does
-	 *     not need, and rows that can comfortably say "Showers" would go silent.
-	 *
-	 * So each face gets the answer it was measured at. The axis is `data-app-font`
-	 * on `<html>` (`@pendi/ui`'s app.css) — the same one that swaps the face.
+	 * KEYED BY THE FACE, because one number cannot be right for two of them: four
+	 * of the five sit inside 8% of each other and OpenDyslexic runs 39% wider than
+	 * Inter, so Inter's figure ellipses every OpenDyslexic name to a letter and
+	 * OpenDyslexic's silences rows that could comfortably say "Showers". The axis
+	 * is `data-app-font` on `<html>`.
 	 */
 	const TEXT_EM_PER_CHAR: Record<string, number> = {
 		default: 0.66, // Inter
@@ -624,17 +503,12 @@
 	const TEXT_EM_FALLBACK = 0.67;
 
 	/**
-	 * The app's font axis, LIVE.
+	 * The app's font axis, LIVE. `prefs.svelte.ts` DELETES `data-app-font` for the
+	 * default face, so absent means `default`.
 	 *
-	 * `prefs.svelte.ts` writes the choice to `<html>` as `data-app-font` and
-	 * DELETES the attribute for the default face, so absent means `default`.
-	 *
-	 * Read EAGERLY so the very first client paint is already right — deferring it
-	 * to the effect would render one frame of `R…` on an OpenDyslexic board — and
-	 * OBSERVED after that, because someone switching face in Settings would
-	 * otherwise keep Inter's character width until the board happened to be
-	 * re-measured, and that resize may never come. `document` is guarded for SSR;
-	 * the observer needs no guard, since `$effect` does not run on the server.
+	 * Read EAGERLY so the first client paint is already right, and OBSERVED after
+	 * that: someone switching face in Settings would otherwise keep Inter's
+	 * character width until a board resize that may never come.
 	 */
 	let appFont = $state(
 		typeof document === 'undefined'
@@ -653,16 +527,13 @@
 	const emPerChar = $derived(TEXT_EM_PER_CHAR[appFont] ?? TEXT_EM_FALLBACK);
 	/**
 	 * How much of a name has to survive before naming a row beats not naming it.
+	 * The names are chosen so their first characters carry them, so three is a fact
+	 * you can tell from the one under it; under that, "S…" above "R…" is two facts
+	 * made to look the same and the glyph says more.
 	 *
-	 * The names are chosen so their first characters carry them ("Sets"/"Rises",
-	 * not "Sunset"/"Sunrise"), so three of them is a fact you can tell from the one
-	 * under it even when the face is wide enough to ellipse the rest. Under that,
-	 * "S…" above "R…" is two facts made to look the same and the glyph says more.
-	 *
-	 * The width this is checked against is the ROW's, and the words are the ones
-	 * THIS tile is showing — not the widest word in the catalog. Budgeting for
-	 * "Showers" when the day's facts are "Rain", "Sets" and "Rises" left every row
-	 * on a 320 px board holding a glyph, 45% blank, and a time.
+	 * Checked against the words THIS tile is showing, never the widest in the
+	 * catalog — budgeting for "Showers" on a day of "Rain"/"Sets"/"Rises" leaves
+	 * every row on a 320 px board a glyph, 45% blank, and a time.
 	 */
 	const MIN_NAME_CHARS = 3;
 	/** The fact row's own gaps (`gap-1.5`, one either side of the name). */
@@ -719,15 +590,11 @@
 
 	/**
 	 * The caption under the temperature: the condition, the place it is a reading
-	 * OF, and — only on a day still ahead, and only where there is width for it —
-	 * that it is a forecast rather than a reading. The tense is a property of the
-	 * DATUM, not the widget's name, so it lives here and never in the header.
+	 * OF, and — only on a day still ahead — that it is a forecast. The tense is a
+	 * property of the DATUM, not the widget's name, so it never reaches the header.
 	 *
-	 * One line, in this order, and the order is the priority: the span `truncate`s,
-	 * so what is spelled last is what a 159 px phone tile gives up first. The
-	 * condition leads because it is the reading; the place follows it because the
-	 * two belong to each other; the tense is last because the only tiers that
-	 * spell it are wide enough to hold all three anyway.
+	 * ORDER IS PRIORITY: the span `truncate`s, so what is spelled last is what a
+	 * 159 px phone tile gives up first.
 	 */
 	const captionOf = (tier: ContentTier): string => {
 		if (!weather) return '';
@@ -755,13 +622,12 @@
 		 *  a row — a surface is what makes 96 px of height look deliberate. */
 		chip: boolean;
 		/** The headline takes the height itself, because nothing else in the body
-		 *  reaches both edges of the box. When something does, the headline is a
-		 *  centred group instead — a temperature and its caption pushed to
-		 *  opposite ends of a 250 px column is not a headline, it is two orphans. */
+		 *  reaches both edges of the box. When something does, it is a centred group
+		 *  instead — a temperature and its caption pushed to opposite ends of a
+		 *  250 px column is two orphans, not a headline. */
 		stretch: boolean;
-		/** Headline flush left rather than centred. Only a `strip`, where the box
-		 *  is a band and every pixel between the glyph and the facts is width the
-		 *  condition could have been using. */
+		/** Headline flush left rather than centred. Only a `strip`, where every pixel
+		 *  between the glyph and the facts is width the condition could use. */
 		left: boolean;
 		tempPx: number;
 		iconPx: number;
@@ -820,16 +686,14 @@
 	 * The height at which the headline STOPS GROWING — {@link heroScale} solved for
 	 * the point where its height bound meets its width bound, plus the caption.
 	 *
-	 * Above this line every further pixel of height is dead air above a number that
-	 * cannot use it (a 159 px tile tops out at 45 px with ~35 px to spare), and
-	 * that is exactly the room `micro` pays its fact row and its refresh out of.
-	 * Below it, anything else on the tile comes out of the temperature itself — so
-	 * below it there is nothing else on the tile.
+	 * Above this line every further pixel is dead air above a number that cannot
+	 * use it (a 159 px tile tops out at 45 px with ~35 px to spare), and that is
+	 * the room `micro` pays its fact row and its refresh out of. Below it, anything
+	 * else on the tile comes out of the temperature itself.
 	 */
 	function heroCeilingPx(box: ContentBox, captionH: number): number {
-		// Orientation from the WHOLE box: the hero region is what is left of it, so
-		// a portrait box leaves a portrait hero. Being wrong here can only make the
-		// ceiling higher (the stacked shares want more height), i.e. spend less.
+		// Orientation from the WHOLE box. Being wrong here can only raise the
+		// ceiling (the stacked shares want more height), i.e. spend less.
 		const stacked = box.h > box.w;
 		const byWidth = tempByWidth(box.w, stacked);
 		return Math.ceil(byWidth / (stacked ? TEMP_H_SHARE.stacked : TEMP_H_SHARE.beside)) + captionH;
@@ -837,27 +701,17 @@
 
 	/**
 	 * What a row can say beside its glyph, in `w` px — asked of the facts THIS tile
-	 * is showing, not of the catalog.
-	 *
-	 * The old form compared `w` against one constant sized for the widest word in
-	 * the whole table ("Showers"), so a board showing "Rain", "Sets" and "Rises"
-	 * paid for a word it wasn't rendering and every row went nameless: a glyph, a
-	 * 45% gap, and a time, with sunrise and sunset told apart by five pixels of
-	 * arrowhead. Here the row keeps its name while {@link MIN_NAME_CHARS} of it
-	 * survive at {@link TEXT_EM_PER_CHAR}, and the `truncate` already on the span
-	 * ellipses whatever overruns — on that row alone, saying so on screen, which is
-	 * rule 5 working rather than silence on every row.
-	 *
-	 * The TIME is spent first and never truncated: it is the other half of the fact,
-	 * and `shrink-0` in the markup says the same thing, so the two cannot disagree.
+	 * is showing, not of the catalog. The row keeps its name while
+	 * {@link MIN_NAME_CHARS} of it survive at {@link TEXT_EM_PER_CHAR}; the
+	 * `truncate` on the span ellipses the overrun on that row alone.
 	 */
 	function labelIn(w: number, tier: ContentTier, facts: Fact[]): Layout['label'] {
 		if (tierAtLeast(tier, 'card')) return 'phrase';
 		if (!facts.length) return 'none';
 		const fs = FACT_TEXT_PX[tier];
 		const em = fs * emPerChar;
-		// The time is never truncated (it is the row's other half), so it is spent
-		// first; the name gets what the widest one in the set leaves.
+		// The time is the row's other half and is never truncated (`shrink-0` in the
+		// markup says the same), so it is spent first.
 		const timeW = Math.max(...facts.map((f) => f.time.length)) * em;
 		const room = w - FACT_ICON_PX[tier] - 2 * FACT_GAP_PX - timeW;
 		return room >= MIN_NAME_CHARS * em ? 'word' : 'none';
@@ -879,23 +733,19 @@
 		// a glyph and a number — no caption, no row, no control.
 		if (tierAtMost(tier, 'micro')) {
 			const caption = tier !== 'nano';
-			// Everything above the line at which the temperature stops growing is
-			// dead air; spend it, in rank order, and never a pixel below it.
+			// Spend only what is above the line where the temperature stops growing,
+			// in rank order, and never a pixel below it.
 			const ceiling = caption ? Math.max(HERO_MIN_PX, heroCeilingPx(box, capH)) : box.h;
 			let spare = Math.max(0, box.h - ceiling);
 			const ranked = caption ? rankedFacts(true) : [];
 			const rowPx = FACT_ROW_PX[tier];
-			// ONE fact at most — the top of the ranked list, the stretch that moves
-			// what you do — and only if a WHOLE row plus its rule fits in the surplus.
+			// ONE fact at most, and only if a WHOLE row plus its rule fits.
 			const n = Math.min(ranked.length, 1, rowsThatFit(spare - LIST_TOP_PX, rowPx));
 			spare -= n ? rowPx + LIST_TOP_PX : 0;
-			// The refresh rides that row's right edge (the corner a control belongs
-			// in), so it costs only the difference between a text row and a full tap
-			// target. With no fact to ride — a polar day has neither a stretch nor a
-			// sunrise — it takes a row of its own rather than leaving the tile with
-			// nothing to press. Either way it is a full `TAP_MIN_PX` or it is dropped
-			// (rule 7: never shrink a control past that), and it is still in the
-			// header at every larger size.
+			// The refresh rides that row's right edge, so it costs only the difference
+			// between a text row and a full tap target. With no fact to ride — a polar
+			// day has neither a stretch nor a sunrise — it takes a row of its own.
+			// Either way a full `TAP_MIN_PX` or dropped (rule 7).
 			const inlineAction =
 				canRefresh && spare >= (n ? TAP_MIN_PX - rowPx : TAP_MIN_PX + LIST_TOP_PX);
 			const rowH = inlineAction ? TAP_MIN_PX : n ? rowPx : 0;
@@ -921,9 +771,9 @@
 		const footer = tierAtLeast(tier, 'rich') && hasSun;
 		const ranked = rankedFacts(!footer);
 		const rowPx = FACT_ROW_PX[tier];
-		// Side by side wherever the box is a horizontal band: every `strip` is one,
-		// and so is the 616 × 300 two-cell tile at the top of the mobile band. Ask
-		// the BOX about aspect, never the ladder.
+		// Side by side wherever the box is a horizontal band — every `strip`, and the
+		// 616 × 300 two-cell tile at the top of the mobile band. Ask the BOX about
+		// aspect, never the ladder.
 		const side = tier === 'strip' || (box.landscape && !tierAtLeast(tier, 'rich'));
 
 		const grow = ROW_GROWTH[tier];
@@ -958,10 +808,10 @@
 		const floor = Math.max(HERO_MIN_PX, Math.round(box.h * HERO_SHARE));
 		const avail = box.h - floor - LIST_TOP_PX - footH;
 		const n = Math.min(ranked.length, rowsThatFit(avail, rowPx));
-		// Two ceilings on how tall a row gets, and the taller one wins: what the
-		// tier thinks is graceful, and what is left once the headline has all the
-		// height it can actually use. Then the budget itself caps both — a row can
-		// never be taller than the room the count was worked out from.
+		// Two ceilings, and the taller wins: what the tier thinks is graceful, and
+		// what is left once the headline has all the height it can use. The budget
+		// then caps both — a row is never taller than the room `n` was worked out
+		// from.
 		const perRowFits = n ? Math.floor((avail - (n - 1) * ROW_GAP_PX) / n) : 0;
 		const spare = Math.max(
 			0,
@@ -997,40 +847,30 @@
 		};
 	}
 
-	// ── the pager ────────────────────────────────────────────────────────────
-
 	/** The dot row: a `TAP_MIN_PX` target on a coarse pointer, plus the gap above
 	 *  it. A control is never shrunk past that (rule 7) — where it doesn't fit,
 	 *  the tile shows one place instead of paging badly. */
 	const PAGER_PX = TAP_MIN_PX + ROW_GAP_PX;
-	/**
-	 * The smallest tier that pages, and it is not a taste call.
-	 *
-	 * `micro` is a 159 px phone tile whose whole surplus is already spent — one
-	 * fact and the refresh, and only where the temperature had height it could not
-	 * use ({@link heroCeilingPx}). A dot row there is another {@link PAGER_PX} off
-	 * a budget with nothing in it, so the number would have to shrink to pay for a
-	 * control, which is exactly the trade rule 2 refuses. The list is not lost: it
-	 * is one size up, where the tile has a header and room for its own chrome.
-	 */
+	/** The smallest tier that pages. `micro`'s whole surplus is already spent on
+	 *  one fact and the refresh, so a dot row there would have to be paid for by
+	 *  shrinking the number — the trade rule 2 refuses. The list is one size up. */
 	const PAGER_FROM: ContentTier = 'strip';
 
-	/** Does this box page, and what does it cost? Asked of the MEASURED box, like
-	 *  every other budget here — a tier flag would let a `strip` that is really a
-	 *  98 px sliver claim room it hasn't got. */
+	/** Does this box page, and what does it cost? Asked of the MEASURED box — a
+	 *  tier flag would let a `strip` that is really a 98 px sliver claim room it
+	 *  hasn't got. */
 	function pagerFor(box: ContentBox): { show: boolean; h: number } {
 		const show =
 			places.length > 1 &&
 			tierAtLeast(box.tier, PAGER_FROM) &&
-			// The dots may not eat the reading: leave at least a headline's worth
-			// behind, or the tile becomes a control with a temperature attached.
+			// The dots may not eat the reading, or the tile is a control with a
+			// temperature attached.
 			box.h - PAGER_PX >= HERO_MIN_PX;
 		return { show, h: show ? PAGER_PX : 0 };
 	}
 
 	/** The box the CONTENT gets once the pager has taken its row. Only `h` moves:
-	 *  the tier and the axis facts are properties of the tile, and a reserved
-	 *  control row must not be able to talk the layout into thinking the tile
+	 *  a reserved control row must not talk the layout into thinking the tile
 	 *  changed shape. */
 	const contentBoxOf = (box: ContentBox, pager: { h: number }): ContentBox =>
 		pager.h ? { ...box, h: Math.max(0, box.h - pager.h) } : box;
@@ -1041,17 +881,10 @@
 
 	/**
 	 * The unavailable tile's own budget: a glyph scaled so an empty 616 px cell
-	 * still reads as a considered surface rather than a lost thumbnail, and —
-	 * only where the shell renders no header to hold it — the refresh.
-	 *
-	 * `micro` is the sole tier that needs the second half. From `strip` up the
-	 * control is already in the header and a copy in the body would be two of
-	 * them; below that there is no header at all, and "No weather" with nothing to
-	 * press is a dead end in the one state whose only move is to ask again. The
-	 * glyph pays for it out of its own height, and only while a FULL
-	 * {@link TAP_MIN_PX} target and a legible glyph both survive — under that the
-	 * control drops to the next size up (rule 7: never shrink one past that), the
-	 * same licence `micro` already takes when the headline leaves it no surplus.
+	 * still reads as a considered surface, and — at `micro` ALONE, where the shell
+	 * renders no header to hold it — the refresh. From `strip` up a body copy would
+	 * be a second one. The glyph pays for it out of its own height, and only while
+	 * a full {@link TAP_MIN_PX} target and a legible glyph both survive.
 	 */
 	function emptyLayout(box: ContentBox): { action: boolean; glyphPx: number } {
 		const capH = box.tier === 'nano' ? 0 : CAPTION_PX[box.tier];
@@ -1070,15 +903,10 @@
 	}
 </script>
 
-<!-- Passed whenever the plan can be re-polled at all; the SHELL decides which
-     sizes render it (its `actionFrom`), so no `{#if}` about size belongs in here.
-     The BODY renders the same snippet at `micro` — with a reading and without
-     one — because there is no header there to put it in: one control, one
-     appearance, whichever half of the tile it lands in.
-
-     Held disabled while a poll is already in flight, so pressing it twice is one
-     fetch rather than two — the reason it can be offered without a reading at
-     all is that the state it recovers from is often mid-load. -->
+<!-- The SHELL decides which sizes render this, so no `{#if}` about size belongs
+     inside. The BODY renders the same snippet at `micro`, where there is no
+     header to put it in: one control, one appearance. Disabled while a poll is
+     in flight, so pressing twice is one fetch. -->
 {#snippet refresh()}
 	<button
 		type="button"
@@ -1092,10 +920,9 @@
 	</button>
 {/snippet}
 
-<!-- The title NAMES THE WIDGET at every tense. On a `rail` the shell drops the icon
-     and the chevron, so the title is the only chrome that says what the tile is —
-     "That day" said neither the widget nor the fact. The tense that matters rides
-     the caption instead ({@link captionOf}). -->
+<!-- The title NAMES THE WIDGET at every tense: on a `rail` the shell drops the icon
+     and the chevron, so it is the only chrome that says what the tile is. The
+     tense that matters rides the caption instead. -->
 <WidgetShell
 	title="Weather"
 	{size}
@@ -1111,12 +938,10 @@
 			<div class="flex min-h-0 min-w-0 flex-1 flex-col">
 				{#if weather}
 					<div class="flex h-full min-h-0 w-full {L.side ? 'items-stretch gap-2' : 'flex-col'}">
-						<!-- THE HEADLINE. When it has to own the height, the TEMPERATURE's own
-				     span is the `flex-1` child — a leaf that takes the room and centres
-				     inside it, rather than a block hugging its content and pinning the
-				     lump to one edge (rule 6, and exactly what the underfill probe
-				     measures). When the facts already reach both edges it is a centred
-				     group instead, so the caption stays under the number it captions. -->
+						<!-- When the headline owns the height, the TEMPERATURE's own span is the
+				     `flex-1` child — a leaf that takes the room and centres inside it,
+				     rather than a block hugging its content and pinning the lump to one
+				     edge (rule 6). -->
 						<div
 							class="flex min-h-0 min-w-0 flex-1 flex-col justify-center {L.stacked
 								? 'items-center'
@@ -1152,14 +977,10 @@
 							{/if}
 						</div>
 
-						<!-- THE FACTS. Length is the row budget's answer, never a tier flag; the
-				     rows then stretch into whatever the headline left. Nothing here
-				     scrolls: what does not fit is not rendered.
-
-				     The refresh sits on this row's right edge at `micro` (where there is
-				     no header to hold it) — a sibling of the list, never inside it: a
-				     control is not one of the day's facts, and a screen reader walking
-				     the list should hear three rows, not two and a button. -->
+						<!-- Nothing here scrolls: what does not fit is not rendered. The `micro`
+				     refresh is a SIBLING of the list, never inside it — a control is not
+				     one of the day's facts, and a screen reader walking the list should
+				     hear three rows, not two and a button. -->
 						{#if L.facts.length || L.inlineAction}
 							<div
 								class="flex min-w-0 shrink-0 items-center gap-1.5 {L.side
@@ -1168,8 +989,7 @@
 								style={L.side ? `width:${L.colW}px` : ''}
 							>
 								<!-- No facts AND a control is the polar case (a day with neither a
-						     stretch nor a sunrise): the button takes the row to itself rather
-						     than sitting beside an empty list. -->
+						     stretch nor a sunrise): the button takes the row to itself. -->
 								{#if L.facts.length}
 									<ul class="flex min-w-0 flex-1 flex-col gap-1">
 										{#each L.facts as f (f.key)}
@@ -1182,9 +1002,8 @@
 											>
 												<Glyph class="{FACT_ICON[box.tier]} shrink-0 {f.tone}" />
 												{#if L.label === 'none'}
-													<!-- The glyph IS the name here. It still has to say so out loud:
-											     a screen reader hears the word, and the time keeps the
-											     column's right edge. -->
+													<!-- The glyph is the only name a row this narrow can carry, so the
+											     word is spoken rather than dropped. -->
 													<span class="sr-only">{f.word}</span>
 													<span class="flex-1"></span>
 												{:else}
@@ -1208,9 +1027,8 @@
 							</div>
 						{/if}
 
-						<!-- Sunrise and sunset as a pair, chronological, only where a box has
-				     the room for an extra: `rich`. Below that they are two rows of the
-				     ranked list above and nothing is lost. -->
+						<!-- Below `rich` these are two rows of the ranked list above, so nothing
+				     is lost by giving them a footer only where there is room for one. -->
 						{#if L.footer}
 							<div class="mt-2 flex shrink-0 gap-2 border-t pt-2">
 								{#if weather.sunrise}
@@ -1264,10 +1082,8 @@
 						</div>
 					</div>
 				{:else}
-					<!-- One short line, not a pitch — and narrower than two cells, not even
-			     that. The glyph owns the height and the line sits on the bottom edge,
-			     for the same reason the headline does above: a centred pair floats in
-			     the box instead of filling it. -->
+					<!-- The glyph owns the height and the line sits on the bottom edge, for
+			     the same reason the headline does above (rule 6). -->
 					{@const E = emptyLayout(box)}
 					<div class="flex h-full min-h-0 w-full flex-col text-muted-foreground">
 						<div class="flex min-h-0 flex-1 items-center justify-center">
@@ -1278,9 +1094,6 @@
 								>{box.wide ? 'No weather for this day' : 'No weather'}</span
 							>
 						{/if}
-						<!-- There is no header at `micro` to hold the refresh and nothing else
-				     on an unavailable tile to press, so the one thing the state CAN do
-				     takes a row of its own. Above `micro` the header already has it. -->
 						{#if E.action}
 							<div class="mt-1 flex shrink-0 justify-center">{@render refresh()}</div>
 						{/if}
@@ -1288,17 +1101,12 @@
 				{/if}
 			</div>
 
-			<!-- THE PAGER. Dots are the CONTROL, not an indicator — the whole list is
-		     reachable by tapping them, on a coarse pointer and with a keyboard
-		     alike, which is what makes a swipe (a later change) an accelerator
-		     rather than the only door to a place you added.
-
-		     A sibling of the page, never inside it: a screen reader walking this
-		     tile should hear a reading and then a set of place buttons, not a
-		     reading with buttons wedged among its facts. Toggle buttons rather than
-		     ARIA tabs — tabs would owe a `tabpanel`, `aria-controls` and roving
-		     arrow keys, and a dot that lies about being a tab is worse for a screen
-		     reader than one that honestly says "Porto, pressed". -->
+			<!-- The dots are the CONTROL, not an indicator: the whole list is reachable
+		     by tapping them, so a swipe stays an accelerator rather than the only
+		     door to a place you added. Toggle buttons rather than ARIA tabs — tabs
+		     would owe a `tabpanel`, `aria-controls` and roving arrow keys, and a dot
+		     that lies about being a tab is worse than one honestly saying
+		     "Porto, pressed". -->
 
 			{#if pager.show}
 				<div

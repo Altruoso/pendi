@@ -295,28 +295,17 @@ export interface WidgetContext {
 		steps: Record<string, ProjectStep[]>;
 	};
 	/**
-	 * The static-asset cache epoch, when an admin has ever bumped one.
+	 * The static-asset cache epoch, when an admin has ever bumped one. A widget
+	 * building a URL for a MUTABLE static asset (the FloraSynth textures, served
+	 * `max-age=604800` with no revalidation) appends this so a changed file is not
+	 * invisible for a week to anyone holding the old copy. UNDEFINED means never
+	 * bumped, and the widget then emits the bare URL rather than `?v=undefined`.
 	 *
-	 * A widget that builds a URL for a MUTABLE static asset — one served from a
-	 * stable path whose bytes can change under it, like the FloraSynth textures —
-	 * appends this so the browser treats a new epoch as a new resource. Those
-	 * files are served `max-age=604800` with no revalidation, so without it a
-	 * changed texture is invisible to anyone holding the old copy for a week, and
-	 * no redeploy or CDN purge reaches them.
-	 *
-	 * Undefined means never bumped; a widget then emits the bare URL rather than
-	 * `?v=undefined`.
-	 *
-	 * Never concatenate by hand, and pick the helper by what the call site actually
-	 * HOLDS: `stampAsset(url, version)` when it already has a FINISHED file url —
-	 * one nothing more will be appended to — and `assetFileUrl(dir, file, version)`
-	 * when it has a directory and a file name. The rule behind both is that the
-	 * stamp goes on LAST, so anything glued on after it lands in the query instead
-	 * of the path. Stamping a directory and appending the file name later is that
-	 * mistake at its most expensive: `?` ends the path, the name is swallowed by the
-	 * query, and the request goes out for the bare directory, which production
-	 * answers 403. Not hypothetical — it is what the tree widget shipped, and since
-	 * the epoch only ever climbs there is no un-bump.
+	 * NEVER CONCATENATE BY HAND — `stampAsset(url, version)` when the call site
+	 * holds a FINISHED file url, `assetFileUrl(dir, file, version)` when it holds a
+	 * directory and a name. The stamp goes on LAST: `?` ends the path, so a file
+	 * name glued on after it is swallowed by the query and the request goes out for
+	 * the bare directory, which production answers 403.
 	 */
 	assetVersion?: number;
 	/** Per-placement opaque config (the board threads each placement's `config`
@@ -332,33 +321,24 @@ export interface WidgetContext {
 	 *  while resolving (show a loader), `null` when missing/deleted (invite a
 	 *  re-pick), or a {@link ResolvedMedia}. Reactive: re-runs when it lands. */
 	resolveMedia?: (id: string) => ResolvedMedia | null | undefined;
-	// ── Weather for somewhere that isn't home ────────────────────────────────
 	/**
-	 * The reading for a place the Weather tile holds beyond the profile's own.
-	 *
-	 * The plan already carries the home reading and the widget reads it straight
-	 * off `ctx.plan.weather` — this is only for the extra places, which have no
-	 * plan to ride in on. App-owned like every other resolver here, because the
-	 * package cannot reach the API client.
+	 * The reading for a place the Weather tile holds beyond the profile's own. The
+	 * home reading rides in on `ctx.plan.weather` and never comes through here.
 	 *
 	 * A PROMISE, not the loader contract used above: the other resolvers read a
-	 * store the app already keeps warm, while this is a fetch per place per date
-	 * with nothing behind it. `null` is a real answer — a date outside the
-	 * upstream's range has no reading — and so is a rejection, which the caller
-	 * shows as unavailable rather than as a broken tile.
+	 * store the app keeps warm, while this is a fetch per place per date. `null` is
+	 * a real answer — a date outside the upstream's range has no reading — and so
+	 * is a rejection, which the caller shows as unavailable.
 	 */
 	weatherAt?: (
 		place: { label?: string; lat?: number; lon?: number },
 		date: string
 	) => Promise<WeatherSummary | null>;
 	/**
-	 * Type-ahead place suggestions for the Weather config's picker — the same
-	 * geocoding the settings location field uses, threaded in for the same reason.
-	 *
-	 * Optional, and its absence is a supported state rather than a broken one: the
-	 * config falls back to accepting what was typed, which is a place the server
-	 * geocodes on the way to a reading. A picker is an accelerator here, never the
-	 * gate on adding a place.
+	 * Type-ahead place suggestions for the Weather config's picker. ABSENT is a
+	 * supported state: the config falls back to accepting what was typed, which the
+	 * server geocodes on the way to a reading. A picker is an accelerator here,
+	 * never the gate on adding a place.
 	 */
 	searchPlaces?: (query: string) => Promise<PlaceCandidate[]>;
 	/** Resolve a library `tree` id to its baked-geometry blob + recipe — app-owned,
@@ -373,7 +353,6 @@ export interface WidgetContext {
 	 *  app-owned. The widget calls this on water / settings change instead of writing
 	 *  to its placement config, so all placements stay in sync. */
 	updateTreeState?: (id: string, patch: Partial<TreeWidgetState>) => void;
-	// ── Trackers: a shared named metric + dated series (the heatmap widget) ──
 	/** Resolve a tracker (meta + whole series) by id. App-owned, stored ON the
 	 *  tracker entity so every placement shares one live series. Loader contract:
 	 *  `undefined` → loading, `null` → missing, else the tracker. */
@@ -387,28 +366,17 @@ export interface WidgetContext {
 	updateTracker?: (id: string, patch: UpdateTrackerRequest) => Promise<void>;
 	/**
 	 * How many of the viewer's comparisons this tracker's numbers already reach —
-	 * the answer to "is editing this tracker's goal also editing what a group
-	 * sees". 0 when it reaches none.
+	 * the answer to "is editing this goal also editing what a group sees". 0 when
+	 * it reaches none.
 	 *
-	 * Binding a tracker to a comparison shares its daily numbers, its unit and its
-	 * GOAL with everyone in that comparison — never its name. Consent for that is
-	 * gathered once, where the binding happens, so the editor does not ask again;
-	 * it states the same fact beside the goal field, at the moment somebody
-	 * changes the number. The editor is otherwise a surface with no comparison
-	 * anywhere in it, which is exactly why the reminder has to be brought TO it.
+	 * A COUNT, deliberately: this package draws trackers and must not learn what a
+	 * comparison is.
 	 *
-	 * A COUNT, deliberately — never the comparisons themselves. This package draws
-	 * trackers and must not learn what a comparison is; a number is the whole of
-	 * what the line needs, and it keeps the shape of one from leaking in here.
-	 *
-	 * **Absent means "say nothing", never "not shared".** Optional precisely so a
-	 * host that cannot answer — the gallery harness, or any surface with no
-	 * comparison store to read — may leave it off, and a false reassurance is worse
-	 * here than silence: the line renders only on a POSITIVE count, so no surface
-	 * can ever claim a tracker is private on a port nobody wired. A host answering 0
-	 * and a host answering nothing therefore look identical on screen, which is the
-	 * intended reading and the reason the return type is a plain number rather than
-	 * a loader's `number | undefined` — the distinction would decide nothing.
+	 * ABSENT MEANS "SAY NOTHING", NEVER "NOT SHARED". The line renders only on a
+	 * POSITIVE count, so a host that cannot answer (the gallery harness, any
+	 * surface with no comparison store) can never claim a tracker is private on a
+	 * port nobody wired. 0 and absent therefore look identical on screen, which is
+	 * why the return type is a plain number and not a loader's `number | undefined`.
 	 */
 	countTrackerComparisons?: (id: string) => number;
 	/** Delete a tracker (and its series). */
@@ -502,9 +470,8 @@ export interface WidgetContext {
 	 *  bedtime/melatonin/groggy guidance) and the schedule mutations + modals; the
 	 *  widget owns the rendering. */
 	dayView?: DayView;
-	// ── "This day" digest capabilities (the day-digest widget) — app-owned reads,
-	//    since the package can't reach the API client. Absent in modes that lack the
-	//    source (the widget degrades each section gracefully). ────────────────────
+	// The day-digest reads. Each is ABSENT in a mode that lacks its source, and the
+	// widget degrades that section rather than the tile.
 	/** The user's reminders (the widget filters to the viewed date by `dueAt`). */
 	getReminders?: () => Promise<Reminder[]>;
 	/** Episode releases for tracked shows/anime in [from, to] (ISO date/datetime). */
@@ -568,7 +535,6 @@ export interface DayView {
 	/** "Today" / a weekday name — the donut's centre + heading. */
 	relLabel: string;
 	isToday: boolean;
-	// ── Timeline inputs (mirror @pendi/ui DayTimeline's props) ──────────────────
 	date: string;
 	blocks: PlanBlock[];
 	energyCurve: EnergyPoint[];
@@ -613,7 +579,6 @@ export interface DayView {
 	 *  whole list when called bare. App-owned (the sheet writes decisions and
 	 *  overrides, and never rewrites an imported event's time). */
 	resolveConflict?: (conflictId?: string) => void;
-	// ── Actions (app-owned; the widget just calls them) ─────────────────────────
 	offerFreeTime: () => void;
 	addEvent: (startMin?: number) => void;
 	editBlock: (block: PlanBlock) => void;

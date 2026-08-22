@@ -3,25 +3,13 @@ import { STATEMENTS, USER_PURGE_TABLES } from "./purge.js";
 import { defineCoreSchema } from "./schema.js";
 
 /**
- * Account deletion is a privacy-policy commitment, not a nice-to-have, and it
- * has no natural test surface — the statement list is prose until something
- * reads it. These are the structural checks that catch the failure mode this
- * list is actually prone to: a table declared in the schema, listed as
- * user-owned, and then purged by a predicate that cannot reach every row.
+ * Structural guards over the account-deletion statement list, which has no
+ * natural test surface: a table declared in the schema, listed as user-owned,
+ * and then purged by a predicate that cannot reach every row.
  *
- * ## Why there are THREE exemption lists and not one
- *
- * There used to be one, `NOT_USER_OWNED`, and it silenced every guard at once.
- * It mixed unrelated excuses — "this table holds nothing belonging to a user"
- * and "this table holds user data but is purged by a bespoke predicate" — so a
- * table listed for the second reason was also excused from the first, and the
- * guard that asks "is this purged AT ALL" stopped applying to it. Deleting
- * `tracker_comparison_member` from {@link USER_PURGE_TABLES} together with its
- * delete statement left a table full of user data purged by nothing, and the
- * whole suite still passed.
- *
- * So each list below grants exactly ONE excuse, and each guard names the list
- * it consults:
+ * **Three exemption lists, each granting exactly ONE excuse.** A single list
+ * grants them all at once, so a table parked on it for one reason is silently
+ * excused the others — including the guard that asks "is this purged AT ALL":
  *
  *  - {@link NOT_USER_DATA} — no row belongs to one user. Excuses being purged.
  *  - {@link SURVIVES_DELETION} — rows DO name a user and must survive anyway.
@@ -30,30 +18,18 @@ import { defineCoreSchema } from "./schema.js";
  *    that is not a `user` column. Excuses only the SHAPE of the predicate, and
  *    still requires the delete to exist.
  *
- * The first two would collapse back into one list under any name broad enough
- * to hold both — "not purged" — and that name is what let `deleted_user` and
- * `billing_timeline` sit beside the shared catalogs with the instruction "if it
- * holds user data, put it in the purge" written above them. Nothing is excused
- * twice, and "the lists disagree" is itself a failure; see the consistency test.
+ * Nothing may be excused twice, and "the lists disagree" is itself a failure.
  */
 
 /**
  * Declared tables where NO ROW BELONGS TO ONE USER: shared catalogs,
  * deployment-wide configuration, and ledgers keyed by something other than a
- * person.
- *
- * The ONLY thing membership here excuses is being purged, and the excuse is
- * "there is nothing here of anybody's to purge". A table listed here must not
- * appear in {@link USER_PURGE_TABLES} — if it turns out to hold one user's
- * data, it belongs in the purge rather than on this list.
- *
- * That instruction is safe to apply literally ONLY because the tables it would
- * be catastrophic for are not here. A row that names a user and must survive
- * anyway goes on {@link SURVIVES_DELETION}, whose excuse is the opposite one.
+ * person. A table here must not appear in {@link USER_PURGE_TABLES} — but one
+ * that names a user and must survive anyway belongs on
+ * {@link SURVIVES_DELETION}, not here.
  */
 const NOT_USER_DATA = new Set([
-  // Shared catalogs and infrastructure — one row set for the deployment, not
-  // one per person.
+  // One row set for the deployment, not one per person.
   "feed",
   "feed_item",
   "media_release",
@@ -68,24 +44,17 @@ const NOT_USER_DATA = new Set([
   "billing_event",
   // A pending link approval names a PLATFORM account and no Pendi user — none
   // exists until somebody approves it — so there is no `user` column to purge
-  // by. The rows are single-use and swept by the start flow; see the comment
-  // beside the integration statements in purge.ts.
+  // by. Single-use, and swept by the start flow.
   "integration_link_request",
 ]);
 
 /**
- * Tables that DO name one user and must NOT be purged anyway.
+ * Tables that DO name one user and must NOT be purged anyway. Every one carries
+ * a `user` column, so "holds user data, therefore purge it" is exactly the wrong
+ * conclusion about them — drawn on `billing_timeline` it destroys the durable
+ * record of what a person was charged and refunded.
  *
- * This is the inverse excuse to {@link NOT_USER_DATA}'s, and it is separate
- * precisely because the two must never be read as one. Every table here carries
- * a `user` column — `deleted_user` is UNIQUE on it, `billing_timeline` is
- * indexed on `user, at` — so "holds user data, therefore purge it" is exactly
- * the wrong conclusion to draw about them, and drawing it on `billing_timeline`
- * would destroy the durable record of what a person was charged and refunded:
- * the one deletion purge.ts's header forbids outright.
- *
- * Membership here excuses being purged AND requires not being purged, which the
- * consistency test enforces in both directions.
+ * Membership excuses being purged AND requires not being purged.
  */
 const SURVIVES_DELETION = new Set([
   // Written BY deletion and outliving it: the tombstone is how surviving group
@@ -105,23 +74,14 @@ const SURVIVES_DELETION = new Set([
  * a plain `user = $uid` because the row is owned along a different axis — a
  * circle's owner, a friendship's two sides, a story's author, a composite id.
  *
- * The ONLY thing membership here excuses is the SHAPE of the predicate. A table
- * listed here is still required to be in {@link USER_PURGE_TABLES} and still
- * required to have a delete statement, so it can never quietly stop being
- * purged the way `tracker_comparison_member` could under the old single list.
+ * Membership excuses the SHAPE of the predicate and nothing else: a table here
+ * is still required to be in {@link USER_PURGE_TABLES} and still required to
+ * have a delete statement.
  *
- * Note what is NOT here, and why the list is this short. Every JOIN table —
- * `circle_member`, `project_member`, `tracker_comparison_member`,
- * `media_comparison_member` — deletes the departing user's own rows through
- * `WHERE user = $uid OR <parent> IN (…)`. The parent branch is what takes the
- * rows of the groups they OWNED; the first branch is what takes their
- * membership in everybody else's, and that branch is a by-user purge. They are
- * held to the guard below like any other table. So are
- * `availability_window`, `availability_grant`, `message_reaction` and
- * `conversation_read`, which were once described as "handled by bespoke
- * statements" and never were.
- *
- * What remains here genuinely has no `user` column to purge by.
+ * No JOIN table belongs here. `circle_member` and its siblings read
+ * `WHERE user = $uid OR <parent> IN (…)` — the parent branch takes the rows of
+ * the groups they OWNED, the first takes their membership in everybody else's,
+ * and that first branch is a by-user purge.
  */
 const PURGED_WITHOUT_USER_PREDICATE = new Set([
   // Owned by `owner`; the rows hanging off them are collected through it.
@@ -147,8 +107,8 @@ const PURGED_WITHOUT_USER_PREDICATE = new Set([
 ]);
 
 function declaredTables(): string[] {
-  // defineCoreSchema is one template literal; read the table names back out of
-  // it rather than maintaining a second list that can drift from the first.
+  // Read the names back out of the schema's own template literal rather than
+  // maintaining a second list that can drift from it.
   const captured: string[] = [];
   const fakeDb = {
     query: (sql: string) => {
@@ -167,12 +127,10 @@ function declaredTables(): string[] {
 
 /** Every delete statement aimed at `table`, in both legal forms. */
 function deletesFor(table: string): string[] {
-  // Anchored at the front and terminated by a WHITESPACE boundary, not a
-  // substring match: `DELETE story_view …` contains "story", so `includes`
-  // would still pass after `DELETE story` was removed. The boundary is `\s`
-  // rather than a literal space so that a statement wrapping between its table
-  // name and its WHERE still matches — the same formatting independence
-  // {@link purgesByUser} needs, and for the same reason.
+  // Anchored and terminated by a boundary, never a substring match:
+  // `DELETE story_view …` contains "story", so `includes` would still pass
+  // after `DELETE story` was removed. The boundary is `\s` and not a literal
+  // space, so a statement wrapping before its WHERE still matches.
   const byPredicate = new RegExp(`^DELETE ${table}\\s`);
   return STATEMENTS.filter(
     (s) =>
@@ -196,12 +154,11 @@ function whereClause(statement: string): string | null {
 
 /**
  * Split a WHERE clause on its TOP-LEVEL `OR`s — the ones that widen what the
- * statement deletes — leaving any `OR` nested inside parentheses alone.
+ * statement deletes.
  *
- * Depth matters in both directions. `USER_WHERE` is itself parenthesised, so it
- * survives as ONE disjunct rather than being torn in half; and a subquery's own
- * `WHERE … OR …` is at depth ≥ 1, so it never contributes a disjunct of the
- * outer statement.
+ * Depth matters in both directions: `USER_WHERE` is itself parenthesised and
+ * must survive as ONE disjunct rather than being torn in half, and a subquery's
+ * own `WHERE … OR …` must never contribute a disjunct of the outer statement.
  */
 function topLevelDisjuncts(where: string): string[] {
   const out: string[] = [];
@@ -225,36 +182,18 @@ function topLevelDisjuncts(where: string): string[] {
 }
 
 /**
- * Whether `table` is purged by the departing user's OWN column, rather than
- * only through some parent row that may already be gone.
+ * Whether `table` is purged by the departing user's OWN column, rather than only
+ * through some parent row that may already be gone. Either a top-level disjunct
+ * that IS the by-user predicate, or — for tables keyed on the user id itself —
+ * `type::record('<t>', $uid)`.
  *
- * Two forms count. A top-level disjunct that IS the by-user predicate, and —
- * for the tables keyed on the user id itself — `type::record('<t>', $uid)`,
- * where the record id IS the user id and the delete is as direct as a predicate
- * can be.
- *
- * **Read as disjuncts, and matched WHOLE.** Both halves of that are load-bearing
- * and each was a real hole in an earlier revision of this file, which asked only
- * whether the statement text contained `user = $uid` and lacked `SELECT VALUE`:
- *
- *  - **A by-user branch beside a parent-row branch still purges by user.**
- *    `project_member` and `circle_member` both read
- *    `WHERE user = $uid OR <parent> IN (SELECT VALUE …)`; the substring veto saw
- *    the subquery and rejected them, so they were parked on
- *    {@link PURGED_WITHOUT_USER_PREDICATE} and excused from the very property
- *    this file generalises. Deleting the `user = $uid OR` from either one — which
- *    strands every membership row of somebody who joined another person's
- *    project or circle — left the suite green.
- *  - **A narrowing `AND` is not a by-user purge.** `WHERE user = $uid AND
- *    archived = true` contains the substring and deletes a fraction of the rows.
- *    A conjunct defeats "deletion independent of any parent" exactly as
- *    completely as a subquery does, so a disjunct has to match whole rather than
- *    merely contain.
- *
- * Matching disjuncts rather than grepping also removes a formatting dependency:
- * whether a parent-row branch spells its subquery inline or through a hoisted
- * `LET` changes the statement text and changes nothing about what it deletes,
- * and it no longer changes this answer either.
+ * **Disjuncts, matched WHOLE**, and both halves carry weight. A by-user branch
+ * beside a parent-row branch still purges by user (`WHERE user = $uid OR
+ * <parent> IN (…)`, which is what every join table reads), so vetoing on the
+ * presence of a subquery would reject them. And a narrowing `AND` is NOT a
+ * by-user purge — `WHERE user = $uid AND archived = true` contains the predicate
+ * and deletes a fraction of the rows — so a disjunct must match whole rather
+ * than merely contain.
  */
 function purgesByUser(table: string): boolean {
   return deletesFor(table).some((s) => {
@@ -295,16 +234,7 @@ describe("user purge — completeness", () => {
     expect(withoutStatement).toEqual([]);
   });
 
-  /**
-   * The guard that makes the three exemption lists mean what they say.
-   *
-   * Without it the lists drift into granting each other's excuse, which is
-   * exactly how the single `NOT_USER_OWNED` set hid an unpurged table: a name
-   * in the wrong list is a silent exemption from a guard nobody meant to waive.
-   */
   it("keeps the exemptions from excusing each other", () => {
-    // No table may hold two excuses at once — each list answers a different
-    // question, and a table that appears twice has had one of them assumed.
     const lists: Array<[string, ReadonlySet<string>]> = [
       ["NOT_USER_DATA", NOT_USER_DATA],
       ["SURVIVES_DELETION", SURVIVES_DELETION],
@@ -321,8 +251,6 @@ describe("user purge — completeness", () => {
       }
     }
 
-    // Holding user data means being purged. This is the clause that would have
-    // caught dropping a table from USER_PURGE_TABLES and its statement together.
     const notPurged = [...PURGED_WITHOUT_USER_PREDICATE].filter(
       (t) => !USER_PURGE_TABLES.has(t),
     );
@@ -331,7 +259,6 @@ describe("user purge — completeness", () => {
       `exempted from the by-user predicate but purged by nothing: ${notPurged.join(", ")}`,
     ).toEqual([]);
 
-    // Holding NO user data means not being purged.
     const purgedAnyway = [...NOT_USER_DATA].filter((t) =>
       USER_PURGE_TABLES.has(t),
     );
@@ -340,7 +267,6 @@ describe("user purge — completeness", () => {
       `claimed to hold no user data yet purged: ${purgedAnyway.join(", ")}`,
     ).toEqual([]);
 
-    // A stale exemption is how an excuse outlives its reason.
     const declared = new Set(tables);
     const ghosts = [
       ...NOT_USER_DATA,
@@ -353,20 +279,12 @@ describe("user purge — completeness", () => {
     ).toEqual([]);
   });
 
-  /**
-   * Every table that must outlive the account, not only the money ones.
-   *
-   * `deleted_user` had no backstop while it sat among the tables claiming to
-   * hold no user data: it names exactly one person (UNIQUE on `user`), and the
-   * neighbouring instruction "if it holds user data, put it in the purge" would
-   * have deleted the purge's own record that the account is gone.
-   */
   it("never purges the tables that must survive deletion", () => {
     for (const t of SURVIVES_DELETION) {
       expect(USER_PURGE_TABLES.has(t), `${t} is listed as purged`).toBe(false);
       expect(deletesFor(t), `${t} has a delete statement`).toEqual([]);
     }
-    // Named explicitly as well, so the money-safety three cannot leave the set
+    // Named as well as looped, so the money-safety three cannot leave the set
     // above without this line being deleted on purpose.
     for (const t of [
       "trial_ledger",
@@ -378,15 +296,11 @@ describe("user purge — completeness", () => {
   });
 
   /**
-   * The regression this file exists for, as a property over every purged table
-   * rather than a spot-check of the three that first broke.
-   *
-   * A cadence reachable only through its parent project survives account
-   * deletion once that project is gone — it carries user-authored text and is
-   * then unreachable by every repair path. Purging by `user` is what makes a
-   * row's deletion independent of its parent's lifetime, so any table that can
-   * purge that way must, and any table that genuinely cannot has to say so by
-   * name in {@link PURGED_WITHOUT_USER_PREDICATE}.
+   * A row purged only through its parent survives account deletion once that
+   * parent is gone, carrying user-authored text nothing can now reach. Purging
+   * by `user` is what makes a row's deletion independent of its parent's
+   * lifetime, so any table that can purge that way must, and any table that
+   * cannot has to say so by name in {@link PURGED_WITHOUT_USER_PREDICATE}.
    */
   it("purges user-owned tables by user, never through a parent row", () => {
     const throughParent = [...USER_PURGE_TABLES]
@@ -397,7 +311,8 @@ describe("user purge — completeness", () => {
       `these purge through a parent row instead of by user: ${throughParent.join(", ")}`,
     ).toEqual([]);
 
-    // The three that first broke, named so the regression keeps its own record.
+    // Named as well as looped, so these three cannot leave the property above
+    // silently.
     for (const t of ["time_slice", "project_cadence", "progress_event"]) {
       expect(USER_PURGE_TABLES.has(t), `${t} is not purged at all`).toBe(true);
       expect(PURGED_WITHOUT_USER_PREDICATE.has(t), t).toBe(false);

@@ -1,10 +1,10 @@
 <script lang="ts">
 	import * as Avatar from '@pendi/ui/avatar';
 
-	// A circle's "avatar": the uploaded photo when one is set (a presigned URL the
-	// server already resolved — no fetch here, unlike AvatarChip for people), with
-	// the emoji + color tile as the zero-upload fallback. Squircle (rounded-xl) so
-	// groups read distinct from round people avatars.
+	// A circle's "avatar": the uploaded photo when one is set — a presigned URL the
+	// server already resolved, so no fetch here, unlike AvatarChip for people — else
+	// the emoji and colour tile. Squircled, so groups read distinct from the round
+	// avatars people get.
 	let {
 		iconUrl = null,
 		emoji = '',

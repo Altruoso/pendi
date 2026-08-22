@@ -35,43 +35,34 @@ import { StorageService } from '../storage/storage.service';
 import { ClipsService } from '../clips/clips.service';
 import { WEBP_BOX, toWebp, type TranscodeResult } from './image';
 
-/** Strip undefined keys so the schemaless row / wire never carries nulls. */
+/** Strips undefined keys, so a schemaless row and the wire never carry nulls. */
 function clean<T>(obj: Record<string, unknown>): T {
   return Object.fromEntries(
     Object.entries(obj).filter(([, v]) => v !== undefined),
   ) as T;
 }
 
-/** Presigned-GET lifetime for emoji/sticker/gif — short; the client re-mints. */
+/** Emoji, stickers and gifs are small; the client re-mints. */
 const LIBRARY_GET_TTL = 60 * 60; // 1h
 
-// Showcase `media` is heavy (up to 25 MB, incl. video) and content-immutable
-// per item id, so it is served very differently from the small emoji renditions:
-// a long-lived presigned GET (SigV4's 7-day max) carrying a long, `immutable`
-// browser Cache-Control, and the SAME signed URL is reused across reads (memoized
-// per key) so the browser actually caches the body instead of re-downloading on
-// every render/reload. A media swap creates a NEW item id → new key → new url, so
-// cache-busting on change is automatic (the old object's cache is simply dropped).
+// Showcase `media` is heavy (up to 25 MB, video included) and immutable per item
+// id, so it gets the opposite treatment: SigV4's 7-day maximum, an `immutable`
+// browser Cache-Control, and the SAME memoized url across reads so the browser
+// caches the body instead of re-downloading it every render. Cache-busting needs
+// no work — a swap mints a new item id, hence a new key and a new url.
 const LIBRARY_MEDIA_GET_TTL = 7 * 24 * 60 * 60; // 7d (presigned-URL lifetime)
 const LIBRARY_MEDIA_CACHE_CONTROL = 'private, max-age=518400, immutable'; // 6d
-/** Re-sign a memoized media url once it has under this long left, so a stable
- *  url is always returned without ever handing back a near-expired one. */
+/** How much life a memoized url must have left to be handed out again. */
 const LIBRARY_MEDIA_URL_REFRESH_MS = 2 * 24 * 60 * 60 * 1000; // 2d
 
 /**
- * The personal (+ admin-curated `global`) media library: custom emoji, stickers,
- * and saved gifs. Uploaded assets are transcoded to WebP server-side (the one
- * thing syr/syren never did); saved Klipy gifs keep their CDN url. Mirrors the
- * StoriesService upload lifecycle (presign → finalize) with a transcode step
- * folded into finalize. Global writes are gated by the SAME admin signal as the
- * admin console (the ADMIN_EMAILS allowlist) since Pendi has no per-user role;
- * reads merge global for everyone.
+ * The personal library, plus the admin-curated `global` shelf everyone reads.
+ * Writing a global item is gated by the ADMIN_EMAILS allowlist — the admin
+ * console's own signal — because Pendi has no per-user role.
  */
 @Injectable()
 export class LibraryService {
   private readonly adminEmails: ReadonlySet<string>;
-  /** Stable presigned-GET urls for `media` keys, so repeated reads return the
-   *  SAME url (browser-cacheable). One entry per item key; re-signed when stale. */
   private readonly mediaUrlCache = new Map<
     string,
     { url: string; expiresAtMs: number }
@@ -84,8 +75,8 @@ export class LibraryService {
     config: ConfigService,
     @Optional() private readonly clips?: ClipsService,
   ) {
-    // Mirror apps/admin AdminGuard: a comma-separated email allowlist, lowercased.
-    // Empty = no admins, so global items can't be created (safe default).
+    // Mirrors apps/admin's AdminGuard. Empty means NO admins, so an unset
+    // variable can never open global writes.
     this.adminEmails = new Set(
       (config.get<string>('ADMIN_EMAILS') ?? '')
         .split(',')
@@ -100,15 +91,12 @@ export class LibraryService {
     return !!email && this.adminEmails.has(email);
   }
 
-  // ── Upload lifecycle ─────────────────────────────────────────────────────────
-
   async presign(
     userId: string,
     req: LibraryPresignRequest,
   ): Promise<LibraryPresignResponse> {
-    // `media` is stored as-is (no transcode), so it presigns straight to its
-    // FINAL key — `create` just verifies it. Everything else stages a raw upload
-    // under `raw/` that `create` transcodes to WebP.
+    // Stored as-is, so it presigns straight to its FINAL key and `create` only
+    // verifies. Everything else stages under `raw/` for the transcode.
     if (req.kind === 'media') {
       if (!LIBRARY_MEDIA_UPLOAD_MIME.has(req.contentType)) {
         throw new BadRequestException('Unsupported file type');
@@ -131,9 +119,8 @@ export class LibraryService {
       };
     }
 
-    // `tree` (baked-geometry blob + PNG thumbnail) is also stored as-is, each
-    // object presigned straight to its final key. The client presigns twice: once
-    // for the blob (octet-stream) and once for the thumbnail (image/png).
+    // A tree is two objects, so the client presigns twice — once for the baked
+    // blob, once for the PNG thumbnail — and the content-type picks which.
     if (req.kind === 'tree') {
       const isThumb = req.contentType === 'image/png';
       if (!isThumb && req.contentType !== LIBRARY_TREE_BLOB_MIME) {
@@ -177,7 +164,7 @@ export class LibraryService {
     };
   }
 
-  /** Finalize an uploaded asset: transcode to WebP, persist, return the item. */
+  /** Transcodes the staged upload to WebP, then persists it. */
   async create(
     userId: string,
     req: CreateLibraryItemRequest,
@@ -244,9 +231,7 @@ export class LibraryService {
     return item;
   }
 
-  /** Finalize a Showcase `media` item: the bytes are ALREADY at their final key
-   *  (presigned straight there) and stored as-is — no transcode, no copy, no
-   *  round-trip of the 25 MB through the API. We just verify + record the row. */
+  /** Verify and record only: 25 MB must never round-trip through the API. */
   private async createMedia(
     userId: string,
     req: CreateLibraryItemRequest,
@@ -273,8 +258,8 @@ export class LibraryService {
       keywords: req.keywords ?? [],
       source: 'upload',
       key: req.rawKey,
-      // The object was stored with this content-type at PUT; the client echoes
-      // it so the row knows image-vs-video without the server decoding bytes.
+      // Echoed by the client from the PUT, so the row knows image-from-video
+      // without the server decoding any bytes.
       mimeType: req.mimeType ?? 'application/octet-stream',
       ...(req.width ? { width: req.width } : {}),
       ...(req.height ? { height: req.height } : {}),
@@ -287,10 +272,8 @@ export class LibraryService {
     return item;
   }
 
-  /** Finalize a `tree`: the baked-geometry blob and the PNG thumbnail were each
-   *  presigned straight to their final keys under `library/{userId}/tree/`. We
-   *  verify both, then record the row (key = blob, previewKey = thumb, plus the
-   *  re-bakeable recipe). Nothing is decoded server-side. */
+  /** One row for two objects: `key` is the blob, `previewKey` the thumbnail,
+   *  `treeSpec` the recipe it can be re-baked from. */
   private async createTree(
     userId: string,
     req: CreateLibraryItemRequest,
@@ -339,7 +322,7 @@ export class LibraryService {
     return item;
   }
 
-  /** Save a Klipy pick into the library as a reusable gif (no transcode). */
+  /** No transcode — a saved gif keeps its CDN url. */
   async saveClip(
     userId: string,
     req: SaveClipToLibraryRequest,
@@ -375,8 +358,8 @@ export class LibraryService {
     return item;
   }
 
-  /** Quick-add another user's custom emoji/sticker into the viewer's library by
-   *  copying their (already-WebP) asset. `kind` is the viewer's choice. */
+  /** Copies the source asset rather than referencing it, so the viewer's item
+   *  survives the original being deleted. */
   async saveEmoji(
     userId: string,
     req: SaveEmojiToLibraryRequest,
@@ -417,8 +400,6 @@ export class LibraryService {
     return item;
   }
 
-  // ── Reads ──────────────────────────────────────────────────────────────────
-
   async list(
     userId: string,
     kinds?: LibraryItemKind[],
@@ -430,8 +411,8 @@ export class LibraryService {
     return out.filter((x): x is LibraryItem => !!x);
   }
 
-  /** Resolve a single visible item by id (the Showcase widget re-resolves its
-   *  stored item id to a fresh, cacheable url at render). Null if not visible. */
+  /** Null when the item is not visible to this viewer, never a throw: a widget
+   *  holding a stale item id re-resolves through here on every render. */
   async get(userId: string, id: string): Promise<LibraryItem | null> {
     const row = await this.library.byId(id);
     if (!row) return null;
@@ -439,13 +420,11 @@ export class LibraryService {
     return this.toWire(row, userId);
   }
 
-  // ── Cover links (pursuits + tracked media) ─────────────────────────────
-  // A custom cover is a LINK to an image `media` item the user owns — their
-  // asset, managed from the library page. The link lives on the pursuit /
-  // tracked row (`coverItemId`); nothing here ever deletes the item.
+  // A cover is a LINK, held as `coverItemId` on the linking row; nothing below
+  // ever deletes the item behind it.
 
-  /** The item, iff it can back a cover link: an image `media` upload the
-   *  user OWNS (global/klipy items are not theirs to pin). */
+  /** Null unless the item is an image the user OWNS — a global or provider item
+   *  is not theirs to pin. */
   private async coverRow(
     userId: string,
     itemId: string,
@@ -459,24 +438,21 @@ export class LibraryService {
     return row;
   }
 
-  /** Can this item be linked as a cover? (Validation for the set endpoint.) */
   async canLinkAsCover(userId: string, itemId: string): Promise<boolean> {
     return (await this.coverRow(userId, itemId)) != null;
   }
 
-  /** The stable, cacheable url for a linked cover item — undefined when the
-   *  item is gone / foreign / not an image, so callers fall back gracefully
-   *  to provider art instead of serving a broken cover. */
+  /** Undefined for a link that is gone, foreign or not an image, so callers
+   *  fall back to provider art rather than serving a broken cover. */
   async coverUrl(userId: string, itemId: string): Promise<string | undefined> {
     const row = await this.coverRow(userId, itemId);
     if (!row?.key) return undefined;
     return this.resolveMediaUrl(row.key);
   }
 
-  /** The one wire rule for covers: a row with a linked cover serves the
-   *  item's cacheable url AS `imageUrl` (the stored provider art stays
-   *  untouched underneath), so every rendering surface keeps working
-   *  unchanged; a dangling link falls back to provider art. */
+  /** The one wire rule for covers: a linked cover is served AS `imageUrl`, so
+   *  every rendering surface keeps working unchanged and the stored provider art
+   *  stays untouched underneath. */
   async withCover<T extends { coverItemId?: string; imageUrl?: string }>(
     userId: string,
     row: T,
@@ -486,8 +462,8 @@ export class LibraryService {
     return url ? { ...row, imageUrl: url } : row;
   }
 
-  /** {@link withCover} across a list — urls resolve from the per-key memo,
-   *  so a shelf read stays one signature per distinct cover. */
+  /** Costs one signature per DISTINCT cover, not per row: `resolveMediaUrl`
+   *  memoizes per key. */
   withCovers<T extends { coverItemId?: string; imageUrl?: string }>(
     userId: string,
     rows: T[],
@@ -495,7 +471,6 @@ export class LibraryService {
     return Promise.all(rows.map((r) => this.withCover(userId, r)));
   }
 
-  /** The lightweight emoji+sticker catalog the composer + renderer consume. */
   async catalog(userId: string): Promise<EmojiCatalog> {
     const rows = await this.library.listByKinds(userId, ['emoji', 'sticker']);
     const out: EmojiCatalogEntry[] = [];
@@ -517,9 +492,8 @@ export class LibraryService {
     return out;
   }
 
-  /** Replace a tree's mutable state blob (growth + settings + daily tally). The
-   *  client owns the whole merged object, so this stores it wholesale. Owner-guarded
-   *  and tree-only — the state lives on the tree entity, shared by every placement. */
+  /** Stored wholesale, because the client owns the merged object. The state
+   *  lives on the tree entity and is shared by every placement of it. */
   async updateTreeState(
     userId: string,
     id: string,
@@ -544,18 +518,14 @@ export class LibraryService {
       this.mediaUrlCache.delete(row.key);
       await this.storage.deleteObject(row.key).catch(() => undefined);
     }
-    // A tree also owns its thumbnail object.
     if (row.kind === 'tree' && row.previewKey) {
       this.mediaUrlCache.delete(row.previewKey);
       await this.storage.deleteObject(row.previewKey).catch(() => undefined);
     }
   }
 
-  // ── Wire mapping ─────────────────────────────────────────────────────────────
-
   private async resolveUrl(row: LibraryItemRow): Promise<string | undefined> {
     if (row.source === 'upload' && row.key) {
-      // media + the tree blob are heavy and immutable — long-lived cacheable url.
       if (row.kind === 'media' || row.kind === 'tree') {
         return this.resolveMediaUrl(row.key);
       }
@@ -568,9 +538,8 @@ export class LibraryService {
     return row.url;
   }
 
-  /** A stable, long-lived, browser-cacheable presigned GET for a `media` key.
-   *  Memoized per key so repeated reads hand back the SAME url (the browser then
-   *  serves the heavy body from cache instead of re-downloading each render). */
+  /** Memoized per key so repeated reads hand back the SAME url — a url that
+   *  changed each render would defeat the browser cache entirely. */
   private async resolveMediaUrl(key: string): Promise<string | undefined> {
     const now = Date.now();
     const cached = this.mediaUrlCache.get(key);
@@ -597,7 +566,6 @@ export class LibraryService {
   ): Promise<LibraryItem | null> {
     const url = await this.resolveUrl(row);
     if (!url) return null;
-    // A tree's thumbnail lives at its own key — mint the same cacheable GET.
     const previewUrl =
       row.kind === 'tree' && row.previewKey
         ? await this.resolveMediaUrl(row.previewKey)

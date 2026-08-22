@@ -453,6 +453,32 @@ Stated because two readings draw materially different charts:
   thing this module must not hand a social feature, so the wire carries only the
   drawing fact, `ComparisonMemberSeries.aboveAxis`.
 
+- The **Today rows** feed a third sample, and it is deliberately neither of the
+  above. A row is drawn against its own member's resolved goal
+  (`memberCriterion`); where that member has none, the reference is the MEDIAN of
+  the `typical` values of the members whose unit is compatible with theirs
+  (`sameUnit`), themselves included, **one vote per person**. `band.center`
+  arrives in the same response and is not a shortcut to it: the band medians the
+  per-(participant, day) cloud, which weights a person by how often they log, so
+  somebody logging twenty every day among people logging six sporadically pulls
+  the centre toward twenty and leaves this reference at six. One vote per person
+  is the right sample for a surface that draws one ROW per person — otherwise the
+  most prolific logger quietly sets the scale everybody else's morning is read
+  against, which is the ranking the surface exists to avoid.
+
+That electorate is per-unit because the units genuinely differ: an all-members
+median over a comparison where three people count cups and one counts litres is
+a number in no unit at all. **Compatibility is not transitivity**, and that is
+deliberate — a member who names no unit is compatible with everybody, so the cups
+row and the litres row can each count them and neither counts the other. Each row
+asks its own question and gets its own honest answer; there is no partition to be
+consistent with, and inventing one would mean deciding on somebody's behalf which
+camp their blank label joined. A member who is the only speaker of their unit
+gets their own typical, which falls out of the electorate rather than being a
+special case. A `typical` of 0 is absence and is filtered out of every electorate
+including its owner's, so a row with no reference is one that already reads
+"Nothing yet".
+
 `MIN_OUTLIER_SAMPLE` is 3 because with two numbers each sits exactly as far from
 their shared median as the other does, so ANY flag is arbitrary — one of two
 friends would be declared unusual purely by being the larger. It bounds the

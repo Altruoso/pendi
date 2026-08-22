@@ -24,12 +24,8 @@ import { TrackerComparisonsService } from './tracker-comparisons.service';
 
 /**
  * The manual door onto tracker comparisons — the only door, and the whole
- * capability: starting one, answering an invitation, choosing which of your own
- * trackers feeds it, and reading the shared chart. No chat tool sits above it.
- *
- * Bodies are parsed here with the shared Zod request schemas rather than by a
- * local DTO class, so the form, the client and the server can only ever hold
- * one definition of each field.
+ * capability. No chat tool sits above it. The design is argued in
+ * docs/COMPARISONS.md.
  */
 @Controller('tracker-comparisons')
 @UseGuards(AuthGuard)
@@ -52,8 +48,8 @@ export class TrackerComparisonsController {
   }
 
   /** Everyone's numbers over `[from, to]`. `tz` is the client's
-   *  `getTimezoneOffset()` in minutes, for bucketing a derived member's series
-   *  into local days — the same convention `GET /tracker/:id/series` uses. */
+   *  `getTimezoneOffset()` in MINUTES, for bucketing a derived member's series
+   *  into local days. */
   @Get(':id/series')
   series(
     @CurrentUserId() userId: string,
@@ -68,15 +64,11 @@ export class TrackerComparisonsController {
   }
 
   /**
-   * Answer an invitation. `trackerId` is OPTIONAL in the body, which is what
-   * lets a WATCHER through a door that used to demand the one thing they do not
-   * have — this route parsed a rebind's body until watchers existed, so an
-   * empty accept 400'd here before the service ever saw it.
-   *
-   * The schema being permissive does not make the rule permissive: whether an
-   * absent `trackerId` is allowed depends on what THIS caller was invited as,
-   * which is state, not shape. `TrackerComparisonsService.accept` holds that
-   * table and refuses a participant who sends nothing.
+   * `trackerId` is OPTIONAL in the body, so a WATCHER — who has none — is not
+   * turned away at the door. The permissive SHAPE does not make the rule
+   * permissive: whether an absent `trackerId` is allowed depends on what this
+   * caller was invited as, which is state, and `TrackerComparisonsService.accept`
+   * refuses a participant who sends nothing.
    */
   @Post(':id/accept')
   accept(

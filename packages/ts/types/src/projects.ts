@@ -1,15 +1,11 @@
-// Multi-step, deadline-driven projects: steps, cadence, health, and every
-// DTO that edits them.
+// Multi-step, deadline-driven projects: steps, cadence, health, and every DTO
+// that edits them — a goal decomposed into ordered steps with dependencies,
+// three-point effort, and a deadline the deterministic engine schedules toward.
+// The model is argued in docs/PROJECTS.md. Group projects (members, assignment)
+// are a hosted-only layer on the same entities.
 
 import { z } from "zod";
 import { NatureTags, TaskAppeal, Weekday } from "./core.js";
-
-/* ── Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md) ──────
- * The structured sibling of pursuits: a goal decomposed into ordered steps with
- * dependencies, three-point effort, and a deadline the deterministic engine
- * schedules toward. Fully useful with zero AI keys; AI only prefills the same
- * editable forms. Group projects (members, assignment) are a hosted-only layer
- * on the same entities. */
 
 /** Lifecycle of a project (mirrors PursuitStatus). */
 export const ProjectStatus = z.enum(["active", "done", "shelved"]);

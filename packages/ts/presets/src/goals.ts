@@ -267,8 +267,6 @@ export const EXAM_PRESETS: GoalPreset[] = [
   },
 ];
 
-// ── Workouts ─────────────────────────────────────────────────────────────────
-
 export const WORKOUT_PRESETS: GoalPreset[] = [
   {
     id: "workout-morning-run",
@@ -338,8 +336,6 @@ export const WORKOUT_PRESETS: GoalPreset[] = [
     tags: ["fitness", "cardio", "vr", "indoor", "gaming"],
   },
 ];
-
-// ── Hobbies & life ───────────────────────────────────────────────────────────
 
 export const HOBBY_PRESETS: GoalPreset[] = [
   {
@@ -455,8 +451,6 @@ export const GOAL_PRESETS: GoalPreset[] = [
   ...WORKOUT_PRESETS,
   ...HOBBY_PRESETS,
 ];
-
-// ── Audience filtering ───────────────────────────────────────────────────────
 
 /** Best-effort country inference from the profile's location (timezone first). */
 export function inferRegion(location?: {

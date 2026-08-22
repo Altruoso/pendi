@@ -25,10 +25,8 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { MessagesService } from './messages.service';
 
 /**
- * The unified chat surface: list conversations, read a thread, send a friend DM
- * or a circle message, mark read, and the per-message lifecycle (get/edit/delete/
- * clear-embeds) + attachment presign. Conversation ids are opaque strings; send
- * routes take the friend/circle id explicitly so the server owns id derivation.
+ * The unified chat surface. Conversation ids are OPAQUE to the client: the send
+ * routes take a friend or circle id explicitly, so the server owns deriving one.
  */
 @Controller('messages')
 @UseGuards(AuthGuard)
@@ -103,8 +101,6 @@ export class MessagesController {
     return { ok: true };
   }
 
-  // ── Per-message lifecycle (ids are surreal record ids) ─────────────────────
-
   @Get('item/:id')
   getOne(
     @CurrentUserId() userId: string,
@@ -141,8 +137,6 @@ export class MessagesController {
     return this.messages.clearEmbeds(userId, id);
   }
 
-  // ── Reactions ───────────────────────────────────────────────────────────────
-
   @Post('item/:id/reactions')
   async addReaction(
     @CurrentUserId() userId: string,
@@ -166,8 +160,6 @@ export class MessagesController {
     await this.messages.removeReaction(userId, id, parsed.data.value);
     return { ok: true };
   }
-
-  // ── Attachment upload (presign; finalize is folded into send) ───────────────
 
   @Post('attachments/presign')
   presign(

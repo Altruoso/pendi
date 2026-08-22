@@ -1,10 +1,7 @@
-// The tracker derivation ORCHESTRATION, shared by the server
-// (`TrackerDeriveService`) and the native on-device layer (`local-api`) so both
-// expand, dispatch, fold and clamp IDENTICALLY — the whole point of the ambient
-// system is that its doors can never drift. Data access is abstracted behind a
-// `TrackerDerivePorts` the caller binds to a user + runtime (NestJS repos +
-// PlansService on the server; @pendi/data repos + local balance recompute on
-// device). No DB or framework here — only the fold logic.
+// The tracker derivation ORCHESTRATION (docs/TRACKERS.md), shared by the server
+// and the native on-device layer so both expand, dispatch, fold and clamp
+// IDENTICALLY. Data access lives behind `TrackerDerivePorts`, which the caller
+// binds to a user + runtime; no DB or framework here, only the fold logic.
 import type {
   BalanceDay,
   TrackerGroup,
@@ -35,10 +32,9 @@ function shiftDay(day: string, n: number): string {
 }
 
 /**
- * The data a tracker derivation reads, abstracted so the server and native share
- * ONE orchestration. Each method is already bound to a single user by the caller.
- * A runtime that lacks a source (a single-user device has no social history)
- * returns an empty result — the dispatch stays identical, the data is just empty.
+ * The data a tracker derivation reads. **Each method is already bound to a
+ * single user by the caller**, and a runtime that lacks a source returns an
+ * empty result rather than throwing — the dispatch stays identical either way.
  */
 export interface TrackerDerivePorts {
   /** Day-plan balance history over the LOCAL day range [from, to]. */
@@ -113,8 +109,7 @@ export async function deriveTrackerSpec(
   if (sources.length === 0) return {};
   const subs = await deriveSources(ports, sources, from, to, tzOffsetMin);
   const folded = foldSeries(subs, spec.aggregate);
-  // Clamp to the requested window — the ±1-day widened UTC reads can spill a
-  // boundary day, and foldSeries already drops zeros.
+  // The ±1-day widened UTC reads can spill a boundary day back out.
   const out: Record<string, number> = {};
   for (const [day, v] of Object.entries(folded)) {
     if (day >= from && day <= to && v > 0) out[day] = v;
@@ -124,8 +119,9 @@ export async function deriveTrackerSpec(
 
 /** Flatten a spec into concrete single sources: a referenced group's members ∪
  *  inline sources, with media "any of…" filters expanded to one source per show.
- *  A spec that names a group or sources but resolves to NOTHING yields an empty
- *  list (an empty group means "nothing selected", never "the whole system"). */
+ *  **A spec that named a group or sources but resolves to NOTHING yields an
+ *  empty list** — an empty group means "nothing selected", never "the whole
+ *  system", which would silently widen the tracker. */
 async function effectiveSources(
   ports: TrackerDerivePorts,
   spec: TrackerSignalSpec,
@@ -146,9 +142,6 @@ async function effectiveSources(
   }
   for (const s of spec.sources ?? []) raw.push(s);
 
-  // The whole-system default applies ONLY when the spec selected nothing at all.
-  // If it named a group/sources that came back empty, the answer is an empty
-  // series — deriving the entire system would silently widen the tracker.
   const selectionMade =
     Boolean(spec.groupId) || (spec.sources?.length ?? 0) > 0;
   if (raw.length === 0 && !selectionMade) {
@@ -179,10 +172,10 @@ async function effectiveSources(
   return expanded;
 }
 
-/** Resolve every concrete source to a per-day sub-series (kept SEPARATE, never
- *  pre-summed, so `distinct`/`any` can see per-source presence). Captured-system
- *  sources are BATCHED into one query per system; the plan balance history is
- *  fetched at most once even when many plan metrics are folded. */
+/** Resolve every concrete source to a per-day sub-series, **kept SEPARATE and
+ *  never pre-summed**, so `distinct`/`any` can still see per-source presence.
+ *  Captured-system sources batch into one query per system; the plan balance
+ *  history is fetched at most once however many plan metrics fold. */
 async function deriveSources(
   ports: TrackerDerivePorts,
   sources: TrackerSignal[],
@@ -193,14 +186,12 @@ async function deriveSources(
   const fromTs = `${shiftDay(from, -1)}T00:00:00.000Z`;
   const toTs = `${shiftDay(to, 1)}T23:59:59.999Z`;
 
-  // Fetch the plan balance window at most once for the whole fold.
   let planDaysPromise: Promise<BalanceDay[]> | undefined;
   const planDays = () =>
     (planDaysPromise ??= ports.planBalanceHistory(from, to));
 
   const subs: Array<Record<string, number>> = [];
 
-  // — Captured systems: one batched query per kind, split back per source. —
   const capturedByKind = new Map<TrackerSystem, TrackerSignal[]>();
   for (const s of sources) {
     if (!isCaptured(s.system)) continue;
@@ -232,7 +223,6 @@ async function deriveSources(
     }
   }
 
-  // — Dated-history systems: per source (each its own query). —
   const dated = sources.filter((s) => !isCaptured(s.system));
   const datedSubs = await Promise.all(
     dated.map((s) =>
@@ -340,8 +330,7 @@ async function deriveDated(
       );
     }
     default:
-      // A captured system reaching here means the caller mis-partitioned; the
-      // capture branch in deriveSources owns rhythm/commitment/amenity/media.
+      // A captured system reaching here means deriveSources mis-partitioned.
       return {};
   }
 }

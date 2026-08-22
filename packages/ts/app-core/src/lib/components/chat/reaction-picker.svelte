@@ -1,9 +1,7 @@
 <script lang="ts">
-	// A full emoji picker for message reactions: a quick-reactions row, a search
-	// box (matches custom emoji by shortcode/keyword AND unicode emoji by name),
-	// then a scrollable browse of the viewer's custom emoji + every unicode
-	// category. The unicode dataset is maintained (unicode-emoji-json) and
-	// lazy-loaded on first open. Emits the chosen reaction; the bubble forwards it.
+	// A full emoji picker for message reactions. Search matches custom emoji by
+	// shortcode or keyword AND unicode emoji by name; the unicode dataset
+	// (unicode-emoji-json) is lazy-loaded on first open.
 	import * as Popover from '@pendi/ui/popover';
 	import Loader from '@pendi/ui/loader';
 	import { Input } from '@pendi/ui/input';
@@ -60,7 +58,6 @@
 		<SmilePlus class="size-3.5" />
 	</Popover.Trigger>
 	<Popover.Content class="w-80 p-0" {align} side="top">
-		<!-- Quick reactions -->
 		<div class="flex gap-0.5 border-b p-2">
 			{#each QUICK as quni (quni)}
 				<button
@@ -73,7 +70,6 @@
 			{/each}
 		</div>
 
-		<!-- Search -->
 		<div class="relative p-2">
 			<Search
 				class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground"
@@ -81,7 +77,6 @@
 			<Input bind:value={query} placeholder="Search emoji…" class="h-8 pl-9 text-xs" />
 		</div>
 
-		<!-- Browse / search results -->
 		<div class="scroll-fade-y max-h-72 overflow-y-auto px-2 pb-2 [--scroll-fade:8px]">
 			{#if filteredCustom.length}
 				<p
@@ -104,7 +99,6 @@
 			{/if}
 
 			{#if q}
-				<!-- Search: matching unicode emoji by name/slug -->
 				{#if unicodeMatches.length}
 					<div class="grid grid-cols-8 gap-1">
 						{#each unicodeMatches as e (e.slug)}
@@ -129,7 +123,6 @@
 					<Loader size="sm" /> Loading emoji…
 				</div>
 			{:else}
-				<!-- Browse: all unicode categories -->
 				{#each unicodeEmoji.groups as cat (cat.slug)}
 					<p
 						class="mt-2 mb-1 px-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase"

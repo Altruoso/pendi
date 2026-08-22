@@ -53,8 +53,7 @@ export class RhythmsController {
     return this.rhythms.update(userId, id, parsed.data);
   }
 
-  /** An explicit "Did it" tick: repeatable within a day (each press counts),
-   *  unlike a metadata patch. Feeds the ambient `rhythm` tracker signal. */
+  /** Repeatable within a day — every press counts, unlike a metadata patch. */
   @Post(':id/tick')
   async tick(
     @Param('id') id: string,
@@ -75,7 +74,7 @@ export class RhythmsController {
     return { ok: true };
   }
 
-  /** "Pick it up?" — deterministic staleness ranking + seeded amenities/practices. */
+  /** Deterministic staleness ranking, plus seeded amenities and practices. */
   @Post('suggest')
   async suggest(
     @Body() body: unknown,

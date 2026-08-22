@@ -8,10 +8,9 @@ import type {
 } from '@pendi/types';
 import { planConflictId } from '@pendi/types';
 
-// The engine stays REAL — the day is genuinely expanded — with only the import
-// pass wrapped, so the provenance the service hands it can be asserted at the
-// boundary it crosses. A hand-rolled fake engine would keep passing while the
-// real call site drifted, which is the one thing these tests exist to catch.
+// The engine stays REAL, with only the import pass wrapped: a hand-rolled fake
+// would keep passing while the real call site drifted, which is the one thing
+// these tests exist to catch.
 jest.mock('@pendi/engine', () => {
   const actual = jest.requireActual('@pendi/engine');
   return {
@@ -23,13 +22,11 @@ jest.mock('@pendi/engine', () => {
 import * as engine from '@pendi/engine';
 import { PlansService } from './plans.service';
 
-// ONE spy for both paths, deliberately. `externalEventAnchors` is the single
-// door to reconciliation, provenance and the ceiling note; if a path ever went
-// back through the thinner `externalEventOverrides` wrapper this spy would stop
-// seeing it, and the assertion below would fail rather than quietly pass.
+// ONE spy for both paths, deliberately: if a path ever went back through the
+// thinner `externalEventOverrides` wrapper this spy would stop seeing it, and
+// the assertions would fail rather than quietly pass.
 const anchorsSpy = engine.externalEventAnchors as unknown as jest.Mock;
 
-/** The options object the service handed the import pass. */
 interface ImportOpts {
   sourceNames: ReadonlyMap<string, string>;
   enabledSourceIds: ReadonlySet<string>;
@@ -94,10 +91,9 @@ const planWith = (over: Partial<GeneratedDayPlan> = {}): GeneratedDayPlan =>
   }) as GeneratedDayPlan;
 
 /**
- * A `PlansService` wired with just enough repository to expand one real day.
- * Constructed positionally, like `plans.service.overrides.spec.ts`: the indices
- * below track the constructor, and `conflictDecisions` is deliberately last
- * there so adding it could not re-aim what that older spec pins.
+ * Constructed POSITIONALLY, so the indices below track the constructor and must
+ * move with it. `conflictDecisions` sits last there deliberately, so adding it
+ * could not re-aim what `plans.service.overrides.spec.ts` pins.
  */
 function serviceWith(
   opts: {
@@ -155,12 +151,9 @@ function serviceWith(
 }
 
 /**
- * Run one day through the service's own suppression step.
- *
- * Deliberately independent of whatever produced the clashes: the rule "an
- * answered clash stops being raised" belongs to this layer, and pinning it
- * through a full generation would make it fail for reasons that have nothing to
- * do with it.
+ * Deliberately independent of whatever produced the clashes: "an answered clash
+ * stops being raised" belongs to this layer, and pinning it through a full
+ * generation would make it fail for reasons that have nothing to do with it.
  */
 const filter = (
   service: PlansService,
@@ -200,11 +193,8 @@ describe('a settled clash is not raised again', () => {
   });
 
   it('same uids, different KIND is a different clash and still asks', async () => {
-    // `planConflictId` keys on kind as well as uids, so a stored key cannot
-    // leak across kinds. The engine already makes `suspected_duplicate`
-    // suppress `double_booked` for a pair, so one pair asks one question — this
-    // pins that the SUPPRESSION side agrees, and never widens a decision about
-    // one kind into an answer about another.
+    // `planConflictId` keys on kind as well as uids, so a decision about one
+    // kind may never widen into an answer about another.
     const { service } = serviceWith({
       decisions: [
         decision(
@@ -225,8 +215,8 @@ describe('a settled clash is not raised again', () => {
   });
 
   it('never touches the day — a decision settles a question, not a plan', async () => {
-    // The load-bearing one. Pendi never moves what it does not own: answering
-    // a clash may not move, fold or drop either block.
+    // Pendi never moves what it does not own: answering a clash may not move,
+    // fold or drop either block.
     const { service } = serviceWith({
       decisions: [decision(clash.id, 'merged')],
     });
@@ -254,7 +244,6 @@ describe('a settled clash is not raised again', () => {
       decisions: [decision(clash.id, 'accepted')],
     });
     expect((await filter(service, undefined)).conflicts).toBeUndefined();
-    // …and no pointless read for a day with nothing to filter.
     expect(conflictDecisions.byUser).not.toHaveBeenCalled();
   });
 
@@ -300,8 +289,7 @@ describe('calendar provenance reaches the import pass', () => {
   });
 
   it('the name reaches the BLOCK, which is the whole visible point', async () => {
-    // The spies above prove the service handed the labels over; this proves
-    // they survive the trip and come out on the timeline. Without it a day
+    // The spies above only prove the labels were handed over. Without this a day
     // reads "Calendar" for every imported block — correct, useless, and
     // indistinguishable from working.
     const { service } = serviceWith({
@@ -314,13 +302,10 @@ describe('calendar provenance reaches the import pass', () => {
   });
 
   it('no anchored block can ever read as the unnamed fallback', async () => {
-    // The engine falls back to `UNNAMED_CALENDAR_SOURCE` for an id it was given
-    // no name for. That fallback is UNREACHABLE from this service by
-    // construction — one `CalendarSource` read builds the gate and the labels
-    // together, so an id that survives the gate always has a name — and this
-    // pins the construction rather than the fallback. An event whose source is
-    // not in the enabled set does not get relabelled; it does not anchor the day
-    // at all, which is what the Life-tab toggle promises.
+    // The engine's `UNNAMED_CALENDAR_SOURCE` fallback is unreachable from this
+    // service by construction, since one read builds the gate and the labels
+    // together. An event from a disabled source is not relabelled — it does not
+    // anchor the day at all, which is what the Life-tab toggle promises.
     const { service } = serviceWith({
       events: [
         event({ sourceId: 'src-1' }),
@@ -337,8 +322,8 @@ describe('calendar provenance reaches the import pass', () => {
   });
 
   it('the balance range path carries the same names', async () => {
-    // The history lens injects the same imported time; if it saw different
-    // provenance it would describe a different week than the days it summarizes.
+    // The history lens injects the same imported time, so different provenance
+    // would describe a different week than the days it summarizes.
     const { service } = serviceWith({
       events: [event()],
       sources: [{ id: 'src-1', name: 'Work', enabled: true }],

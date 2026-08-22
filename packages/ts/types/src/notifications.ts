@@ -7,7 +7,6 @@
 
 import { z } from "zod";
 
-// ── Push notifications (multi-device: FCM / APNs / Web Push) ──────────────────
 // One user can register many devices; a notification broadcasts to all of them.
 // fcm = Android, apns = iOS, webpush = browser (VAPID + service worker). Each
 // transport is independent and optional (gated by server env). Stale tokens are
@@ -129,36 +128,19 @@ export const NotificationPrefs = z.object({
   /**
    * Opt-IN: Pendi noticing a practice has gone quiet and saying so.
    *
-   * **Its own key rather than a corner of an existing one**, because a
-   * category is "a thing a person can silence on its own" and every neighbour
-   * would cost the user something else. `reminders` is default-ON and
-   * quiet-hours exempt on the stated grounds that the user picked the instant —
-   * which is the one thing that is NOT true here, so borrowing it would enrol
-   * every existing account into a 3am nudge nobody asked for. `planBlocks` is
-   * exempt only because every row in its queue is individually flagged, and a
-   * rhythm has no such per-row flag. `dayBrief` and `mediaReleases` are the
-   * right SHAPE (opt-in, Pendi-initiated) but wrong subject: wanting a morning
-   * note, or a release roll-up, is not asking to be told about a lapsed
-   * practice, and folding them together rebuilds the `messages` /
-   * `circleMessages` split that cost this file a migration function.
-   *
-   * ABSENT means `false`, and that is load-bearing: Pendi picks this moment
+   * ABSENT means `false`, and that is load-bearing — Pendi picks this moment
    * entirely on its own, so the default is the retroactive-consent decision for
-   * every account that predates it (docs/NOTIFICATIONS.md §"Defaults are a
-   * decision about people who never opened the screen").
+   * every account that predates the key.
    *
-   * **Not to be confused with the in-app `rhythmNudge` pref** (`Prefs`, in
-   * `@pendi/app-core`'s `prefs.svelte.ts`), which defaults ON and gates a quiet
-   * "pick it back up" row on a surface the user is already looking at. This key
-   * governs Pendi reaching OUT — a device push, an inbox row, a DM. Two
-   * different asks, two different defaults; neither reads the other. That pref
-   * already renders a switch on the notifications settings screen ("Pick-it-
-   * back-up nudges"), so the two will sit on one page and the copy has to tell
-   * them apart.
+   * **Not to be confused with the in-app `rhythmNudge` pref**
+   * (`prefs.svelte.ts` in `@pendi/app-core`), which defaults ON and gates a
+   * quiet row on a surface the user is already looking at. This key governs
+   * Pendi reaching OUT. Neither reads the other, and both render switches on the
+   * same settings screen, so the copy has to tell them apart.
    *
-   * No settings row for THIS key yet, and that is deliberate rather than
-   * pending: nothing publishes a rhythm nudge, so a switch here would silence
-   * something nobody sends. The change that starts sending them adds the row.
+   * NOTE: no settings row for this key yet, deliberately — nothing publishes a
+   * rhythm nudge, so a switch would silence something nobody sends. The change
+   * that starts sending them adds the row.
    */
   rhythms: z.boolean().default(false),
   /** ON, like `friendRequests`: another PERSON is inviting you into something. */
@@ -167,13 +149,10 @@ export const NotificationPrefs = z.object({
    * May a notice also be said in a chat account this person has linked? Opt-IN,
    * and the only key here that is a CHANNEL rather than a category.
    *
-   * ABSENT from a stored blob means `false`, and that is the whole point: every
-   * account linked before this key existed connected a bot so the PERSON could
-   * ask it things, and nobody consented to being spoken to first by connecting
-   * one. A `.default(true)` would have enrolled all of them retroactively, which
-   * is the failure `mediaReleases` is defaulted OFF to avoid — with the added
-   * sting that the only opt-out a person who never finds this screen has is
-   * unlinking the account they wanted for something else.
+   * ABSENT from a stored blob means `false`, and that is the whole point:
+   * connecting a bot so the PERSON could ask it things is not consent to being
+   * spoken to first, and the only opt-out somebody who never finds this screen
+   * has is unlinking the account they wanted for something else.
    *
    * It gates the channel, never the notice: a category that is on still reaches
    * every device, still writes its inbox row, and is simply not repeated into a
@@ -186,16 +165,16 @@ export type NotificationPrefs = z.infer<typeof NotificationPrefs>;
 
 /**
  * Change some categories and leave the rest alone — the shape that makes
- * "absent" actually absent. NOT `NotificationPrefs.partial()`, which leaves the
- * `.default()`s firing: a one-category patch would parse back every key,
- * and `setPrefs` (which layers what it is handed over what is stored) would
- * answer for every other category on the user's behalf, unrepairably — a
- * written `true` is indistinguishable from a chosen one.
+ * "absent" actually absent.
  *
- * `unwrap()` peels the `.default()` off each field, and deriving the shape from
- * `NotificationPrefs.shape` makes a new category patchable the day it is added;
- * `clearable-fields.test.ts` pins the two key sets equal. See
- * docs/NOTIFICATIONS.md §"Changing one category must not answer for the rest".
+ * **Deliberately NOT `NotificationPrefs.partial()`**, which leaves the
+ * `.default()`s firing: a one-category patch parses back every key, and
+ * `setPrefs` layers what it is handed over what is stored, so it would answer
+ * for every other category on the user's behalf. Unrepairably — a written `true`
+ * is indistinguishable from a chosen one.
+ *
+ * Derived from `NotificationPrefs.shape` so a new category is patchable the day
+ * it is added; `clearable-fields.test.ts` pins the two key sets equal.
  */
 const notificationPrefsPatchShape = Object.fromEntries(
   Object.entries(NotificationPrefs.shape).map(([key, field]) => [
@@ -271,14 +250,13 @@ export type NotificationQuietHoursState = z.infer<
 /**
  * Categories quiet hours may never silence: `billing` because a pre-charge
  * notice is legally required, `reminders` and `planBlocks` because the user
- * asked for that exact instant themselves (a block nudge takes three deliberate
- * acts — category, per-block switch, chosen lead time).
+ * asked for that exact instant themselves.
  *
- * The `planBlocks` exemption is safe ONLY because every row in that queue is
- * individually flagged by construction: no "notify me for all blocks" path
+ * **The `planBlocks` exemption is safe ONLY because every row in that queue is
+ * individually flagged by construction** — no "notify me for all blocks" path
  * exists to turn it into a nightly firehose. Adding one means revisiting this
- * list in the same change. See docs/NOTIFICATIONS.md §"What quiet hours may
- * never hold".
+ * list in the same change. docs/NOTIFICATIONS.md §"What quiet hours may never
+ * hold".
  */
 export const QUIET_HOURS_EXEMPT: readonly NotificationCategory[] = [
   "billing",
@@ -294,24 +272,17 @@ export function isQuietHoursExempt(category: NotificationCategory): boolean {
  * Categories that may NEVER be repeated into a linked chat account, whatever
  * `NotificationPrefs.chatNudges` says.
  *
- * **Note the polarity is the opposite of {@link QUIET_HOURS_EXEMPT}'s**, which
- * is why this is not called `CHAT_NUDGE_EXEMPT`: membership there means "send it
- * anyway", membership here means "withhold it". Two lists whose names rhymed and
- * whose meanings inverted would be read wrong exactly once, in the direction
- * that sends a notice somewhere it was never allowed to go.
+ * **The polarity is the OPPOSITE of {@link QUIET_HOURS_EXEMPT}'s**, which is why
+ * this is not called `CHAT_NUDGE_EXEMPT`: membership there means "send it
+ * anyway", membership here means "withhold it".
  *
- * `billing` is here because it is the one category with NO key in
- * {@link NotificationPrefs} — a pre-charge notice is legally required, so it is
- * deliberately unsuppressible. That is a defensible bargain on channels a person
- * chose: they installed the app, they gave an email. It is not one on a channel
- * whose only opt-out is disconnecting an account they linked to run a command,
- * and it would put a subscription-charge DM in somebody's chat client at any
- * hour, since `billing` is quiet-hours exempt too. Nothing is lost by
- * withholding it: the notice still reaches email, the inbox and every registered
- * device, which is the whole of what "required" ever demanded.
+ * **The rule: a category with no switch must not reach a channel with no
+ * opt-out.** `billing` is the one category with no key in
+ * {@link NotificationPrefs}, and the chat channel's only opt-out is
+ * disconnecting an account somebody linked to run a command. Nothing is lost —
+ * the notice still reaches email, the inbox and every registered device.
  *
- * A category with no switch must not reach a channel with no opt-out. Adding a
- * category to {@link QUIET_HOURS_EXEMPT}, or landing one with no
+ * Adding a category to {@link QUIET_HOURS_EXEMPT}, or landing one with no
  * `NotificationPrefs` key, means revisiting this list in the same change.
  */
 export const CHAT_NUDGE_EXCLUDED: readonly NotificationCategory[] = ["billing"];
@@ -379,36 +350,24 @@ export const PushNotificationData = z.object({
     "planBlock",
     "dayBrief",
     "mediaRelease",
-    // A practice that has gone quiet. Obeys the `rhythms` category.
-    // TAP TARGET — `/life?tab=you`, where rhythms are listed and edited. It
-    // interpolates NO id, deliberately: no per-rhythm route exists on web or
-    // native, so there is nothing for one to address. A publisher SHOULD still
-    // send the rhythm's id in `entityId` — it costs nothing and it is what lets
-    // this tap land properly the day such a route exists — and the routers
-    // ignore it meanwhile, exactly as they do for `reminder`.
+    // TAP TARGET `/life?tab=you`, interpolating NO id: no per-rhythm route
+    // exists to address. A publisher SHOULD still send the id in `entityId` so
+    // the tap lands properly the day one does.
     "rhythmNudge",
-    // Somebody invited you into a tracker comparison, or joined one of yours.
-    // TAP TARGET (a written contract: `deepLinkForPush` in `@pendi/app-core`
+    // TAP TARGET `/social/compare/<entityId>`, falling back to `/social`. The
+    // tap contract is WRITTEN and unchecked: `deepLinkForPush` (@pendi/app-core)
     // and its hand-mirrored plain-JS twin `deepLinkPath` in the web service
-    // worker can disagree with no typecheck to catch it) — open
-    // `/social/compare/<entityId>`, falling back to `/social` when no
-    // `entityId` travelled. See docs/NOTIFICATIONS.md §"The push payload is an
-    // open set".
+    // worker can disagree with no typecheck to catch it.
     "comparison",
-    // The same invitation, for a title two people are watching side by side.
-    // A SEPARATE kind from `comparison` and not a nicety: that kind's written
-    // tap contract resolves `entityId` against `tracker_comparison`, so a media
-    // comparison's id sent under it would address the wrong table.
-    // **NOTHING PUBLISHES THIS VALUE YET.** `media-comparisons.service.ts` still
-    // ships those invitations as `kind: 'comparison'` with the id deliberately
-    // WITHHELD — what it had to do before this value existed, and what it will
-    // keep doing until it is switched over — so every one of them still lands on
-    // the `/social` fallback. The value and its route exist so that publisher
-    // CAN be switched, not because it has been.
-    // TAP TARGET — `/social/watch/<entityId>` (the route exists on web and
-    // native), falling back to `/social` when no `entityId` travelled. Shares
-    // the `comparisons` category with `comparison`: it is the same act by the
-    // same person, and nobody should have to silence one to quiet the other.
+    // TAP TARGET `/social/watch/<entityId>`, falling back to `/social`. A
+    // SEPARATE kind from `comparison` because that one's tap contract resolves
+    // `entityId` against `tracker_comparison`, so a media comparison's id sent
+    // under it addresses the wrong table. Shares the `comparisons` CATEGORY: the
+    // same act by the same person, and nobody should silence one to quiet the
+    // other.
+    // NOTE: nothing publishes this value yet — `media-comparisons.service.ts`
+    // still ships as `kind: 'comparison'` with the id withheld, so those land on
+    // the `/social` fallback. The value exists so that publisher CAN switch.
     "mediaComparison",
     "billing",
   ]),

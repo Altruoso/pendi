@@ -1,10 +1,8 @@
 /**
- * The meetup modal's fields, and the sentences its refusals now carry.
- *
- * Bound straight to `ProposeMeetupRequest`, this form answered a cleared date
- * with "Invalid ISO date" and an empty title with "Too small: expected string to
- * have >=1 characters" — the parser talking about itself, on the very surface
- * whose original bug was that clearing the date said nothing at all.
+ * The meetup modal's fields, and the sentences its refusals carry. Bound straight
+ * to `ProposeMeetupRequest`, this form answers a cleared date with "Invalid ISO
+ * date" and an empty title with "Too small: expected string to have >=1
+ * characters" — the parser talking about itself.
  */
 import { describe, expect, it } from 'vitest';
 import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -49,7 +47,6 @@ describe('meetupRequestOf', () => {
 		expect(refusal({ title: '   ' }, 'title')).toBe('Say what the two of you will do.');
 	});
 
-	// ── The headline bug, and the wording it used to answer with ─────────────
 	it('says which day is missing rather than "Invalid ISO date"', () => {
 		expect(refusal({ date: '' }, 'date')).toBe('Pick a day for it.');
 		expect(refusal({ date: '10/08/2026' }, 'date')).toBe('Pick a day for it.');
@@ -68,16 +65,14 @@ describe('meetupRequestOf', () => {
 	});
 
 	it('says a title is too long in the words every other long name gets', () => {
-		// Neither the sentence nor the number is written here. The sentence is the
-		// shared one — the point of the assertion is that this surface does NOT
-		// have wording of its own — and the ceiling is read off the request, so a
-		// title bound that moves on the wire moves this case with it instead of
-		// leaving a green test asserting a stale number.
+		// Neither the sentence nor the number is written here: the sentence is the
+		// SHARED one, which is the whole assertion, and the ceiling is read off the
+		// request, so a bound that moves on the wire moves this case with it.
 		const max = ProposeMeetupRequest.shape.title.maxLength ?? 0;
 		expect(max).toBeGreaterThan(0);
 		expect(refusal({ title: 'a'.repeat(max + 1) }, 'title')).toBe(tooLong('name', max));
-		// `null` is `refusal`'s "the whole form was accepted", so this pins the
-		// boundary itself: the ceiling is inclusive, not off by one.
+		// `null` is `refusal`'s "the whole form was accepted", so this pins the boundary
+		// itself: the ceiling is inclusive, not off by one.
 		expect(refusal({ title: 'a'.repeat(max) }, 'title')).toBeNull();
 	});
 
@@ -86,8 +81,8 @@ describe('meetupRequestOf', () => {
 	});
 
 	it('leaves the duration to the wire default when the field is cleared', () => {
-		// `ProposeMeetupRequest.durationMin` defaults to 90 and the assistant's path
-		// gets the same 90 by omitting it — the form does not invent a second rule.
+		// The assistant's path gets the same 90 by omitting the field, so the form must
+		// not invent a second rule.
 		const checked = meetupRequestOf(fields({ durationMin: undefined }));
 		expect(checked.ok && checked.request.durationMin).toBe(90);
 	});
@@ -107,9 +102,9 @@ describe('meetupRequestOf', () => {
 });
 
 describe('the schema behind the fields', () => {
-	// A schema carrying a check has to survive superforms' JSON-Schema
-	// introspection, and that failure is a THROW at component setup — invisible
-	// to `svelte-check`, and it takes the whole page with it.
+	// A schema carrying a check has to survive superforms' JSON-Schema introspection,
+	// and that failure is a THROW at component setup: invisible to `svelte-check`,
+	// and it takes the whole page with it.
 	it('survives the superforms adapters the modal hands it to', async () => {
 		expect(zod4(MeetupForm).defaults).toBeTruthy();
 		const result = await zod4Client(MeetupForm).validate(fields({ date: '' }) as never);

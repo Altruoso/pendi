@@ -3,8 +3,6 @@
 
 import { z } from "zod";
 
-// ── Location picker (geocoding) ────────────────────────────────────────────
-
 export const PlaceProvider = z.enum(["google", "open-meteo"]);
 export type PlaceProvider = z.infer<typeof PlaceProvider>;
 

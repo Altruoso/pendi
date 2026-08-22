@@ -80,12 +80,6 @@
 				onSaved();
 				open = false;
 			} catch (e) {
-				// One sentence, same reasoning as the project editor. The old description
-				// guessed the reason ("Check it doesn't depend on itself through others")
-				// for every failure, network drops included; the API states it itself now
-				// — "Those dependencies would loop back on themselves, so nothing could
-				// ever start. Try pointing them one way." — and `errorMessage` surfaces
-				// that while refusing the wire text the slot used to carry.
 				toast.error(errorMessage(e, EDITOR_ERROR.saveStep));
 			}
 		}
@@ -106,7 +100,6 @@
 		rangeOpen = Boolean(step?.optimisticMin || step?.pessimisticMin);
 	});
 
-	// Dependency candidates: every sibling except the step being edited.
 	const candidates = $derived(siblings.filter((s) => s.id !== step?.id));
 	function toggleDep(id: string) {
 		const cur = $formData.dependsOn ?? [];
@@ -187,7 +180,6 @@
 			</Form.Field>
 		</div>
 
-		<!-- The optional three-point range: honesty about spread, not homework. -->
 		<Collapsible.Root bind:open={rangeOpen}>
 			<Collapsible.Trigger
 				class="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors hover:bg-muted/60"

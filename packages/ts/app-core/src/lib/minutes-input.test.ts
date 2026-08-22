@@ -21,9 +21,8 @@ describe('parseMinutes', () => {
 		expect(parseMinutes('-1440', LOG)).toEqual({ ok: true, minutes: -1440 });
 	});
 
-	// ── The values `min="1"` and `step="5"` never actually stopped ────────────
+	// The values `min="1"` and `step="5"` never actually stopped.
 	it('refuses a negative day budget, which `!Number(...)` called truthy', () => {
-		// On the BUDGET field: minutes a day gets cannot be below none.
 		expect(parseMinutes('-1', DAY)).toEqual({ ok: false, message: DAY.tooSmall });
 	});
 
@@ -52,8 +51,8 @@ describe('parseMinutes', () => {
 	});
 
 	it('asks for a number rather than reading an empty field as zero', () => {
-		// `Number('')` is 0, which is a legal day budget — so an untouched field
-		// would silently pin a rest day if the empty case were not settled first.
+		// `Number('')` is 0, a legal day budget, so an untouched field would
+		// silently pin a rest day if the empty case were not settled first.
 		for (const empty of ['', '   ', null, undefined]) {
 			expect(parseMinutes(empty, DAY)).toEqual({
 				ok: false,
@@ -63,10 +62,8 @@ describe('parseMinutes', () => {
 	});
 
 	it('refuses zero only where zero would change nothing', () => {
-		// A day budget of 0 is a real answer (a rest day for that step). A LOG of 0
-		// moves nothing on this screen: the engine adds it to `loggedMin` and the
-		// number comes back the same. The wire takes it either way — this one is
-		// the field's own call, and `LOG_MINUTES` says so.
+		// A day budget of 0 is a real answer (a rest day for that step); a LOG of 0
+		// moves nothing. The wire takes both, so this is the FIELD's call.
 		expect(parseMinutes('0', LOG)).toEqual({ ok: false, message: LOG.zero });
 		expect(parseMinutes('0', DAY)).toEqual({ ok: true, minutes: 0 });
 	});
@@ -77,8 +74,7 @@ describe('parseMinutes', () => {
 	});
 
 	it('never returns a number it was not given', () => {
-		// The whole point: no clamping, no rounding, no coercion. Anything that
-		// comes back `ok` is exactly what was typed.
+		// No clamping, no rounding, no coercion.
 		for (const raw of ['-30', '30.5', '5000', 'abc', '', '0', '1', '1440', '720']) {
 			for (const bounds of [DAY, LOG]) {
 				const parsed = parseMinutes(raw, bounds);
@@ -89,12 +85,9 @@ describe('parseMinutes', () => {
 });
 
 /**
- * The correction path, which is the reason the log field is signed at all.
- *
- * `log_project_step` documents it ("Corrections are negative deltas"), the
- * engine implements it (`Math.max(0, step.loggedMin + deltaMin)`), and no other
- * manual surface edits `loggedMin` — so if this field refused a negative, the
- * only way to undo a mis-log would be to ask the assistant.
+ * The correction path, which is the reason the log field is signed at all. No
+ * other manual surface edits `loggedMin`, so a field that refused a negative
+ * would leave asking the assistant as the only way to undo a mis-log.
  */
 describe('the log field, as the correction path', () => {
 	it('takes a negative delta', () => {
@@ -103,9 +96,8 @@ describe('the log field, as the correction path', () => {
 	});
 
 	it('hands the correction to the wire shape with its sign intact', () => {
-		// What the popover builds out of a parsed field, checked against the very
-		// request `api.logProjectStep` sends — a client that stripped or flipped
-		// the sign would be caught here rather than at the server.
+		// Checked against the very request `api.logProjectStep` sends, so a client
+		// that stripped or flipped the sign is caught here and not at the server.
 		const parsed = parseMinutes('-30', LOG);
 		expect(parsed.ok).toBe(true);
 		const sent = LogProjectStepRequest.safeParse({

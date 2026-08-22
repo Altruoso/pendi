@@ -1,23 +1,7 @@
 /**
- * Per-day conflict resolution — the layer that makes a *specific* day coherent.
- *
- * The base schedule places anchors (wind-down, meals, gentle start) at their
- * ideal weekly positions, but a given day's fixed obligations can collide with
- * them (a 21:00–23:00 class vs a 22:00 wind-down). This pass runs after a day
- * is expanded and shifts the mobile blocks around that day's fixed ones:
- *
- *  - **Wind-down yields to late obligations** — it moves to *after* the last
- *    overlapping fixed block, sliding effective lights-out later (you still
- *    wind down; you just do it after class, even past your ideal bedtime).
- *  - **Meals/gentle start** shift to the nearest free slot in a ±90 min band
- *    (shortening if cramped), and are dropped with a note as a last resort.
- *  - **Goal blocks** relocate to the nearest free slot (≤3 h away) that still
- *    respects their category's pre-sleep bar, else are skipped for the day
- *    with an honest note.
- *
- * Fixed-that-day: commitments (work-kind recurring blocks), one-off user adds,
- * and any block the user explicitly modified that day (`pinnedUids`). User
- * choices always win over engine anchors.
+ * Per-day conflict resolution: the base schedule is the weekly ideal, and this
+ * pass repairs one day against that day's fixed reality by shifting Pendi's
+ * mobile anchors around it. The rules are docs/ENERGY_MODEL.md §6.3.
  */
 import type { PlanBlock } from "@pendi/types";
 import { FOCUS_TUNING } from "./catalog.js";
@@ -41,9 +25,9 @@ export interface DayResolution {
   effectiveSleepMin: number;
 }
 
-/** The day's fixed points: easing in, easing out, and every break. Breaks are
- *  matched by uid PREFIX rather than by name — the list is the user's now, so
- *  "breakfast, lunch, dinner" is no longer something this file can enumerate. */
+/** The day's fixed points: easing in, easing out, and every break. Breaks match
+ *  on uid PREFIX because the break list is the user's — "breakfast, lunch,
+ *  dinner" is not something this file can enumerate. */
 const isAnchor = (uid: string): boolean =>
   uid === "gentle-start" || uid === "wind-down" || uid.startsWith("break-");
 const STEP = 15;
@@ -61,11 +45,9 @@ const SETTLE_MIN = 0;
  * project sessions among them), and blocks the user pinned by moving or
  * resizing them today.
  *
- * THE definition of "Pendi does not own this" — exported because the conflict
- * pass (conflicts.ts) has to answer the same question and a second copy of this
- * predicate is a guarantee the two will disagree eventually. Here it decides
- * what may not be MOVED; there it decides what may not be moved and therefore
- * has to be REPORTED when two of them land on the same minutes.
+ * **THE definition of "Pendi does not own this"**, and exported so conflicts.ts
+ * answers the same question from the same predicate — here it decides what may
+ * not be MOVED, there what must therefore be REPORTED.
  */
 export const isFixedBlock = (
   b: PlanBlock,
@@ -80,16 +62,15 @@ export function resolveDayConflicts(
   pinnedUids: ReadonlySet<string> = new Set(),
   opts?: {
     /** disengagement "sticky" (docs/ATTENTION_STYLE.md §2): buffer after
-     *  high-interest blocks; wind-down honestly chases them. Absent = today. */
+     *  high-interest blocks. Absent leaves placement unchanged. */
     sticky?: boolean;
-    /** activation "hard" (§1): dreaded blocks get entry runway (hard to
-     *  enter, fast to leave). Absent = today. */
+    /** activation "hard" (§1): dreaded blocks get entry runway. Absent leaves
+     *  placement unchanged. */
     hard?: boolean;
   },
 ): DayResolution {
   const sticky = opts?.sticky === true;
   const hard = opts?.hard === true;
-  // Unfold a wall-clock minute into the waking frame (early-AM ⇒ next day).
   const { wake, sleep, unfold } = awakeWindow(profile);
 
   const notes: string[] = [];
@@ -101,14 +82,11 @@ export function resolveDayConflicts(
 
   type Span = { block: PlanBlock; s: number; e: number };
   /**
-   * The block's stretch of the waking frame. Length comes from `durationMin` —
-   * the shared single-wrap rule — rather than from unfolding the end: a block
-   * ending AT midnight has an end of "00:00", and `unfold` only lifts that into
-   * tomorrow when the person wakes after midnight. For a wake of exactly 00:00
-   * it does not, and the block collapsed to the 5-minute floor, handing its last
-   * hour back to the placer as free time. Anchoring the length to the duration
-   * makes the span right in every frame. The 5-minute floor still stands, so a
-   * zero-length block keeps blocking its own minute.
+   * The block's stretch of the waking frame. **Length comes from `durationMin`,
+   * never from unfolding the end**: a block ending AT midnight ends at "00:00",
+   * and `unfold` lifts that into tomorrow only when the person wakes after
+   * midnight — at a wake of exactly 00:00 the span would collapse to the
+   * 5-minute floor and hand its last hour back to the placer as free time.
    */
   const spanOf = (b: PlanBlock): Span => {
     const s = unfold(minutesOfISO(b.start));
@@ -121,10 +99,9 @@ export function resolveDayConflicts(
     (isFixedBlock(b, pinnedUids) ? fixed : mobiles).push(spanOf(b));
   }
 
-  // Sticky disengagement (§2): a high-interest block occupies a little more
-  // than its clock time — one "just one more" re-engagement cycle — so meal,
-  // goal, and gentle placements never butt right against it. The buffer
-  // widens before wind-down/sleep (protected anchors: sleep > meals > …).
+  // Sticky disengagement (docs/ATTENTION_STYLE.md §2): a high-interest block
+  // occupies a little more than its clock time, and the buffer widens before
+  // wind-down/sleep.
   const idealWindDownStart =
     blocks
       .map((b) =>
@@ -142,9 +119,8 @@ export function resolveDayConflicts(
   };
   const guardedEnd = (block: PlanBlock, e: number): number =>
     sticky && hyperfocusProne(block) ? e + stickyBufferAfter(e) : e;
-  // A dreaded block is hard to ENTER: pad its runway so nothing butts against
-  // its start (the wall is at the door). Its end stays tight, since dreaded
-  // work is left fast, with no reset period (escape, not absorption).
+  // A dreaded block is padded at the START, not the end: the wall is at the
+  // door, and dreaded work is left fast — escape, not absorption.
   const guardedStart = (block: PlanBlock, s: number): number =>
     hard && block.appeal === "dread" ? s - FOCUS_TUNING.dreadLeadInMin : s;
 
@@ -153,12 +129,10 @@ export function resolveDayConflicts(
     out.push(f.block);
   }
 
-  // Meals share time with chosen leisure by design — dinner alongside an
-  // episode the user placed there is a feature, not a conflict. They only
-  // dodge hard obligations (work/class/meetings) and other anchors — plus,
-  // for sticky users, high-interest blocks: mid-hyperfocus the meal honestly
-  // won't happen ("miss meals" is the AHQ's own cost), so it lands after the
-  // buffer instead.
+  // Meals share time with chosen leisure BY DESIGN — dinner alongside an
+  // episode the user placed there is a feature, not a conflict — so they dodge
+  // only hard obligations, other anchors, and (for sticky users) high-interest
+  // blocks, where the meal honestly would not happen.
   const hardPlaced: Interval[] = fixed
     .filter(
       (f) => f.block.kind === "work" || (sticky && hyperfocusProne(f.block)),
@@ -184,10 +158,9 @@ export function resolveDayConflicts(
       start: isoAt(date, s),
       end: isoAt(date, Math.min(s + dur, s < 1440 ? 1439 : endMin)),
       energy: bandFor(energyAt(baseline, s % 1440)),
-      // A relocation can shift a goal across a daypart boundary, and its copy
-      // claims the daypart it sits in — re-derive from the day's REAL start.
-      // Raw `s` on purpose: a past-midnight start stays "evening", which is
-      // what daypartOf's else-branch yields for ≥1440.
+      // A relocation can carry a goal across a daypart boundary and its copy
+      // names the daypart, so re-derive. Raw `s` on purpose: ≥1440 keeps a
+      // past-midnight start reading as "evening".
       ...(span.block.category
         ? {
             recommendation: GOAL_CONFIG[span.block.category].copy(
@@ -199,16 +172,13 @@ export function resolveDayConflicts(
     });
   };
 
-  // ── 1. Wind-down yields to late fixed blocks ───────────────────────────────
   let effectiveSleepMin = sleep;
   const wdIdx = mobiles.findIndex((m) => m.block.uid === "wind-down");
   if (wdIdx >= 0) {
     const wd = mobiles.splice(wdIdx, 1)[0];
     const dur = wd.e - wd.s;
-    // Fixed blocks that intrude on the pre-sleep stretch [wind-down, sleep+shift].
-    // Sticky disengagement (§2): a late-running high-interest block counts
-    // too, even when mobile — wind-down honestly lands after it instead of
-    // pretending they don't overlap.
+    // For a sticky user a late-running high-interest block intrudes too, even
+    // though it is mobile: wind-down lands after it rather than through it.
     const intruders = [
       ...fixed,
       ...(sticky ? mobiles.filter((m) => hyperfocusProne(m.block)) : []),
@@ -234,10 +204,8 @@ export function resolveDayConflicts(
     }
   }
 
-  // ── 2. Meals + gentle start shift within their band ───────────────────────
-  // Meals use the soft collision rule (hard obligations + anchors only);
-  // the gentle start still avoids everything — easing in during a user-
-  // placed event is meaningless.
+  // The gentle start avoids EVERYTHING, unlike meals — easing into the day
+  // during an event the user placed is meaningless.
   const anchors = mobiles
     .filter((m) => isAnchor(m.block.uid))
     .sort((a, b) => a.s - b.s);
@@ -273,7 +241,6 @@ export function resolveDayConflicts(
     }
   }
 
-  // ── 3. Displaced goals find the nearest free slot or sit the day out ──────
   const goals = mobiles
     .filter((m) => !isAnchor(m.block.uid))
     .sort((a, b) => a.s - b.s);

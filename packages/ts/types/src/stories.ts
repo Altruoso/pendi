@@ -4,7 +4,6 @@ import { z } from "zod";
 import { PresignedUpload } from "./media-library.js";
 import { PublicUser } from "./social.js";
 
-// ── Stories (ephemeral 24h photo/video, per-story audience ACL) ──────────────
 // A photo or short video visible for 24h to an audience the creator picks PER
 // POST: all friends, specific circles, and/or specific friends. Media is
 // private S3 (presigned upload + presigned GET), and viewing is authorized by

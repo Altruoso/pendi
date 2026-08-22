@@ -1,44 +1,23 @@
-// `/project` — one step at a time, with the verbs a step actually has.
+// `/project` — one step at a time, with the verbs a step actually has. The
+// carousel shape and its reason are docs/BOT.md § "The reply model": a page
+// holding ONE step is what lets its buttons belong to it.
 //
-// The shape is the playlist carousel's, and for the playlist's reason: a page
-// holding ONE step is what lets its buttons belong to it. A shared row over
-// eight steps could only ever offer the verb most of them happen to share, and
-// a step's button would sit on a different message from the step it belongs to
-// the moment the list overflowed.
+// **A step moves in three ways** — time goes into it, it is finished, or a
+// finish is taken back — so "Log 25m", "Mark done" and "Pick it back up", the
+// last drawn only on the reply that just finished something, because the
+// carousel filters finished steps out.
 //
-// ── What the buttons are, and why the amount is on the label ────────────────
+// **The amount is on the LABEL and never in the action payload.** A button
+// drawn last week would otherwise carry last week's constant, and the label
+// somebody read would stop matching what the tap did (actions/types.ts).
 //
-// A step moves in three ways: time goes into it, it is finished, or a finish is
-// taken back. So "Log 25m", "Mark done", and "Pick it back up" — the last drawn only on
-// the reply that just finished something, because that is the only moment a
-// finished step is reachable here at all (the carousel filters them out).
+// **There is no "open project" action.** `/project list`'s rows ask for
+// `page.turn` with this command's cursor and page 1, which is precisely what a
+// page turn means; a fifth action kind would put two ways to reach one renderer
+// into the vocabulary.
 //
-// Twenty-five is not a number picked here — it is the interval `/focus start`
-// already defaults to, which makes one tap mean "I did a focus block on this".
-// It is printed ON the button rather than left implicit, because a button that
-// writes an amount it does not name is a button people stop trusting. Anything
-// else is `/project log … minutes:<n>`, which is the typed door the button
-// falls back to anyway.
-//
-// The amount deliberately does NOT ride in the action payload. A button drawn
-// last week would then carry last week's constant, and the label somebody read
-// would stop matching what the tap did — see actions/types.ts.
-//
-// ── Why there is no "open project" action ───────────────────────────────────
-//
-// `/project list` offers a select, and each row asks for `page.turn` with this
-// command's own cursor and page 1. That is not a stretched use of paging: the
-// row is asking for the first page of that project's step list, which is
-// precisely what `page.turn` means. Adding a fifth action kind to say the same
-// thing would have put two ways to reach one renderer into the vocabulary.
-//
-// ── Two reads, because there is no bulk endpoint ────────────────────────────
-//
-// `getProjects()` gives summaries without steps; `getProject(id)` gives one
-// project's steps. There is no "every project with its steps" route, which is
-// why the list page shows counts and the carousel is a second read. That is a
-// better trade than `/progress`'s fan-out here — the person has named which
-// project they mean by then, so one read answers instead of ten.
+// **Two reads, because there is no bulk endpoint**: `getProjects()` gives
+// summaries without steps and `getProject(id)` gives one project's steps.
 
 import { z } from "zod";
 import type { ProjectDetail, ProjectStep, ProjectStepPlan } from "@pendi/types";
@@ -60,47 +39,34 @@ import type {
 } from "../replies";
 import type { BotCtx } from "../ctx";
 
-/**
- * What one tap of "Log 25m" is worth.
- *
- * The same interval `/focus start` defaults to, so a tap here means the thing a
- * person just did rather than a number this file invented. Named because the
- * button's label is generated from it — the two cannot drift.
- */
+/** What one tap of "Log 25m" is worth — the same interval `/focus start`
+ *  defaults to, so a tap means the thing a person just did. Named because the
+ *  button's label is generated from it, so the two cannot drift. */
 export const QUICK_LOG_MIN = 25;
 
-/** The widest a typed log may be: a day. Past that it is a typo, and a bound on
- *  the argument is cheaper than a server round trip to be told so. */
+/** The widest a typed log may be. Past a day it is a typo, and bounding the
+ *  argument is cheaper than a round trip to be told so. */
 const MAX_LOG_MIN = 1440;
 
 /** How many projects one list message shows before deferring to the app. */
 const LIST_CAP = 10;
 
-/** One step a page. See the file header — this is the whole reason the verbs
- *  fit the thing they act on. */
+/** One step a page — the whole reason the verbs fit the thing they act on. */
 const PAGE_SIZE = 1;
 
 /** Four digits, matching the reserve `pageCursorBudget` measures against. */
 const MAX_PAGE = 9999;
 
 /**
- * The cursor prefix that says "this page belongs to `/project open`".
+ * The cursor prefix that says "this page belongs to `/project open`". Grammar
+ * `pj:<projectId>`, the id taken WHOLE rather than split again — ids reaching
+ * this package are bare keys today (repositories project `meta::id(id) AS id`),
+ * and commands/paging.ts splits on the FIRST colon only, so an id that ever did
+ * carry one survives and a parser that split again is what would break it.
  *
- * Grammar: `pj:<projectId>`, and the id is taken WHOLE rather than split again.
- *
- * **What that guards, stated accurately.** Ids reaching this package are BARE
- * keys with no table prefix — every repository read projects `meta::id(id) AS
- * id`, so what a client sees is the key alone and not `project:<key>`. So a
- * project id contains no colon today, and taking the tail whole is a property
- * this parser keeps rather than a problem it solves. It is still the right
- * shape: commands/paging.ts splits a cursor on its FIRST colon only and hands
- * the rest over intact, so an id that ever did carry one would survive, and a
- * parser that split again would be the thing that broke it.
- *
- * Three characters plus a key — comfortably inside the 47 a caller with no
+ * Three characters plus a key, comfortably inside the 47 a caller with no
  * platform in hand gets from `pageCursorBudget`, so a page button encodes
- * inline and keeps working rather than spilling into the pending store to
- * expire on a TTL. project.test.ts measures it against a real key length.
+ * inline rather than spilling to a store entry with a TTL.
  */
 export const PROJECT_STEPS_CURSOR = "pj";
 
@@ -185,36 +151,25 @@ const logArgs = z.object({
   done: arg.boolean({ desc: "Mark it finished" }).optional(),
 });
 
-/**
- * The typed door behind both buttons.
- *
- * Every affordance in this package needs one — a text-only surface has no
- * buttons, so a verb reachable only by tapping is a feature that silently does
- * not exist there. It runs the same {@link applyStep} the buttons do, so the
- * two paths cannot come to mean different things.
- */
+/** The typed door behind both buttons — every affordance in this package needs
+ *  one, a verb reachable only by tapping being a feature that silently does not
+ *  exist on a text-only surface. Runs the same {@link applyStep}. */
 const log = defineSubcommand({
   name: "log",
   description: "Log time on a project step, mark it done, or pick it back up",
   args: logArgs,
   async handler(ctx, a): Promise<Reply> {
-    // ── What the person asked for, passed through as given ──────────────────
-    //
-    // `done` is read as a tri-state — true, false, absent — and NOT as
-    // "true or nothing". Written the narrow way, `done:false` alone was
-    // rejected outright and `minutes:10 done:false` logged the ten minutes
-    // while silently dropping the correction, which is the worse half: the
-    // person is told something happened and the thing they actually came to
-    // fix did not. `LogProjectStepRequest` takes `done:false` and the service
-    // explicitly unsets the completion stamp for it, so reopening a step is a
-    // first-class act on the far side and there is nothing to protect them
-    // from here.
+    // `done` is a TRI-STATE — true, false, absent — never "true or nothing".
+    // Read narrowly, `minutes:10 done:false` logs the ten minutes and silently
+    // drops the correction: the person is told something happened and the thing
+    // they came to fix did not. Reopening is first-class on the far side
+    // (`LogProjectStepRequest` takes `done:false`).
     const input: StepLog = {
       ...(a.minutes != null ? { deltaMin: a.minutes } : {}),
       ...(a.done != null ? { done: a.done } : {}),
     };
-    // The server says the same thing ("Log minutes, mark it done, or both.")
-    // and saying it here saves a round trip to be rejected.
+    // The server says the same thing, and saying it here saves a round trip to
+    // be rejected.
     if (input.deltaMin == null && input.done == null) {
       return { text: copy.project.needsSomething() };
     }
@@ -234,26 +189,15 @@ const log = defineSubcommand({
       };
     }
     if (hit.kind === "many") {
-      // ── A picker where the verb fits in one, lines where it does not ───────
+      // A picker where the verb fits in one row, lines where it does not. An
+      // action carries a verb but deliberately NOT an amount, so:
       //
-      // A select row carries exactly one action, and an action carries a verb
-      // but deliberately NOT an amount (see the file header). So the question
-      // is whether what the person asked for IS a verb:
-      //
-      // - `done:true` / `done:false` alone → yes. `op: "done"` and
-      //   `op: "reopen"` express those exactly, so a tap does precisely what
-      //   was typed and the row can say so. Sending somebody back through
-      //   Discord's slash UI to retype three options — one of them a title with
-      //   spaces in it — when one honest tap was available is the bot being
-      //   unhelpful to protect a rule that does not apply here.
-      // - anything carrying MINUTES → no. No action can hold the amount, so
-      //   every row would silently substitute the button's own constant. That
-      //   was the reported bug in the other direction, and `minutes:25`
-      //   happening to match `QUICK_LOG_MIN` today is a coincidence, not a
-      //   licence — the two would drift the moment the constant moved.
-      //
-      // The second case falls back to lines carrying the person's own arguments
-      // verbatim, the shape `/playlist pursue` reached for the same reason.
+      // - `done:true` / `done:false` alone → a picker. `op: "done"` and
+      //   `op: "reopen"` express those exactly, so a tap does what was typed.
+      // - anything carrying MINUTES → lines. No action can hold the amount, so
+      //   every row would silently substitute the button's own constant, and
+      //   `minutes:25` matching `QUICK_LOG_MIN` today is a coincidence that
+      //   ends the moment the constant moves.
       const verb = soleVerb(input);
       if (verb) {
         return {
@@ -283,9 +227,8 @@ const log = defineSubcommand({
       found.id,
       hit.item.id,
       input,
-      // Already read, one line up. Handing it over keeps this path to three
-      // requests rather than four — the same reason `promoteMedia` takes the
-      // pursuit its caller already has.
+      // Already read, one line up: handing it over keeps this path to three
+      // requests rather than four.
       detail,
     );
   },
@@ -330,29 +273,19 @@ async function resolveProject(ctx: BotCtx, query: string): Promise<Resolved> {
   return { reply: { text: copy.project.notFound(query) } };
 }
 
-/**
- * One page of a project: one step, with the two verbs THIS SURFACE offers it.
- *
- * Two, not three, and the twoness belongs to the carousel rather than to the
- * step: it shows only unfinished steps, so "Pick it back up" has nothing to act on here
- * and is drawn instead on the reply that just finished one. A step itself moves
- * in three ways — see the file header.
- *
- * The single renderer behind three doors — the typed `/project open … page:2`,
- * the Next button, and the row of `/project list`'s select — so a step reached
- * by tapping and one reached by typing are the same page.
- */
+/** One page of a project: one step, with the two verbs THIS SURFACE offers it.
+ *  The twoness belongs to the carousel rather than to the step — it shows only
+ *  unfinished steps, so "Pick it back up" has nothing here to act on. The
+ *  single renderer behind three doors (typed, Next, shelf row). */
 export async function renderProjectPage(
   ctx: BotCtx,
   projectId: string,
   page: number,
 ): Promise<Reply> {
-  // Caught, because this is a BUTTON path — the select row that opens a project
-  // and every page control land here, and a project deleted since one was drawn
-  // would otherwise throw a 404 out of `dispatchAction`. The pipeline rethrows
-  // anything that is not an auth lapse and the adapter only logs it, so the
-  // person sees Discord's own "This interaction failed" and no words from us.
-  // Every sibling in this package already defends the same way.
+  // Caught, because this is a BUTTON path: a project deleted since a button was
+  // drawn otherwise throws a 404 out of `dispatchAction`, which the pipeline
+  // rethrows and the adapter only logs — so the person sees the platform's own
+  // "This interaction failed" and no words from us.
   const detail = await ctx.api.getProject(projectId).catch(() => null);
   if (!detail) return { text: copy.project.stepGone() };
   const steps = detail.steps;
@@ -360,9 +293,9 @@ export async function renderProjectPage(
     return { text: copy.project.noSteps(detail.project.title) };
   }
 
-  // Open steps only. A finished step has no verb left, so a carousel that
-  // paged through them would be pages nobody can act on between the pages they
-  // can — and the header says how many are open, so nothing is hidden.
+  // Open steps only: a finished step has no verb left, so paging through them
+  // is pages nobody can act on between the pages they can. The header says how
+  // many are open, so nothing is hidden.
   const openSteps = steps.filter((s) => s.status !== "done").sort(byOrder);
   if (openSteps.length === 0) {
     return { text: copy.project.allDone(detail.project.title) };
@@ -370,8 +303,8 @@ export async function renderProjectPage(
 
   const pageCount = Math.max(1, Math.ceil(openSteps.length / PAGE_SIZE));
   // A page past the end is not an error: steps get finished, and a button drawn
-  // last week points at a page that has since stopped existing. The last page
-  // is the useful answer, and `pagePosition` says which one it is.
+  // last week points at a page that has stopped existing. The last page is the
+  // useful answer, and `pagePosition` says which one it is.
   const current = Math.min(Math.max(1, Math.floor(page)), pageCount);
   const step = openSteps[(current - 1) * PAGE_SIZE];
 
@@ -391,11 +324,10 @@ export async function renderProjectPage(
         }
       : undefined;
 
-  // Page controls come out of the same budget, and `degrade` reserves them only
-  // where paging survives — so the verbs are asked for against what is LEFT. A
-  // platform too small to hold both keeps the page controls and loses a button,
-  // because a page you cannot act on is still better than one you cannot leave.
-  // Nothing is lost either way: a dropped verb's typed form joins the words.
+  // Page controls come out of the same budget, so the verbs are asked for
+  // against what is LEFT: a platform too small for both keeps the controls,
+  // because a page you cannot act on beats one you cannot leave. A dropped
+  // verb's typed form joins the words.
   const budget = Math.max(
     0,
     buttonBudget(ctx.caps) - (paging ? PAGE_CONTROL_SLOTS : 0),
@@ -411,19 +343,11 @@ export async function renderProjectPage(
   };
 }
 
-/**
- * Move one step, then offer what is left to do to it.
- *
- * The one place a step is written, shared by both buttons and the typed
- * command. Reads the project first: a button outlives the message it was drawn
- * on, and a step finished on a phone in between should get a warm
- * acknowledgement rather than a second write.
- *
- * `known` is that read, where the caller has already done it. The typed command
- * resolves a step by name and therefore holds the detail already; the button
- * holds two ids and nothing else, so it passes nothing and this fetches. Same
- * freshness either way — the point is not to ask twice in one turn.
- */
+/** Move one step, then offer what is left to do to it — the one place a step is
+ *  written, shared by both buttons and the typed command. Reads the project
+ *  first, because a button outlives its message and a step finished on a phone
+ *  in between should be acknowledged rather than written twice. `known` is that
+ *  read where the caller already holds it. */
 export async function applyStep(
   ctx: BotCtx,
   projectId: string,
@@ -454,14 +378,11 @@ export async function applyStep(
         ? copy.project.reopened(updated.title)
         : copy.project.loggedStep(updated.title, input.deltaMin ?? 0);
 
-  // **A finished step still gets one affordance: the way back.**
-  //
-  // "Mark done" is a one-press primary button with no confirm, and on this
-  // surface its effect is invisible the moment it lands — the carousel filters
-  // finished steps out, so there is nothing left to page to and no card to
-  // correct. Returning no verbs at all made that press terminal, which is what
-  // PRODUCT.md's "soft, reversible" rules out. `/remind set` offers its undo the
-  // same way, in the one moment the person is certain to still be looking.
+  // **A finished step still gets one affordance: the way back.** "Mark done" is
+  // a one-press primary button with no confirm whose effect is invisible the
+  // moment it lands, so returning no verbs makes that press terminal — which
+  // PRODUCT.md's "soft, reversible" rules out. Offered in the one moment the
+  // person is certain to still be looking.
   const verbs =
     updated.status === "done"
       ? [undoButton(updated, after.project.title, ctx.caps)]
@@ -469,16 +390,10 @@ export async function applyStep(
   return { text, actions: verbs };
 }
 
-/**
- * The two verbs an UNFINISHED step is offered, in the order they are reached for.
- *
- * Two because a step that is not done cannot be reopened, not because a step has
- * two verbs — {@link undoButton} draws the third where it applies.
- *
- * Logging first: time going into a step is the everyday event, and finishing it
- * is the one that happens once. Where a platform can only draw one button, that
- * order decides which — and the other becomes a line somebody can type.
- */
+/** The two verbs an UNFINISHED step is offered — {@link undoButton} draws the
+ *  third where it applies. **The ORDER decides which survives** on a platform
+ *  that draws one button: logging first, because time going into a step is the
+ *  everyday event and finishing happens once. */
 function stepVerbs(
   step: ProjectStep,
   projectTitle: string,
@@ -515,15 +430,9 @@ function stepVerbs(
   ];
 }
 
-/**
- * The way back from a step just marked done.
- *
- * Drawn on the reply that finished it, which is the only moment it is reachable
- * — the carousel filters finished steps out, so nothing else on this surface
- * offers a route to a completed one. Its typed door is the same `/project log`
- * with `done:false`, which is what makes the button and the command one act
- * rather than two.
- */
+/** The way back from a step just marked done, drawn on the reply that finished
+ *  it — the only moment it is reachable, since the carousel filters finished
+ *  steps out. Its typed door is the same `/project log … done:false`. */
 function undoButton(
   step: ProjectStep,
   projectTitle: string,
@@ -546,33 +455,18 @@ function undoButton(
   };
 }
 
-/**
- * What one `/project log` writes.
- *
- * `done` is a TRI-STATE and the type says so: true finishes a step, false
- * reopens one, and absent leaves its status alone. Modelled as
- * `done?: boolean` rather than a flag precisely because the narrow reading —
- * "true or nothing" — is what dropped a correction on the floor.
- */
+/** What one `/project log` writes. **`done` is a TRI-STATE and the type says
+ *  so:** true finishes, false reopens, absent leaves the status alone. */
 export interface StepLog {
   deltaMin?: number;
   done?: boolean;
 }
 
-/**
- * The single `ProjectStepOp` that expresses this request exactly, or null.
- *
- * Null the moment minutes are involved: an action carries no amount, so no
- * button could honour one. `done` alone maps to a verb precisely, in both
- * directions — which is what makes a picker honest for those two requests and
- * only those two.
- *
- * The return type EXCLUDES `"log"` rather than widening to `ProjectStepOp`, and
- * that is the point: `log` is the one verb that means nothing without an
- * amount, so a function whose whole job is "is this request expressible as a
- * bare verb" can never answer with it. Saying so in the type is what lets the
- * placeholder below take the two values it actually has words for.
- */
+/** The single `ProjectStepOp` that expresses this request exactly, or null the
+ *  moment minutes are involved — an action carries no amount, so no button
+ *  could honour one. **The return type EXCLUDES `"log"`**, which means nothing
+ *  without an amount, and saying so in the type is what lets the placeholder
+ *  take the two values it has words for. */
 function soleVerb(input: StepLog): Exclude<ProjectStepOp, "log"> | null {
   if (input.deltaMin != null || input.done == null) return null;
   return input.done ? "done" : "reopen";
@@ -588,8 +482,7 @@ function stepOption(
 ): BotChoiceOption {
   return {
     label: elideMiddle(step.title, capLimit(caps, "labelChars")),
-    // The row names its own verb, so nothing about the tap is a surprise —
-    // the rule the file header sets for the buttons applies here too.
+    // The row names its own verb, so nothing about the tap is a surprise.
     description:
       op === "done" ? copy.project.doneButton : copy.project.undoButton,
     action: {
@@ -603,8 +496,7 @@ function stepOption(
 }
 
 /** One `/project log` invocation's arguments, carrying back exactly what was
- *  asked for. The ambiguous branch retypes the person's own request against
- *  each candidate rather than substituting a default for it. */
+ *  asked for rather than substituting a default for it. */
 function logArgsFor(
   projectTitle: string,
   stepTitle: string,
@@ -630,10 +522,9 @@ function stepCard(step: ProjectStep, detail: ProjectDetail): BotCard {
   if (step.targetDate) {
     fields.push({ label: copy.project.dueLabel, value: step.targetDate });
   }
-  // Waiting on an earlier step, from the schedule the server recomputed on this
-  // read. Stated plainly and drawn only when true — it explains why a step is
-  // sitting still, which is information; dressing it up as a warning would be
-  // the bot inventing a problem out of the ordinary order of things.
+  // From the schedule the server recomputed on this read. Drawn only when true:
+  // it explains why a step is sitting still, and dressing that up as a warning
+  // invents a problem out of the ordinary order of things.
   if (planFor(detail, step.id)?.blocked) {
     fields.push({
       label: copy.project.stepLabel,
@@ -644,9 +535,9 @@ function stepCard(step: ProjectStep, detail: ProjectDetail): BotCard {
     title: step.title,
     ...(step.note ? { subtitle: step.note } : {}),
     fields,
-    // A row of a list, said out loud rather than inferred. `text` is the heading
-    // over the project, and folding it into the card would caption this step
-    // with the project's own name and count.
+    // Said out loud rather than inferred: `text` is the heading over the
+    // project, and folding it in would caption this step with the project's own
+    // name and count.
     role: "entry",
   };
 }
@@ -665,19 +556,14 @@ function byOrder(a: ProjectStep, b: ProjectStep): number {
   return a.title.localeCompare(b.title);
 }
 
-/**
- * Resolve one `pj:` cursor back into a project id.
- *
- * The rest of the cursor is the id WHOLE — see {@link PROJECT_STEPS_CURSOR}.
- * Empty is the one rejection, because an empty id is not a project and the
- * caller turns null into "that button is from an older Pendi".
- */
+/** Resolve one `pj:` cursor back into a project id — the rest taken WHOLE
+ *  ({@link PROJECT_STEPS_CURSOR}). Empty is the one rejection. */
 export function parseProjectCursor(rest: string): string | null {
   return rest.trim() === "" ? null : rest;
 }
 
-/** The cursor a page button carries. Exported so a test can measure it against
- *  the budget rather than re-spelling the format. */
+/** The cursor a page button carries. Exported so a test measures what this
+ *  produces rather than re-spelling the format. */
 export function cursorFor(projectId: string): string {
   return `${PROJECT_STEPS_CURSOR}:${projectId}`;
 }

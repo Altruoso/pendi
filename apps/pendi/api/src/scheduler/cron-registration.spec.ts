@@ -8,7 +8,6 @@ import {
 import { Test } from '@nestjs/testing';
 import { assertEveryCronRegistered, declaredCrons } from './cron-registration';
 
-/** Two cron jobs and one ordinary method, none of them named. */
 @Injectable()
 class UnnamedSweeps {
   @Cron(CronExpression.EVERY_HOUR)
@@ -20,14 +19,13 @@ class UnnamedSweeps {
   notAJob(): void {}
 }
 
-/** One cron job, named. */
 @Injectable()
 class NamedSweep {
   @Cron(CronExpression.EVERY_HOUR, { name: 'sweep' })
   hourly(): void {}
 }
 
-/** A second job that reaches for the same obvious name. */
+/** Reaches for the same name as {@link NamedSweep}. */
 @Injectable()
 class RivalSweep {
   @Cron(CronExpression.EVERY_DAY_AT_3AM, { name: 'sweep' })
@@ -35,9 +33,8 @@ class RivalSweep {
 }
 
 /**
- * A `@Cron` the library will NOT mount. `ScheduleExplorer` warns and registers
- * nothing for a provider whose dependency tree is not static, so this class
- * declares a decorator that never becomes a job.
+ * A `@Cron` the library will NOT mount: `ScheduleExplorer` registers nothing for
+ * a provider whose dependency tree is not static.
  */
 @Injectable({ scope: Scope.REQUEST })
 class RequestScopedSweep {
@@ -59,15 +56,13 @@ async function boot(
 }
 
 /**
- * Enough of a `CronJob` for the registry, which wraps `fireOnTick` when a job
- * is added and calls `stop()` when the app closes. `cron` is a transitive
- * dependency of `@nestjs/schedule` and not one this package declares, so the
- * real class is not importable here.
+ * Enough of a `CronJob` for the registry, which wraps `fireOnTick` on add and
+ * calls `stop()` on close. `cron` is a transitive dependency of
+ * `@nestjs/schedule`, so the real class is not importable here.
  */
 const handWrittenJob = () =>
   ({ fireOnTick: () => {}, stop: () => {} }) as never;
 
-/** The message a thrown assertion carried, or `undefined` if it did not throw. */
 function messageFrom(run: () => void): string | undefined {
   try {
     run();
@@ -106,9 +101,8 @@ describe('cron registration', () => {
   });
 
   it('ignores a @Cron the library declines to mount, and still boots', async () => {
-    // A request-scoped provider is not a lost job — the explorer never offered
-    // it to the scheduler. Counting it would make this check refuse a boot that
-    // is correct, with a message pointing at nothing.
+    // A request-scoped provider is not a LOST job: counting it would refuse a
+    // correct boot, with a message pointing at nothing.
     const app = await boot([UnnamedSweeps, RequestScopedSweep]);
     try {
       expect(
@@ -126,7 +120,7 @@ describe('cron registration', () => {
   it('fails when two jobs share a name, naming both sites and the fix', async () => {
     const app = await boot([NamedSweep, RivalSweep]);
     try {
-      // Two declarations, one surviving job: the loss this guard exists for.
+      // Two declarations, one surviving job — the loss this guard exists for.
       expect(app.get(SchedulerRegistry).getCronJobs().size).toBe(1);
 
       let thrown: unknown;
@@ -137,15 +131,11 @@ describe('cron registration', () => {
       }
       expect(thrown).toBeInstanceOf(Error);
       const message = (thrown as Error).message;
-      // What is wrong, and by how much.
       expect(message).toContain('2 @Cron methods declared');
-      // The survivor is singular, and this is the likeliest rendering there is.
       expect(message).toContain('only 1 became a job');
-      // Which two, and under what name.
       expect(message).toContain("'sweep'");
       expect(message).toContain('NamedSweep.hourly');
       expect(message).toContain('RivalSweep.nightly');
-      // What it costs, and what to do about it.
       expect(message).toContain('would never have run');
       expect(message).toContain('a different name');
     } finally {
@@ -153,19 +143,16 @@ describe('cron registration', () => {
     }
   });
 
-  // The two branches below were the ones nobody had rendered, which is how the
-  // same plural defect reached them three separate times. They are pinned now.
-
   it('fails when jobs are lost to something other than a name', async () => {
-    // `cronJobs: false` mounts nothing at all. One declaration, no jobs, and no
-    // duplicate name to blame — the branch that has to offer another cause.
+    // `cronJobs: false` mounts nothing at all: one declaration, no jobs, and no
+    // duplicate name to blame, so the message must offer another cause.
     const app = await boot([NamedSweep], { cronJobs: false });
     try {
       expect(app.get(SchedulerRegistry).getCronJobs().size).toBe(0);
 
       const message = messageFrom(() => assertEveryCronRegistered(app));
       expect(message).toContain('1 @Cron method declared');
-      // Zero takes the plural. One does not; the branch above covers that.
+      // Zero takes the plural; one does not, which the branch above covers.
       expect(message).toContain('only 0 became jobs');
       expect(message).toContain('cronJobs: false');
       expect(message).toContain('deleteCronJob');
@@ -191,8 +178,8 @@ describe('cron registration', () => {
   });
 
   it('names no declarations rather than an empty list, when there are none', async () => {
-    // The only branch that can reach zero declared. `Declared: .` is the same
-    // tell as a mismatched plural, in the same message.
+    // The only branch that can reach zero declared, where `Declared: .` would
+    // read as badly as a mismatched plural.
     const app = await boot([]);
     try {
       app.get(SchedulerRegistry).addCronJob('by-hand', handWrittenJob());

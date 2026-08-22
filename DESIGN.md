@@ -842,6 +842,56 @@ itself), so a checkbox in the BODY is pressed and the tile does not open, with a
 exactly as with Enter. A body with its own controls should still put the opener in
 `action`, because the ARIA nesting is what is wrong, not just the key handling.
 
+### A worked example: the to-do plate
+
+`todos.widget.svelte` is the ladder applied end to end, and the tile to read before
+writing a new one. It renders ONE list at every size and picks how much layout off
+`box.tier`, with `box.wide` / `box.landscape` for the shape questions the ladder does not
+answer:
+
+- **`micro`** — the top of the LIST, plus a count line and the add control. What a plate
+  is opened for is what is ON it, not how many: 106px of body (a 320 phone) holds two
+  titles whole, 141px holds four. The shell suppresses its header here, so the count moves
+  to the foot line, where it names the tile as well as counting it.
+- **`strip`** — header plus as many single-line rows as fit, with the add control moved to
+  a full-height column on the RIGHT. A landscape box has width to spare and 40px of height
+  it very much does not: 264 × 124 takes four rows that way instead of two.
+- **`rail`** — the same rows, now TAPPABLE wherever a `TAP_MIN_PX` checkbox still leaves a
+  title worth reading, plus a full-width add button under them. The header cannot hold the
+  add control here: a 98px body minus a 36px button leaves 56px of title (rule 7 — a
+  control that does not fit MOVES, it does not disappear). A single-cell-wide row has no
+  width for a subline, so it spends its height on a two- or three-line TITLE and its
+  trailing 6px on the urgency mark: 83px of title is nine characters on one line and
+  twenty on two.
+- **`card`** — done to-dos join the list, each row gains its own menu (edit / focus /
+  delete) and a chip, "+N more" says what did not fit, and the add and focus controls move
+  into the shell header (16px there against 40px for a bottom bar).
+- **`rich`** — the same, with each row grown to carry its second line (the first two
+  minutes, the next subtask) and the day's focus sessions in the foot.
+
+**Rows GROW to fill the leftover rather than leaving a dead 40%** (rule 6). A row's height
+is `list ÷ rows shown`, clamped between the tier's floor and a ceiling past which a row is
+only padding — and what a row RENDERS follows its height, TITLE FIRST: the title takes the
+line boxes it NEEDS before a subline gets one, because the title names the task and a
+subline is context about a task already identified. "Needs" is MEASURED, in the face and
+at the width the row really has; a pass that books every line box that FITS reserves three
+of them for a one-line title and leaves the sublines nothing.
+
+**Past the ceiling the remainder is not left between the last row and the foot.** The list
+ends where its rows end, and what neither the rows nor the foot can spend goes to the add
+control, which grows into it as a drop zone — on a 300 × 932 column six capped rows leave
+120px, which is a dead band as a gap and an invitation as a target. A plate always has
+room for one more.
+
+Four measured thresholds hold the rest of it up, and each is protecting something:
+
+| constant                       | value            | what it protects                                                                                                                                                                            |
+| ------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ROW_MAX_TAP` / `ROW_MAX_INFO` | 120 / 88         | Past these a row stops being a row: ~60px of air reads as unrelated bands. A tappable row may go further because past `ROW_SURFACE_PX` it wears a surface and reads as a card.              |
+| `TITLE_MIN_PX`                 | `2 × TAP_MIN_PX` | The narrowest title still worth putting beside a checkbox — a row that keeps the control and prints "Send th…" has kept neither. Puts a 320-phone rail (58px of title) on the mark instead. |
+| `SUB_MIN_PX`                   | `3 × TAP_MIN_PX` | The narrowest a row's SECOND line may be and still say a sentence. Two tap targets is not enough: it admits 77px at a 390 rail and 97px at a 430 column, each printing a fragment.          |
+| `ROW_SURFACE_PX`               | 52               | Where a row grows `bg-muted/30` + `px-2` and a list of lines becomes a list of cards. Deliberately NOT the title's second-line threshold: at a 390 rail the rows are 46px and words win.    |
+
 ### The gallery harness
 
 `pnpm --filter @pendi/widgets dev` serves a gallery at `/` that renders **every widget

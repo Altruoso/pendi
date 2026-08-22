@@ -1,6 +1,5 @@
 <script lang="ts">
-	// Read-first event view: tapping a block opens THIS (full title, times,
-	// the whole recommendation — nothing clipped like on the timeline), and
+	// Read-first: nothing is clipped the way the timeline tile clips it, and
 	// editing is an explicit second step.
 	import { toast } from 'svelte-sonner';
 	import { DEFAULT_NOTIFY_LEAD_MIN, type PlanBlock, type Pursuit } from '@pendi/types';
@@ -35,33 +34,27 @@
 	const projectRef = (b: PlanBlock): string | null =>
 		/^project-([^-]+)-[^-]+$/.exec(b.uid)?.[1] ?? null;
 
-	// Route a source href through resolve() (base-path aware). The path part
-	// before '?' is always one of the app's own routes.
+	// The path part before '?' is always one of the app's own routes, so it can go
+	// through the base-path-aware `resolve()`.
 	const sourceHref = (href: string): string => {
 		const [path, query] = href.split('?');
 		return `${resolve(path as '/')}${query ? `?${query}` : ''}`;
 	};
 
-	// Every placed block that has a SOURCE OF TRUTH says so — and links back to
-	// it when that source lives inside Pendi (the close-the-loop affordance
-	// project blocks pioneered). The engine's uid prefixes are the routing table.
-	// Icons mirror each source's own surface: FolderKanban is the projects
-	// nav, CalendarClock the commitments section, Guitar the practices, Flag
-	// the pursuits, Library the media lists, UtensilsCrossed the Essentials
-	// in Life > You.
+	// Every placed block with a SOURCE OF TRUTH says so, and links back when that
+	// source lives inside Pendi. The engine's uid prefixes are the routing table,
+	// and each icon is the one that source's own surface wears.
 	type SourceLink = {
 		label: string;
-		/** In-app destination. ABSENT when the source of truth is outside Pendi:
-		 *  an imported event's row lives in the calendar that sent it, and there is
-		 *  nothing here to route to that would be the truth. The row then states
-		 *  where it lives instead of pretending to be a doorway. */
+		/** ABSENT when the source of truth is outside Pendi: an imported event's row
+		 *  lives in the calendar that sent it, so the row states where it lives
+		 *  rather than pretending to be a doorway. */
 		href?: string;
 		/** One quiet line under the label, for a source Pendi doesn't own. */
 		note?: string;
 		icon: typeof FolderKanban;
 		sfSymbol: string;
 	};
-	/** Join calendar names the way a person would say them. */
 	const listNames = (names: string[]): string =>
 		names.length <= 1
 			? (names[0] ?? '')
@@ -71,10 +64,9 @@
 	const sourceLink = (b: PlanBlock): SourceLink | null => {
 		const uid = b.uid;
 		const ref = projectRef(b);
-		// An imported event: Pendi mirrors it, it does not own it. Naming the
-		// calendar is the honest version of a source row — the times, the title
+		// Pendi mirrors an imported event, it does not own it: the times, the title
 		// and the deletion all belong over there, and an edit made here would be
-		// overwritten by the next sync anyway.
+		// overwritten by the next sync.
 		if (isExternalEventUid(uid) || b.origin) {
 			const names = listNames(b.origin?.sources.map((s) => s.name).filter((n) => !!n) ?? []);
 			return {
@@ -137,9 +129,9 @@
 		block: PlanBlock | null;
 		onEdit?: (block: PlanBlock) => void;
 		onRemove?: (block: PlanBlock) => void;
-		/** Mark reality by hand — done / didn't happen / null to UNMARK (a
-		 *  mistaken tap, or it hasn't happened yet after all). AI can do this
-		 *  too, but never ONLY the AI (PRODUCT.md principle 7). */
+		/** `null` UNMARKS — a mistaken tap, or it has not happened yet after all.
+		 *  AI can mark reality too, but never ONLY the AI (PRODUCT.md principle
+		 *  7). */
 		onOutcome?: (block: PlanBlock, outcome: 'success' | 'fail' | null) => void;
 	} = $props();
 
@@ -147,9 +139,8 @@
 	// Detected workouts are device facts — viewable, never editable.
 	const isFact = $derived(block?.uid.startsWith('workout-') ?? false);
 
-	// ── Pursuit sessions: an explicit one-tap log (Harkin 2016) ───────────────
-	// A `pursuit-<id>` / `pursuit-push-<id>` block can credit its minutes to
-	// the pursuit right from here — recording beats acknowledging.
+	// A `pursuit-` block credits its minutes to the pursuit right from here:
+	// recording beats acknowledging (Harkin 2016).
 	const pursuitId = $derived.by(() => {
 		const uid = block?.uid ?? '';
 		if (uid.startsWith('pursuit-push-'))
@@ -188,7 +179,6 @@
 				delta: sessionDelta,
 				note: 'from a scheduled session'
 			});
-			// Refresh any visible ambient pursuit mini for this pursuit.
 			trackerState.invalidateSignal('pursuit', pursuit.id);
 			logged = true;
 			toast.success(
@@ -213,8 +203,7 @@
 			: `${durationMin}m`
 	);
 
-	// ── The hero band (the block is the primary object; it owns the top) ──────
-	// "9:00 → 10:30 AM · 1h 30m" — the arithmetic done for the user.
+	// "9:00 → 10:30 AM · 1h 30m" — the arithmetic done for the reader.
 	const rangeLabel = $derived(
 		block ? `${formatClockRange(isoMin(block.start), isoMin(block.end))} · ${durationLabel}` : ''
 	);
@@ -224,8 +213,8 @@
 		block ? (block.category ? GOAL_ICON[block.category] : KIND_ICON[block.kind]) : null
 	);
 
-	// The per-block nudge, read back in the user's own terms. An offering, not a
-	// countdown: it says what will happen and when, and nothing about being late.
+	// An offering, not a countdown: it says what will happen and when, and nothing
+	// about being late.
 	const nudgeLabel = $derived.by(() => {
 		if (!block?.notifyAtStart) return '';
 		const lead = block.notifyLeadMin ?? DEFAULT_NOTIFY_LEAD_MIN;
@@ -236,7 +225,7 @@
 		return `Pendi will say hello ${span} before this starts.`;
 	});
 
-	// ── Native sheet rows (iOS) — mirror the web body below ──────────────────
+	// The native (iOS) sheet rows mirror the web body below.
 	const metaDetail = $derived.by(() => {
 		if (!block) return '';
 		const parts = [rangeLabel, block.kind, `${block.energy} energy`];
@@ -254,8 +243,8 @@
 			rows.push({ id: 'waits', kind: 'text', label: `Waits on ${block.blockedBy}.` });
 		{
 			const src = sourceLink(block);
-			// A source Pendi doesn't own is a statement, not an action: no tappable
-			// row, because there is nowhere in the app it could honestly go.
+			// A source Pendi doesn't own is a statement, not an action: nowhere in
+			// the app is somewhere a tap could honestly go.
 			if (src?.href) rows.push({ id: 'source', label: src.label, sfSymbol: src.sfSymbol });
 			else if (src)
 				rows.push({
@@ -380,8 +369,8 @@
 			<p class="text-sm leading-relaxed">{block.recommendation}</p>
 		{/if}
 		{#if block.activation?.firstStep || block.activation?.ifThen}
-			<!-- Activation scaffold (docs/ATTENTION_STYLE.md): the tiny first step
-			     and the if-then plan, rendered gently; never a demand. -->
+			<!-- The activation scaffold (docs/ATTENTION_STYLE.md), rendered gently and
+			     never as a demand. -->
 			<div class="space-y-1 rounded-lg border border-dashed p-2.5 text-sm">
 				{#if block.activation.firstStep}
 					<p class="leading-snug">

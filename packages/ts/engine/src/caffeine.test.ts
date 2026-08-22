@@ -5,10 +5,9 @@ import { CAFFEINE_TUNING } from "./catalog.js";
 import { generateDayPlan } from "./index.js";
 
 /**
- * Caffeine is the one input whose effect outlives the block that delivered it,
- * which is exactly why it gets its own kernel instead of riding the 75-minute
- * activity one. These pin the shape of that curve — not the exact numbers,
- * which are tunables, but the pharmacology the numbers are supposed to encode.
+ * Caffeine outlives the block that delivered it, so it gets its own kernel
+ * rather than riding the 75-minute activity one. These pin the SHAPE of that
+ * curve — the pharmacology, not the tunable numbers encoding it.
  */
 
 const at = (minutes: number): PlanBlock =>
@@ -31,9 +30,8 @@ const at = (minutes: number): PlanBlock =>
 
 describe("caffeine kernel", () => {
   it("has to be absorbed before it does anything", () => {
-    // The lift is near zero at the first sip and climbs — a single decaying
-    // exponential (every other activity kernel) would peak instantly, which is
-    // not how drinking a coffee works.
+    // A single decaying exponential — every other activity kernel — would peak
+    // instantly, which is not how drinking a coffee works.
     expect(caffeineLift(130, 0)).toBe(0);
     expect(caffeineLift(130, 5)).toBeLessThan(caffeineLift(130, 30));
     expect(caffeineLift(130, 30)).toBeLessThan(caffeineLift(130, 60));

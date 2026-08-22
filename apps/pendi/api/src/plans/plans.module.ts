@@ -20,10 +20,9 @@ import { ClaudeGenerator } from './claude.generator';
 
 @Module({
   imports: [WeatherModule, NotificationsModule],
-  // `PlanConflictsController` is registered FIRST deliberately. `PlansController`
-  // ends with `@Get(':date.ics')`, and a single-segment pattern must never get
-  // the chance to swallow `/plans/conflicts/...`; declaring the specific routes
-  // ahead of the parameterised ones costs nothing and removes the question.
+  // FIRST deliberately: `PlansController` ends with `@Get(':date.ics')`, and a
+  // single-segment pattern must never get the chance to swallow
+  // `/plans/conflicts/...`.
   controllers: [PlanConflictsController, PlansController],
   providers: [
     PlansService,

@@ -55,6 +55,60 @@ brand name is debt every future provider pays.
   into. When in doubt, ask: "does adding a provider force a type change here?" If
   yes, it's pollution — key it by the enum instead.
 
+## Comments & Self-Documenting Code (required)
+
+**The code says what it does; a comment says only what the code cannot.** Names,
+types and small functions carry the meaning. A comment that restates them is not
+free — it is a second copy of the truth that no compiler checks, no test fails
+on, and no reviewer diffs, so it rots into a confident lie while the code beside
+it stays right. Prose is the most expensive thing you can put in a source file.
+Spend it only on what the reader cannot recover from the code, and spend it in a
+line or two. The rule, concretely:
+
+- **Never explain an abstraction you are only USING.** How `ResponsiveModal`
+  picks its variant, why `keyboard.ts` re-asserts an inset, what the nav pill
+  does with `--sysnav-inset-bottom` — those are their own files' contracts, and a
+  call site that restates one creates N copies that all go stale the day the
+  contract moves. The reader who needs it can open the file; the reader who
+  doesn't was never served by a paragraph. Name the module or say nothing.
+- **A comment describes the code, never its history.** No "previously we branched
+  on `cw < 150`", no "this used to be hand-kept and drifted", no "fix for the
+  159 px wrap". The diff and the commit message already own that story, and they
+  stay true because nobody has to maintain them. A file that narrates its own
+  past teaches the next reader a version of the code that no longer exists.
+- **Never restate the next line.** `// set the user's name` above
+  `user.name = x` is noise. If a line needs translating into English, the line is
+  the problem.
+- **Cut what made the comment necessary, not just the comment.** A paragraph
+  explaining a dense expression is a request for a named intermediate; a banner
+  splitting a file into `// ---- Helpers ----` is a request for a second file.
+  Prefer the rename, the extraction, the type — those the compiler keeps honest.
+- **A module header is a few lines: what this is, and the doc of record.**
+  `docs/SCHEDULING.md`, `docs/COMPARISONS.md`, `docs/BOT.md`, `DESIGN.md` and
+  their siblings are where design reasoning belongs, and a link to one stays true
+  because the doc is maintained. An algorithm narrated at the top of a file is a
+  spec nobody updates — put it in `docs/` and point at it.
+- **Exported API gets the same rule, not a JSDoc exemption.** A shared package's
+  public symbols are still code, and `isPendingFor(c, userId)` needs no paragraph.
+  But the bound is what a comment DOES, not how long it is. One that merely
+  disambiguates a name gets one line — a unit, a coordinate space, an ordering
+  guarantee, a range. One that states an invariant the caller must uphold, or what
+  an ABSENT field means on the wire, earns the sentences it takes to say precisely,
+  because a wire contract carries obligations no compiler checks and no test on
+  this side of it can fail. What never stays is the ARGUMENT for the rule: that
+  belongs in the doc of record, with the type pointing at it.
+- **Where a comment IS the right answer:** a WHY the code cannot show. A platform
+  bug and its workaround (Android's WebView reporting
+  `env(safe-area-inset-bottom)` as 0); an invariant the caller must uphold; a
+  deliberate deviation that reads as a mistake; an issue link; a
+  `@ts-expect-error` justification; a `TODO` with an owner; a license header; a
+  generated-file marker. These are load-bearing — they are what stops a future
+  change from reintroducing a real failure. Keep them, and keep them short.
+
+When in doubt, ask: "if I delete this, what does a reader lose that they could
+not have worked out?" If the answer is nothing, it was never documentation — it
+was narration.
+
 ## Design & Product (required reading for any UI work)
 
 The visual and product direction lives in [`DESIGN.md`](DESIGN.md) and
@@ -199,15 +253,23 @@ DEFAULT for a compound prompt, not an optimization to reach for when a task look
   implementing agent. That agent may reject a finding it believes is wrong, but must
   say so explicitly, so the rejection goes back to the reviewers instead of quietly
   disappearing.
+- **A comment is not how a track answers a finding.** This loop has a failure mode
+  that runs one way only: prose is the cheapest thing an implementer can add under
+  review, so a round spent justifying the code in a new paragraph closes the finding
+  and leaves the file worse. Excess narration is itself a **vision finding** (see
+  "Comments & Self-Documenting Code") — a reviewer who accepts an essay as the answer
+  to "why is this right?" is not holding the line, and an implementer answers by
+  making the code obvious or by saying nothing.
 - **Tell the reviewers that an empty findings array is the correct answer for work
   that is actually right.** Without that line they invent findings to look thorough,
   and every track burns its round cap on nits.
 - **Cap the loop at three rounds** and surface anything still contested to the
   developer rather than looping forever. A contested track is held OUT of the merge
   tournament — nothing gets merged on a timer.
-- **Rebuild/restart the dev containers** (packages-watch, then api/web, per the
-  container workflow above) so the developer can review the result running live, and
-  report what changed per system.
+- **Rebuild/restart the dev containers** (packages-watch first, then api/web) so the
+  developer can review the result running live, and report what changed per system.
+  `docker restart` leaves the previous ready-marker in place, so check its **mtime**
+  rather than its existence — a stale marker is how a rebuild reports a false green.
 
 ### Which model runs which role
 

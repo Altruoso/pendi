@@ -25,7 +25,7 @@ const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 export class JournalController {
   constructor(private readonly journal: JournalService) {}
 
-  /** Entries in [from, to] (inclusive ISO dates) — the digest can prefetch. */
+  /** Inclusive at both ends. */
   @Get()
   byRange(
     @CurrentUserId() userId: string,
@@ -38,7 +38,7 @@ export class JournalController {
     return this.journal.byRange(userId, from, to);
   }
 
-  /** Full save (used on first write / explicit save). */
+  /** Replaces the day wholesale, unlike the PATCH below. */
   @Post()
   save(
     @Body() body: unknown,
@@ -49,7 +49,6 @@ export class JournalController {
     return this.journal.save(userId, parsed.data);
   }
 
-  /** The day's entry, or null when nothing was written that day. */
   @Get(':date')
   getForDate(
     @CurrentUserId() userId: string,
@@ -59,7 +58,7 @@ export class JournalController {
     return this.journal.getForDate(userId, date);
   }
 
-  /** Debounced autosave from the editor — merges content for the date. */
+  /** MERGES, because this is the editor's debounced autosave. */
   @Patch(':date')
   update(
     @Body() body: unknown,

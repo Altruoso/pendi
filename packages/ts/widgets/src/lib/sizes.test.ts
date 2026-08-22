@@ -1,31 +1,19 @@
 /**
- * The tier ladder, pinned against the boards the app really renders.
+ * The tier ladder, pinned against the boards the app really renders (DESIGN.md
+ * §"The boxes are small, and they are known").
  *
- * `contentTier` is a calibration, and a calibration nobody enumerates drifts the
- * first time someone "just nudges" a threshold. So this does not test the
- * function against itself: it reconstructs the board's own geometry (square
- * cells, `cellHeight = boardWidth / columns`, gridstack's margin taken off BOTH
- * sides of every axis) for every device in DESIGN.md's measurement table, and
- * asserts the tier of every box those boards can actually produce — in view mode
- * AND with the edit-mode drag pill, which is a whole list row of height.
+ * A calibration nobody enumerates drifts the first time someone "just nudges" a
+ * threshold, so this does not test the function against itself: it reconstructs each
+ * board's geometry from `spanContentPx`/`BOARD_MARGIN_PX`/`EDIT_PILL_PX` — the same
+ * constants the board and the dev gallery use, never a hard-coded copy — and asserts
+ * the tier of every box those boards can produce, in view mode AND with the edit pill.
  *
- * The geometry comes from `spanContentPx`/`BOARD_MARGIN_PX`/`EDIT_PILL_PX`, the
- * same constants the board and the dev gallery use. Hard-coding it here is how
- * the first version of this file pinned a box 8px too big on both axes and
- * called it ground truth.
- *
- * The strong claims it proves:
- *  - on a grid wide enough to hold every size token, the pixel-driven tier
- *    reproduces the token-driven `shapeOf` EXACTLY (divergences enumerated, not
- *    excused);
- *  - the pre-measure fallback is never LARGER than the tier that replaces it, on
- *    any board, at any token, in either mode — "a first paint can never be the
- *    frame that overflows", proven rather than asserted;
- *  - the tier is monotone in both axes below `rich`, `rich`'s one deliberate
- *    non-monotone edge (a banner stays a banner however long it gets) is
- *    unreachable on every board we ship, and the SHELL — the thing every widget
- *    is handed a box by — reproduces the ladder rather than shifting it by its
- *    own chrome.
+ * The strong claims: the pixel-driven tier reproduces the token-driven `shapeOf`
+ * exactly wherever the grid holds every token (divergences enumerated, not excused);
+ * the pre-measure fallback is never LARGER than the tier that replaces it, on any
+ * board, at any token, in either mode; the tier is monotone in both axes below
+ * `rich`, whose one deliberate non-monotone edge no shipped board can reach; and the
+ * SHELL reproduces the ladder rather than shifting it by its own chrome.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -71,10 +59,9 @@ const BOARDS: Board[] = [
 	{ label: '360 phone', type: 'mobile', width: 320 },
 	{ label: '390 phone', type: 'mobile', width: 350 },
 	{ label: '430 phone', type: 'mobile', width: 390 },
-	// The mobile band runs to a 767px viewport, not to 430: `getDeviceType()`
-	// puts everything under 768 on the 2-column board, and `max-w-2xl px-5` caps
-	// the board at 632. An iPad mini in portrait, an unfolded Fold, or a window
-	// dragged to 632–767 lands here — and its 2×1 is BIGGER than a desktop 3×2.
+	// The mobile band runs to a 767px viewport, not to 430: everything under 768 is on
+	// the 2-column board, capped at 632 by `max-w-2xl px-5`. Its 2×1 is BIGGER than a
+	// desktop 3×2.
 	{ label: '744 iPad mini portrait', type: 'mobile', width: 632 },
 	{ label: '834 tablet', type: 'tablet', width: 786 },
 	{ label: '1440 desktop', type: 'desktop', width: 1152 }
@@ -109,10 +96,9 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 
 describe('the measurement table', () => {
 	it('takes the gutter off BOTH sides of every axis', () => {
-		// The bug this pins: gridstack insets `.grid-stack-item-content` on all
-		// four sides, so a span loses 2× the margin per axis, not 1×. Getting this
-		// wrong makes every documented box 8px too big — in the direction that
-		// hides clipping.
+		// gridstack insets `.grid-stack-item-content` on all four sides, so a span
+		// loses 2× the margin per axis. Taking it once makes every documented box 8px
+		// too big — in the direction that hides clipping.
 		expect(spanContentPx(140, 1)).toBe(140 - 2 * BOARD_MARGIN_PX);
 		expect(spanContentPx(140, 2)).toBe(2 * 140 - 2 * BOARD_MARGIN_PX);
 	});
@@ -147,7 +133,7 @@ describe('the measurement table', () => {
 	});
 
 	it('takes the drag pill off the height in edit mode', () => {
-		// 26px is nearly a whole list row: a layout that only fits in view mode
+		// 26px is nearly a whole list row, so a layout that only fits in view mode
 		// overflows the moment the user starts arranging the board.
 		expect(spanH(BOARDS[0], 1, true)).toBe(124 - EDIT_PILL_PX);
 		expect(spanH(BOARDS[0], 2, true)).toBe(264 - EDIT_PILL_PX);
@@ -156,9 +142,9 @@ describe('the measurement table', () => {
 
 describe('contentTier', () => {
 	it('never calls a real board cell `nano` — not even while editing', () => {
-		// `nano` is a floor for previews and denser grids — if a shipped board can
-		// reach it, the threshold is wrong, not the board. The smallest box the
-		// board hands out is 124 × 98 (a 1×1 on a 320 phone, in edit mode).
+		// `nano` is a floor for previews and denser grids: if a shipped board reaches
+		// it, the threshold is wrong, not the board. The smallest box the board hands
+		// out is 124 × 98 — a 1×1 on a 320 phone, in edit mode.
 		for (const b of BOARDS) {
 			for (const editing of [false, true]) {
 				for (let w = 1; w <= columnsOf(b); w++) {
@@ -186,11 +172,10 @@ describe('contentTier', () => {
 	});
 
 	it('agrees with shapeOf for every phone-fitting token except the tower', () => {
-		// A 2-column phone can only hold spans up to 2 wide; gridstack clamps the
-		// rest. Of the tokens that fit, only `tower` (2×3) is small enough on a
-		// narrow phone to fall short of `rich` — enumerated below rather than
-		// excused. The 744 board is excluded and pinned separately: its cells are
-		// so much larger that the token's intended shape stops being the answer.
+		// A 2-column phone holds spans up to 2 wide and gridstack clamps the rest. Of
+		// the tokens that fit, only `tower` (2×3) is small enough on a narrow phone to
+		// fall short of `rich`. The 744 board is pinned separately: its cells are so
+		// much larger that the token's intended shape stops being the answer.
 		for (const b of BOARDS.filter((x) => columnsOf(x) === 2 && x.width < 632)) {
 			for (const { size, clamped, w, h } of boxesFor(b)) {
 				if (clamped || size === 'tower') continue;
@@ -200,11 +185,9 @@ describe('contentTier', () => {
 	});
 
 	it('reads the 744 mobile board by its PIXELS, not by its token', () => {
-		// The row the first version of the measurement table left out. This is
-		// still `getDeviceType()`'s 2-column MOBILE board, but a 1×1 on it is
-		// 300 × 300 — bigger than a desktop 2×2 — so every token reads a tier or
-		// two above its shape. A `tile` here is not a thumbnail, and a widget that
-		// renders its micro layout leaves 70% of the box dead (rule 3).
+		// Still the 2-column MOBILE board, but a 1×1 on it is 300 × 300 — bigger than
+		// a desktop 2×2 — so every token reads a tier or two above its shape. A `tile`
+		// here is not a thumbnail: a micro layout leaves 70% of the box dead (rule 3).
 		const b = BOARDS.find((x) => x.width === 632)!;
 		const tiers = Object.fromEntries(
 			boxesFor(b).map(({ size, w, h }) => [size, contentTier(w, h)])
@@ -223,9 +206,8 @@ describe('contentTier', () => {
 	});
 
 	it('caps `rich` on aspect: a long, short box is a banner, not a panel', () => {
-		// The failure this exists to stop, on the same board as the bug report: a
-		// mobile 2×1 at a 744 viewport is 616 × 300, which clears both `rich`
-		// minimums. Without the ceiling every `wide`/`banner` widget would paint
+		// A mobile 2×1 at a 744 viewport is 616 × 300, which clears both `rich`
+		// minimums — so without the ceiling every `wide`/`banner` widget would paint
 		// the fullest panel layout inside a 2:1 strip.
 		expect(contentTier(616, 300)).toBe('card');
 		expect(616 / 300).toBeGreaterThan(RICH_MAX_ASPECT);
@@ -248,14 +230,12 @@ describe('contentTier', () => {
 	});
 
 	it('puts the ceiling clear of the edit pill, which is why it is not 2', () => {
-		// The obvious ceiling is 2:1 and it is WRONG: the boundary would sit INSIDE
-		// the 26px the drag pill takes, so a 744-board `tall` would be `card` at
-		// rest and `rich` the moment the user started arranging — a SHRINKING box
-		// promoted to the fullest layout, the exact failure the ladder prevents.
-		//
-		// This pins the window rather than the choice: the ceiling has to be above
-		// the longest box that must still be `rich` and below the shortest that
-		// must not, and 26px of pill has to fit in the gap on both sides.
+		// The obvious ceiling is 2:1 and it is WRONG: the boundary would sit INSIDE the
+		// 26px the drag pill takes, so a 744-board `tall` would be `card` at rest and
+		// `rich` the moment the user started arranging — a SHRINKING box promoted to
+		// the fullest layout. So this pins the WINDOW rather than the choice: above
+		// the longest box that must still be `rich`, below the shortest that must not,
+		// with 26px of pill fitting in the gap on both sides.
 		let mustBeRich = 0; // longest 3×2 / 2×3 that still has to reach `rich`
 		let mustNotBeRich = Infinity; // shortest 1×2 / 2×1 that must stay `card`
 		for (let cell = 100; cell <= 1200; cell++) {
@@ -294,8 +274,6 @@ describe('contentTier', () => {
 	});
 
 	it('pins the phone 1×1 and 2×1 boxes that caused the bug', () => {
-		// The old `pixelDensity` called both of these "full" and every widget
-		// rendered its largest layout inside them.
 		expect(contentTier(124, 124)).toBe('micro');
 		expect(contentTier(159, 159)).toBe('micro');
 		expect(contentTier(179, 179)).toBe('micro');
@@ -305,9 +283,8 @@ describe('contentTier', () => {
 	});
 
 	it('demotes a 2×3 tower to `card` on the phones where it really is smaller', () => {
-		// 264×404 on a 320 phone has neither a 432 long side nor the room the
-		// extras assume; 304×464 on a 360 phone does. This is the whole point of
-		// measuring instead of trusting the token.
+		// 264×404 on a 320 phone has neither a 432 long side nor the room the extras
+		// assume; 304×464 on a 360 phone does.
 		const towerTier = (b: Board, editing = false) => contentTier(spanW(b, 2), spanH(b, 3, editing));
 		expect(towerTier(BOARDS[0])).toBe('card'); // 320 → 264×404
 		expect(towerTier(BOARDS[1])).toBe('rich'); // 360 → 304×464
@@ -319,15 +296,10 @@ describe('contentTier', () => {
 	});
 
 	it('is monotone in both axes below `rich`, so a box that shrinks can only demote', () => {
-		// Why it matters: the edit pill, a narrower window and a smaller size token
-		// all only ever REMOVE pixels. If the tier could rise as the box shrank, a
-		// widget could be handed a larger layout for a smaller box — the exact
-		// failure this ladder exists to prevent. Checked on a grid dense enough to
-		// straddle every threshold.
-		//
-		// Capped at `card`, because `rich`'s aspect ceiling is deliberately NOT
-		// monotone in a single axis (see the next test): everything below it is
-		// pure threshold comparison and monotone without exception.
+		// The edit pill, a narrower window and a smaller token all only ever REMOVE
+		// pixels, so a tier that could RISE as the box shrank would hand a widget a
+		// larger layout for a smaller box. Capped at `card`, because `rich`'s aspect
+		// ceiling is deliberately not monotone in a single axis (see the next test).
 		const cap = (t: ContentTier) => (tierAtMost(t, 'card') ? t : 'card');
 		const axis = [40, 80, 99, 100, 124, 179, 223, 224, 264, 304, 404, 432, 464, 575, 900];
 		for (const w of axis) {
@@ -350,11 +322,11 @@ describe('contentTier', () => {
 	});
 
 	it('has exactly one non-monotone edge, and no shipped board can reach it', () => {
-		// The cost of the aspect ceiling, stated rather than hidden: at a fixed
-		// short side, growing the LONG side eventually demotes `rich` → `card`.
-		// That IS the intended reading — a 3:1 box is a banner however long it
-		// gets — but it means "a bigger box is never a smaller tier" only holds
-		// where a real board can put you.
+		// The cost of the aspect ceiling, stated rather than hidden: at a fixed short
+		// side, growing the LONG side eventually demotes `rich` → `card`. That IS the
+		// intended reading — a 3:1 box is a banner however long it gets — but it means
+		// "a bigger box is never a smaller tier" only holds where a real board can put
+		// you.
 		expect(contentTier(464, 304)).toBe('rich'); // 1.53:1 — a tower
 		expect(contentTier(900, 304)).toBe('card'); // 2.96:1 — a banner
 
@@ -369,9 +341,9 @@ describe('contentTier', () => {
 					`${b.label} ${size} editing`
 				).toBeLessThanOrEqual(tierRank(contentTier(w, h)));
 			}
-			// 2. a smaller span, in either axis. Only spans a TOKEN can produce —
-			//    `SIZE_SPANS` tops out at 3 columns, so a 4-wide span on a tablet is
-			//    not a box any widget can be handed however many columns the grid has.
+			// 2. a smaller span, in either axis. Only spans a TOKEN can produce:
+			//    `SIZE_SPANS` tops out at 3 columns, so a 4-wide span is not a box any
+			//    widget can be handed however many columns the grid has.
 			const maxSpanW = Math.min(columnsOf(b), 3);
 			for (const editing of [false, true]) {
 				for (let w = 1; w <= maxSpanW; w++) {
@@ -425,10 +397,9 @@ describe('the pre-measure fallback', () => {
 	});
 
 	it('never resolves to `rich`, whatever the token claims', () => {
-		// `shapeOf('tower')` is `rich`, and a 2×3 tower IS placeable on a
-		// 2-column phone board, where it measures 264×404 — so passing the raw
-		// shape paints the fullest layout inside the narrowest two-cell box on the
-		// board. The cap is what makes the fallback safe.
+		// `shapeOf('tower')` is `rich`, and a 2×3 tower IS placeable on a 2-column
+		// phone board, where it measures 264×404 — so the raw shape paints the fullest
+		// layout inside the narrowest two-cell box on the board.
 		for (const size of ALL_SIZES) {
 			expect(fallbackTierOf(size), size).not.toBe('rich');
 			expect(contentTier(0, 0, fallbackTierOf(size)), size).not.toBe('rich');
@@ -469,18 +440,17 @@ describe('the tier ordering', () => {
 	});
 
 	it('answers width and height with the axis flags, never with the ladder', () => {
-		// The trap, pinned: `rail` outranks `strip` (it can stack rows), but it is
-		// the NARROWEST box on the board. A widget asking "have I room for a label
-		// beside the value?" with `tierAtLeast(t, 'strip')` gets a yes inside
-		// 124px. `isWide` is the question it meant to ask.
+		// The trap, pinned: `rail` outranks `strip` because it can stack rows, but it
+		// is the NARROWEST box on the board — so "have I room for a label beside the
+		// value?" asked as `tierAtLeast(t, 'strip')` gets a yes inside 124px.
 		expect(tierAtLeast('rail', 'strip')).toBe(true);
 		expect(isWide('rail')).toBe(false);
 		expect(isTall('rail')).toBe(true);
 		expect(isWide('strip')).toBe(true);
 		expect(isTall('strip')).toBe(false);
 		// `nano` and `micro` are one cell in BOTH axes, so both flags are false —
-		// which is the safe answer, and the reason a widget reads the flags instead
-		// of inferring width from a rank.
+		// the safe answer, and the reason a widget reads the flags rather than
+		// inferring width from a rank.
 		expect([isWide('nano'), isTall('nano'), isWide('micro'), isTall('micro')]).toEqual([
 			false,
 			false,
@@ -527,8 +497,7 @@ describe('the tier ordering', () => {
 
 describe('the aspect facts', () => {
 	it('answers orientation from ONE threshold, in both directions', () => {
-		// The API those eleven `cw / ch > 1.9` / `> 1.6` branches were reaching
-		// for. Balanced is a real answer: both flags false.
+		// Balanced is a real answer: both flags false.
 		const strip = contentBox(264, 124);
 		expect(strip.landscape).toBe(true);
 		expect(strip.portrait).toBe(false);
@@ -553,16 +522,12 @@ describe('the aspect facts', () => {
 });
 
 describe('the box the SHELL hands `children`', () => {
-	// The defect this exists to catch: the shell measures TWO boxes and used to
-	// derive the tier from the inner one. `TIER_BREAKPOINTS` is calibrated against
-	// the CELL, so a body that has already lost a border, two paddings and a
-	// header reads a whole tier or two low — on a 320 phone `tall` and `column`
-	// reported `nano`, and on a desktop `panel` and `tower` never reached `rich`.
-	// A widget obeying the documented ladder would then render ONE NUMBER inside a
-	// 98 × 356 box.
-	//
-	// So this reconstructs the shell's own chrome — from the shell's own exported
-	// constants, never a copy — and asserts against the CELL's tier.
+	// The defect this catches: the shell measures TWO boxes, and `TIER_BREAKPOINTS` is
+	// calibrated against the CELL, so a tier taken from a body that has already lost a
+	// border, two paddings and a header reads a whole tier or two low — a 320-phone
+	// `tall` reports `nano`, and a desktop `panel` never reaches `rich`. So this
+	// reconstructs the shell's chrome from its own exported constants, never a copy,
+	// and asserts against the CELL's tier.
 	const shellBox = (frameW: number, frameH: number, headerFrom: ContentTier = 'strip') => {
 		const tier = contentTier(frameW, frameH);
 		const header = tier !== 'nano' && tierAtLeast(tier, headerFrom);
@@ -593,9 +558,8 @@ describe('the box the SHELL hands `children`', () => {
 	});
 
 	it('never hands a real board cell `nano`', () => {
-		// The direct form of the bug: `contentBox(bodyW, bodyH)` made a 320-phone
-		// `tall` (124 × 264 cell → 98 × 208 body) `nano` — ONE GLYPH, no header —
-		// and a `block` `strip`.
+		// The direct form: `contentBox(bodyW, bodyH)` makes a 320-phone `tall`
+		// (124 × 264 cell → 98 × 208 body) `nano` — one glyph, no header.
 		for (const b of BOARDS) {
 			for (const editing of [false, true]) {
 				for (const { size, w, h } of boxesFor(b, editing)) {
@@ -622,8 +586,7 @@ describe('the box the SHELL hands `children`', () => {
 	});
 
 	it('still leaves the body room for at least one row, everywhere', () => {
-		// The body's PIXELS are still the body's — the point of the fix is that the
-		// tier comes from the frame, not that the chrome is free. The smallest box
+		// The tier comes from the frame; the chrome is still not free. The smallest box
 		// the board hands out is 124 × 98, and one row has to survive it.
 		for (const b of BOARDS) {
 			for (const editing of [false, true]) {
@@ -677,9 +640,9 @@ describe('rowsThatFit', () => {
 
 describe('rowsIn', () => {
 	it('subtracts the widget’s own chrome ONCE, from the body it was given', () => {
-		// The trap rule 2 used to set: `box.h` is the WHOLE body, and every
-		// first-party widget puts fixed chrome in it (an add-input, a hero, a
-		// legend). Following the law literally re-introduced the overflow.
+		// `box.h` is the WHOLE body, and every first-party widget puts fixed chrome in
+		// it (an add-input, a hero, a legend), so a bare `rowsThatFit(box.h, …)`
+		// budgets that height twice and re-introduces the overflow.
 		const box = contentBox(264, 264); // a 320-phone block
 		expect(rowsIn(box)).toBe(rowsThatFit(box.h, 20, 4));
 		expect(rowsIn(box, { reserve: 40 })).toBe(rowsThatFit(box.h - 40, 20, 4));

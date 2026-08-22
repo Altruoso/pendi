@@ -67,14 +67,12 @@ describe("weeklyCapacity — the forecast, from the skeleton", () => {
     const none = weeklyCapacity(withCommitments(work({ commuteMin: 0 })));
     const far = weeklyCapacity(withCommitments(work({ commuteMin: 30 })));
     expect(far.MO.freeMin).toBeLessThan(none.MO.freeMin);
-    // Only the day the commitment runs; Saturday is untouched.
     expect(far.SA.freeMin).toBe(none.SA.freeMin);
   });
 
   it("insideCommitment: headspaceMin is the answer when declared", () => {
     const cap = weeklyCapacity(withCommitments(work({ headspaceMin: 90 })));
     expect(cap.MO.insideCommitment["c-work"]).toBe(90);
-    // Not a day it runs — no entry at all.
     expect(cap.SA.insideCommitment["c-work"]).toBeUndefined();
   });
 
@@ -152,8 +150,8 @@ describe("typicalProjectBudgetMin — one honest scalar", () => {
   });
 
   it("takes the MEDIAN, so one wide weekend does not speak for the week", () => {
-    // Five booked weekdays and two open weekend days: the median day is a
-    // booked one, and the answer must reflect the week people actually live.
+    // Five booked weekdays and two open weekend days, so the median day is a
+    // booked one.
     const cap = weeklyCapacity(
       withCommitments(work({ start: "07:30", end: "22:00" })),
     );
@@ -178,7 +176,7 @@ describe("commitmentOfBlock — identity, not resemblance", () => {
   it("an exact span match is that commitment, even nested in a label twin", () => {
     const s = spans(cA, cB);
     expect(commitmentOfBlock(s, 540, 1020, "Work")?.id).toBe("c-a");
-    // The bug this exists for: cB is contained in cA and wears its label.
+    // cB is contained in cA and wears its label.
     expect(commitmentOfBlock(s, 540, 660, "Work")?.id).toBe("c-b");
   });
 
@@ -189,8 +187,8 @@ describe("commitmentOfBlock — identity, not resemblance", () => {
   });
 
   it("a block floating inside with no shared edge belongs to nobody", () => {
-    // A 10:00 standup inside the workday is occupied time, not a segment of it
-    // — even if someone named it "Work".
+    // A 10:00 standup inside the workday is occupied time, not a segment of it,
+    // even when someone named it "Work".
     expect(commitmentOfBlock(spans(cA), 600, 660, "Work")).toBeUndefined();
   });
 

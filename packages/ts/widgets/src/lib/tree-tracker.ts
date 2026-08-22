@@ -1,8 +1,6 @@
-// What a tree widget counts each day. The tree is a generic per-day tally: water
-// the tree → +1 of whatever you're tracking (cups of water, times you stood up,
-// walks, …). Both the description (label/unit/symbol/colours/goal) and the daily
-// counts live on the placement config, so each tree is self-contained and persists
-// across days — exactly like tree growth (`waters`). No server metric, no AI.
+// What a tree widget counts each day: watering it is +1 of whatever the placement
+// tracks (cups of water, times you stood up, …). Description AND daily counts live
+// on the placement config, so each tree is self-contained — no server metric.
 
 export interface TrackerConfig {
 	/** What's being tracked, e.g. "Water you drank" or "Times I stood up". */

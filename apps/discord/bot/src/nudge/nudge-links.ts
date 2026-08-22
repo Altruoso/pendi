@@ -1,56 +1,39 @@
 // Where a nudge's button sends somebody.
 //
-// **This is the THIRD hand-written mirror of one contract, and that is a cost
-// worth naming rather than hiding.** `deepLinkForPush` (`@pendi/app-core`) and
-// `deepLinkPath` (the web service worker's plain-JS twin) already say where each
-// notification kind opens, and they can disagree with no typecheck to catch it —
-// their own comments say so. This file is a third voice in that conversation. It
-// exists because the bot cannot import either (one is a Svelte package, the
-// other is a static file served to browsers) and because a nudge whose button
-// leads nowhere is worse than a nudge with no button.
+// **This is the THIRD hand-written mirror of one contract**, beside
+// `deepLinkForPush` (`@pendi/app-core`) and `deepLinkPath` (the web service
+// worker's plain-JS twin), and the three can disagree with no typecheck to
+// catch it. The bot can import neither — one is a Svelte package, the other a
+// static file served to browsers.
 //
-// It is kept honest by being SMALLER than they are instead of equal to them. It
-// only claims a route where the chat wire actually carries what that route
-// needs; everywhere else it lands on the surface that lists the thing, which is
-// the same fallback the other two take when a router "cannot place it". So the
-// ways this can drift are limited to a path being renamed — never to it pointing
-// at the wrong person's data.
+// **It is kept honest by being SMALLER than they are rather than equal**: it
+// claims a route only where the chat wire actually carries what that route
+// needs, and lands on the listing surface everywhere else. So this can drift
+// over a renamed path and never over pointing at the wrong person's data.
 //
-// ── What can be addressed, and what genuinely cannot ───────────────────────
-// `ChatNudgeData` keeps `kind`, `entityId`, `date` and `collapseTag`, and drops
-// every id that is a Pendi user id or joins two nudges back to one. Five kinds
-// survive that carrying something a route could take, and THREE of them have a
-// route on the web that actually consumes it:
+// `ChatNudgeData` keeps `kind`, `entityId`, `date` and `collapseTag`, dropping
+// every id that is a Pendi user id or joins two nudges back to one. What
+// survives, and what genuinely cannot be addressed:
 //
-//   planBlock  — `entityId` is the block's `uid` and the day surface takes it as
-//                `?focus=`. A real deep link.
-//   comparison — a TRACKER comparison sends `entityId` and `/social/compare/:id`
-//                takes it: a real deep link.
-//   mediaComparison — the watching-together twin, on `/social/watch/:id`. It is
-//                a SEPARATE kind because `comparison`'s id addresses the tracker
-//                table, so one kind for both would open the wrong record. NOTHING
-//                PUBLISHES IT YET: `media-comparisons.service.ts` still sends
-//                these invitations as `comparison` with the id deliberately
-//                withheld, so they still land on `/social`. The kind and route
-//                exist so that publisher can be switched over. The guard below
-//                outlives the switch either way — those id-less payloads are in
-//                inboxes and on devices now — and it is not defensive tidiness:
-//                it is the reason a watching-together invitation reaches Discord
-//                as a working button rather than `/social/watch/undefined`.
-//   reminder   — `entityId` IS carried, but no route consumes it: both existing
-//                routers send `reminder` to `/todos` and never look at the id.
-//                So the honest destination is the list, and the id is not smuggled
+//   planBlock  — `entityId` is the block's `uid`, taken as `?focus=`. Real.
+//   comparison — a TRACKER comparison's id, taken by `/social/compare/:id`.
+//   mediaComparison — the watching-together twin, on `/social/watch/:id`. A
+//                SEPARATE kind because `comparison`'s id addresses the tracker
+//                table. **NOTHING PUBLISHES IT YET** —
+//                `media-comparisons.service.ts` still sends these as
+//                `comparison` with the id withheld — so the guard below is
+//                what makes such an invitation a working button rather than
+//                `/social/watch/undefined`, and it outlives the switch because
+//                those id-less payloads are in inboxes now.
+//   reminder   — `entityId` IS carried, but no route consumes it, so the
+//                honest destination is the list and the id is not smuggled
 //                into a URL that would ignore it.
-//   planTogether — `entityId` is a hangout id OR a meetup id, and the ONLY field
-//                that told them apart was `circleId`, which the narrowing drops
-//                by design. A hangout opens its circle, a meetup has no page at
-//                all, and we cannot tell which we hold — so this lands on
-//                `/social`. Guessing would be a link that is wrong half the time.
-//
-// `rhythmNudge` is a sixth kind whose publishers may send an `entityId`, and it
-// is listed apart because nothing is lost by ignoring it: no per-rhythm route
-// exists on web or native, so Life › You — where rhythms are listed and edited —
-// IS the target rather than a fallback from one.
+//   planTogether — `entityId` is a hangout id OR a meetup id, and the only
+//                field that told them apart was `circleId`, which the
+//                narrowing drops by design. Guessing is a link wrong half the
+//                time.
+//   rhythmNudge — no per-rhythm route exists anywhere, so Life › You IS the
+//                target rather than a fallback from one.
 
 /** Paths, relative to the web origin. Mirrors of the app's own routing — see
  *  the header for what keeps this narrower than the two it mirrors. */
@@ -62,13 +45,9 @@ const LIFE_YOU = '/life?tab=you';
 /** The day surface, which is the app's root. */
 const DAY = '/';
 
-/**
- * The day surface opened ON a block: `/?d=<date>&w=your-day&focus=<uid>`.
- *
- * Degrades a step at a time exactly as the app's own helper does — no uid means
- * just that day, no date means today — so a nudge missing one field still lands
- * somewhere true instead of nowhere.
- */
+/** The day surface opened ON a block. Degrades a step at a time exactly as the
+ *  app's own helper does — no uid means just that day, no date means today — so
+ *  a nudge missing one field still lands somewhere true. */
 function planBlockPath(entityId?: string, date?: string): string {
   const parts: string[] = [];
   if (/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) parts.push(`d=${date}`);

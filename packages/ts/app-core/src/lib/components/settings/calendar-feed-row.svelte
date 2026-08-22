@@ -14,23 +14,14 @@
 
 	// Subscribing to your Pendi plan from another calendar app.
 	//
-	// This used to be a bare `<a href>` to the bearer-authenticated
-	// /plans/calendar.ics. That only ever worked in a browser tab that happened
-	// to be carrying the session cookie: in the native app the link opens an
-	// external browser with no credentials at all (401), and no calendar app on
-	// earth can send a bearer token, so pasting it anywhere useful also 401'd.
+	// The URL is a token-authenticated feed the user COPIES, never a
+	// bearer-authenticated link: no calendar app can send a bearer token, and in the
+	// native app such a link opens an external browser with no credentials at all.
+	// The token IS the credential, so the only way to revoke it is to mint a new one
+	// — which is what "Get a fresh link" does, and why it confirms first.
 	//
-	// The subscription URL is now a token-authenticated feed the user COPIES.
-	// The token is the credential, so the only way to revoke it is to mint a new
-	// one — which is what "Get a fresh link" does, and why it confirms first.
-	//
-	// There are TWO of those links, and they live in ONE row on purpose. The
-	// private one carries the whole plan; the busy-only one carries nothing but
-	// the shape of the day. Two settings rows with near-identical names is a
-	// coin flip every time someone goes looking; sitting the two sections one
-	// above the other is what makes the difference legible. Collapsed sections
-	// keep the modal short (CLAUDE.md: group a tall modal, don't let it scroll
-	// into a wall).
+	// Both links live in ONE row because two settings rows with near-identical names
+	// is a coin flip every time somebody goes looking.
 
 	type CopyTarget = 'webcal' | 'https' | 'busyWebcal' | 'busyHttps';
 
@@ -43,36 +34,30 @@
 	let copied = $state<CopyTarget | undefined>(undefined);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
-	// The private link is what almost everyone opened this for, so it starts
-	// open. The busy link is a deliberate second choice and stays folded — until
-	// it is already switched on, in which case the reason someone is here is
-	// usually to copy or retire it (see `load`).
+	// The busy link is a deliberate second choice and stays folded — unless it is
+	// already switched on, in which case somebody is here to copy or retire it.
 	let privateOpen = $state(true);
 	let busyOpen = $state(false);
 
-	// The busy link's own state. `busyOn` mirrors "the server sent a publicToken"
-	// and is re-synced from every response through `applyFeed`. Owning it locally
-	// rather than reading `feed` straight into the Switch is what lets the OFF
-	// path put the toggle back while the user answers the confirm, and what lets
-	// a failed call revert it.
+	// `busyOn` mirrors "the server sent a publicToken". Owning it locally rather than
+	// reading `feed` straight into the Switch is what lets the OFF path put the
+	// toggle back while the user answers the confirm, and a failed call revert it.
 	let busyOn = $state(false);
 	let busyPending = $state(false);
 	let busyConfirmingOff = $state(false);
 	let busyConfirmingRotate = $state(false);
 
-	// The server derives the URL from the request that asked for it (correct
-	// host + prefix behind any proxy). The client-side builder is the fallback
-	// for anything that answers without one.
+	// The server derives the URL from the request that asked for it, so it is right
+	// behind any proxy; the builder is the fallback for a response without one.
 	const httpsUrl = $derived(
 		feed ? (/^https?:\/\//.test(feed.url) ? feed.url : api.calendarFeedUrl(feed.token)) : ''
 	);
-	// `webcal:` is plain https with the scheme swapped — it's what makes Apple
-	// Calendar / Outlook offer "subscribe" instead of a one-off download. Derive
-	// it, never hardcode a host.
+	// `webcal:` is plain https with the scheme swapped, and is what makes a calendar
+	// app offer "subscribe" instead of a one-off download.
 	const webcalUrl = $derived(httpsUrl.replace(/^https?:\/\//, 'webcal://'));
 
-	// Same two rules for the busy link. A token is only present while the link is
-	// switched on, so an empty string here means "there is nothing to show yet".
+	// A token is only present while the link is switched on, so an empty string here
+	// means "there is nothing to show yet".
 	const busyHttpsUrl = $derived(
 		feed?.publicToken
 			? /^https?:\/\//.test(feed.publicUrl ?? '')
@@ -82,7 +67,6 @@
 	);
 	const busyWebcalUrl = $derived(busyHttpsUrl.replace(/^https?:\/\//, 'webcal://'));
 
-	/** Every response lands here, so the toggle can never drift from the server. */
 	function applyFeed(next: CalendarFeedResponse) {
 		feed = next;
 		busyOn = !!next.publicToken;
@@ -94,8 +78,8 @@
 		loadError = false;
 		try {
 			applyFeed(await api.getCalendarFeed());
-			// Only on the first read: if the busy link is already live, show it
-			// rather than making someone hunt for the thing they turned on.
+			// First read only: an already-live busy link shows itself rather than making
+			// someone hunt for the thing they turned on.
 			busyOpen = busyOn;
 		} catch {
 			loadError = true;
@@ -130,8 +114,8 @@
 			clearTimeout(copyTimer);
 			copyTimer = setTimeout(() => (copied = undefined), 1500);
 		} catch {
-			// Clipboard blocked (insecure context, or the user said no). The URL is
-			// on screen in a selectable field, so this is a nudge, not a failure.
+			// The URL is on screen in a selectable field, so a blocked clipboard is a
+			// nudge rather than a failure.
 			toast.info('Copying is blocked here — select the link and copy it by hand.');
 		}
 	}
@@ -154,7 +138,7 @@
 			void setBusy(true);
 			return;
 		}
-		// Off is a revocation: whoever subscribed stops getting updates. Put the
+		// Off is a revocation: whoever subscribed stops getting updates, so put the
 		// toggle back where it was and ask first.
 		busyOn = true;
 		busyConfirmingRotate = false;

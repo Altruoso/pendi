@@ -3,8 +3,6 @@
 
 import { z } from "zod";
 
-// ── Feeds & in-app reader ────────────────────────────────────────────────────
-
 export const Feed = z.object({
   id: z.string(),
   url: z.string(),

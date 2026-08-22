@@ -7,12 +7,10 @@ export interface ResendConfig {
 }
 
 /**
- * Resend adapter for the real mail API — STUB.
- *
- * It targets Resend's HTTP API (https://resend.com/docs/api-reference/emails)
- * but is unverified against a live account. With no `RESEND_API_KEY` it logs the
- * email instead of sending (so dev/prod-misconfig don't crash). Wire a real key
- * and verify before relying on it in production.
+ * **STUB.** It targets Resend's HTTP API
+ * (https://resend.com/docs/api-reference/emails) but is UNVERIFIED against a
+ * live account — wire a real key and verify before relying on it in production.
+ * With no `RESEND_API_KEY` it logs the email rather than sending it.
  */
 export class ResendMailSender implements MailSender {
   readonly kind = 'resend';

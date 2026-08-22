@@ -1,33 +1,21 @@
 // Reading app.css the way a browser reads it, so code with no browser can still
 // know what a theme looks like.
 //
-// **app.css stays the source of truth. This file is the only thing allowed to
-// know that.** `@pendi/card-images` reads the generated table
-// (`theme-tokens.generated.ts`), never the stylesheet — and the table is
-// regenerated and re-checked by `theme-tokens.test.ts`, which fails the moment
-// app.css and the table disagree. That is the anti-drift mechanism in full: one
-// parser, used by both the generator and the verifier, so "the table is stale"
-// and "the test passes" cannot both be true.
+// **app.css stays the source of truth and this file is the only thing allowed to
+// know that.** card-images reads the generated table
+// (`theme-tokens.generated.ts`), never the stylesheet, and one parser serves both
+// the generator and `theme-tokens.test.ts`'s verifier — so "the table is stale"
+// and "the test passes" cannot both be true. @pendi/ui evaluates the same
+// cascade to measure what each theme × accent pairing actually ships; two
+// parsers would give the stylesheet two meanings.
 //
-// It lives in the engine because `@pendi/ui` needs the same reading for a
-// different question: `token-contrast.test.ts` evaluates the cascade to measure
-// what every theme × accent pairing ACTUALLY ships and holds it to its contrast
-// floor. Two parsers would mean the stylesheet had two meanings.
-//
-// The alternative — transcribing thirty-odd colours per theme by hand — was
-// rejected for the obvious reason and a less obvious one. app.css does not
-// state a theme's palette in one place: `light` declares twenty surface tokens
-// and inherits every kind/energy/lens hue from the bare `:root` block, and the
-// accent blocks lift five of the seven accents on dark families and leave the
-// other two alone. A transcription is therefore a manual CASCADE EVALUATION,
-// which is exactly the kind of thing a person gets right once and never again.
-//
-// So this evaluates the cascade properly rather than pattern-matching it: match
-// each rule against a simulated `<html>` element, order the matches by
-// specificity and then by source position, and let later declarations win. It
-// is a very small subset of CSS — the only selectors that survive
-// {@link parseRootSelector} are compounds on `:root` with no combinator — but
-// within that subset it is the real algorithm, not an approximation of it.
+// It evaluates the cascade rather than pattern-matching it — match each rule
+// against a simulated `<html>`, order by specificity then source position, let
+// later declarations win — because app.css never states a palette in one place:
+// `light` inherits every kind/energy/lens hue from the bare `:root` block, and
+// the accent blocks lift five of the seven accents on dark families. Reading it
+// any other way is a manual cascade evaluation. A very small subset of CSS (see
+// {@link parseRootSelector}), but within it the real algorithm.
 
 /** One `--token: value` set, keyed WITHOUT the leading `--`. */
 export type TokenMap = Record<string, string>;
@@ -54,8 +42,8 @@ interface ParsedSelector {
   needsDark: boolean;
   /** `data-*` attributes the element must carry, exactly. */
   attrs: Record<string, string>;
-  /** Class + attribute + pseudo-class count — CSS specificity's middle column,
-   *  which is the only one that varies among these selectors. */
+  /** CSS specificity's MIDDLE column (class + attribute + pseudo-class count),
+   *  the only one that varies among these selectors. */
   specificity: number;
 }
 
@@ -64,16 +52,16 @@ export interface ExtractedTokens {
   themes: Record<string, TokenMap>;
   /** Each accent's `--primary` family, on a light and a dark family theme. */
   accents: Record<string, { light: TokenMap; dark: TokenMap }>;
-  /** What a `data-style` adds on top of a theme. Theme-independent by design;
-   *  {@link extractTokens} proves that rather than trusting it. */
+  /** What a `data-style` adds on top of a theme. Theme-independent by design,
+   *  which {@link extractTokens} proves rather than trusts. */
   styles: Record<string, TokenMap>;
   /** Each `data-app-font`'s two family stacks, as authored. */
   fonts: Record<string, { sans: string; display: string }>;
   /** The `@theme inline` aliases — `color-primary` → `var(--primary)` — which
    *  is how a `var(--color-kind-work)` written by a chart model resolves. */
   aliases: TokenMap;
-  /** Themes whose rules carry `.dark`, sorted. The dark family, read off the
-   *  stylesheet instead of remembered. */
+  /** Themes whose rules carry `.dark`, sorted — the dark family read off the
+   *  stylesheet rather than remembered. */
   darkThemes: string[];
   /** Every `data-theme` value app.css defines a block for, sorted. */
   themeNames: string[];
@@ -81,16 +69,10 @@ export interface ExtractedTokens {
   accentNames: string[];
 }
 
-/**
- * The real cascade, as a function of the element's state.
- *
- * Exposed so that `theme.ts`'s collapsed three-layer merge — theme, then
- * accent, then style — can be CHECKED against the algorithm it is a shortcut
- * for, across every combination, instead of being trusted because it happens to
- * agree today. The layers are disjoint only by an accident of how app.css is
- * currently written, and {@link extractTokens}'s own guards exist because that
- * kind of accident is exactly what changes.
- */
+/** The real cascade, as a function of the element's state. Exposed so
+ *  `theme.ts`'s collapsed theme→accent→style merge can be CHECKED against the
+ *  algorithm it shortcuts — those layers are disjoint only by an accident of how
+ *  app.css is written today. */
 export function stylesheetCascade(
   css: string,
 ): (state: ElementState) => TokenMap {
@@ -103,15 +85,10 @@ function stripComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
-/**
- * A compound selector on `:root`, or nothing.
- *
- * Rejecting everything else is the load-bearing part. app.css contains a great
- * many rules like `:root[data-style='neobrutalist'] .border-input:not(…)` —
- * real rules, but ones that style a DESCENDANT and declare nothing about the
- * root element's custom properties. Letting one through would import a control's
- * border width into a theme's palette.
- */
+/** A compound selector on `:root`, or nothing. **Rejecting everything else is
+ *  the load-bearing part**: app.css is full of rules like
+ *  `:root[data-style='neobrutalist'] .border-input:not(…)`, and letting one
+ *  through would import a control's border width into a theme's palette. */
 function parseRootSelector(raw: string): ParsedSelector | null {
   const sel = raw.trim();
   const match = /^(\.dark)?:root((?:\[[a-z-]+='[a-z]+'\])*)$/.exec(sel);
@@ -160,11 +137,10 @@ function parseDeclarations(body: string): TokenMap {
  * Walk the stylesheet's top level, collecting the rules that declare custom
  * properties on the root element, plus the `@theme inline` block.
  *
- * At-rules other than `@theme` are skipped WHOLE. That is deliberate and not
- * laziness: `@layer base` contains a second `:root[data-theme='contrast']`
- * block declaring scrollbar tints, and `@media`/`@utility` bodies contain
- * further nested rules. None of them carry palette, and descending into them
- * would mean implementing layer precedence to get the same answer.
+ * **At-rules other than `@theme` are skipped WHOLE, deliberately.** `@layer
+ * base` holds a second `:root[data-theme='contrast']` block of scrollbar tints
+ * and `@media`/`@utility` bodies nest further rules; none carry palette, and
+ * descending would mean implementing layer precedence to reach the same answer.
  */
 function collectRules(css: string): { rules: Rule[]; aliases: TokenMap } {
   const rules: Rule[] = [];
@@ -185,7 +161,6 @@ function collectRules(css: string): { rules: Rule[]; aliases: TokenMap } {
       i++;
       continue;
     }
-    // Found a block: find its matching close brace.
     let depth = 1;
     let j = i + 1;
     while (j < css.length && depth > 0) {
@@ -272,52 +247,33 @@ const ACCENT_TOKENS = ["primary", "primary-foreground", "ring"] as const;
  * Tokens an accent block may legitimately declare that this extractor
  * deliberately does NOT carry.
  *
- * `--primary-mark` is the accent corrected to clear 3:1 on the active theme's
- * `--background` (see `ensureContrast`). Its value is a function of the theme
- * AND the accent, so app.css states it on compound
- * `:root[data-theme=…][data-accent=…]` selectors — which means it reaches this
- * guard through the `data-accent` half of the compound.
+ * `--primary-mark` (see `ensureContrast`) is a function of the theme AND the
+ * accent, while {@link ExtractedTokens.accents} is keyed by accent alone, so
+ * storing it would hand a card drawn on Sand the value computed for Dawn —
+ * silently. card-images derives its own with `CardTheme.markOf` instead.
  *
- * It is not carried because {@link ExtractedTokens.accents} is keyed by accent
- * alone, sampled on dawn and dusk. Storing `--primary-mark` there would hand a
- * card drawn on Sand the value computed for Dawn — wrong on five of the seven
- * themes, and wrong silently. `@pendi/card-images` therefore derives its own
- * mark with `CardTheme.markOf`, which is per-theme correct by construction, and
- * `card-legibility.test.ts` holds the two to the same floor.
- *
- * This list stays EXACT and short on purpose. It is not a general escape
- * hatch: a typo like `--primary-marc`, or a genuinely new accent-owned colour,
- * still throws the way it always did.
+ * **This list stays EXACT and short: it is not an escape hatch.** A typo like
+ * `--primary-marc`, or a genuinely new accent-owned colour, still throws.
  */
 const ACCENT_DERIVED_TOKENS = ["primary-mark"] as const;
 
 /** The two tokens a `data-app-font` block is allowed to move. */
 const FONT_TOKENS = ["font-sans", "font-display"] as const;
 
-/**
- * A colour written out rather than derived.
- *
- * Matches `#abc`, `rgb(`, `oklch(`, `lab(` and friends — a colour FUNCTION CALL
- * or a hex literal. It deliberately does not match the word `oklab` inside
- * `color-mix(in oklab, …)`, which is an interpolation space and not a colour,
- * because that idiom is exactly the derived form we want to allow.
- */
+/** A colour written out rather than derived: a hex literal or a colour FUNCTION
+ *  CALL. The trailing `(` is what keeps `color-mix(in oklab, …)` — an
+ *  interpolation space, and the derived form we want — from matching. */
 const LITERAL_COLOR =
   /#[0-9a-f]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\(/i;
 
 /**
  * Every axis narrower than a theme declares only the tokens it owns.
  *
- * This is the guard that keeps {@link extractTokens}'s promise honest for the
- * axes whose extraction is a PICK rather than a full capture. A theme block is
- * captured wholesale, so a new token in one simply appears. An accent block is
- * mined for three named tokens and an app-font block for two — so a stray
- * `--accent-tint` under `[data-accent='sage']` was silently dropped on the
- * floor: absent from themes, accents, styles and aliases alike, and a card
- * asking for it would throw on a colour the browser draws perfectly well.
- *
- * Failing loudly here is the difference between "the table is incomplete" being
- * a build error and being a render-time 500 on somebody's card.
+ * A theme block is captured wholesale, so a new token in one simply appears. An
+ * accent block is MINED for named tokens and an app-font block for two, so a
+ * stray `--accent-tint` under `[data-accent='sage']` would land nowhere at all
+ * and a card asking for it would throw on a colour the browser draws fine.
+ * Failing here makes that a build error instead of a render-time 500.
  */
 function assertAxisOwnsOnly(
   rules: Rule[],
@@ -341,15 +297,10 @@ function assertAxisOwnsOnly(
   }
 }
 
-/**
- * The whole design system's colour, read out of app.css.
- *
- * Throws rather than returning something plausible if the stylesheet stops
- * looking like itself — an empty theme list, or a `data-style` that turns out
- * to carry a palette after all. A generator that silently produces a table with
- * one theme missing is worse than one that fails, because the missing theme
- * renders as somebody else's colours instead of as an error.
- */
+/** The whole design system's colour, read out of app.css. **Throws rather than
+ *  returning something plausible** when the stylesheet stops looking like
+ *  itself: a table with one theme missing renders as somebody else's colours
+ *  instead of as an error. */
 export function extractTokens(css: string): ExtractedTokens {
   const { rules, aliases } = collectRules(stripComments(css));
 
@@ -391,14 +342,9 @@ export function extractTokens(css: string): ExtractedTokens {
       dark: darkThemes.has(theme),
     });
     for (const token of ACCENT_TOKENS) delete all[token];
-    // A theme is computed with NO accent in the element state, so none of the
-    // `[data-theme][data-accent]` overrides match and `--primary-mark` here is
-    // always the `:root` identity, `var(--primary)` — i.e. the UNCORRECTED
-    // accent, which is exactly the value the token exists to replace. Carrying
-    // it would hand every card a mark that silently undoes the correction on
-    // the 14 pairings that need it. It cannot be fixed by picking a better
-    // sample either: the value is a function of BOTH axes and this map is keyed
-    // by one, which is the same reason `pick` does not carry it per accent.
+    // With NO accent in the element state no `[data-theme][data-accent]`
+    // override matches, so `--primary-mark` here is the `:root` identity — the
+    // UNCORRECTED accent, the very value the token exists to replace.
     // `--kind-*-mark` is deliberately NOT dropped: a kind's correction depends
     // only on the theme's own paper, so a theme-keyed map states it exactly.
     for (const token of ACCENT_DERIVED_TOKENS) delete all[token];
@@ -407,9 +353,8 @@ export function extractTokens(css: string): ExtractedTokens {
 
   const accents: ExtractedTokens["accents"] = {};
   for (const accent of [...accentNames].sort()) {
-    // A light-family theme and a dark-family one, so the `.dark:root[data-accent]`
-    // lift is captured for the five accents that take one and the other two
-    // come back identical — which is exactly what the stylesheet says.
+    // One light-family theme and one dark, so the `.dark:root[data-accent]` lift
+    // is captured where the stylesheet applies one.
     const pick = (state: ElementState): TokenMap => {
       const all = computeTokens(rules, state);
       const out: TokenMap = {};
@@ -424,16 +369,10 @@ export function extractTokens(css: string): ExtractedTokens {
     };
   }
 
-  // A style is meant to be colourless — DESIGN.md: "a style may not name a
-  // color… anything in a style block that names a literal color is a bug", and
-  // the edge is DERIVED from the active theme's own foreground.
-  //
-  // That needs BOTH halves, and the first draft shipped only one. Cross-theme
-  // agreement is necessary — a style whose value varies per theme is dragging a
-  // palette around — but it is nowhere near sufficient, because it compares
-  // AUTHORED STRINGS: `--border: #000` is identical on all seven themes and
-  // sails straight through. So the literal check is what actually enforces the
-  // rule, and the agreement check now only claims what it can prove.
+  // A style is colourless (DESIGN.md §Style), and it takes BOTH checks below.
+  // Cross-theme agreement is necessary but nowhere near sufficient, because it
+  // compares AUTHORED STRINGS: `--border: #000` is identical on all seven themes
+  // and sails through. The literal-colour check is what enforces the rule.
   const styles: Record<string, TokenMap> = {};
   for (const style of [...styleNames].sort()) {
     let agreed: TokenMap | null = null;

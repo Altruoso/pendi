@@ -1,7 +1,7 @@
 // Microphone capture for voice notes: getUserMedia → MediaRecorder for the blob,
-// plus an AnalyserNode sampled on a throttled rAF loop for (a) the live waveform
-// and (b) a downsampled peak array stored on the message so every viewer renders
-// the same bars without decoding the (maybe-undecodable-cross-browser) audio.
+// plus an AnalyserNode on a throttled rAF loop for the live waveform and for a
+// downsampled peak array stored on the message, so every viewer renders the same
+// bars without decoding audio their browser may not decode.
 //
 // Lifecycle is explicit because mic capture leaks loudly: a missed track.stop()
 // leaves the OS mic indicator lit, and a missed revokeObjectURL leaks memory.
@@ -9,9 +9,7 @@
 import { DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES, VOICE_WAVEFORM_BARS } from '@pendi/types';
 import { canRecordAudio, pickAudioMime, bareMime } from './audio-mime.js';
 
-/** Options at record time: the user's chosen bitrate + the server upload cap. */
 export interface RecordOptions {
-	/** Encoder bitrate in kbps (user preference). */
 	bitrateKbps?: number;
 	/** Server upload cap in bytes; recording auto-stops before exceeding it. */
 	maxBytes?: number;
@@ -33,7 +31,7 @@ export interface Recording {
 	mimeType: string;
 }
 
-/** Bars shown live while recording (a scrolling window of recent levels). */
+/** A scrolling window of the most recent levels. */
 const LIVE_BARS = 48;
 /** Sample the analyser ~20×/s — lively enough, cheap on battery. */
 const SAMPLE_MS = 50;

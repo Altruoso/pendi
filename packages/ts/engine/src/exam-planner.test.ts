@@ -20,8 +20,6 @@ import {
   type ExamPreset,
 } from "./exam-planner.js";
 
-// ── Fixtures ────────────────────────────────────────────────────────────────
-
 // Meals skipped so buildBaseSchedule has no anchor blocks getting in the way —
 // the planner never reads them here (it only appends coaching/practice), but a
 // minimal profile keeps `resolveBlocks` deterministic.
@@ -58,14 +56,13 @@ const presets: readonly ExamPreset[] = [preset];
 const NOW = "2026-07-02T09:00:00.000Z";
 const TODAY = "2026-07-02";
 
-// A deterministic, purely in-memory `ExamPlannerPorts` — plain Maps/arrays, no
-// SurrealDB, no network, no real clock. `state` exposes everything the tests
-// assert on. `profile` is mutable so the null-profile path is reachable.
+// In-memory `ExamPlannerPorts`: no SurrealDB, no network, no real clock.
+// `profile` is mutable so the null-profile path is reachable.
 function makePorts(): { ports: ExamPlannerPorts; state: State } {
   const state: State = {
     profile: baseProfile,
-    // Blocks `resolveBlocks` should pretend are already on the schedule (on top
-    // of buildBaseSchedule) — lets us prove the drop/keep filtering.
+    // Blocks `resolveBlocks` treats as already on the schedule, on top of
+    // buildBaseSchedule.
     currentExtraBlocks: [],
     appended: [],
     remindersCreated: [],
@@ -185,8 +182,6 @@ const lastPursuitUpdate = (state: State) =>
 
 const U = "user-1";
 
-// ── create — from a preset ────────────────────────────────────────────────────
-
 describe("createExamPlanner — create from a preset", () => {
   it("creates an obligation milestone pursuit carrying the preset schedule + targetDate", async () => {
     const { ports, state } = makePorts();
@@ -205,13 +200,11 @@ describe("createExamPlanner — create from a preset", () => {
     // minPerUnit is seeded from the resolved config's durationMin (preset 90).
     expect(created.progress.minPerUnit).toBe(90);
     expect(created.targetDate).toBe("2026-11-29");
-    // The rotation schedule rides on the pursuit, seeded from the preset slots.
     expect(created.exam?.windows).toEqual(preset.exam!.slots);
     expect(created.exam?.cadencePerWeek).toBe(5);
     expect(created.exam?.durationMin).toBe(90);
     expect(created.exam?.confirmed).toBeUndefined();
 
-    // The plan row is tentative, config seeded from the preset, linked to the pursuit.
     expect(plan.status).toBe("tentative");
     expect(plan.examId).toBe("exam-cat");
     expect(plan.label).toBe("CAT");
@@ -269,8 +262,6 @@ describe("createExamPlanner — create from a preset", () => {
   });
 });
 
-// ── create — custom / explicit fields win ─────────────────────────────────────
-
 describe("createExamPlanner — create custom (explicit fields win)", () => {
   it("builds a custom plan from explicit fields when no preset is given", async () => {
     const { ports, state } = makePorts();
@@ -298,7 +289,6 @@ describe("createExamPlanner — create custom (explicit fields win)", () => {
     expect(created.exam?.cadencePerWeek).toBe(3);
     expect(created.progress.minPerUnit).toBe(45);
 
-    // No coaching → nothing coaching-shaped appended.
     const version = lastAppended(state);
     expect(version.blocks.some((b) => /coaching$/.test(b.uid))).toBe(false);
   });
@@ -317,7 +307,6 @@ describe("createExamPlanner — create custom (explicit fields win)", () => {
       cadencePerWeek: 2,
     });
 
-    // examId is retained, but every explicit field wins over the preset.
     expect(plan.examId).toBe("exam-cat");
     expect(plan.label).toBe("CAT Retake");
     expect(plan.config?.slots).toEqual(windows);
@@ -325,8 +314,6 @@ describe("createExamPlanner — create custom (explicit fields win)", () => {
     expect(plan.config?.cadencePerWeek).toBe(2);
   });
 });
-
-// ── update ────────────────────────────────────────────────────────────────────
 
 describe("createExamPlanner — update", () => {
   it("re-aims the pursuit's exam schedule and persists the new config", async () => {
@@ -347,9 +334,7 @@ describe("createExamPlanner — update", () => {
     expect(updated.label).toBe("CAT 2026");
     expect(updated.config?.slots).toEqual(newWindows);
     expect(updated.config?.cadencePerWeek).toBe(6);
-    // Persisted back to the plan store.
     expect(state.examPlans.get(plan.id)?.config?.cadencePerWeek).toBe(6);
-    // Pursuit re-aimed with the new windows/cadence; tentative ⇒ no confirmed slot.
     const up = lastPursuitUpdate(state);
     expect(up.id).toBe(plan.pursuitId);
     expect(up.patch.exam?.windows).toEqual(newWindows);
@@ -365,7 +350,6 @@ describe("createExamPlanner — update", () => {
       examDate: "2026-11-29",
       coaching: { days: ["SA"], start: "10:00", end: "12:00" },
     });
-    // Pretend the coaching block is already live on the schedule.
     state.currentExtraBlocks = [
       {
         uid: pursuitCoachingUid(plan.pursuitId!),
@@ -400,13 +384,7 @@ describe("createExamPlanner — update", () => {
   });
 });
 
-/**
- * The date has three states, and until now it had two.
- *
- * `examDate: req.examDate ?? plan.examDate` folded "I took the date off" into
- * "I didn't mention it": clearing it saved, said "Updated", and reopened
- * showing the date the person had just deleted. `null` is the removal.
- */
+// An absent `examDate` means "I didn't mention it"; `null` is the removal.
 describe("createExamPlanner — update, the exam date's three branches", () => {
   it("leaves the stored date alone when examDate is absent", async () => {
     const { ports, state } = makePorts();
@@ -420,8 +398,6 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
 
     expect(updated.examDate).toBe("2026-11-29");
     expect(state.examPlans.get(plan.id)?.examDate).toBe("2026-11-29");
-    // A patch that says nothing about the date says nothing to the pursuit
-    // about its target date either.
     expect(lastPursuitUpdate(state).patch).not.toHaveProperty("targetDate");
   });
 
@@ -456,8 +432,7 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
     expect("examDate" in updated).toBe(false);
     expect("examDate" in state.examPlans.get(plan.id)!).toBe(false);
     // `null`, not absent: `UpdatePursuitRequest.targetDate` is nullable for
-    // exactly this, and a countdown to a date nobody knows is a countdown to
-    // nothing.
+    // exactly this.
     expect(lastPursuitUpdate(state).patch.targetDate).toBeNull();
   });
 
@@ -475,15 +450,15 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
 
     const updated = await planner.update(U, plan.id, { examDate: null });
 
-    // A confirmation is a pair — this day, that slot. Half of one is not a
-    // confirmation, so both halves go and practice rotates again.
+    // A confirmation is a pair, this day and that slot; half of one is not a
+    // confirmation, so both halves go.
     expect(updated.status).toBe("tentative");
     expect(updated.slot).toBeUndefined();
     expect(state.examPlans.get(plan.id)?.status).toBe("tentative");
     expect(lastPursuitUpdate(state).patch.exam?.confirmed).toBeUndefined();
     // Every reminder this plan carried was anchored to the date that just went,
-    // including the eve-of-exam note — which would otherwise arrive announcing
-    // that a sitting with no date is tomorrow.
+    // the eve-of-exam note included — it would otherwise announce that a sitting
+    // with no date is tomorrow.
     expect(state.remindersRemoved).toContainEqual({
       kind: "exam",
       id: plan.id,
@@ -491,11 +466,10 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
   });
 
   it("re-issues the confirm-slot nudge after un-confirming, re-anchored on the typical month", async () => {
-    // The removal sweep is indiscriminate — `confirm` never dropped the slot
-    // nudge, so clearing the date takes it along with the eve-of-exam note.
-    // Without a re-issue the plan lands in tentative as the only tentative plan
-    // with nothing left asking it to confirm a slot, which is the state that
-    // nudge exists for.
+    // The removal sweep is indiscriminate, so clearing the date takes the slot
+    // nudge along with the eve-of-exam note. Without a re-issue the plan sits
+    // tentative with nothing left asking it to confirm a slot — the exact state
+    // that nudge exists for.
     const { ports, state } = makePorts();
     const planner = createExamPlanner(ports, presets);
     const plan = await planner.create(U, {
@@ -515,37 +489,25 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
     // The one from `create`, and the one that replaces it.
     expect(nudges).toHaveLength(2);
     expect(nudges[1].entityRef).toEqual({ kind: "exam", id: plan.id });
-    // Re-anchored, asserted as the EXACT instants rather than "these differ".
-    //
-    // Both are a function of the fixture clock alone: six weeks before the
-    // known date (2026-11-29) for the first, and six weeks before the preset's
-    // typical sitting month (November, so 2026-11-01) for the second, because
-    // the known date is exactly what just went away. The planner used to read
-    // the real `Date.now()` for the "already past?" clamp, which collapsed both
-    // onto "a minute from now" for the six weeks before any sitting — so a
-    // `not.toBe` comparison here rested on the millisecond ticking between two
-    // awaits, and would have started flaking on 2026-10-18.
+    // The EXACT instants, not "these differ": both are a function of the
+    // fixture clock alone — six weeks before the known date (2026-11-29), and
+    // six weeks before the preset's typical sitting month (November, so
+    // 2026-11-01) once that known date has gone away.
     expect(nudges[0].dueAt).toBe("2026-10-18T09:00:00.000Z");
     expect(nudges[1].dueAt).toBe("2026-09-20T09:00:00.000Z");
-    // And the eve-of-exam note is NOT re-created — it named a specific tomorrow
-    // and there is no longer a day for it to be the eve of.
+    // The eve-of-exam note is NOT re-created: there is no longer a day for it
+    // to be the eve of.
     expect(
       state.remindersCreated.filter((r) => /is tomorrow/i.test(r.message)),
     ).toHaveLength(1);
   });
 
   it("gives the same instants with the real clock parked past every anchor", async () => {
-    // The planner takes a clock port precisely so its output is a function of
-    // its inputs, and it had three wall-clock reads left. December 2026 is
-    // chosen to catch all three at once, against a fixture clock of July 2026:
-    //
-    //  - both due instants above are in the PAST of it, so the "already past?"
-    //    clamp would collapse them onto `now + 60s` — equal to each other, and
-    //    a different value on every run (the flake, from 2026-10-18);
-    //  - the next November is a DIFFERENT one (2027, not 2026), so a
-    //    `nextWindowStart` reading the wall clock re-anchors a year out;
-    //  - the exam's eve is behind it, so an eve-note guard reading the wall
-    //    clock would stop writing the note that `confirm` owes.
+    // The planner takes a clock port so its output is a function of its inputs.
+    // December 2026, against a fixture clock of July 2026, catches every
+    // remaining wall-clock read at once: the due instants above fall in its
+    // past (so an "already past?" clamp collapses them onto `now + 60s`), its
+    // next November is 2027 rather than 2026, and the exam's eve is behind it.
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
     try {
@@ -568,8 +530,8 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
         "2026-10-18T09:00:00.000Z",
         "2026-09-20T09:00:00.000Z",
       ]);
-      // The eve-of-exam note is the planner's last wall-clock read, and it is
-      // ported too: the fixture's `now` is July, so the eve is still ahead.
+      // The eve-note guard reads the ported clock too, and the fixture's `now`
+      // is July, so the eve is still ahead.
       expect(
         state.remindersCreated.filter((r) => /is tomorrow/i.test(r.message)),
       ).toHaveLength(1);
@@ -579,8 +541,8 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
   });
 
   it("issues no nudge for a custom exam with no typical month to anchor on", async () => {
-    // `create` writes nothing in that case either — there is no honest instant
-    // to pick, and inventing one is worse than staying quiet.
+    // `create` writes nothing in that case either: there is no honest instant
+    // to pick.
     const { ports, state } = makePorts();
     const planner = createExamPlanner(ports, presets);
     const plan = await planner.create(U, {
@@ -600,9 +562,8 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
   });
 
   it("keeps a tentative plan's confirm-slot reminder when the date is removed", async () => {
-    // That note says "admit cards should be out — confirm your slot". Without a
-    // date it is more true, not less, so removing it would take away the one
-    // nudge that still applies.
+    // That note says "admit cards should be out — confirm your slot", which a
+    // missing date makes more true, not less.
     const { ports, state } = makePorts();
     const planner = createExamPlanner(ports, presets);
     const plan = await planner.create(U, {
@@ -615,8 +576,6 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
     expect(state.remindersRemoved).toEqual([]);
   });
 });
-
-// ── confirm ───────────────────────────────────────────────────────────────────
 
 describe("createExamPlanner — confirm", () => {
   it("locks the chosen slot onto the pursuit, sets status confirmed, adds the eve reminder", async () => {
@@ -636,13 +595,11 @@ describe("createExamPlanner — confirm", () => {
     expect(confirmed.slot?.label).toBe("Afternoon");
     expect(state.examPlans.get(plan.id)?.status).toBe("confirmed");
 
-    // The pursuit's exam is locked to the confirmed window.
     const up = lastPursuitUpdate(state);
     expect(up.patch.exam?.confirmed?.label).toBe("Afternoon");
     expect(up.patch.exam?.confirmed?.start).toBe("14:00");
     expect(up.patch.targetDate).toBe("2026-11-29");
 
-    // The eve-of-exam reminder joins the earlier confirm-slot reminder.
     const eve = state.remindersCreated.find((r) =>
       /is tomorrow/i.test(r.message),
     );
@@ -650,8 +607,6 @@ describe("createExamPlanner — confirm", () => {
     expect(eve?.entityRef).toEqual({ kind: "exam", id: plan.id });
   });
 });
-
-// ── remove ────────────────────────────────────────────────────────────────────
 
 describe("createExamPlanner — remove", () => {
   it("deletes the plan, removes its pursuit, and clears its exam reminders", async () => {
@@ -680,8 +635,6 @@ describe("createExamPlanner — remove", () => {
     );
   });
 });
-
-// ── error mapping ─────────────────────────────────────────────────────────────
 
 describe("createExamPlanner — error mapping", () => {
   it("throws on an unknown preset id", async () => {

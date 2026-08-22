@@ -1,11 +1,6 @@
 <script lang="ts">
-	// The journal's WYSIWYG editor — a fuller TipTap than the chat composer: the
-	// same StarterKit (headings, lists, quote, code, rules, bold/italic/underline/
-	// strike) but with a visible formatting toolbar, plus the reused custom emoji/
-	// sticker node + `:`-autocomplete, the Klipy GIF picker, image/video upload, and
-	// a custom media node that stores a DURABLE `library:<id>` ref (resolved to a
-	// fresh presigned url at render, so embeds never rot). Serializes to Markdown.
-	// Emits `onChange(markdown)` on every edit; the compose surface autosaves it.
+	// The journal's WYSIWYG editor. Its media node stores a DURABLE `library:<id>`
+	// ref, resolved to a fresh presigned url at render, so embeds never rot.
 	import { onMount, onDestroy, type Snippet } from 'svelte';
 	import Loader from '@pendi/ui/loader';
 	import { Editor } from '@tiptap/core';
@@ -57,13 +52,12 @@
 	} = $props();
 
 	let host = $state<HTMLDivElement | null>(null);
-	// Not $state: Svelte's deep proxy would corrupt TipTap's internals (the chat
-	// editor avoids it too). A separate `ready` flag drives any post-mount UI.
+	// Not $state: Svelte's deep proxy corrupts TipTap's internals. A separate `ready`
+	// flag drives any post-mount UI.
 	let editor: Editor | null = null;
 	let ready = $state(false);
 	let empty = $state(true);
 	let uploading = $state(false);
-	// Active formatting state, refreshed on every transaction (toolbar highlights).
 	let marks = $state<Record<string, boolean>>({});
 
 	function getMarkdown(): string {
@@ -72,17 +66,12 @@
 		return (md ?? editor.getText()).trim();
 	}
 
-	// Stored content is Markdown. We render it to HTML with `marked` and load THAT as the
-	// editor's initial content, so headings/bold/lists/quotes AND media all parse on load.
-	// Media round-trips through HTML: `![alt](ref)` → `<img src="ref">`, which MediaNode's
-	// parseHTML matches (ref = data-ref ?? src), then the hydration pass resolves the url.
-	// (We can't lean on @tiptap/markdown's own parse here: it only runs when the editor is
-	// created with `contentType: 'markdown'`, and even then marked's inline image tokenizer
-	// collapses `![](ref)` to its alt text and DROPS the url — so the HTML route is both
-	// simpler and lossless. Saving still emits Markdown via getMarkdown().) Standalone
-	// images are unwrapped from their `<p>` so the block media node parses without an
-	// awkward paragraph split. `:code:` / `::code::` shortcodes survive as text for the
-	// emoji hydration pass.
+	// Stored content is Markdown, rendered to HTML and loaded as the editor's initial
+	// content so media round-trips through `<img>`, which MediaNode's parseHTML
+	// matches. NOT @tiptap/markdown's own parse: it only runs under
+	// `contentType: 'markdown'`, and marked's inline image tokenizer collapses
+	// `![](ref)` to its alt text and DROPS the url. Standalone images are unwrapped
+	// from their `<p>` so the block media node parses without a paragraph split.
 	function mdToHtml(md: string): string {
 		if (!md.trim()) return '';
 		const html = marked.parse(md, { async: false }) as string;
@@ -105,25 +94,22 @@
 		};
 	}
 
-	// ── Hydration: fill transient url/video on media nodes + turn saved
-	//    `:code:` / `::code::` text back into live emoji nodes. Both re-run a few
-	//    times because the media library + emoji catalog resolve asynchronously. ──
+	// Re-runs a few times, because the media library and emoji catalog both resolve
+	// asynchronously.
 	function hydrate(): number {
 		if (!editor) return 0;
 		let pending = 0;
 		const tr = editor.state.tr;
 		let changed = false;
 
-		// Media: resolve refs to a display url (+ video flag).
 		editor.state.doc.descendants((node, pos) => {
 			if (node.type.name !== 'media' || node.attrs.url) return;
 			const ref = node.attrs.ref as string;
 			if (!ref) return;
 			if (/^https?:/i.test(ref)) {
-				// A direct url (e.g. a Klipy clip stored as its mp4 url): the `video` kind
-				// isn't carried in the `![](url)` markdown, so re-derive it from the
-				// extension on reload — otherwise a saved video clip rehydrates as a
-				// broken <img>. Library refs recover `video` from the resolved item below.
+				// The `video` kind isn't carried in the `![](url)` markdown, so a direct
+				// url has to re-derive it from the extension or a saved clip rehydrates as
+				// a broken <img>. Library refs recover it from the resolved item below.
 				const video = !!node.attrs.video || /\.(mp4|webm|mov|m4v|ogv)(?:[?#]|$)/i.test(ref);
 				tr.setNodeMarkup(pos, undefined, { ...node.attrs, url: ref, video });
 				changed = true;
@@ -138,7 +124,6 @@
 			}
 		});
 
-		// Emoji/stickers: replace shortcode text with live emoji nodes.
 		const cat = emojiCatalog.self();
 		if (cat.loading) pending++;
 		else if (cat.map.size) {
@@ -177,7 +162,6 @@
 		if (pending > 0 && tries < 12) setTimeout(() => hydrateUntilSettled(tries + 1), 250);
 	}
 
-	// ── Insertions ──────────────────────────────────────────────────────────
 	function insertClip(item: ClipItem): void {
 		if (!editor) return;
 		const isVideo = item.kind === 'clip';
@@ -225,10 +209,8 @@
 				})
 				.run();
 		} catch (e) {
-			// `errorMessage`, not `e.message`: the upload's refusals are worth reading
-			// ("File is too large", "Unsupported file type") but arrive wrapped in the
-			// wire line — `"Pendi API 413 Payload Too Large for /library: …"` — and a
-			// rollout's route read-back or a proxy's interstitial arrive the same way.
+			// `errorMessage`, not `e.message`: the upload's refusals are worth reading but
+			// arrive wrapped in the wire line, as does a proxy's interstitial.
 			toast.error(errorMessage(e, JOURNAL_ERROR.attachFile));
 		} finally {
 			uploading = false;
@@ -243,9 +225,8 @@
 		input.value = '';
 	}
 
-	// ── Replace ("edit") an existing media chip in place. The media node view asks
-	//    for a new file via `requestReplace`; we open a picker, upload, then hand the
-	//    chosen media back through the node's own `apply` so only that node swaps. ──
+	// The chosen media goes back through the node's own `apply`, so only that node
+	// swaps.
 	let replaceInput = $state<HTMLInputElement | null>(null);
 	let pendingReplace: ((next: MediaReplacement) => void) | null = null;
 	function handleReplaceRequest(apply: (next: MediaReplacement) => void): void {
@@ -264,8 +245,8 @@
 		file: File,
 		apply: (next: MediaReplacement) => void
 	): Promise<void> {
-		// The Replace button (on a chip) isn't disabled mid-upload the way the toolbar's
-		// Add button is, so guard here and tell the user rather than silently dropping it.
+		// The chip's Replace button isn't disabled mid-upload the way the toolbar's Add
+		// button is, so guard here rather than silently dropping the request.
 		if (uploading) {
 			toast.error('Still finishing the last upload — try again in a moment.');
 			return;
@@ -290,9 +271,8 @@
 				video: created.mimeType?.startsWith('video/') ?? false
 			});
 		} catch (e) {
-			// Its own sentence: this path SWAPS the file in a block that stays put, so
-			// "couldn't add" would send a person looking for something that was never
-			// on its way in.
+			// Its own sentence: this path SWAPS a file in a block that stays put, so
+			// "couldn't add" would send a person looking for something never on its way.
 			toast.error(errorMessage(e, JOURNAL_ERROR.replaceFile));
 		} finally {
 			uploading = false;
@@ -317,18 +297,16 @@
 			onUpdate: ({ editor, transaction }) => {
 				empty = editor.isEmpty;
 				refreshMarks();
-				// The on-load hydration pass (resolving media + emoji) dispatches doc
-				// transactions too; skip autosave for those so opening an entry doesn't
-				// spuriously re-save identical content (and flash "Saving").
+				// The hydration pass dispatches doc transactions too, and autosaving those
+				// re-saves identical content on open (and flashes "Saving").
 				if (!transaction.getMeta('hydration')) onChange?.(getMarkdown());
 			},
 			onSelectionUpdate: refreshMarks,
 			onTransaction: refreshMarks
 		});
 		editor = ed;
-		// `.journal-preview` on the root drives the media node views' chip↔media swap
-		// (chip while editing, real media in preview) entirely through CSS, so toggling
-		// modes never remounts the editor. Set the initial state to match `editable`.
+		// `.journal-preview` drives the media node views' chip↔media swap entirely
+		// through CSS, so toggling modes never remounts the editor.
 		ed.view.dom.classList.toggle('journal-preview', !editable);
 		ready = true;
 		empty = ed.isEmpty;
@@ -340,15 +318,12 @@
 
 	$effect(() => {
 		if (!editor) return;
-		// `emitUpdate = false`: toggling editability must NOT fire onUpdate (its default),
-		// or it would trip onChange → autosave → the content prop and loop. Guarded so it
-		// only runs on a real change.
+		// `emitUpdate = false`: toggling editability fires onUpdate by default, which
+		// would loop through onChange → autosave → the content prop.
 		if (editor.isEditable !== editable) editor.setEditable(editable, false);
-		// Keep the media chip↔preview CSS in sync with the mode (see onMount).
 		editor.view.dom.classList.toggle('journal-preview', !editable);
 	});
 
-	// Toolbar command helpers (no-ops until the editor mounts).
 	const cmd = {
 		bold: () => editor?.chain().focus().toggleBold().run(),
 		italic: () => editor?.chain().focus().toggleItalic().run(),
@@ -446,8 +421,8 @@
 		<EmojiSuggestionPopup />
 	</div>
 
-	<!-- Replace-in-place picker for a media chip's "Replace" action (edit mode). Kept
-	     outside the toolbar block so it's reachable whenever a chip is expanded. -->
+	<!-- Kept outside the toolbar block, so it is reachable whenever a chip is
+	     expanded. -->
 	<input
 		bind:this={replaceInput}
 		type="file"

@@ -7,9 +7,8 @@
 
 	let { value = $bindable() }: { value: StoryAudience } = $props();
 
-	// Circles + accepted friends, fetched together. Errors fold to empty lists so
-	// the picker still works ("all friends" never needs them) — so the promise
-	// never rejects and the tabs just need {#await}…{:then}.
+	// Errors fold to empty lists — "all friends" never needs them — so the promise
+	// never rejects and the tabs need only {#await}…{:then}.
 	async function loadAudience(): Promise<{ circles: Circle[]; friends: FriendEdge[] }> {
 		try {
 			const [c, f] = await Promise.all([api.getCircles(), api.getFriends()]);

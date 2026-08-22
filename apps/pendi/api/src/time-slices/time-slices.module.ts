@@ -3,10 +3,8 @@ import { TimeSlicesController } from './time-slices.controller';
 import { TimeSlicesService } from './time-slices.service';
 
 /**
- * Time slices — the L2 layer of the timeline (issue #180). Every repository it
- * touches comes from the global DbModule. Exported so the surfaces that own a
- * slice's CONTAINER or TARGET (pursuits, projects, the profile's commitments)
- * can cascade their own deletions through one place.
+ * Time slices — the timeline's L2 layer (issue #180). Exported so every surface
+ * owning a slice's CONTAINER or TARGET cascades its deletions through one place.
  */
 @Module({
   controllers: [TimeSlicesController],

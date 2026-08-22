@@ -17,11 +17,10 @@
 
 	let src = $state<string | null>(null);
 
-	// Friends' avatar bytes need the bearer token, so fetchAvatarUrl hands back a
-	// local object URL (like the nav avatar does for the signed-in user). Always
-	// try the fetch unless we positively know there's none: `hasAvatar` is only
-	// set on circle members, so for friends (e.g. /social/friends) it's undefined
-	// — gating on truthiness there would never load their photo.
+	// Avatar bytes need the bearer token, so `fetchAvatarUrl` hands back a local
+	// object URL. Always try unless we POSITIVELY know there is none: `hasAvatar` is
+	// set on circle members alone, so for a friend it is undefined, and gating on
+	// truthiness would never load their photo.
 	$effect(() => {
 		let active = true;
 		src = null;

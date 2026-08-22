@@ -9,9 +9,8 @@
 	import Slider from '@pendi/ui/slider';
 	import { api } from '$lib/api.js';
 
-	// Per-cycle time quotas: sleep, you-time, an optional obligations ceiling,
-	// and the weekly review anchor. Inputs are hours (converted to minutes on
-	// save); blanks fall back to the research defaults (docs/GOALS.md).
+	// Per-cycle time quotas. Inputs are HOURS, stored as minutes; a blank falls back
+	// to the research default (docs/GOALS.md).
 	let {
 		open = $bindable(false),
 		profile,
@@ -58,7 +57,6 @@
 		if (open) reset({ data: profile.quotas ?? { weekAnchor: 'MO' as const } });
 	});
 
-	// Hours ↔ minutes bridges for the three numeric fields.
 	const hoursOf = (min: number | undefined): number => (min != null ? min / 60 : 0);
 	const minOf = (hours: string): number | undefined => {
 		const h = Number(hours);
@@ -66,9 +64,6 @@
 	};
 </script>
 
-<!-- A settings surface: five bound fields and a save. Platform-aware shell,
-     never a bare Dialog (AI.md) — and its own height cap, so five sliders and
-     their help text still scroll on a short screen. -->
 <ResponsiveModal
 	bind:open
 	title="Time quotas"

@@ -7,9 +7,8 @@ import {
 import type { PublicUser } from '@pendi/types';
 
 /**
- * Resolve user ids to wire `PublicUser`s (name/email + hasAvatar). The single
- * home for this mapping — circles, messages, projects, stories, and moderation
- * all share it instead of each re-deriving `publicById → hasAvatarFor`.
+ * The single home for id → `PublicUser`: every feature shares it rather than
+ * re-deriving `publicById → hasAvatarFor`.
  */
 @Injectable()
 export class UserResolver {
@@ -20,10 +19,9 @@ export class UserResolver {
   ) {}
 
   /**
-   * Map ids → PublicUser (deduped). Unknown ids are omitted unless
-   * `tombstoneDeleted` is set, in which case hard-deleted accounts surface as a
-   * generic "Deleted user" tombstone so their retained content (circle/DM
-   * messages) still renders.
+   * An unknown id is OMITTED unless `tombstoneDeleted` is set, which surfaces a
+   * hard-deleted account as a generic tombstone so its retained messages still
+   * render.
    */
   async resolve(
     ids: string[],

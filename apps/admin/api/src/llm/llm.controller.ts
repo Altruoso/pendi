@@ -11,12 +11,10 @@ import { CurrentAdmin } from '../auth/current-admin.decorator';
 import type { AdminContext } from '../common/admin-request';
 import { LlmService, type LlmOverview } from './llm.service';
 
-/** Model-hub controls + metrics. Mounted at /admin/api/llm. */
 @Controller('llm')
 export class LlmController {
   constructor(private readonly llm: LlmService) {}
 
-  /** Capabilities + current overrides + metrics, for the dashboard page. */
   @Get('overview')
   overview(@Query('days') days?: string): Promise<LlmOverview> {
     const d = Number(days);
@@ -26,13 +24,9 @@ export class LlmController {
   }
 
   /**
-   * Replace the routing overrides. Body:
-   * `{ features: { <feature>: { provider, model } }, defaultRoute?: { provider, model } | null }`.
-   * Only features present become overrides; omit a feature to revert it to the
-   * default. `defaultRoute` is the global default switch — it serves every
-   * eligible feature without a per-feature override; null/absent restores the
-   * env defaults. Validated against the hub's published feature + provider
-   * lists.
+   * REPLACES the overrides: a feature omitted from `features` reverts to the
+   * default rather than keeping its old override. A null or absent
+   * `defaultRoute` restores the env defaults.
    */
   @Put('routes')
   async setRoutes(
@@ -77,8 +71,7 @@ export class LlmController {
       if (!featureSet.has(feature)) {
         throw new BadRequestException(`Unknown feature: ${feature}`);
       }
-      // A provider must be eligible for THIS feature (e.g. chat needs an
-      // Anthropic-Messages-capable provider), not merely a known provider.
+      // Eligible for THIS feature, not merely a known provider.
       features[feature] = parseRoute(
         value,
         `"${feature}"`,
@@ -86,8 +79,8 @@ export class LlmController {
       );
     }
 
-    // The global default may be any known provider — the hub applies it only
-    // to the features that provider is eligible for.
+    // Any known provider: the hub applies it only where that provider is
+    // eligible.
     const defaultRoute =
       body?.defaultRoute == null
         ? null

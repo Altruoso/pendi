@@ -14,11 +14,10 @@ export interface SeriesBacklog {
 }
 
 /**
- * Can full coverage of the known episode count mean "the series is finished"?
- * Only when no more episodes are coming: a finished or cancelled run, or no
- * status at all (legacy rows, and kinds with no airing dimension — movies,
- * games, books — keep their long-standing behavior). Fully covering an
- * ongoing or upcoming run is merely being caught up, never completion.
+ * Can full coverage of the known episode count mean "finished"? Only when no
+ * more episodes are coming: a finished or cancelled run, or **no status at
+ * all** — legacy rows and kinds with no airing dimension. Fully covering an
+ * ongoing run is being caught up, never completion.
  */
 export function seriesCanAutoComplete(meta: TrackedMedia["meta"]): boolean {
   const s = meta?.releaseStatus;
@@ -26,15 +25,12 @@ export function seriesCanAutoComplete(meta: TrackedMedia["meta"]): boolean {
 }
 
 /**
- * The watchlist's shared write rule: dedupe+sort the watched set and resolve
- * `completedAt` — an explicit `completed` flag wins, full coverage of a known
- * episode count auto-completes (only once the run itself is over — a
- * caught-up airing show stays open), and un-watching after a completion
- * reopens. Reopening requires the watched set to actually SHRINK: marking
- * more episodes on a title someone completed mid-run must never quietly undo
- * their choice. The one source for every door that patches watch progress
- * (the API controller, the on-device manual path, and the chat tool), so
- * they can never drift.
+ * **The one write rule** behind every door that patches watch progress: dedupe
+ * and sort the watched set, then resolve `completedAt`. An explicit `completed`
+ * flag wins; full coverage auto-completes only once the run itself is over.
+ *
+ * **Reopening requires the watched set to actually SHRINK** — marking more
+ * episodes on a title someone completed mid-run must never undo their choice.
  */
 export function resolveWatchedPatch(
   row: Pick<TrackedMedia, "watchedEpisodes" | "completedAt" | "meta">,
@@ -59,9 +55,7 @@ export function resolveWatchedPatch(
   } else if (epCount && watched.length < epCount && row.completedAt && shrank) {
     completedAt = null; // un-watching below full coverage reopens it
   } else {
-    // Everything else keeps whatever stamp exists: full coverage of an open
-    // run never auto-completes, and forward marks on a title completed
-    // mid-run never reopen it.
+    // Everything else keeps whatever stamp exists.
     completedAt = row.completedAt ?? null;
   }
   return {
@@ -81,10 +75,9 @@ const epNumOf = (label: string): number | null => {
 };
 
 /**
- * Mirror of the watchlist's backlog inference: "aired" is the next upcoming
- * release minus one, else the highest already-released number we synced,
- * else the full episode count (finished shows). Completed items never
- * backlog.
+ * "Aired" is the next upcoming release minus one, else the highest
+ * already-released number synced, else the full episode count. Completed items
+ * never backlog.
  */
 export function computeBacklog(
   tracked: TrackedMedia[],

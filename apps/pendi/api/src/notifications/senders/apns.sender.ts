@@ -9,7 +9,6 @@ import {
   type SendOutcome,
 } from './sender';
 
-/** Apple Push Notification service — iOS push (token-based .p8 auth). */
 @Injectable()
 export class ApnsSender implements PushSender {
   readonly transport = 'apns' as const;

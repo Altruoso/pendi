@@ -2,7 +2,6 @@ import { type INestApplication, Logger } from '@nestjs/common';
 import { DiscoveryService, MetadataScanner } from '@nestjs/core';
 import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule';
 
-/** One `@Cron`-decorated method found on a live provider or controller. */
 export interface DeclaredCron {
   /** `ClassName.methodName` — where the decorator is written. */
   readonly site: string;
@@ -11,27 +10,22 @@ export interface DeclaredCron {
 }
 
 /**
- * `@Cron` records its options on the decorated FUNCTION, under a metadata key
- * that `@nestjs/schedule` does not export (`schedule.constants` is not reachable
- * from the package entry point). Rather than hard-code the string, decorate a
- * probe and look for the key whose value carries back the `cronTime` we passed
- * in — `cronTime` is the decorator's first, documented argument, so the walk
- * below reads whatever key the installed version happens to write.
+ * `@Cron` records its options on the decorated FUNCTION under a metadata key
+ * `@nestjs/schedule` does not export. Rather than hard-code the string, decorate
+ * a probe and find the key whose value carries back this `cronTime` — the
+ * decorator's first documented argument — so the walk below reads whatever key
+ * the installed version writes.
  */
 const PROBE_CRON_TIME = CronExpression.EVERY_YEAR;
 
 class CronProbe {
   @Cron(PROBE_CRON_TIME)
   job(): void {
-    // Never invoked, and never mounted: this class is not a provider, so no
-    // scheduler ever discovers it. The decorator, not the body, is the point.
+    // Never invoked and never mounted — the decorator, not the body, is the
+    // point.
   }
 }
 
-/**
- * What a version of `@nestjs/schedule` whose metadata this file cannot read
- * costs: not the app, only the check.
- */
 const UNREADABLE =
   "@nestjs/schedule's @Cron no longer records its cronTime in method " +
   'metadata, so this app can no longer see which of its jobs are declared. ' +
@@ -43,9 +37,8 @@ let lookedUp = false;
 let optionsKey: string | undefined;
 
 /**
- * Looked up on first use rather than at import: a module-evaluation throw here
- * would take the API down before a logger exists, and this check protects no
- * user capability — it must never be the reason nobody can log in.
+ * Looked up on first use rather than at import: this check protects no user
+ * capability, so it must never be the reason nobody can log in.
  */
 function cronOptionsMetadataKey(): string | undefined {
   if (lookedUp) return optionsKey;
@@ -66,14 +59,12 @@ function cronOptionsMetadataKey(): string | undefined {
 }
 
 /**
- * Every `@Cron` method that `@nestjs/schedule` would turn into a job, or `null`
- * when the decorator's metadata can no longer be read at all.
+ * Every `@Cron` method `@nestjs/schedule` would turn into a job, or `null` when
+ * the decorator's metadata can no longer be read.
  *
- * Mirrors `ScheduleExplorer.explore()`: controllers and providers, instances
- * that exist and have a prototype, and only wrappers whose dependency tree is
- * static — the explorer logs a warning and registers nothing for a request- or
- * transient-scoped provider, so counting one here would fail a boot that is
- * behaving exactly as the library intends.
+ * Mirrors `ScheduleExplorer.explore()`, static-dependency-tree filter included:
+ * the explorer registers nothing for a request- or transient-scoped provider, so
+ * counting one here would fail a boot behaving exactly as the library intends.
  */
 export function declaredCrons(app: INestApplication): DeclaredCron[] | null {
   const key = cronOptionsMetadataKey();
@@ -108,40 +99,27 @@ export function declaredCrons(app: INestApplication): DeclaredCron[] | null {
   return found;
 }
 
-/** `1 cron job` / `2 cron jobs`. A count that reads as a typo in the message is
- *  a message the reader stops trusting at the moment it matters most. */
 const plural = (n: number, noun: string): string =>
   `${n} ${noun}${n === 1 ? '' : 's'}`;
 
-/** `became a job` / `became jobs`. The noun is a predicate complement here, not
- *  a counted subject, so `plural()` would render "1 job became"; zero takes the
- *  plural. The one job left standing is this branch's LIKELIEST rendering — two
- *  sweeps take one name and the survivor is the whole finding — so it is the
- *  last count in this file that can afford to read as a typo. */
+/** Not {@link plural}: the noun is a predicate complement, not a counted
+ *  subject, so `plural()` would render "1 job became". Zero takes the plural. */
 const becameJobs = (n: number): string =>
   `became ${n === 1 ? 'a job' : 'jobs'}`;
 
 /**
  * Refuse to serve if any declared cron job did not reach the scheduler.
  *
- * The overwrite happens in `SchedulerOrchestrator.addCron`, which assigns into
- * a plain object at `options.name || randomUUID()`: a second job under a name
- * already there replaces the first, with no error, no warning and nothing in
- * any log. `SchedulerRegistry.addCronJob` DOES throw on a duplicate name, which
- * is easy to mistake for the library already covering this — but the
- * orchestrator mounts from its own already-collapsed map, so by the time the
- * registry is written the duplicate is gone and that check never fires for a
- * decorator-declared job. Do not delete this on the strength of the registry's.
+ * `SchedulerOrchestrator.addCron` assigns into a plain object at
+ * `options.name || randomUUID()`, so a second job under a name already there
+ * replaces the first with no error, no warning and nothing in any log. The
+ * throw in `SchedulerRegistry.addCronJob` is easy to mistake for the library
+ * already covering this, but the orchestrator mounts from its own
+ * already-collapsed map — so it never fires for a decorator-declared job, and
+ * this must not be deleted on the strength of it.
  *
- * Today every `@Cron` in this app declines to name itself, so each takes a
- * fresh UUID and all of them register. The day two of them are given the same
- * `name:` — the natural thing to add in order to trigger or inspect a job
- * through `SchedulerRegistry` — one sweep stops running, and its absence is the
- * only symptom there is.
- *
- * Both sides of the comparison are read from the running app, so neither can
- * fall out of step with the source: adding or deleting a `@Cron` moves the
- * declared count and the registry size together.
+ * Both sides are read from the running app, so adding or deleting a `@Cron`
+ * moves the declared count and the registry size together.
  */
 export function assertEveryCronRegistered(app: INestApplication): void {
   const declared = declaredCrons(app);
@@ -152,10 +130,8 @@ export function assertEveryCronRegistered(app: INestApplication): void {
   const registered = app.get(SchedulerRegistry).getCronJobs().size;
   if (registered === declared.length) return;
 
-  // Empty only in the `registered > declared.length` branch below — the other
-  // needs at least one declaration to be short of. `Declared: .` is the same
-  // kind of tell as a mismatched plural: it reads as a broken message exactly
-  // where the reader has to trust one.
+  // Empty only in the `registered > declared.length` branch below: the other
+  // needs at least one declaration to be short of.
   const declaredList =
     declared.length > 0
       ? ` Declared: ${declared.map((cron) => cron.site).join(', ')}.`

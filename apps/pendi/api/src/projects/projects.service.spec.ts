@@ -6,11 +6,8 @@ import {
 import { ProjectsService } from './projects.service';
 import type { Project, ProjectStep } from '@pendi/types';
 
-/**
- * The board-move permission carve-out: the owner edits structure; an ASSIGNEE
- * may patch only their own step's STATUS (kanban drag). Repositories are
- * mocked; only updateStep's access logic is under test.
- */
+/** The board-move carve-out: the owner edits structure, and an ASSIGNEE may
+ *  patch only their own step's STATUS. */
 describe('ProjectsService.updateStep permissions', () => {
   const OWNER = 'owner-1';
   const MEMBER = 'member-1';
@@ -91,7 +88,6 @@ describe('ProjectsService.updateStep permissions', () => {
       status: 'in-progress',
     });
     expect(out.status).toBe('in-progress');
-    // The write lands under the OWNER's scope, never the member's.
     expect(patched).toHaveLength(1);
   });
 
@@ -123,11 +119,8 @@ describe('ProjectsService.updateStep permissions', () => {
   });
 });
 
-/**
- * The invite boundary: an added person is INVITED, not enrolled — no access
- * until they accept, decline always available, allocation never divides work
- * onto a pending row.
- */
+/** The invite boundary: an added person is INVITED, not enrolled — no access
+ *  until they accept, and no work allocated onto a pending row. */
 describe('ProjectsService invites', () => {
   const OWNER = 'owner-1';
   const INVITEE = 'invitee-1';
@@ -254,11 +247,8 @@ describe('ProjectsService invites', () => {
   });
 });
 
-/**
- * Delegation consent: anyone on the roster can propose an assignment, but the
- * step is nobody's work until the delegate accepts; declining returns it to
- * the pool; a proposed assignee cannot move the card.
- */
+/** Delegation consent: anyone on the roster may propose an assignment, but the
+ *  step is nobody's work until the delegate accepts. */
 describe('ProjectsService hand-offs', () => {
   const OWNER = 'owner-1';
   const MEMBER = 'member-1';
@@ -421,11 +411,10 @@ describe('ProjectsService hand-offs', () => {
 });
 
 /**
- * Pairing a project to a commitment is a door-checked write: the id must name
- * one of the USER'S OWN commitments. An unknown id has to be rejected rather
- * than stored and quietly degraded to "unpaired" by the engine later — a
- * project that silently schedules somewhere the user never asked for is worse
- * than an error at the point of the mistake.
+ * Pairing a project to a commitment is a door-checked write: the id must name one
+ * of the USER'S OWN. An unknown id is rejected rather than stored and quietly
+ * degraded to "unpaired" later, because a project that schedules somewhere the
+ * user never asked for is worse than an error at the point of the mistake.
  */
 describe('ProjectsService commitment pairing validation', () => {
   const OWNER = 'owner-1';

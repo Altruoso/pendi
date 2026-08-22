@@ -29,7 +29,6 @@
 	);
 	const selectedCount = $derived(rows.filter((r) => r.selected).length);
 
-	// Load this day's free gaps + my circles whenever the dialog opens.
 	$effect(() => {
 		if (!open) return;
 		loading = true;
@@ -70,10 +69,8 @@
 	}
 </script>
 
-<!-- A create surface, not a confirm: the gaps are the server's, but choosing
-     which of them to open — and to whom — composes a new availability window
-     per slot. So it gets the platform-aware shell (AI.md), which also caps and
-     scrolls a wide-open day's gap list instead of letting it run off screen. -->
+<!-- A create surface, not a confirm: the gaps are the server's, but choosing which
+     of them to open, and to whom, composes a new availability window per slot. -->
 <ResponsiveModal
 	bind:open
 	title="Offer free time {dateLabel}"

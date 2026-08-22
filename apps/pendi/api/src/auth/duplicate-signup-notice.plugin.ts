@@ -4,71 +4,31 @@ import type { BetterAuthPlugin } from 'better-auth';
 import type { MailSender } from '../mail/mail.interface';
 
 /**
- * Duplicate-signup notice — the only email a returning owner can ever receive.
+ * Signing up with an address that already exists gets Better Auth's SYNTHETIC
+ * user on a fresh id (its anti-enumeration defense), so nothing is mailed and
+ * the client is parked on "check your inbox" holding a claim that can only ever
+ * answer `pending` then `expired` (verification-claim.plugin.ts). This mails
+ * that address instead, so the person who owns the inbox is told.
  *
- * ## The problem
+ * **Telling the CLIENT would turn signup into an oracle** for "does this address
+ * have a Pendi account" — the exact property the synthetic user protects. So the
+ * response stays byte-identical (this hook returns nothing) and the send is
+ * neither awaited nor allowed to throw, so a mail outage cannot become the
+ * oracle the response refuses to be. What remains is one extra
+ * `findUserByEmail` plus a throttle read and write: not zero, and closing it
+ * fully needs a constant-time access pattern this storage layer does not offer.
  *
- * Onboarding is build-first: a guest walks the whole wizard and makes an account
- * at the end. Someone who signed up months ago and forgot walks it again — and
- * signs up with an address that already exists.
- *
- * Better Auth answers that with a *synthetic* user on a freshly generated id
- * (its own anti-enumeration defense), so `sendOnSignUp` has no real user to mail
- * and **no email is sent at all**. The client is then parked on "check your
- * inbox" holding a claim that, bound to a synthetic id, can only ever answer
- * `pending` then `expired` — see verification-claim.plugin.ts. The screen says a
- * link was sent, and for this person that is simply untrue: nothing was sent,
- * nothing will arrive, and the wait cannot resolve. They are the one user the
- * flow strands, and they are a returning customer.
- *
- * ## The fix, and why it is an email rather than a UI message
- *
- * On a signup whose address already exists, mail *that address* to say an
- * account already exists and offer the way in. The person who owns the inbox is
- * exactly the person who needs to know, and they are already looking at it.
- *
- * Telling the CLIENT instead would be the obvious move and is the wrong one: it
- * turns signup into an oracle for "does this address have a Pendi account",
- * which is the property better-auth's synthetic user and the claim plugin's
- * whole design exist to protect. So:
- *
- * - The response is **byte-identical** either way. This hook returns nothing, so
- *   the request continues into Better Auth untouched.
- * - The send is **not awaited**, and a failure is swallowed. A mail outage must
- *   not become the oracle the response refuses to be — awaiting would make a
- *   duplicate signup measurably slower, and a throwing sender would make it
- *   fail differently.
- *
- * ## Residual timing, stated rather than claimed away
- *
- * A duplicate signup does strictly more work than a fresh one: one extra
- * `findUserByEmail` hit, plus a throttle read and write. Not awaiting the send
- * keeps the expensive part off the response path, so what remains is two
- * storage round-trips of the same shape the claim plugin already documents as a
- * sub-millisecond difference swamped by network jitter. It is smaller than
- * awaiting an SMTP call by orders of magnitude, but it is not zero, and reaching
- * it costs an attacker a signup attempt against an address they must already
- * know. Closing it fully needs a constant-time access pattern this storage
- * layer does not offer.
- *
- * ## Not a mail bomb
- *
- * Without a cap, anyone could hold the "sign up" button on a known address and
- * flood a stranger's inbox — a fix that hands out a new abuse vector is not a
- * fix. One notice per address per {@link NOTICE_COOLDOWN_MS}, tracked as an
- * ordinary short-lived `verification` row keyed by sha256 of the address, so the
- * table never stores the address itself. The marker is written BEFORE the send
- * is kicked off, deliberately: a duplicate request racing this one must find the
- * marker already present. That means a genuine send failure costs the user this
- * cooldown — acceptable, because the login page's own "forgot password" is an
- * unaffected second path, whereas a bombing window is not recoverable.
+ * **Not a mail bomb.** One notice per address per {@link NOTICE_COOLDOWN_MS},
+ * and the marker is written BEFORE the send so a racing request finds it. A
+ * genuine send failure therefore costs the user this cooldown — acceptable,
+ * because "forgot password" is an unaffected second path and a bombing window
+ * is not recoverable.
  */
 
-/** One notice per address per window. Long enough to stop a flood, short enough
- *  that a returning user who tries again in a later session is served. */
+/** Long enough to stop a flood, short enough that a returning user who tries
+ *  again in a later session is served. */
 export const NOTICE_COOLDOWN_MS = 60 * 60 * 1000;
 
-/** `verification.identifier` namespace for cooldown markers. */
 const IDENTIFIER_PREFIX = 'duplicate-signup-notice:';
 
 /** Addresses are hashed, never stored: this table is not a mailing list. */
@@ -109,10 +69,9 @@ export function duplicateSignupNotice(
         {
           matcher: (ctx) => ctx.path === '/sign-up/email',
           handler: createAuthMiddleware(async (ctx) => {
-            // Everything below is best-effort. This hook exists to ADD an email;
-            // it must never be able to fail a signup or change its shape, so the
-            // whole body is guarded and always falls through by returning
-            // nothing.
+            // Best-effort throughout: this hook may never fail a signup or
+            // change its shape, so the whole body is guarded and always falls
+            // through by returning nothing.
             try {
               const email = (ctx.body as { email?: unknown } | undefined)
                 ?.email;
@@ -120,16 +79,13 @@ export function duplicateSignupNotice(
 
               const adapter = ctx.context.internalAdapter;
               const existing = await adapter.findUserByEmail(email);
-              // The overwhelmingly common case: a genuinely new address. Better
-              // Auth will create the account and mail the real verification
-              // link, so there is nothing to add.
               if (!existing?.user) return;
 
               const identifier = identifierFor(email);
               const marker = await adapter.findVerificationValue(identifier);
               if (marker && marker.expiresAt.getTime() > Date.now()) return;
 
-              // Claim the window first — see the header note on ordering.
+              // Claim the window BEFORE sending, so a racing request finds it.
               await adapter.createVerificationValue({
                 identifier,
                 value: '1',
@@ -137,7 +93,7 @@ export function duplicateSignupNotice(
               });
 
               // Deliberately not awaited: keeps SMTP latency and SMTP failure
-              // off the signup response, which must not differ by address.
+              // off a signup response that must not differ by address.
               void deps.mail
                 .send({
                   to: existing.user.email,

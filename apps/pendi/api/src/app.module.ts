@@ -50,16 +50,15 @@ import { IntegrationsModule } from './integrations/integrations.module';
 
 @Module({
   imports: [
-    // Load the monorepo-root .env (so the API gets SURREALDB_URL etc. when run
-    // from its package dir), then any local .env, then process.env (docker).
+    // Root .env first, so the API still resolves SURREALDB_URL when run from its
+    // own package dir; then a local .env; then process.env, for docker.
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: [join(__dirname, '../../../../.env'), '.env'],
     }),
     ScheduleModule.forRoot(),
-    // The cross-process event bus (RabbitMQ). Global; `EventsPublisher` becomes
-    // injectable everywhere. URL resolved from ConfigService at DI time (after
-    // .env loads); no URL → publishes no-op and the app runs bus-less.
+    // The URL resolves from ConfigService at DI time, after .env loads. With no
+    // URL, publishing is a no-op and the app runs bus-less.
     EventsModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({

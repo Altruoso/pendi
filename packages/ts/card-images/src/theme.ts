@@ -1,11 +1,9 @@
 // One person's appearance, resolved into something a card can draw with.
 //
-// A card body never touches the token table and never converts a colour. It
-// asks this object, in the same vocabulary the Svelte components use —
-// `t.token('kind-rest')`, `t.color('color-mix(in oklch, var(--kind-work) 45%,
-// var(--color-primary))')` — and gets sRGB back. That is what keeps a card
-// honest: the strings a card writes are the strings app.css and the chart
-// models already speak, so a card cannot express a colour the app could not.
+// A card body never touches the token table and never converts a colour — it
+// asks this object, in the SAME vocabulary the Svelte components use, and gets
+// sRGB back. That is what keeps a card honest: it cannot express a colour the
+// app could not.
 
 import {
   type AppearancePrefs,

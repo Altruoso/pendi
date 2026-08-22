@@ -8,9 +8,8 @@
 	import { health } from '$lib/health.svelte.js';
 	import { formatClock } from '$lib/time-format.js';
 
-	// Tap a chart column → how that day holds (held / plans to hold) the
-	// tapped quota: the headline number against its band, then the blocks
-	// that actually feed it — so "achieved or not" is never a mystery.
+	// Tap a chart column → how that day holds the tapped quota: the headline number
+	// against its band, then the blocks that actually feed it.
 	export type QuotaMetric =
 		| 'sleep'
 		| 'youTime'
@@ -82,9 +81,8 @@
 	};
 	const hm = (iso: string): string => formatClock(iso.slice(11, 16));
 
-	// The blocks that feed this metric — fetched lazily per open (the
-	// deterministic plan, no AI spend), filtered by the same rules the
-	// balance math uses.
+	// Fetched lazily per open, from the deterministic plan so there is no AI spend,
+	// and filtered by the same rules the balance math uses.
 	let blocks = $state<PlanBlock[] | null>(null);
 	let loading = $state(false);
 	const contributes = (b: PlanBlock): boolean => {
@@ -141,15 +139,13 @@
 				: null
 	);
 
-	// ── Log what actually happened (you-time / social) ──────────────────────
-	// The plan can't see solo or social hours; the user tells Pendi, and that
-	// reality overrides the plan for both the donut and unmet-need detection
+	// The plan cannot see solo or social hours, so the user tells Pendi and that
+	// reality overrides the plan for the donut and for unmet-need detection
 	// (docs/GOALS.md). The manual door for the chat tool — never AI-gated.
 	const loggable = $derived((metric === 'social' || metric === 'youTime') && date <= today());
 	let logHours = $state<number | undefined>();
 	let logging = $state(false);
 	$effect(() => {
-		// Prefill from any existing log each time the dialog opens on a loggable metric.
 		if (open && loggable) logHours = logged != null ? Math.round(logged / 30) / 2 : undefined;
 	});
 	async function logActual() {
@@ -179,13 +175,10 @@
 	}
 </script>
 
-<!-- Mostly a detail popup — but on you-time and social it also carries the log
-     control, the manual door for what the chat tool writes. That makes it an
-     input surface, so it takes the platform-aware shell rather than a bare
-     Dialog (AI.md), which also caps a long block list on a short screen.
-     The headline stat leads the body rather than riding in `description`:
-     ResponsiveModal takes a plain string there, and the number's emphasis is
-     the whole point of the line. -->
+<!-- On you-time and social this carries the log control, which makes it an input
+     surface and so a ResponsiveModal rather than a bare Dialog (AI.md). The
+     headline stat leads the BODY rather than riding in `description`, which takes
+     a plain string and would drop the number's emphasis. -->
 <ResponsiveModal bind:open {title} class="sm:max-w-md">
 	<div class="space-y-4">
 		<p class="text-sm text-muted-foreground">

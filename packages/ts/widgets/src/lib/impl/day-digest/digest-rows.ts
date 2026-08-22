@@ -33,10 +33,10 @@ export interface DigestRow {
 	text: string;
 	/**
 	 * WHEN (or where) it lands — the right-hand column at `card`/`rich`, and
-	 * nothing else. The column has ONE meaning on purpose: it used to carry a
-	 * publisher name at the same weight and in the same `tabular-nums` as a
-	 * clock, so "Increment" landed where a time should be and the whole column
-	 * stopped reading as a time. A row's other context goes to {@link sub}.
+	 * NOTHING else. The column has one meaning on purpose: put a publisher name in
+	 * it and that name lands where a time should be, in the same `tabular-nums`,
+	 * and the whole column stops reading as a time. Other context goes to
+	 * {@link sub}.
 	 */
 	meta?: string;
 	/**

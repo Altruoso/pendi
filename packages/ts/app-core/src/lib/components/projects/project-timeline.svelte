@@ -1,40 +1,17 @@
 <script lang="ts">
 	/**
-	 * The project timeline — DEPTH instead of lanes.
+	 * The project timeline — DEPTH instead of lanes, in the same grammar as
+	 * `@pendi/ui/layered-timeline`:
 	 *
-	 * The old chart flattened every step to one depth and packed them into
-	 * greedy lanes across the whole domain. Because `dependsOn` is optional and
-	 * the engine schedules unchained steps in parallel by design, a normal 5–8
-	 * step project produced 5–8 lanes; each title box came out ~7px wide, and
-	 * `break-words` then rendered one character per line before clipping. That
-	 * is the common case, not an edge one.
-	 *
-	 * So this view never packs lanes. Two layers, the same grammar as
-	 * `@pendi/ui/layered-timeline`. Each layer's own header carries its title
-	 * and, where there is somewhere to go back to, its own back control — there
-	 * is no separate breadcrumb, because at the top it named the place you were
-	 * already standing in and one layer down it restated the header directly
-	 * beneath it:
-	 *
-	 *   L0 · the whole run — one full-width ROW per step (label line, then its
-	 *        own track across the project's dates). Parallel work is still
-	 *        literally visible: two bars at the same x in adjacent rows.
+	 *   L0 · the whole run — one full-width ROW per step, so parallel work stays
+	 *        literally visible as two bars at the same x.
 	 *   L1 · inside a step — its planned days, one row each, with the minutes
-	 *        that land on them, the pins, the breaks, and every action the old
-	 *        bar menu hid behind a hover-only `title=`.
+	 *        that land on them, the pins and the breaks.
 	 *
-	 * One layer at a time on a phone; both at once from 640px. Nothing is
-	 * dropped — everything not on screen is exactly one tap away, INCLUDING the
-	 * unscheduled steps the old vertical mode silently omitted.
-	 *
-	 * The track always fits its container, so there is no horizontal scroll and
-	 * no fixed label column to keep two coordinate spaces in sync: axis density
-	 * follows the measured box, and detail comes from descending rather than
-	 * from scrolling.
-	 *
-	 * Every date here goes through `@internationalized/date` (via
-	 * `formatCalendarDate`) — no `Date.parse`, no 86.4M-ms arithmetic, no
-	 * hardcoded MM/DD.
+	 * One layer at a time on a phone, both at once from 640px; nothing is
+	 * dropped, and everything off screen is one tap away. The track always fits
+	 * its container, so there is one coordinate space and no scroll to keep in
+	 * sync — detail comes from descending.
 	 *
 	 * Pure presentational: no api calls.
 	 */
@@ -95,55 +72,47 @@
 		schedule: ProjectSchedule;
 		members?: ProjectMember[];
 		targetDate?: string | null;
-		/** The user's LOCAL today. Defaults to it — never a UTC slice. */
+		/** The user's LOCAL today, never a UTC slice. */
 		refDate?: string;
 		/** The project's declared register. `leisure` (without `obligation`)
-		 *  suppresses the per-day load texture at L0: an ungated counter on time
-		 *  taken for its own sake is the WELLBEING_EVIDENCE §4.1 harm. The detail
-		 *  stays reachable one tap down, which is a deliberate reach (§0.0). */
+		 *  suppresses the per-day load texture at L0 — an ungated counter on time
+		 *  taken for its own sake is the WELLBEING_EVIDENCE §4.1 harm — and leaves
+		 *  the detail one tap down, which is a deliberate reach (§0.0). */
 		natures?: NatureTag[];
-		/** The owner steers every bar; a delegate steers the steps they PICKED
-		 *  UP (assignment itself is every member's move, consent guards it). */
+		/** The owner steers every bar; a delegate steers only the steps they
+		 *  picked up. */
 		isOwner?: boolean;
 		meId?: string | null;
-		/** Resolved avatar URLs per userId (null/absent → initials fallback). */
+		/** Per userId; null or absent falls back to initials. */
 		avatarUrls?: Record<string, string | null>;
 		/** Minutes one working day holds — the drag's day→effort conversion. */
 		dayCapacityMin?: number;
-		/** The descended step, `null` for the whole run. Bindable so a caller can
-		 *  land straight on a step (a deep link, a chat hand-off). */
 		openStepId?: string | null;
 		onAssign?: (step: ProjectStep, userId: string | null) => Promise<void>;
-		/** Jump to a specific day's Today view, landed on this step's block. */
+		/** Jump to that day's Today view, landed on this step's block. */
 		onOpenDay?: (date: string, step: ProjectStep) => void;
 		onResizeEffort?: (step: ProjectStep, estimateMin: number) => Promise<void>;
 		/** Owner: clear a blocked step's dependencies — it runs in parallel. */
 		onUnchain?: (step: ProjectStep) => Promise<void>;
 		/** Dragging a bar's START grip writes the step's not-before date. */
 		onMoveStart?: (step: ProjectStep, date: string) => Promise<void>;
-		/** Any view can finish work: rides the same log the board uses. */
 		onMarkDone?: (step: ProjectStep) => Promise<void>;
-		/** Any view can set the step's finish target. */
 		onSetDeadline?: (step: ProjectStep) => void;
 		/** Declare a day's minutes for the step (0 = a rest day). */
 		onEditDayBudget?: (step: ProjectStep, date: string, minutes: number) => void;
-		/** Declare/clear the step's BREAK periods — days that get literally
-		 *  zero minutes; the plan flows around them and resumes after. */
+		/** Declare/clear the step's BREAK periods — days that get literally zero
+		 *  minutes; the plan flows around them and resumes after. */
 		onEditBreaks?: (step: ProjectStep) => void;
-		/** Batch moves over a SELECTION of steps (the timeline's select mode). */
 		onBreakMany?: (steps: ProjectStep[]) => void;
 		onAssignMany?: (steps: ProjectStep[], userId: string | null) => Promise<void>;
 		onMarkDoneMany?: (steps: ProjectStep[]) => Promise<void>;
-		/** Undo a mistaken "done" — the step reopens where it left off. */
 		onReopen?: (step: ProjectStep) => Promise<void>;
 	} = $props();
 
-	// ── Dates. One calendar, `@internationalized/date`, everywhere. ──────────
 	const cd = (iso: string) => parseDate(iso.slice(0, 10));
 	/** Whole calendar days from `a` to `b` (positive when `b` is later). */
 	const dayDiff = (a: string, b: string) => cd(b).compare(cd(a));
 	const shiftDays = (iso: string, n: number) => cd(iso).add({ days: n }).toString();
-	/** Locale-aware, never a hardcoded MM/DD. Matches the cards above the chart. */
 	const fmtDate = (iso: string) => formatCalendarDate(iso);
 	const fmtDayFull = (iso: string) =>
 		formatCalendarDate(iso, { weekday: 'short', month: 'short', day: 'numeric' });
@@ -152,7 +121,6 @@
 	const rough = $derived(precisionFor(natures) === 'window');
 
 	const wide = new MediaQuery('(min-width: 640px)');
-	/** How many layers are drawn at once. The trail keeps the rest reachable. */
 	const layerCount = $derived(wide.current ? 2 : 1);
 
 	const planFor = $derived(new Map(schedule.steps.map((p) => [p.stepId, p])));
@@ -164,7 +132,6 @@
 			.map((x) => x.title)
 			.join(', ');
 
-	// ── Domain: everything visible, padded a day each side. ──────────────────
 	const domain = $derived.by(() => {
 		const dates: string[] = [refDate];
 		for (const p of schedule.steps) {
@@ -186,15 +153,12 @@
 			: null
 	);
 
-	// ── The open step, and the trail back out. ───────────────────────────────
 	const openStep = $derived(openStepId ? (stepById.get(openStepId) ?? null) : null);
-	// A step that vanished (deleted by a co-member, or filtered away) must not
-	// strand the view on an empty layer.
+	// A step deleted by a co-member must not strand the view on an empty layer.
 	$effect(() => {
 		if (openStepId && !stepById.has(openStepId)) openStepId = null;
 	});
 
-	/** The span a layer draws across. L0 the whole run, L1 the step's own days. */
 	const stepSpan = (s: ProjectStep) => {
 		const plan = planFor.get(s.id);
 		const start = plan?.plannedStart ?? refDate;
@@ -202,8 +166,6 @@
 		return { start, end, days: Math.max(1, dayDiff(start, end) + 1) };
 	};
 
-	// ── Geometry, as a share of the track. The track always fits the box, so
-	//    there is one coordinate space and no scroll to keep in sync. ─────────
 	const off = (iso: string) => Math.min(domain.span, Math.max(0, dayDiff(domain.min, iso)));
 	const pct = (iso: string) => (off(iso) / domain.span) * 100;
 	const widthPct = (from: string, to: string) =>
@@ -221,10 +183,8 @@
 		}
 		return out;
 	}
-	/** Measured width per layer, so axis density follows the real box. */
 	let widths = $state<Record<string, number>>({});
 
-	// ── Select mode: gather steps, then act on all of them at once. ──────────
 	let selecting = $state(false);
 	let batchBusy = $state(false);
 	const selectedIds = new SvelteSet<string>();
@@ -250,14 +210,12 @@
 		}
 	}
 
-	// ── Who may steer a bar ──────────────────────────────────────────────────
 	function canResize(s: ProjectStep): boolean {
 		if (isOwner) return true;
 		return meId != null && s.assignee === meId && (s.assigneeStatus ?? 'accepted') === 'accepted';
 	}
 
-	// ── Drag-to-resize: the bar's far edge declares new EFFORT; the engine
-	//    recomputes the honest dates from it. ─────────────────────────────────
+	// The bar's far edge declares new EFFORT; the engine recomputes the dates.
 	let drag = $state<{
 		stepId: string;
 		startX: number;
@@ -298,7 +256,6 @@
 		if (s) await onResizeEffort?.(s, ghostEffort(stepId, ghost, base));
 	}
 
-	// ── Drag-to-move: the start grip writes the step's not-before date. ──────
 	let move = $state<{
 		stepId: string;
 		startX: number;
@@ -329,10 +286,9 @@
 		if (s) await onMoveStart?.(s, shiftDays(domain.min, ghost));
 	}
 
-	// ── Per-day facts ────────────────────────────────────────────────────────
 	const sessionMinutesOn = (plan: ProjectStepPlan | undefined, date: string): number =>
 		plan?.sessions.find((x) => x.date === date)?.minutes ?? 0;
-	/** How hot a day's cell reads: the share of the day's capacity it claims. */
+	/** The share of the day's capacity a cell claims. */
 	const dayLoad = (minutes: number) => Math.min(1, minutes / Math.max(dayCapacityMin, 1));
 	const pinnedDatesIn = (s: ProjectStep, from: string, to: string): string[] =>
 		Object.keys(s.dayBudgets ?? {}).filter((d) => d >= from && d <= to);
@@ -345,9 +301,9 @@
 		}
 		return [...out];
 	};
-	/** The pinnable dates for a step: every EXISTING pin (so a pin is always
-	 *  visible and clearable, wherever its date drifted), then the planned span
-	 *  plus a week beyond, capped so a months-long step stays a list. */
+	/** Every EXISTING pin first — so a pin stays visible and clearable wherever
+	 *  its date drifted — then the planned span plus a week, capped so a
+	 *  months-long step stays a list. */
 	const budgetDates = (s: ProjectStep): string[] => {
 		const span = stepSpan(s);
 		const end = shiftDays(span.end, 7);
@@ -356,8 +312,8 @@
 		return [...out].sort();
 	};
 
-	/** The pause pattern: the same stripe language as "blocked", but lighter —
-	 *  the step isn't stuck, the person stepped away on purpose. */
+	/** The same stripe language as "blocked", but lighter: the step is not stuck,
+	 *  the person stepped away on purpose. */
 	const BREAK_STRIPES =
 		'background-image: repeating-linear-gradient(-45deg, transparent, transparent 3px, color-mix(in oklch, var(--color-foreground) 18%, transparent) 3px, color-mix(in oklch, var(--color-foreground) 18%, transparent) 5px);';
 	const BLOCKED_STRIPES =
@@ -368,8 +324,6 @@
 			blocked ? BLOCKED_STRIPES : ''
 		}`;
 
-	/** The one honest sentence a step's assignment state deserves, said out loud
-	 *  rather than parked in a hover-only `title=`. */
 	function assignmentLine(s: ProjectStep): string {
 		const ownerName = members.find((m) => m.role === 'owner')?.user.name ?? 'the owner';
 		if (s.assignee && s.assigneeStatus === 'proposed') {
@@ -386,18 +340,16 @@
 
 	/**
 	 * Do this step's planned days land on MY calendar? Mirrors the placer: an
-	 * accepted assignment is that person's; unassigned (and a merely PROPOSED
-	 * hand-off) sits on the owner's days until someone says yes. A "see it on
-	 * your day" link on a teammate's step would send you to a day that does not
-	 * hold the block.
+	 * accepted assignment is that person's, while unassigned and merely PROPOSED
+	 * both sit on the owner's days — so a "see it on your day" link on a
+	 * teammate's step points at a day that does not hold the block.
 	 */
 	function landsOnMyDays(s: ProjectStep): boolean {
 		const accepted = s.assigneeStatus === 'proposed' ? null : (s.assignee ?? null);
 		return accepted != null ? meId != null && accepted === meId : isOwner;
 	}
 
-	/** The short badges a step wears at L0 — only the ones that change what you
-	 *  would do next. Everything else lives one layer down. */
+	/** Only the badges that change what you would do next. */
 	function badgesFor(s: ProjectStep): string[] {
 		const plan = planFor.get(s.id);
 		const out: string[] = [];
@@ -419,8 +371,6 @@
 	}
 </script>
 
-<!-- The bar/label menu: every action the old chart hid behind hover, on a real
-     button that a finger can reach. -->
 {#snippet stepMenu(s: ProjectStep)}
 	{@const plan = planFor.get(s.id)}
 	<DropdownMenu.Root>
@@ -512,14 +462,8 @@
 {/snippet}
 
 <div class="flex flex-col gap-3">
-	<!-- No breadcrumb here, deliberately.
-	     It was a filled `secondary` Button reading "The whole run" sitting
-	     directly above an <h3> reading "The whole run" — a control pointing at
-	     where you already were, and the one solid pill in a surface built from
-	     quiet groupings, which is why it read as belonging to a different app.
-	     Descended it was no better: the L1 section header carries its own back
-	     chevron and the step's title, so the trail restated both.
-	     What is left is the one control that does something. -->
+	<!-- No breadcrumb here, deliberately: the L1 section header already carries
+	     its own back chevron and the step's title, so a trail restates both. -->
 	{#if canSelect && !openStep}
 		<div class="flex items-center gap-2">
 			{#if selecting}
@@ -538,11 +482,10 @@
 		</div>
 	{/if}
 
-	<!-- ── L0 · the whole run ────────────────────────────────────────────── -->
 	{#if !openStep || layerCount > 1}
-		<!-- A layer is a GROUPING, not a card: the timeline lives inside the
-		     project card already, and a bordered box in there is the nested card
-		     DESIGN.md rules out. Rhythm comes from the header and the spacing. -->
+		<!-- A layer is a GROUPING, not a card: this already sits inside the project
+		     card, and a bordered box in there is the nested card DESIGN.md rules
+		     out. -->
 		<section class="rounded-xl bg-muted/20 p-3">
 			<header class="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
 				<h3 class="text-sm font-medium">The whole run</h3>
@@ -558,7 +501,6 @@
 				{/if}
 			</header>
 
-			<!-- The markers, as readable chips instead of colliding inline labels. -->
 			<div class="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
 				<span class="flex items-center gap-1.5 text-muted-foreground">
 					<span class="h-3 w-0 border-l border-dashed border-foreground/40"></span>
@@ -590,7 +532,6 @@
 				</p>
 			{:else}
 				<div class="relative" bind:clientWidth={widths.run}>
-					<!-- Gridlines + markers, behind every row. -->
 					<div class="pointer-events-none absolute inset-0 z-0" aria-hidden="true">
 						{#each ticksFor(domain.span, widths.run ?? 0, domain.min) as t (t.date)}
 							<div class="absolute inset-y-0 border-l border-border/30" style="left:{t.at}%"></div>
@@ -638,16 +579,11 @@
 									: 'hover:bg-muted/30'}"
 							>
 								{#if selecting}
-									<!-- In select mode the WHOLE ROW is the target.
-									     Without this, the only thing that toggled a step was the
-									     small title text: the bar is `aria-hidden` with no handler,
-									     the menu is hidden and both grips are disabled, so the
-									     large obvious thing to tap was inert and the instruction
-									     "tap the steps you want" simply did not work where anyone
-									     would try it. An overlay rather than a rewritten row so
-									     there is ONE row structure, not a second one that can
-									     drift; it sits above the inner controls, all of which are
-									     already suppressed while selecting. -->
+									<!-- In select mode the WHOLE ROW is the target: the bar is
+									     `aria-hidden` with no handler and the menu and grips are
+									     suppressed, so without this the only thing that toggles a
+									     step is the small title text. An overlay rather than a
+									     rewritten row, so there is ONE row structure to drift. -->
 									<button
 										type="button"
 										class="absolute inset-0 z-10 rounded-lg"
@@ -656,16 +592,13 @@
 										onclick={() => toggleSelect(s.id)}
 									></button>
 								{/if}
-								<!-- One structure at every width: the label reflows into its
-								     own column from 640px instead of becoming a new layout. -->
 								<div class="grid items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,13rem)_1fr]">
 									<div class="flex min-w-0 items-center gap-1.5">
 										{#if selecting}
-											<!-- Presentational: the row overlay above is the control, so
-											     a real checkbox here would be a second target inside it.
-											     Its job is to say "these are selectable" before the first
-											     tap, and which ones are picked after it — the row tint
-											     alone is easy to miss on a small screen. -->
+											<!-- Presentational: the row overlay above is the control, so a
+											     real checkbox here would be a second target inside it. It
+											     says "these are selectable" before the first tap, which the
+											     row tint alone is easy to miss on a small screen. -->
 											<span
 												class="flex size-4 shrink-0 items-center justify-center rounded border transition-colors {picked
 													? 'border-primary bg-primary text-primary-foreground'
@@ -698,10 +631,10 @@
 												{s.title}
 											</span>
 											<span class="block truncate text-[10px] text-muted-foreground">
-												<!-- The date range is its own ELEMENT so `first:` below
-												     lands on it: a bare text node is not a first-child, and
-												     the leading separator would go missing exactly when a
-												     range precedes the badges. -->
+												<!-- The date range is its own ELEMENT so `first:` below lands
+												     on it: a bare text node is not a first-child, and the
+												     leading separator would go missing exactly when a range
+												     precedes the badges. -->
 												{#if scheduled}
 													<span>{fmtDate(span.start)} – {fmtDate(span.end)}</span>
 												{/if}
@@ -740,10 +673,9 @@
 												aria-hidden="true"
 											>
 												{#if !rough && !ghost && ghostStart == null}
-													<!-- Each planned day's cell reads hotter the more work
-													     lands on it. Suppressed on a leisure-register
-													     project: an ungated per-day load meter is the §4.1
-													     harm; it is still one tap down. -->
+													<!-- Suppressed on a leisure-register project: an ungated
+													     per-day load meter is the WELLBEING_EVIDENCE §4.1
+													     harm, and it is still one tap down. -->
 													{#each plan?.sessions ?? [] as sess (sess.date)}
 														<span
 															class="pointer-events-none absolute inset-y-0"
@@ -784,10 +716,9 @@
 											{/if}
 											{#if onMoveStart && canResize(s) && !selecting}
 												<!-- Grips are a pointer affordance, hidden on a phone: a
-												     `touch-none` strip sitting on a vertically scrolling
-												     page eats the scroll it lands under, and both moves
-												     (not-before, effort) already have fields in the step
-												     editor. Nothing is lost, it is just not a drag. -->
+												     `touch-none` strip on a vertically scrolling page eats
+												     the scroll it lands under, and both moves already have
+												     fields in the step editor. -->
 												<span
 													class="absolute inset-y-0 hidden w-4 cursor-ew-resize touch-none items-center justify-center sm:flex"
 													style="left:calc({((ghostStart ?? startDay) / domain.span) *
@@ -847,7 +778,6 @@
 		</section>
 	{/if}
 
-	<!-- ── L1 · inside a step ────────────────────────────────────────────── -->
 	{#if openStep}
 		{@const s = openStep}
 		{@const plan = planFor.get(s.id)}
@@ -871,8 +801,6 @@
 				{@render stepMenu(s)}
 			</header>
 
-			<!-- The facts, said out loud. Every one of these used to be a hover-only
-			     `title=`, which is dead on a touch screen. -->
 			<div class="space-y-1 text-xs text-muted-foreground">
 				{#if plan?.plannedStart && plan?.plannedFinish}
 					<p>

@@ -1,22 +1,19 @@
-// Speech-to-text dictation via the Web Speech API, for the AI chat composer.
+// Speech-to-text dictation for the AI chat composer.
 //
-// Progressive enhancement, NEVER a dependency: the API is absent in Firefox and
-// present-but-broken in many mobile WebViews (the Tauri shells) + Chromium
-// builds without Google's speech key. We feature-detect to RENDER the button,
-// then surface any runtime error to the user (it must never fail silently) and
-// fall back to plain typing — Pendi's "AI is a feature, never a gate".
+// Progressive enhancement, NEVER a dependency: the Web Speech API is absent in
+// Firefox and present-but-broken in the Tauri WebViews and in Chromium builds
+// without Google's speech key. The button is feature-detected, every runtime error
+// is surfaced rather than swallowed, and typing stays the path. Nothing is
+// persisted — a fumbled permission prompt must not hide the affordance for good.
 //
-// Deliberately NOT persisted: a transient error (a fumbled permission prompt, a
-// flaky network) must not permanently hide the affordance across reloads.
-//
-// On native (Tauri WebView, where Web Speech is unavailable) the same contract is
-// satisfied by NativeDictation over a runtime SttBridge — see createDictation().
+// On native the same contract is satisfied by NativeDictation over a runtime
+// SttBridge; `createDictation` picks between them.
 import { runtime } from '../runtime.js';
 import type { SttBridge } from '../stt-bridge.js';
 
 export type DictationState = 'idle' | 'listening' | 'unsupported';
 
-/** Reported to the consumer so a failure is visible (toast), never silent. */
+/** Reported to the consumer, so a failure is visible and never silent. */
 export interface DictationError {
 	code: string;
 	/** True when the browser genuinely can't dictate (hide the button this session). */
@@ -51,28 +48,26 @@ function ctor(): SpeechRecognitionCtor | null {
 	return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
-/** True when the dictate button should be offered (client-only; gate on browser). */
 export function isDictationSupported(): boolean {
 	return !!ctor();
 }
 
-/** Give up auto-restarting after this many back-to-back empty sessions. */
 const MAX_EMPTY_RESTARTS = 4;
-/** Only this means the browser truly can't dictate → hide the button (session).
- *  `not-allowed` is recoverable (grant the permission and retry), so it stays. */
+/** The only code meaning the browser truly cannot dictate. `not-allowed` is
+ *  recoverable — grant the permission and retry — so it is not here. */
 const FATAL = new Set(['service-not-allowed']);
-/** Codes worth telling the user about (others like no-speech/aborted are noise). */
+/** Worth telling the user about; no-speech and aborted are noise. */
 const REPORTABLE = new Set(['not-allowed', 'service-not-allowed', 'network', 'audio-capture']);
 
 export class Dictation {
 	state = $state<DictationState>('idle');
-	/** Web Speech backend (may stream audio to a cloud service). */
+	/** Web Speech may stream audio to a cloud service. */
 	readonly native = false;
 
 	#rec: SpeechRecognitionLike | null = null;
 	#listening = false;
 	#manualStop = false;
-	#emptyRestarts = 0; // consecutive restarts that produced no transcript
+	#emptyRestarts = 0;
 	#onFinal: (delta: string) => void;
 	#onInterim: (text: string) => void;
 	#onError?: (e: DictationError) => void;
@@ -98,10 +93,10 @@ export class Dictation {
 		rec.maxAlternatives = 1;
 		rec.onstart = () => console.debug('[dictation] started');
 		rec.onresult = (e) => {
-			// A trailing result can flush AFTER stop() — drop it so it can't
-			// re-populate a just-cleared composer or clobber typed-since text.
+			// A trailing result can flush AFTER stop(), and would re-populate a
+			// just-cleared composer or clobber text typed since.
 			if (this.#manualStop || !this.#listening) return;
-			this.#emptyRestarts = 0; // we got speech → reset the restart backoff
+			this.#emptyRestarts = 0;
 			let interim = '';
 			let finalDelta = '';
 			for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -110,8 +105,8 @@ export class Dictation {
 				else interim += r[0].transcript;
 			}
 			console.debug('[dictation] result', { final: finalDelta, interim });
-			// Only ever APPEND finalized text; never recompute the whole draft from a
-			// stale base, so the user can keep typing between phrases without loss.
+			// Only ever APPEND: recomputing the draft from a stale base loses whatever
+			// was typed between phrases.
 			if (finalDelta) this.#onFinal(finalDelta);
 			this.#onInterim(interim);
 		};
@@ -120,7 +115,7 @@ export class Dictation {
 			console.debug('[dictation] error', code);
 			if (code === 'aborted') return; // we stopped it on purpose
 			if (code === 'no-speech') return; // benign → onend handles the restart
-			// Any other error ends this session (don't restart into the same wall).
+			// Any other error ends the session rather than restarting into the same wall.
 			this.#manualStop = true;
 			this.#listening = false;
 			const fatal = FATAL.has(code);
@@ -217,14 +212,10 @@ function mapSttError(code: string): { code: string; fatal: boolean } | null {
 	}
 }
 
-/**
- * Dictation backed by the native STT plugin (Tauri WebView), satisfying the same
- * public surface as `Dictation` so the chat consumer is identical. A final result
- * is appended via onFinal; an interim hypothesis replaces the live hint.
- */
+/** The same public surface as `Dictation`, so the consumer is identical. */
 export class NativeDictation {
 	state = $state<DictationState>('idle');
-	/** On-device / OS speech recognition (no browser cloud service). */
+	/** On-device: no browser cloud service. */
 	readonly native = true;
 
 	#bridge: SttBridge;
@@ -235,9 +226,9 @@ export class NativeDictation {
 	#listening = false;
 	#unsubs: Array<() => void> = [];
 	#ready: Promise<void>;
-	// A start() does async work (permission prompt, bridge.start); a stop()/dispose()
-	// in that window bumps the epoch so the resolving start() bails — and shuts the
-	// native mic back off if it had already turned on. Prevents a hot-mic/idle-UI race.
+	// `start()` does async work (permission prompt, bridge.start); a stop or dispose
+	// in that window bumps the epoch so the resolving start bails and shuts the mic
+	// back off if it had already turned on. Without it: a hot mic under an idle UI.
 	#epoch = 0;
 	#disposed = false;
 
@@ -346,14 +337,11 @@ export class NativeDictation {
 	}
 }
 
-/** Either dictation backend; both share the same surface the chat page uses. */
 export type DictationController = Dictation | NativeDictation;
 
-/**
- * Pick the right dictation backend: the native STT bridge when the mobile shell
- * provides one (Web Speech is dead in the WebView), else the browser Web Speech
- * API, else null (no affordance — typing stays the path).
- */
+/** The native STT bridge when the mobile shell provides one (Web Speech is dead in
+ *  the WebView), else Web Speech, else null — no affordance, and typing stays the
+ *  path. */
 export function createDictation(
 	onFinal: (delta: string) => void,
 	onInterim: (text: string) => void,

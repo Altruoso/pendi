@@ -2,22 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TodoRepository } from "./todos.repository";
 
 /**
- * A to-do's optional fields must be REMOVABLE, and the removal has to survive
- * the round trip.
+ * A to-do's optional fields must be REMOVABLE, and the removal has to survive the
+ * round trip. `patch` is a MERGE, and MERGE cannot delete a key, so a patch type
+ * spelling an emptied box `undefined` says "not mentioned" and the old value
+ * outlives every attempt to clear it — an "Unlink" menu item that does nothing.
  *
- * `patch` is a MERGE, and MERGE cannot delete a key — so for as long as the
- * patch type said `deadline?: string`, an emptied box could only ever be
- * spelled `undefined`, which is the same thing as "not mentioned", and the old
- * value outlived every attempt to clear it. The plate's hobby menu had a
- * literal **"Unlink"** item that did nothing for exactly this reason: it sent
- * `{ goalLabel: undefined }`, the key never left the browser, and the to-do
- * stayed linked.
- *
- * The mechanism is the house one (`cohesion.repository.ts`): MERGE STORES a
- * null, and `plain()` STRIPS nulls on read, so a cleared field comes back
- * absent and parses as the "never set" it has always looked like. Both halves
- * are asserted here, because each is correct-looking on its own and only the
- * pair works.
+ * The clear is the house mechanism (`cohesion.repository.ts`): MERGE STORES a
+ * null, `plain()` STRIPS nulls on read. **Both halves are asserted here**,
+ * because each is correct-looking alone and only the pair works.
  */
 
 interface Call {
@@ -71,13 +63,11 @@ describe("TodoRepository.patch — absent vs null vs a value", () => {
   it.each(
     CLEARABLE,
   )("leaves the stored %s alone when the key is absent", async (field, value) => {
-    // The row already has the field; this patch is a rename.
     const { r, calls } = repo([
       [],
       [row({ [field]: value, title: "Renamed" })],
     ]);
     const out = await r.patch("u1", "t1", { title: "Renamed" });
-    // Nothing about the field reaches the write, so MERGE cannot touch it.
     expect(merged(calls)).not.toHaveProperty(field);
     expect((out as unknown as Record<string, unknown>)?.[field]).toEqual(value);
   });
@@ -101,9 +91,8 @@ describe("TodoRepository.patch — absent vs null vs a value", () => {
   });
 
   it("reads a nulled field back as absent, not as null", async () => {
-    // The second half: SurrealDB now holds `deadline: NULL`, which is what a
-    // subsequent SELECT returns. `plain()` must strip it, or `Todo.parse` sees
-    // a null where it wants a string and the whole row fails to parse —
+    // The second half. `plain()` must strip the stored NULL, or `Todo.parse`
+    // sees a null where it wants a string and the whole row fails to parse —
     // turning "clear the deadline" into "the to-do disappeared".
     const { r } = repo([
       [],
@@ -175,19 +164,14 @@ describe("TodoRepository.patch — clearing remindAt drops the cue", () => {
 
 /**
  * When a to-do was finished is written HERE, by the transition, not by whoever
- * happened to ask.
+ * happened to ask. The chat tool and the on-device door both write straight
+ * through this repository, so a stamp owned one level up leaves them completing
+ * a to-do with no completion time — and an unstamped done to-do sorts last in
+ * "Done lately", so the thing you just finished is the one that disappears.
  *
- * The HTTP controller used to stamp `completedAt` itself, and the chat tool
- * `update_todo` and the on-device `updateTodo` both write straight through this
- * repository — so "Pendi, I did that one" completed a to-do with no completion
- * time at all, and the same act through two doors produced two different rows.
- * An unstamped done to-do then sorts last in "Done lately" (the API's own sort
- * and the plate both read `completedAt ?? ''`), so the thing you just finished
- * is the one that disappears.
- *
- * The instant itself is asserted through a frozen clock rather than a
- * tolerance: the whole claim is that two doors produce the SAME row, and that
- * is only checkable if "now" is one value.
+ * The instant is asserted through a FROZEN clock rather than a tolerance: the
+ * claim is that two doors produce the SAME row, checkable only if "now" is one
+ * value.
  */
 describe("TodoRepository.patch — the completion stamp", () => {
   const NOW = "2026-08-09T12:00:00.000Z";
@@ -228,8 +212,8 @@ describe("TodoRepository.patch — the completion stamp", () => {
 
   it("clears the stamp when a to-do is re-opened", async () => {
     // A MERGE cannot remove a field — `completedAt: undefined` never leaves the
-    // caller — which is why re-opening used to leave a stale completion time
-    // sitting on an OPEN to-do. Explicit UNSET, as `clearCompletion` does it.
+    // caller — so re-opening without an explicit UNSET leaves a stale completion
+    // time sitting on an OPEN to-do.
     const { r, calls } = repo([[], [row()]]);
     await r.patch("u1", "t1", { status: "open" });
     expect(stamping(calls)?.sql).toContain("SET completedAt = NONE");
@@ -256,8 +240,8 @@ describe("TodoRepository.patch — the completion stamp", () => {
 
   it("refuses a completedAt handed in by a caller", async () => {
     // `TodoPatch` omits the field so no typed caller can send one, but the
-    // on-device door casts its body through `as never`. One author for this
-    // field, and it is the transition above — not the request body.
+    // on-device door casts its body through `as never`. The transition above is
+    // this field's one author, never the request body.
     const { r, calls } = repo([[], [row({ status: "done" })]]);
     await r.patch("u1", "t1", {
       status: "done",
@@ -270,9 +254,9 @@ describe("TodoRepository.patch — the completion stamp", () => {
 
   it("writes the status and its stamp as ONE transaction, not two round trips", async () => {
     // The status and the instant are a single fact about the row. Split across
-    // two queries, SurrealDB commits them separately — a failure in between
-    // leaves an OPEN to-do carrying a completion time, and set-once can never
-    // heal THAT: `??` fills a missing value, it does not correct a wrong one.
+    // two queries, SurrealDB commits them separately, and a failure in between
+    // leaves an OPEN to-do carrying a completion time that set-once cannot heal:
+    // `??` fills a MISSING value, it does not correct a wrong one.
     const { r, calls } = repo([[], [row({ status: "done" })]]);
     await r.patch("u1", "t1", { status: "done" });
     const writes = calls.filter((c) => c.sql.includes("UPDATE todo"));

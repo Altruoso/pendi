@@ -13,10 +13,9 @@ import { ProfileRepository } from '../profile/profile.repository';
 import { WeatherService } from '../weather/weather.service';
 
 /**
- * Rhythms — the "pick it back up" tracker. CRUD plus a deterministic `suggest`
- * (engine `rankRhythms` ∪ `seedRhythmSuggestions`); `aiAvailable` only reports
- * whether a key is configured to polish copy further. The chat `track_rhythm`
- * tool writes the same rows, so the AI and form doors can't drift.
+ * Rhythms — the "pick it back up" tracker. Suggestions are DETERMINISTIC and
+ * `aiAvailable` only reports whether a key exists to polish the copy further.
+ * The chat `track_rhythm` tool writes these same rows.
  */
 @Injectable()
 export class RhythmsService {
@@ -51,9 +50,8 @@ export class RhythmsService {
     return updated;
   }
 
-  /** An explicit "Did it" tick: increment the day's count (repeatable within a
-   *  day, so several doings each land) and refresh the staleness date. Distinct
-   *  from `update`, which is a metadata edit and never counts. */
+  /** Repeatable within a day, so several doings each land. Distinct from
+   *  `update`, which is a metadata edit and never counts as a doing. */
   async tick(userId: string, id: string, day?: string): Promise<Rhythm> {
     const updated = await this.rhythms.tick(userId, id, day ?? today());
     if (!updated) throw new NotFoundException('That rhythm is no longer here.');
@@ -64,8 +62,8 @@ export class RhythmsService {
     await this.rhythms.remove(userId, id);
   }
 
-  /** Deterministic floor: rank tracked rhythms by staleness (weather-aware)
-   *  and seed from amenities/practices the user hasn't tracked yet. */
+  /** Tracked rhythms ranked by staleness, weather-aware, then seeds from what
+   *  the user has not tracked yet. */
   async suggestions(
     userId: string,
     date?: string,

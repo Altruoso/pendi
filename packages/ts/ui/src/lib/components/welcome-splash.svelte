@@ -14,25 +14,17 @@
 	} from './illustration/kit.js';
 	import retroWarm from './illustration/retro-warm/index.js';
 
-	// Pendi's front door.
+	// Pendi's front door, and a DELIBERATE EXCEPTION: DESIGN.md's "no page-load
+	// choreography" rule holds everywhere else, and this is the one place a person
+	// arrives cold.
 	//
-	// Two acts, deliberately scoped to the signed-out welcome surface. DESIGN.md's
-	// "no page-load choreography" rule still holds everywhere else — this is the one
-	// place a person arrives cold and we get to introduce ourselves.
+	// The gather-then-give-back is the whole idea — the six kinds come together into
+	// the pendulum's bob, then bloom back out to the angles they came from. A day's
+	// parts come to Pendi, and Pendi hands them back arranged.
 	//
-	//   Act 1 — six dots, one per kind of thing a day is made of, sit in a ring while
-	//           we load. They gather inward and merge into a single dot, which is the
-	//           pendulum's bob: the mark lands there and settles.
-	//   Act 2 — the six kinds bloom back out to the angles they came from, each chip
-	//           turning over now and then to name itself, while the copy and the call
-	//           to action arrive underneath.
-	//
-	// The gather-then-give-back is the whole idea: a day's parts come to Pendi, and
-	// Pendi hands them back arranged.
-	//
-	// Artwork is a swappable `kit` because the brand direction is genuinely open —
-	// see docs/brand/Pendi_Logo_Design_Brief.md, which recommends converging on Mark
-	// B. Both directions are built; the prop is how you compare them.
+	// Artwork is a swappable `kit` because the brand direction is genuinely open;
+	// docs/brand/Pendi_Logo_Design_Brief.md is the doc of record, and the prop is
+	// how the two directions are compared.
 
 	type Ring = { angle: number; radius: string; scale: number };
 

@@ -11,24 +11,20 @@ import { MediaComparisonsService } from './media-comparisons.service';
 
 /**
  * Watching something together. Repositories are in-memory fakes rather than
- * stubs that answer one question, because almost everything worth testing here
- * is about the SECOND read: a membership row says somebody accepted, and the
- * friendship row says whether that acceptance still means anything today.
+ * one-question stubs because almost everything here turns on the SECOND read: a
+ * membership row says somebody accepted, and the friendship row says whether
+ * that acceptance still means anything today.
  *
- * The consent helpers are the REAL ones — `liveMemberIds`, `visibleMemberIds`
- * and `stewardOf` are imported by the service from `comparison-audience.ts`, so
- * the rule under test here is the shipped one and not a re-implementation of it
- * in the harness. The two fail-CLOSED properties of those helpers are proved at
- * their own altitude in `comparison-audience.spec.ts`; what this file proves is
- * that the media service composes them, and where it composes them.
+ * `comparison-audience.spec.ts` proves the consent helpers fail closed; this
+ * file proves the media service composes them, and where.
  */
 
 const OWNER = 'u-owner';
 const FRIEND = 'u-friend';
 const THIRD = 'u-third';
 const STRANGER = 'u-stranger';
-/** Somebody invited to WATCH: they accept, show no progress of their own, and
- *  may still end up looking after the comparison. */
+/** Accepts, shows no progress of their own, and may still end up looking after
+ *  the comparison. */
 const WATCHER = 'u-watcher';
 
 const pairKey = (a: string, b: string) => [a, b].sort().join('~');
@@ -38,17 +34,15 @@ const memberKey = (comparisonId: string, userId: string) =>
 /** Wait out the fire-and-forget `void this.push…` on the send paths. */
 const settle = () => new Promise((r) => setImmediate(r));
 
-/** A `joinedAt` planted on a stored row before an act that must not re-stamp
- *  it. Far enough back that a restamp is unmistakable. */
+/** Planted before an act that must not re-stamp it, far enough back that a
+ *  restamp is unmistakable. */
 const JOINED_LONG_AGO = '2020-01-01T00:00:00.000Z';
 
-/** The title everything in this file is about. One catalog entry, which is the
- *  whole structural difference from a tracker comparison: two members' rows are
- *  two rows for THIS, not two unrelated records that share a name. */
+/** ONE catalog entry, which is the structural difference from a tracker
+ *  comparison: two members' rows are two rows for THIS, not two unrelated
+ *  records that share a name. */
 const TITLE = { provider: 'anilist', externalId: 'a-1' } as const;
 
-/** A second, different catalog entry — for the gate that stops somebody binding
- *  their copy of something else entirely. */
 const OTHER_TITLE = { provider: 'anilist', externalId: 'a-2' } as const;
 
 const mediaRow = (over: Partial<TrackedMedia> = {}): TrackedMedia =>
@@ -77,8 +71,8 @@ interface Seed {
   lastDays?: Record<string, string>;
   /** `[a, b]` block pairs. Direction is irrelevant — a block is mutual-effect. */
   blocks?: Array<[string, string]>;
-  /** userId → display name, for the one property that needs name order and id
-   *  order to DISAGREE. Defaults to the id. */
+  /** userId → display name; defaults to the id. Only the one property that needs
+   *  name order and id order to DISAGREE sets it. */
   names?: Record<string, string>;
 }
 
@@ -120,8 +114,7 @@ function build(seed: Seed = {}) {
       const current = comparisons.get(id);
       if (!current) return null;
       // MERGE stores an explicit null and `plain()` strips nulls on read, so a
-      // nulled field comes back ABSENT. Reproduced here, because "null clears
-      // the shared art" is otherwise untestable.
+      // nulled field comes back ABSENT.
       const next = { ...current, ...data } as Record<string, unknown>;
       for (const [k, v] of Object.entries(next)) {
         if (v === null) delete next[k];
@@ -161,10 +154,9 @@ function build(seed: Seed = {}) {
       [...members.values()].filter((m) => m.user === uid && m.media === mid),
     ),
     // Both binding writes set `kind` in the SAME statement the real repository
-    // does. Mirroring that is not decoration: without it a watcher who binds
-    // stays `kind: 'watcher'` in the fake while carrying a copy, and every
-    // kind-dependent assertion below would be testing the harness's invention
-    // rather than the shipped upgrade.
+    // does; without it a watcher who binds would stay `kind: 'watcher'` here
+    // while carrying a copy, and every kind assertion below would be testing the
+    // harness's invention.
     bind: jest.fn(async (cid: string, uid: string, mid: string) => {
       const row = members.get(memberKey(cid, uid));
       if (row) {
@@ -189,9 +181,9 @@ function build(seed: Seed = {}) {
         }
       },
     ),
-    /** Accepting with nothing bound — a WATCHER joining. `kind` is deliberately
-     *  untouched, exactly as the real statement leaves it: it was settled by the
-     *  invitation, and this call is the person agreeing to that arrangement. */
+    /** A WATCHER joining. `kind` is untouched, exactly as the real statement
+     *  leaves it: the invitation settled it, and this call is the person
+     *  agreeing to that arrangement. */
     acceptWithoutMedia: jest.fn(
       async (cid: string, uid: string, at: string) => {
         const row = members.get(memberKey(cid, uid));
@@ -300,9 +292,9 @@ function build(seed: Seed = {}) {
     }),
   };
 
-  /** Every realtime frame that reached the socket, in order — the `type` kept
-   *  alongside the ids because half of what these tests pin is that this feature
-   *  never publishes `comparison.changed`, whose id addresses the other table. */
+  /** Every realtime frame that reached the socket, in order. The `type` is kept
+   *  because this feature must never publish `comparison.changed`, whose id
+   *  addresses the other table. */
   const emits: Array<{
     ids: string[];
     type: string;
@@ -319,10 +311,9 @@ function build(seed: Seed = {}) {
       },
     ),
   };
-  // A REAL fan-out over the same fakes the reads use, not a stub. Its whole job
-  // is deciding who may hear a thing, and it decides that with the same two
-  // functions `loadForMember` filters a read with — so a stub here would let the
-  // two drift and every consent test below would be pinning only half of it.
+  // A REAL fan-out over the same fakes the reads use: it decides who may hear a
+  // thing with the same two functions `loadForMember` filters a read with, so a
+  // stub would let the two drift and every consent test below would pin half.
   const fanout = new MediaComparisonFanoutService(
     comparisonsRepo as never,
     membersRepo as never,
@@ -359,27 +350,25 @@ function build(seed: Seed = {}) {
     pushes,
     emits,
     blockPairs,
-    /** Block after the fact, the way a real one lands: mid-comparison. */
+    /** A block landing mid-comparison, the way a real one does. */
     block: (a: string, b: string) => blockPairs.add(pairKey(a, b)),
-    /** Make the block list unreadable, the way a database having a moment does.
+    /** The block list unreadable, the way a database having a moment leaves it.
      *  Every read that depends on it must fail CLOSED. */
     breakBlocks: () => {
       blocksBroken = true;
     },
-    /** Mark episodes on somebody's own row — the ordinary watchlist act, from a
-     *  surface with no comparison anywhere in it. */
+    /** The ordinary watchlist act, from a surface with no comparison in it. */
     mark: (uid: string, mid: string, episodes: number[]) => {
       const row = media.get(`${uid}~${mid}`);
       if (row)
         media.set(`${uid}~${mid}`, { ...row, watchedEpisodes: episodes });
     },
-    /** Untrack a title — which is what makes a binding DANGLE, because adding it
-     *  back mints a new row id. */
+    /** What makes a binding DANGLE: adding the title back mints a new row id. */
     untrack: (uid: string, mid: string) => media.delete(`${uid}~${mid}`),
-    /** Break a friendship without deleting a thing else — the whole point. */
+    /** Breaks the friendship and nothing else — the whole point. */
     unfriend: (a: string, b: string) => friends.delete(pairKey(a, b)),
     refriend: (a: string, b: string) => friends.set(pairKey(a, b), 'accepted'),
-    /** Pin a member row's `joinedAt`, so order assertions pin the write rather
+    /** Pins a member row's `joinedAt`, so order assertions pin the write rather
      *  than racing the millisecond the test runs in. */
     stamp: (cid: string, uid: string, joinedAt: string) => {
       const row = members.get(memberKey(cid, uid));
@@ -389,8 +378,8 @@ function build(seed: Seed = {}) {
   };
 }
 
-/** The refusal a call produced, as a comparable string — for the cases where
- *  what matters is that two different situations answer IDENTICALLY. */
+/** The refusal a call produced, as a comparable string — for the cases where two
+ *  different situations must answer IDENTICALLY. */
 async function refusal(call: Promise<unknown>): Promise<string> {
   try {
     await call;
@@ -407,8 +396,7 @@ const friendReq = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** The seed almost every test starts from: two friends, each with their own
- *  copy of the same title. */
+/** Two friends, each with their own copy of the same title. */
 const twoFriends = (over: Seed = {}): Seed => ({
   friends: [[OWNER, FRIEND, 'accepted']],
   media: {
@@ -419,8 +407,6 @@ const twoFriends = (over: Seed = {}): Seed => ({
 });
 
 describe('MediaComparisonsService', () => {
-  // ── Gate 1: you bind only your own copy, and only THIS title ───────────────
-
   it('refuses to start on a media row that is not yours', async () => {
     const { svc } = build(twoFriends());
     await expect(
@@ -446,10 +432,9 @@ describe('MediaComparisonsService', () => {
   });
 
   it('refuses a copy of a DIFFERENT title, even though it is genuinely yours', async () => {
-    // The gate with no tracker analogue. Two members' rows here are two rows for
-    // the SAME catalog entry, so a member binding their copy of something else
-    // would make one comparison about two different stories — and every other
-    // member's position would then be answering a question nobody asked.
+    // The gate with no tracker analogue: two members' rows here are two rows for
+    // the SAME catalog entry, so a copy of something else would make one
+    // comparison about two different stories.
     const w = build(
       twoFriends({
         media: {
@@ -463,16 +448,13 @@ describe('MediaComparisonsService', () => {
     await expect(
       w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend-other' } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
-    // …and it is refused on the rebind door too, which is the one that decides
-    // whose progress everybody sees.
+    // The rebind door is the one that decides whose progress everybody sees.
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
     await expect(
       w.svc.bind(FRIEND, cmp.id, { mediaId: 'm-friend-other' } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.media).toBe('m-friend');
   });
-
-  // ── Gate 2: scope decides what audienceId means ────────────────────────────
 
   it('refuses a friend comparison with somebody who has not accepted a friendship', async () => {
     const pending = build(
@@ -483,8 +465,8 @@ describe('MediaComparisonsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     const none = build(twoFriends({ friends: [] }));
-    // A stranger id and a non-friend id must produce the SAME answer, so the
-    // error never reports whether an account exists.
+    // A stranger id and a non-friend id must answer the SAME, so the error never
+    // reports whether an account exists.
     const a = await refusal(none.svc.create(OWNER, friendReq() as never));
     const b = await refusal(
       none.svc.create(OWNER, friendReq({ audienceId: STRANGER }) as never),
@@ -537,8 +519,6 @@ describe('MediaComparisonsService', () => {
     expect(w.comparisons.get(cmp.id)?.audienceId).toBeUndefined();
   });
 
-  // ── Gate 2b: reading needs membership, progress needs acceptance ───────────
-
   it('does not let a non-member read a comparison, or its progress', async () => {
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
@@ -553,8 +533,8 @@ describe('MediaComparisonsService', () => {
   });
 
   it('answers a comparison that does not exist exactly as one you are not in', async () => {
-    // Different answers would make an id an oracle: ask for one, and the shape
-    // of the refusal tells you whether somebody, somewhere, has that comparison.
+    // Different answers would make an id an oracle: the shape of the refusal
+    // would report whether somebody, somewhere, has that comparison.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
 
@@ -568,17 +548,13 @@ describe('MediaComparisonsService', () => {
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
 
-    // A pending invitee may see WHAT they were invited to…
     await expect(w.svc.get(FRIEND, cmp.id)).resolves.toBeDefined();
-    // …and nothing about where anybody has got to.
     await expect(w.svc.progress(FRIEND, cmp.id)).rejects.toBeInstanceOf(
       ForbiddenException,
     );
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
     await expect(w.svc.progress(FRIEND, cmp.id)).resolves.toBeDefined();
   });
-
-  // ── Gate 3: the relationship is the consent, re-checked every read ─────────
 
   it('goes dormant when the friendship ends, and comes back intact when it resumes', async () => {
     const w = build(twoFriends());
@@ -588,19 +564,17 @@ describe('MediaComparisonsService', () => {
 
     w.unfriend(OWNER, FRIEND);
 
-    // The ex-friend loses the comparison entirely…
     await expect(w.svc.get(FRIEND, cmp.id)).rejects.toBeInstanceOf(
       NotFoundException,
     );
     expect(await w.svc.list(FRIEND)).toEqual([]);
-    // …and the owner keeps it but loses their position at once. Exact array,
-    // not `toContain`: returning MORE is what has to fail.
+    // Exact arrays rather than `toContain`: returning MORE is what has to fail.
     const owned = await w.svc.get(OWNER, cmp.id);
     expect(owned.members.map((m) => m.user.id)).toEqual([OWNER]);
     const seen = await w.svc.progress(OWNER, cmp.id);
     expect(seen.progress.map((p) => p.userId)).toEqual([OWNER]);
 
-    // Nothing was deleted, so re-friending restores the comparison AND the copy
+    // Nothing was deleted, so re-friending restores the comparison and the copy
     // each of them had already bound.
     w.refriend(OWNER, FRIEND);
     const back = await w.svc.get(FRIEND, cmp.id);
@@ -634,8 +608,6 @@ describe('MediaComparisonsService', () => {
     ).toEqual([OWNER]);
   });
 
-  // ── Gate 3b: a block stops the progress, not just the pushes ───────────────
-
   it('stops a blocked pair seeing each other in a circle they both remain in', async () => {
     const w = build(
       twoFriends({
@@ -655,8 +627,8 @@ describe('MediaComparisonsService', () => {
     await w.svc.accept(THIRD, cmp.id, { mediaId: 'm-third' } as never);
 
     // A block severs the friendship but correctly leaves the shared circle
-    // intact, so BOTH stay live — which is exactly why the per-viewer filter
-    // has to exist on top of liveness.
+    // intact, so BOTH stay live — which is why the per-viewer filter has to
+    // exist on top of liveness.
     w.block(OWNER, FRIEND);
 
     expect(
@@ -672,21 +644,19 @@ describe('MediaComparisonsService', () => {
     expect(
       (await w.svc.get(OWNER, cmp.id)).members.map((m) => m.user.id).sort(),
     ).toEqual([OWNER, THIRD].sort());
-    // …but the block is between the two of THEM. A bystander still sees both.
+    // The block is between the two of THEM; a bystander still sees both.
     expect(
       (await w.svc.progress(THIRD, cmp.id)).progress
         .map((p) => p.userId)
         .sort(),
     ).toEqual([OWNER, FRIEND, THIRD].sort());
-    // And neither of them loses the comparison itself.
     expect((await w.svc.list(FRIEND)).map((c) => c.id)).toEqual([cmp.id]);
   });
 
   it('stops a blocked pair who are both merely friends OF the owner', async () => {
     // Liveness in a friend-scope comparison is judged against the OWNER's
     // friendships, so a block between two non-owners leaves both edges to the
-    // owner untouched and both members live. Without the per-viewer filter they
-    // would go on reading each other's position.
+    // owner untouched and both members live.
     const w = build(
       twoFriends({
         friends: [
@@ -725,8 +695,7 @@ describe('MediaComparisonsService', () => {
   });
 
   it('shows a viewer only themselves when the block list cannot be read', async () => {
-    // The composed half of the fail-closed property `comparison-audience.spec`
-    // proves on the helper: a degraded view is recoverable, a leaked one is not.
+    // A degraded view is recoverable, a leaked one is not.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -744,8 +713,6 @@ describe('MediaComparisonsService', () => {
     ).toEqual([OWNER]);
   });
 
-  // ── The title, and what may never move ─────────────────────────────────────
-
   it('takes the title identity off the creator own row, and no request can move it', async () => {
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
@@ -753,9 +720,8 @@ describe('MediaComparisonsService', () => {
     expect(cmp.externalId).toBe(TITLE.externalId);
     expect(cmp.mediaKind).toBe('anime');
 
-    // The update request has no field that could reach any of the three. What it
-    // CAN reach changes, which is what makes this a real control rather than a
-    // no-op assertion.
+    // The title moving is the control: without it this passes for a request that
+    // reached nothing at all.
     const after = await w.svc.update(OWNER, cmp.id, {
       title: 'Frieren: Beyond Journey’s End',
       mediaKind: 'book',
@@ -769,11 +735,9 @@ describe('MediaComparisonsService', () => {
   });
 
   it('snapshots the stored provider art, never a member custom cover', async () => {
-    // A custom cover is a `library_item` the member owns, linked through
-    // `coverItemId` and resolved into `imageUrl` at the WIRE layer. Snapshotting
-    // a resolved row would publish one person's private library asset to
-    // everybody in the comparison, so the read goes through the owner-scoped
-    // repository (stored columns) and never through the cover resolver.
+    // A custom cover is a `library_item` the member owns, resolved into
+    // `imageUrl` at the WIRE layer — so snapshotting a resolved row would
+    // publish one person's private library asset to everybody here.
     const w = build(
       twoFriends({
         media: {
@@ -809,9 +773,9 @@ describe('MediaComparisonsService', () => {
   });
 
   it('refuses shared art that is not an https link', async () => {
-    // This is a second door onto an image url every member's client puts in an
-    // href/src. The snapshot taken at creation came through the playlist's
-    // https-only write choke; a steward's correction does not.
+    // A second door onto a url every member's client puts in an href/src: the
+    // snapshot taken at creation came through the playlist's https-only write
+    // choke, a steward's correction does not.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await expect(
@@ -831,8 +795,6 @@ describe('MediaComparisonsService', () => {
       w.svc.update(OWNER, cmp.id, { title: '   ' } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
-
-  // ── The per-viewer projection ─────────────────────────────────────────────
 
   it('fills in mediaId on the viewer own row only, and hasBound on everybody', async () => {
     const w = build(twoFriends());
@@ -870,10 +832,10 @@ describe('MediaComparisonsService', () => {
   });
 
   it('tells you your own binding is gone once you untrack the copy', async () => {
-    // The dangle: the membership row keeps its pointer, and adding the title
-    // back mints a new id, so the stored column outlives the copy. Reporting it
-    // would tell somebody their binding is fine while it names nothing, and hide
-    // the one repair only they can make — re-binding.
+    // The dangle: the membership row keeps its pointer and adding the title back
+    // mints a new id, so a stored column that outlives the copy would report a
+    // binding as fine while it names nothing, hiding the one repair only its
+    // owner can make.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -884,17 +846,14 @@ describe('MediaComparisonsService', () => {
     );
     expect(mine?.hasBound).toBe(false);
     expect(mine?.mediaId).toBeUndefined();
-    // The pointer itself is untouched — nothing repaired the row behind their
-    // back, and re-binding is still what puts it right.
+    // Nothing repaired the row behind their back; re-binding is still the fix.
     expect(w.members.get(memberKey(cmp.id, OWNER))?.media).toBe('m-owner');
   });
 
   it('leaves everybody else reading from the stored pointer', async () => {
-    // The stated remainder, pinned so it cannot change by accident: resolving
-    // every member's binding would cost a point read per member on every read
-    // including `list`, for a distinction nobody but its owner can act on. So a
-    // companion whose copy is gone still reads as bound, and their position
-    // still comes back as nothing to show rather than as having left.
+    // Resolving every member's binding would cost a point read per member on
+    // every read including `list`, for a distinction nobody but its owner can
+    // act on. So a companion whose copy is gone still reads as bound.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -911,10 +870,9 @@ describe('MediaComparisonsService', () => {
   });
 
   it('keeps saying you are bound when the playlist read fails', async () => {
-    // Fails OPEN, unlike the progress read beside it. `false` is a positive
-    // claim that a copy is not on somebody's playlist, and a database that could
-    // not answer is no evidence for it — so a hiccup must not offer a repair for
-    // a binding that is very likely fine.
+    // Fails OPEN, unlike the progress read beside it: `false` is a positive claim
+    // that a copy is not on somebody's playlist, and a database that could not
+    // answer is no evidence for it.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     w.trackedRepo.byId.mockRejectedValueOnce(
@@ -927,8 +885,6 @@ describe('MediaComparisonsService', () => {
     expect(mine?.hasBound).toBe(true);
     expect(mine?.mediaId).toBe('m-owner');
   });
-
-  // ── Who may change what, and stewardship ──────────────────────────────────
 
   it('keeps refreshing, deleting and inviting with the steward', async () => {
     const w = build(twoFriends());
@@ -963,7 +919,6 @@ describe('MediaComparisonsService', () => {
     );
     await w.svc.accept(THIRD, cmp.id, { mediaId: 'm-third' } as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
-    // Pin the order rather than racing the clock.
     w.stamp(cmp.id, THIRD, '2026-08-02T00:00:00Z');
     w.stamp(cmp.id, FRIEND, '2026-08-03T00:00:00Z');
 
@@ -1029,19 +984,18 @@ describe('MediaComparisonsService', () => {
     w.block(OWNER, FRIEND);
 
     const seen = await w.svc.get(FRIEND, cmp.id);
-    // The CREATOR is a historical fact and always ships — constant whoever is
-    // asking, so it supports no inference about who is currently present.
+    // The CREATOR always ships: constant whoever is asking, so it supports no
+    // inference about who is currently present.
     expect(seen.owner).toBe(OWNER);
     expect(seen.members.map((m) => m.user.id).sort()).toEqual(
       [FRIEND, THIRD].sort(),
     );
-    // And no `role: 'owner'` anywhere, so its absence cannot be read as "the
-    // steward is live, accepted and hidden from me" — which could only mean a
-    // block. The control: an unblocked non-steward sees the same absence.
+    // No `role: 'owner'` anywhere, so its absence cannot be read as "the steward
+    // is live, accepted and hidden from me" — which could only mean a block. An
+    // unblocked non-steward seeing the same absence is the control.
     expect(seen.members.find((m) => m.role === 'owner')).toBeUndefined();
     const unblocked = await w.svc.get(THIRD, cmp.id);
     expect(unblocked.members.find((m) => m.role === 'owner')).toBeUndefined();
-    // …and the steward's own row does carry it.
     expect(
       (await w.svc.get(OWNER, cmp.id)).members.find((m) => m.role === 'owner')
         ?.user.id,
@@ -1108,8 +1062,6 @@ describe('MediaComparisonsService', () => {
     ).toEqual([]);
   });
 
-  // ── Inviting ──────────────────────────────────────────────────────────────
-
   it('adds only people already in the audience, and says nothing about the rest', async () => {
     const w = build(
       twoFriends({
@@ -1127,8 +1079,8 @@ describe('MediaComparisonsService', () => {
     expect(after.members.map((m) => m.user.id).sort()).toEqual(
       [OWNER, FRIEND, THIRD].sort(),
     );
-    // The unqualified id is skipped in silence — a per-id error would answer
-    // "does this account exist" for anybody who wanted to ask.
+    // Silence, because a per-id error would answer "does this account exist" for
+    // anybody who wanted to ask.
     expect(w.members.get(memberKey(cmp.id, STRANGER))).toBeUndefined();
   });
 
@@ -1165,8 +1117,6 @@ describe('MediaComparisonsService', () => {
     );
     expect(w.members.get(memberKey(cmp.id, THIRD))).toBeUndefined();
   });
-
-  // ── Watchers: reading without showing ─────────────────────────────────────
 
   it('writes the invited kind onto the pending row, so the invitation says what it offers', async () => {
     const w = build(twoFriends());
@@ -1215,8 +1165,7 @@ describe('MediaComparisonsService', () => {
   });
 
   it('refuses an empty accept from somebody invited to participate, and changes nothing', async () => {
-    // An empty body must never quietly convert somebody into a watcher: the
-    // arrangement the inviter offered does not change because a field was
+    // The arrangement the inviter offered does not change because a field was
     // missing.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
@@ -1254,11 +1203,10 @@ describe('MediaComparisonsService', () => {
   });
 
   it('leaves a watcher invitation offering the watcher door after a bind is turned down', async () => {
-    // The whole point of recording the kind on the PENDING row: it says what
-    // was offered until the person answers it. Binding is not an answer — it
-    // never touches `status` — so letting it write `kind: 'participant'` would
-    // close the door they were actually offered without them agreeing to have
-    // their position shown, by a step they took before deciding anything.
+    // The kind on a PENDING row says what was offered until the person answers.
+    // Binding never touches `status`, so letting it write `kind: 'participant'`
+    // would close the door they were offered — and put their position in front of
+    // people — through a step they took before deciding anything.
     const w = build(twoFriends());
     const cmp = await w.svc.create(
       OWNER,
@@ -1273,8 +1221,7 @@ describe('MediaComparisonsService', () => {
     expect(row?.status).toBe('pending');
     expect(row?.media).toBeUndefined();
 
-    // …and the door that was offered still opens, which is the property the
-    // refusal exists to keep.
+    // The door that was offered still opens, which is what the refusal keeps.
     await w.svc.accept(FRIEND, cmp.id, {} as never);
     const answered = w.members.get(memberKey(cmp.id, FRIEND));
     expect(answered?.kind).toBe('watcher');
@@ -1282,11 +1229,9 @@ describe('MediaComparisonsService', () => {
   });
 
   it('turns down a bind on an invitation to participate too, and names the step that settles it', async () => {
-    // One rule for every unanswered invitation, not one per kind. Binding
-    // cannot accept anybody, so a pending bind that "worked" left this person
-    // exactly where it found them — invited, absent from the progress list, and
-    // believing otherwise. The refusal points at the door that does the whole
-    // thing in one act.
+    // One rule for every unanswered invitation, not one per kind. Binding cannot
+    // accept anybody, so a pending bind that "worked" would leave this person
+    // invited, absent from the progress list, and believing otherwise.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
 
@@ -1298,8 +1243,7 @@ describe('MediaComparisonsService', () => {
     );
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.media).toBeUndefined();
 
-    // And that door does take the copy, so the refusal is directions rather
-    // than a wall.
+    // That door does take the copy, so the refusal is directions, not a wall.
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
     const answered = w.members.get(memberKey(cmp.id, FRIEND));
     expect(answered?.status).toBe('accepted');
@@ -1318,8 +1262,7 @@ describe('MediaComparisonsService', () => {
   });
 
   it('refuses to let a participant stop showing their progress while carrying on reading', async () => {
-    // The one direction that does not move. The honest exit is to leave, and
-    // the refusal says so.
+    // The one direction that does not move: the honest exit is to leave.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -1375,10 +1318,8 @@ describe('MediaComparisonsService', () => {
     expect(w.pushes).toEqual([]);
   });
 
-  // ── Where everybody has got to: a position, not a pace ────────────────────
-
   it('counts the LENGTH of the marked set, not its largest entry', async () => {
-    // People skip and people rewatch. A largest-entry count would claim every
+    // People skip and people rewatch, so a largest-entry count would claim every
     // episode below it had been watched.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
@@ -1409,7 +1350,7 @@ describe('MediaComparisonsService', () => {
   });
 
   it('keeps a participant who has bound a copy and marked nothing, rather than dropping them', async () => {
-    // Leaving them out would read as having left. Absence is never a low score.
+    // Absence is never a low score — leaving them out would read as having left.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -1431,11 +1372,10 @@ describe('MediaComparisonsService', () => {
     await w.svc.accept(FRIEND, cmp.id, {} as never);
 
     const seen = await w.svc.progress(OWNER, cmp.id);
-    // They bound nothing, so they have no position — and their absence is what
-    // they accepted, not a gap to explain.
+    // Their absence is what they accepted, not a gap to explain.
     expect(seen.progress.map((p) => p.userId)).toEqual([OWNER]);
     // But anybody whose progress is in this is owed the knowledge of who
-    // receives it, so the watcher is on the member list with their real kind.
+    // receives it, so the watcher stays on the member list with their real kind.
     expect(seen.comparison.members.map((m) => m.user.id).sort()).toEqual(
       [OWNER, FRIEND].sort(),
     );
@@ -1451,8 +1391,8 @@ describe('MediaComparisonsService', () => {
       friendReq({ inviteAs: 'watcher' }) as never,
     );
     await w.svc.accept(FRIEND, cmp.id, {} as never);
-    // Straight onto the stored row, bypassing every write that would have
-    // upgraded the kind alongside it.
+    // Straight onto the stored row, bypassing the writes that would have upgraded
+    // the kind alongside it.
     const row = w.members.get(memberKey(cmp.id, FRIEND));
     w.members.set(memberKey(cmp.id, FRIEND), { ...row!, media: 'm-friend' });
 
@@ -1462,17 +1402,13 @@ describe('MediaComparisonsService', () => {
   });
 
   it('keeps an unanswered invitation out of the progress even though it carries a copy', async () => {
-    // The accepted filter, on its own. Every other test in the row passes here
-    // by construction — the kind is `participant`, the copy is bound and is a
-    // copy of THIS title, the friendship is live and nobody is blocked — so the
-    // only thing that can leave this member out is the status, and it must.
+    // The accepted filter, isolated: every neighbouring clause passes by
+    // construction, so only the status can leave this member out.
     //
-    // Nothing writes this row any more — the guard on `bind` closed the route
-    // that could, so this is defence in depth rather than a live case. Whether
-    // one is STORED anywhere is a question about production data that this file
-    // cannot answer, and the filter does not rest on the answer: it is the last
-    // thing standing between a stored inconsistency and somebody's position
-    // going in front of people who never asked for it.
+    // No write in this service produces such a row — the guard on `bind` closed
+    // that route — so the row goes straight into the store. The filter is the
+    // last thing between a stored inconsistency and somebody's position going in
+    // front of people who never asked for it.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     const row = w.members.get(memberKey(cmp.id, FRIEND))!;
@@ -1486,9 +1422,9 @@ describe('MediaComparisonsService', () => {
   });
 
   it('reads a row stored without a kind as a participant', async () => {
-    // ABSENT MEANS PARTICIPANT. `kind === "participant"` is FALSE for such a
-    // row, so a list filtered that way would silently lose the very people it
-    // exists to show.
+    // ABSENT MEANS PARTICIPANT, and `kind === 'participant'` is FALSE for such a
+    // row, so a list filtered that way silently loses the very people it exists
+    // to show.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -1508,7 +1444,7 @@ describe('MediaComparisonsService', () => {
   it('leaves a participant who has bound nothing out of the progress', async () => {
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
-    // Accepted as a participant is impossible without a copy, so this is the
+    // Accepted-as-a-participant is impossible without a copy, so this is the
     // pending case: invited, not yet answered.
     expect(
       (await w.svc.progress(OWNER, cmp.id)).progress.map((p) => p.userId),
@@ -1516,33 +1452,29 @@ describe('MediaComparisonsService', () => {
   });
 
   it('leaves an ACCEPTED participant with no copy out too, with every neighbouring clause satisfied', async () => {
-    // The binding clause on its own, and the reason this exists beside the test
-    // above: that one reaches the same answer through `status`, so the whole
-    // suite stays green with `m.media` deleted from the filter. Every other
-    // clause is arranged to PASS here — accepted, participant, visible to this
-    // viewer, and the viewer accepted — so the pointer is the only thing left
-    // that can exclude the row, and deleting it from the filter fails this.
+    // The binding clause on its own. The test above reaches the same answer
+    // through `status`, so the suite stays green with `m.media` deleted from the
+    // filter; here every other clause is arranged to PASS, so the pointer is the
+    // only thing left that can exclude the row.
     //
-    // Accepted-with-no-copy is not reachable through this service: `bind` and
+    // Accepted-with-no-copy is not reachable through this service — `bind` and
     // `acceptWithMedia` each write `media` and `kind` in one statement, and
-    // accepting without a copy is the WATCHER door. So the row goes straight
-    // into the store, the way the pending one beside it does, and for the same
-    // reason — the filter is the last thing standing between a stored
-    // inconsistency and a member being published as having watched nothing.
+    // accepting without a copy is the WATCHER door — so the row goes straight
+    // into the store.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
     const row = w.members.get(memberKey(cmp.id, FRIEND))!;
     delete (row as { media?: string }).media;
     w.members.set(memberKey(cmp.id, FRIEND), row);
-    // Asserted, not assumed: a test that passed because one of THESE excluded
-    // the row would be pinning a clause it does not name.
+    // Asserted, not assumed: a test that passed because one of THESE excluded the
+    // row would be pinning a clause it does not name.
     expect(row.status).toBe('accepted');
     expect(row.kind).toBe('participant');
 
     const seen = await w.svc.progress(OWNER, cmp.id);
-    // The members list filters on the visible set alone, so FRIEND appearing
-    // here is the proof that `ctx.visible.has(m.user)` is not what dropped them.
+    // The members list filters on the visible set alone, so FRIEND appearing here
+    // proves `ctx.visible.has(m.user)` is not what dropped them.
     expect(seen.comparison.members.map((m) => m.user.id).sort()).toEqual(
       [OWNER, FRIEND].sort(),
     );
@@ -1554,8 +1486,7 @@ describe('MediaComparisonsService', () => {
 
   it('takes each member own total, and never reconciles a disagreement', async () => {
     // Each row snapshotted the catalog when it was added, so a season announced
-    // since moves only the newer one. One run seen at two moments — not an
-    // error, and not something to pick a winner of.
+    // since moves only the newer one: one run seen at two moments, not an error.
     const w = build(
       twoFriends({
         media: {
@@ -1619,19 +1550,17 @@ describe('MediaComparisonsService', () => {
     expect(seen.progress.find((p) => p.userId === OWNER)?.lastWatchedDay).toBe(
       '2026-08-09',
     );
-    // ABSENT is "no capture rows" — a title marked before the capture existed,
-    // or through a path that did not write it. It is not "never watched".
+    // ABSENT is "no capture rows" — marked before the capture table existed, or
+    // through a path that did not write it — never "never watched".
     expect(
       seen.progress.find((p) => p.userId === FRIEND)?.lastWatchedDay,
     ).toBeUndefined();
   });
 
   it('orders the progress by joinedAt and NEVER by position', async () => {
-    // This is the most rankable shape the comparison family has shipped — the
-    // subject is identical by construction, so `furthest` and `watched` sort
-    // cleanly and the leaderboard writes itself unless it is refused. Both
-    // directions are checked, because a stable order under one arrangement of
-    // the numbers proves nothing.
+    // The most rankable shape the comparison family has: the subject is identical
+    // by construction, so the leaderboard writes itself unless it is refused.
+    // Both directions, because one arrangement of the numbers proves nothing.
     const w = build(
       twoFriends({
         friends: [
@@ -1660,7 +1589,6 @@ describe('MediaComparisonsService', () => {
       (await w.svc.progress(OWNER, cmp.id)).progress.map((p) => p.userId),
     ).toEqual([OWNER, FRIEND, THIRD]);
 
-    // Flip who is furthest. The order must not move.
     w.mark(OWNER, 'm-owner', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     w.mark(FRIEND, 'm-friend', [1]);
     expect(
@@ -1671,7 +1599,7 @@ describe('MediaComparisonsService', () => {
   it('breaks a joinedAt tie by user id, and members by display name — so the two must be joined on userId', async () => {
     // `members` breaks ties by display NAME and `progress` by USER ID, so two
     // people who joined in the same instant sit in OPPOSITE orders in arrays of
-    // identical length. An index zip then prints one person's name over another
+    // identical length — and an index zip prints one person's name over another
     // person's position.
     const w = build(
       twoFriends({ names: { [OWNER]: 'Zoe', [FRIEND]: 'Adam' } }),
@@ -1715,9 +1643,8 @@ describe('MediaComparisonsService', () => {
     expect(them?.watched).toBe(0);
     expect(them?.furthest).toBeUndefined();
     expect(them?.total).toBeUndefined();
-    // And no day is reported for a binding that dangles: the capture rows are
-    // keyed by the media id, so any that survive describe a record they no
-    // longer have.
+    // Capture rows are keyed by the media id, so any that survive a dangle
+    // describe a record its owner no longer has.
     expect(them?.lastWatchedDay).toBeUndefined();
   });
 
@@ -1735,8 +1662,6 @@ describe('MediaComparisonsService', () => {
       [OWNER, FRIEND].sort(),
     );
   });
-
-  // ── What the pushes say ───────────────────────────────────────────────────
 
   it('tells the invitee under the comparisons category, and the steward when they join', async () => {
     const w = build(twoFriends());
@@ -1762,7 +1687,7 @@ describe('MediaComparisonsService', () => {
       'Nothing of yours to share — you would just be seeing how it goes.',
     );
 
-    // Control: the same invitation at the other kind does ask.
+    // The control: the same invitation at the other kind does ask.
     const p = build(twoFriends());
     await p.svc.create(OWNER, friendReq() as never);
     await settle();
@@ -1782,39 +1707,29 @@ describe('MediaComparisonsService', () => {
   });
 
   it('sends the id under `mediaComparison`, the one kind that resolves it against this table', async () => {
-    // **The kind and the id are ONE assertion, and this is the inverted form of
-    // a test that used to demand no id at all.** `PushNotificationData.kind` is
-    // a closed enum with a written tap contract per value: `comparison` resolves
-    // `entityId` against `tracker_comparison` (`/social/compare/<entityId>`),
-    // and `mediaComparison` resolves it against THIS table
-    // (`/social/watch/<entityId>`). Before that second value existed the id had
-    // to be withheld, and this test demanded it was — which cost every
-    // invitation its tap, since the `/social` fallback is the people-only tab
-    // and watching-together is not surfaced there at all.
-    //
-    // So this asserts the PAIR, and the pair is what a future edit must not
-    // split. Assert the kind and not just the presence of an id: an id sent back
-    // under `comparison` would satisfy "an entityId travelled" while pointing
-    // every tap at a lookup against the wrong rows, and a miss there looks
-    // exactly like a comparison that was deleted.
+    // **The kind and the id are ONE assertion, and a future edit must not split
+    // them.** `PushNotificationData.kind` carries a tap contract per value:
+    // `comparison` resolves `entityId` against `tracker_comparison`
+    // (`/social/compare/<id>`), `mediaComparison` against THIS table
+    // (`/social/watch/<id>`). An id sent under `comparison` would satisfy "an
+    // entityId travelled" while pointing every tap at the wrong rows, and a miss
+    // there looks exactly like a comparison that was deleted.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();
     expect(w.pushes[0].payload.data.kind).toBe('mediaComparison');
     expect(w.pushes[0].payload.data.entityId).toBe(cmp.id);
-    // `collapseKey` carries the id too, and always has — it is a de-duplication
-    // key, never a route. It stays namespaced so it can never collide with a
-    // tracker comparison's for the same id.
+    // `collapseKey` carries the id too, but it is a de-duplication key and never
+    // a route. Namespaced, so it cannot collide with a tracker comparison's.
     expect(w.pushes[0].payload.data.collapseKey).toBe(
       `media-comparison-invite-${cmp.id}`,
     );
   });
 
   it('sends the same pair when somebody joins, not just when they are invited', async () => {
-    // The join push is a second publisher of the same tap contract, and it was
-    // the one the old test did not cover — so switching only the invite would
-    // have left "Sam is following along now" landing on `/social` with nothing
-    // to show. Both must carry the kind, and each its own collapse key.
+    // The join push is a second publisher of the same tap contract: without the
+    // kind, "Sam is following along now" lands on `/social`, the people-only tab,
+    // where watching-together is not surfaced at all.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();
@@ -1829,36 +1744,26 @@ describe('MediaComparisonsService', () => {
   });
 
   it('survives the chat narrowing with the id intact and the actor gone', async () => {
-    // **The half neither side can check alone.** The chat wire carries
-    // `ChatNudgeData`, an allowlist COPY built by the real `toChatNudgeData` —
-    // so the id this service now sends is only useful if it survives that
-    // narrowing, and the Discord renderer's guard is `entityId ? route :
-    // fallback`. Before the switch, every watching-together nudge took the
-    // fallback and no leak could be hiding behind an id that was never sent.
-    // Sending one is what puts the two halves in contact, so they are checked
-    // together here, against the real narrowing rather than a re-description of
-    // it.
-    //
-    // `nudgePath('mediaComparison', id)` → `/social/watch/:id` is proved in the
-    // bot's own suite; what this pins is that the bot is HANDED the kind and the
-    // id it needs to get there.
+    // **The half neither side can check alone.** The chat wire is an allowlist
+    // COPY built by the real `toChatNudgeData`, so the id this service sends is
+    // only useful if it survives that narrowing — and the Discord renderer's
+    // guard is `entityId ? route : fallback`. The bot's own suite proves
+    // `nudgePath('mediaComparison', id)` → `/social/watch/:id`; this pins that
+    // the bot is HANDED the kind and the id it needs to get there.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();
     const narrowed = toChatNudgeData(w.pushes[0].payload.data as never);
     expect(narrowed.kind).toBe('mediaComparison');
     expect(narrowed.entityId).toBe(cmp.id);
-    // Read back through an index signature for the two assertions below: the
-    // fields being checked for are ones `ChatNudgeData` does not declare, which
-    // is the point — the type says they cannot be here and this says they are
-    // not, and only the second survives a payload built with `as never`.
+    // An index signature because the fields below are ones `ChatNudgeData` does
+    // not declare: the type says they cannot be here, and only an assertion
+    // survives a payload built with `as never`.
     const bag = narrowed as unknown as Record<string, unknown>;
 
-    // And the thing the id must not drag along with it. `actorId` is a Pendi
-    // user id and the join push interpolates one into its collapse key, which is
-    // exactly why the narrowing drops the first and digests the second. Asserted
-    // over the SERIALISED bytes and against every id in play, because "no
-    // actorId key" would pass while the value rode along inside another field.
+    // Asserted over the SERIALISED bytes and against every id in play, because
+    // "no actorId key" would pass while the value rode along inside another
+    // field.
     const wire = JSON.stringify(narrowed);
     for (const id of [OWNER, FRIEND, THIRD, WATCHER]) {
       expect(wire).not.toContain(id);
@@ -1870,8 +1775,8 @@ describe('MediaComparisonsService', () => {
 
   it('keeps a Pendi user id off the wire on the JOIN push, where the key contains one', async () => {
     // The invite key names only the comparison; the JOIN key interpolates the
-    // joiner's user id. So this is the publisher where a verbatim `collapseKey`
-    // would leak, and the one the digest exists for.
+    // joiner's user id, so this is the publisher a verbatim `collapseKey` would
+    // leak from, and the one the digest exists for.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await settle();
@@ -1881,15 +1786,12 @@ describe('MediaComparisonsService', () => {
     expect(w.pushes[0].payload.data.collapseKey).toContain(FRIEND);
     const narrowed = toChatNudgeData(w.pushes[0].payload.data as never);
     expect(JSON.stringify(narrowed)).not.toContain(FRIEND);
-    // Still addressable: the digest replaced the key without costing the tap.
     expect(narrowed.entityId).toBe(cmp.id);
   });
 
   it('refuses to start with somebody you blocked, even if the friendship survived', async () => {
-    // Blocking severs the friendship, so this is normally unreachable — but
-    // `ModerationService.block` swallows a failed sever, and a surviving edge
-    // must not become a way to start a shared arrangement with somebody you
-    // blocked.
+    // `ModerationService.block` swallows a failed sever, so a surviving edge must
+    // not become a way to start a shared arrangement with somebody you blocked.
     const w = build(twoFriends({ blocks: [[OWNER, FRIEND]] }));
     await expect(
       w.svc.create(OWNER, friendReq() as never),
@@ -1899,9 +1801,8 @@ describe('MediaComparisonsService', () => {
   });
 
   it('leaves a blocked circle-mate out of the arrangement entirely, not just out of the push', async () => {
-    // Suppressing the push alone would still land the invitation ROW, so a
-    // blocked person would find a pending arrangement about the blocker's
-    // progress sitting in their list.
+    // Suppressing the push alone would still land the invitation ROW, leaving a
+    // blocked person with a pending arrangement about the blocker's progress.
     const w = build(
       twoFriends({
         circles: { 'c-1': [OWNER, FRIEND, THIRD] },
@@ -1926,13 +1827,10 @@ describe('MediaComparisonsService', () => {
 });
 
 /**
- * Every write announces itself.
- *
  * `media-comparison-fanout.spec.ts` proves the fan-out decides its audience
- * correctly; this proves the service ASKS it to. The two are separate failures
- * and only the second is silent — a write path that simply never calls it leaves
- * a correct fan-out sitting unused, which is the exact state this feature was in
- * before, and no test of the fan-out alone would notice.
+ * correctly; this proves the service ASKS it to. Only the second failure is
+ * silent — a write path that never calls it leaves a correct fan-out unused, and
+ * no test of the fan-out alone would notice.
  *
  * The actor is dropped from every one of these: their own client is holding the
  * HTTP response and already knows what it did.
@@ -1945,9 +1843,7 @@ describe('MediaComparisonsService — the live cue on each write', () => {
     const w = build(twoFriends());
     await w.svc.create(OWNER, friendReq() as never);
     await settle();
-    // The pending invitee hears it: the invitation IS the news, and this is what
-    // makes it appear in an open client at the moment the push goes out rather
-    // than on next refresh.
+    // The pending invitee hears it, because the invitation IS the news.
     expect(idsFor(w.emits)).toEqual([FRIEND]);
     expect(w.emits.every((e) => e.type === 'media.comparison.changed')).toBe(
       true,
@@ -1967,19 +1863,17 @@ describe('MediaComparisonsService — the live cue on each write', () => {
     await w.svc.bind(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
     expect(idsFor(w.emits)).toEqual([OWNER]);
 
-    // Leaving reaches the steward AND the leaver — whose own devices have to
-    // drop a comparison they are no longer a member of, and who is not in the
-    // membership rows any more to be found by the ordinary path.
+    // Leaving reaches the leaver too: their devices have to drop a comparison
+    // they are no longer a member of, and the ordinary path can no longer find
+    // them in the membership rows.
     w.emits.length = 0;
     await w.svc.leave(FRIEND, cmp.id);
     expect(idsFor(w.emits)).toEqual([FRIEND, OWNER].sort());
   });
 
   it('announces a deletion to people whose rows it just deleted', async () => {
-    // The ordering is the whole test: the audience is resolved BEFORE the member
-    // rows go, because afterwards there is nobody left to work out who needed
-    // telling — and a client that never hears keeps showing a comparison that no
-    // longer exists until it is reloaded.
+    // The ORDER is the test: the audience is resolved before the member rows go,
+    // because afterwards there is nobody left to work out who needed telling.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -1989,14 +1883,14 @@ describe('MediaComparisonsService — the live cue on each write', () => {
     await w.svc.remove(OWNER, cmp.id);
     expect(idsFor(w.emits)).toEqual([FRIEND]);
     expect(w.emits[0]?.type).toBe('media.comparison.changed');
-    // And the rows really are gone, so this could only have come from an
-    // audience captured first.
+    // The rows really are gone, so the cue could only have come from an audience
+    // captured first.
     expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
   });
 
   it('tells nobody about a display edit that changed nothing', async () => {
-    // `update` returns early on an empty patch, so there is no change to
-    // announce — and a cue with nothing behind it costs every member a refetch.
+    // `update` returns early on an empty patch, and a cue with nothing behind it
+    // costs every member a refetch.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);
@@ -2006,16 +1900,15 @@ describe('MediaComparisonsService — the live cue on each write', () => {
     await w.svc.update(OWNER, cmp.id, {} as never);
     expect(w.emits).toEqual([]);
 
-    // Control: a real edit does announce, so the assertion above is the early
-    // return doing the work and not a fan-out that is never called at all.
+    // The control: without it, the silence above is satisfied by a fan-out that
+    // is never called at all.
     await w.svc.update(OWNER, cmp.id, { title: 'Frieren' } as never);
     expect(idsFor(w.emits)).toEqual([FRIEND]);
   });
 
   it('leaves an ex-friend out of the cue, exactly as it leaves them out of the read', async () => {
-    // The service reads `liveIds`/`visibleIds` THROUGH the fan-out, so this is
-    // the property that split cannot break: somebody a read would not show is
-    // somebody a cue does not reach.
+    // The service reads `liveIds`/`visibleIds` THROUGH the fan-out, so somebody a
+    // read would not show is somebody a cue does not reach.
     const w = build(twoFriends());
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { mediaId: 'm-friend' } as never);

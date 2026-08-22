@@ -10,27 +10,25 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // Lock CORS to an explicit allowlist of admin-web origin(s) — never a wildcard,
-  // since credentials are allowed (a wildcard + credentials would let any origin
-  // make credentialed requests to a god-mode API). ADMIN_CORS_ORIGIN is a
-  // comma-separated list; defaults to the dev admin-web origin when unset.
+  // An explicit allowlist and NEVER a wildcard: credentials are allowed here, so
+  // a wildcard would let any origin make credentialed requests to a god-mode
+  // API. `ADMIN_CORS_ORIGIN` is comma-separated.
   const origins = (process.env.ADMIN_CORS_ORIGIN ?? 'http://localhost:5174')
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
   app.enableCors({ origin: origins, credentials: true });
 
-  // Everything lives under /admin/api so it can share a domain behind a reverse
-  // proxy without colliding with the user-facing API's /api.
+  // Under /admin/api so it can share a domain behind a reverse proxy without
+  // colliding with the user-facing API's /api.
   app.setGlobalPrefix('admin/api');
 
-  // Translate SIGTERM/SIGINT into Nest lifecycle hooks so DB connections close
-  // cleanly on container stop (see DbService / AdminAuthModule onModuleDestroy).
+  // Turns SIGTERM/SIGINT into Nest lifecycle hooks, so DB connections close
+  // cleanly when the container stops.
   app.enableShutdownHooks();
 
-  // Consume admin-facing cues off the RabbitMQ bus (a transient, per-instance
-  // queue bound to the topic exchange → `realtime.admin.#`) and fan them to the
-  // admin dashboard's SSE. Only when a broker is configured.
+  // A transient PER-INSTANCE queue: every replica needs its own copy of an
+  // admin cue, since each one holds different dashboards open.
   const rabbitUrl = app.get(ConfigService).get<string>('RABBITMQ_URL')?.trim();
   if (rabbitUrl) {
     try {

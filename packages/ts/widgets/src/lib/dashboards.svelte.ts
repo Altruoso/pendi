@@ -10,35 +10,27 @@ import {
 	type WidgetSize
 } from '@pendi/widget-sdk';
 
-// The board persistence contract + grid config now live in the neutral
-// @pendi/widget-sdk. Re-exported here so existing `./dashboards.svelte.js`
-// imports (board.svelte, the catalog barrel) keep resolving unchanged.
+// The board persistence contract + grid config live in the neutral
+// @pendi/widget-sdk; re-exported so `./dashboards.svelte.js` importers resolve.
 export { GRID_BY_TYPE };
 export type { Dashboard, DashboardState, DashboardType, DashboardSyncPort };
 
-// Local cache keys. The bare names are the LEGACY unscoped keys from before
-// owner tracking; once an owner adopts the store (a signed-in account, or the
-// on-device profile) every key is namespaced `<base>:<owner>` so two accounts
-// sharing a browser can never read each other's boards — a new signup must get
-// its own fresh default, not whatever the previous account left cached.
+// The bare cache keys are the LEGACY unscoped ones from before owner tracking. Once
+// an owner adopts the store every key is namespaced `<base>:<owner>`, so two
+// accounts sharing a browser can never read each other's boards.
 const KEY = 'pendi_dashboards';
-// The ACTIVE board is per-device and never synced: a phone must not inherit the
-// desktop board you picked on a laptop. Pins live PER FORM FACTOR — one choice
-// for phone width, one for tablet, one for desktop — so a board picked at one
-// width never freezes the others: crossing a breakpoint lands on THAT width's
-// pin when you made one, else the board matching the width.
+// The ACTIVE board is per-device and never synced — a phone must not inherit the
+// desktop board picked on a laptop — and pinned PER FORM FACTOR, so a choice made at
+// one width never freezes the others.
 const ACTIVE_KEY = 'pendi_dashboards_active';
-// Records the default-set VERSION this device last topped up empty boards with, so
-// a user who later deliberately clears a board isn't re-seeded on every load — yet
-// a bumped default set (e.g. tablet/desktop finally get their own layouts) reaches
-// already-seeded devices exactly once.
+// The default-set VERSION this device last seeded with: a user who deliberately
+// clears a board must not be re-seeded on every load, yet a bumped default set has
+// to reach already-seeded devices exactly once.
 const SEED_KEY = 'pendi_dashboards_seeded';
-// Bump when defaultWidgets() changes so empty boards get one fresh top-up pass —
-// and boards still holding an UNTOUCHED older default get reflowed to it once
-// (see seedEmptyBoards). v3: dense desktop/tablet homes; v4: 7-column desktop;
-// v5: mobile morning-glance stack (wellbeing strip, digest above the motivator).
+// Bump when defaultWidgets() changes: that is what buys the one top-up/reflow pass
+// in seedEmptyBoards.
 const SEED_VERSION = '5';
-// Every device factor gets its own Home board; the store always intends all three.
+// The store always intends a Home board for all three.
 const DEVICE_TYPES: DashboardType[] = ['mobile', 'tablet', 'desktop'];
 const newId = () => crypto.randomUUID().slice(0, 8);
 const newUid = () => `w-${crypto.randomUUID().slice(0, 8)}`;
@@ -65,9 +57,9 @@ function readActivePins(key: string, dashboards: Dashboard[]): ActivePins {
 			}
 			return pins;
 		}
-		// Legacy single-id pin (it used to win at EVERY width): file it under THIS
-		// device's current factor, so the first load after the upgrade keeps showing
-		// exactly what the user was looking at; other widths resolve by type.
+		// A legacy single-id pin is filed under THIS device's factor, so the first
+		// load after the upgrade still shows what the user was looking at; every
+		// other width resolves by type.
 		const board = dashboards.find((d) => d.id === raw);
 		return board ? { [deviceFactor()]: { id: raw, at: 0 } } : {};
 	} catch {
@@ -95,8 +87,8 @@ function scrubPins(key: string, id: string, dashboards: Dashboard[]) {
 	}
 }
 
-/** This device's form factor from the viewport — the fallback when you haven't
- *  pinned a board on THIS device. Desktop ≥1024, tablet ≥768, else mobile. */
+/** This device's form factor from the viewport — the fallback when no board is
+ *  pinned at this width. */
 function deviceFactor(): DashboardType {
 	if (typeof window === 'undefined' || !window.matchMedia) return 'mobile';
 	if (window.matchMedia('(min-width: 1024px)').matches) return 'desktop';
@@ -104,19 +96,16 @@ function deviceFactor(): DashboardType {
 	return 'mobile';
 }
 
-/** Fallback order when no board matches the factor exactly: degrade to the
- *  NEAREST form factor, never straight to mobile — a 900px window with only a
- *  mobile and a desktop board should show the desktop one (the shell already
- *  renders wide types with the sidebar from 768px up), not the phone board. */
+/** Fallback order when no board matches the factor exactly: degrade to the NEAREST
+ *  form factor, never straight to mobile — a 900px window holding only a mobile and
+ *  a desktop board should show the desktop one, not the phone board. */
 const NEAREST: Record<DashboardType, DashboardType[]> = {
 	desktop: ['desktop', 'tablet', 'mobile'],
 	tablet: ['tablet', 'desktop', 'mobile'],
 	mobile: ['mobile', 'tablet', 'desktop']
 };
 
-/** Which board THIS device shows AT THIS WIDTH: the pin you made at this form
- *  factor if the board still exists, else the nearest width-matching board,
- *  else the first. Never inherited via server sync. */
+/** Which board THIS device shows AT THIS WIDTH. Never inherited via server sync. */
 function resolveActiveId(dashboards: Dashboard[], pins: ActivePins): string {
 	const factor = deviceFactor();
 	const pinned = pins[factor];
@@ -137,19 +126,11 @@ const w = (
 	hh: number
 ): PlacedWidget => ({ uid: `w-${id}`, type: id, size, x, y, w: ww, h: hh });
 
-// A dense, useful-out-of-the-box home so a signed-in user lands on a real
-// dashboard — not two oversized cards — and never has to know to "+ Add". Tuned
-// PER TYPE to FILL its grid: the widest widget is 3 columns, so on the 7-col
-// desktop the OLD all-`panel`/`canvas` seed could only sit 2 across; these use
-// small tiles + a couple of 2×2 anchors so each grid reads as the multi-column
-// board it is (desktop fills 7 columns, tablet 4, phone a comfortable 2-up stack).
-// Every widget renders well at every size (registry: ALL_SIZES), so a 1×1 tile is
-// a real, legible card. Extra widgets (tree …) stay one "+ Add" away.
+// A dense home, so nobody has to know to "+ Add". Tuned PER TYPE to FILL its grid:
+// the widest widget is 3 columns, so a 7-column board seeded with panels alone sits
+// half-empty. Every widget renders well at every size (registry: ALL_SIZES).
 function defaultWidgets(type: DashboardType): PlacedWidget[] {
 	if (type === 'desktop')
-		// 7 cols: three 2×2 anchors + a tall to-dos fill the top band across all
-		// seven; a strip of three wides + a tile fills the next — so the grid reads
-		// as the wide 7-column board it is, never sitting half-empty.
 		return [
 			w('your-day', 'block', 0, 0, 2, 2),
 			w('wellbeing', 'block', 2, 0, 2, 2),
@@ -161,7 +142,6 @@ function defaultWidgets(type: DashboardType): PlacedWidget[] {
 			w('media', 'tile', 6, 2, 1, 1)
 		];
 	if (type === 'tablet')
-		// 4 cols: two 2×2 anchors, a 4-across tile strip, two more anchors.
 		return [
 			w('your-day', 'block', 0, 0, 2, 2),
 			w('wellbeing', 'block', 2, 0, 2, 2),
@@ -172,9 +152,7 @@ function defaultWidgets(type: DashboardType): PlacedWidget[] {
 			w('day-digest', 'block', 0, 3, 2, 2),
 			w('media', 'block', 2, 3, 2, 2)
 		];
-	// mobile — 2 cols: the morning glance up top (your day, the weather/todos tile
-	// pair, the wellbeing strip, the digest) so it fits about two viewports; the
-	// motivator closes the stack as a small tile.
+	// mobile: the morning glance up top, so it fits about two viewports.
 	return [
 		w('your-day', 'wide', 0, 0, 2, 1),
 		w('weather', 'tile', 0, 1, 1, 1),
@@ -185,21 +163,20 @@ function defaultWidgets(type: DashboardType): PlacedWidget[] {
 	];
 }
 
-// The exact seeds shipped BEFORE the v3 dense homes. A board whose widgets still
-// match one byte-for-byte was auto-seeded and never arranged, so it's safe to
-// reflow to the new layout; anything the user moved/resized/added to won't match
-// and is left alone. Add a new entry here (not a rewrite) on the next reflow.
+// Every seed ever shipped. A board still matching one byte-for-byte was auto-seeded
+// and never arranged, so a reflow destroys nothing. ADD an entry here on the next
+// reflow — rewriting one makes the boards it identifies unrecognisable as untouched.
 function legacyDefaultWidgets(type: DashboardType): PlacedWidget[][] {
 	if (type === 'desktop')
 		return [
-			// pre-v3: the original 2-across panel/canvas seed.
+			// pre-v3
 			[
 				w('your-day', 'panel', 0, 0, 3, 2),
 				w('wellbeing', 'canvas', 3, 0, 3, 3),
 				w('motivator', 'banner', 0, 2, 3, 1),
 				w('day-digest', 'panel', 0, 3, 3, 2)
 			],
-			// v3: the dense 6-column home, superseded by the 7-column layout above.
+			// v3 — the dense 6-column home
 			[
 				w('your-day', 'block', 0, 0, 2, 2),
 				w('wellbeing', 'block', 2, 0, 2, 2),
@@ -221,14 +198,14 @@ function legacyDefaultWidgets(type: DashboardType): PlacedWidget[][] {
 			]
 		];
 	return [
-		// pre-v3: the original four-widget stack.
+		// pre-v3
 		[
 			w('your-day', 'wide', 0, 0, 2, 1),
 			w('motivator', 'wide', 0, 1, 2, 1),
 			w('wellbeing', 'block', 0, 2, 2, 2),
 			w('day-digest', 'block', 0, 4, 2, 2)
 		],
-		// v3/v4: the tile-pair stack, superseded by the v5 morning-glance layout.
+		// v3/v4 — the tile-pair stack
 		[
 			w('your-day', 'wide', 0, 0, 2, 1),
 			w('weather', 'tile', 0, 1, 1, 1),
@@ -240,9 +217,8 @@ function legacyDefaultWidgets(type: DashboardType): PlacedWidget[][] {
 	];
 }
 
-/** True when a board's widgets are byte-for-byte one of the older auto-seeds for
- *  its type — i.e. it was never customized, so reflowing it to the new default
- *  can't destroy any arrangement the user made. */
+/** True when a board's widgets are byte-for-byte one of its type's auto-seeds — i.e.
+ *  it was never customized, so a reflow can destroy no arrangement. */
 function isUntouchedDefault(board: Dashboard): boolean {
 	const eq = (a: PlacedWidget, b: PlacedWidget) =>
 		a.uid === b.uid &&
@@ -259,8 +235,8 @@ function isUntouchedDefault(board: Dashboard): boolean {
 	);
 }
 
-// A fresh user gets one Home board per device type, each laid out for its grid, so
-// the active board (resolved per device from the viewport) always fits the screen.
+// One Home board per device type, each laid out for its grid, so the active board
+// always fits the screen it resolves on.
 function defaultState(): DashboardState {
 	const home = (type: DashboardType): Dashboard => ({
 		id: `home-${type}`,
@@ -289,39 +265,35 @@ export class DashboardStore {
 	private port: DashboardSyncPort | null = null;
 	private syncLoaded = false;
 	/** The identity this cache belongs to (`user:<id>` / `local`), set by
-	 *  {@link adopt}. Null until adopted — legacy unscoped keys, so surfaces
-	 *  that never adopt (e.g. BYOK) behave exactly as before. */
+	 *  {@link adopt}. NULL until adopted — legacy unscoped keys, so a surface that
+	 *  never adopts (e.g. BYOK) behaves exactly as before. */
 	private owner: string | null = null;
-	/** Bumped on every owner change. Async work started for one owner (the
-	 *  server load, a debounced save's completion) captures the epoch it was
-	 *  issued under and bails if the store has moved on — a stale in-flight
-	 *  load must never write one identity's boards into another's state,
-	 *  namespace, or server row. */
+	/** Bumped on every owner change. Async work captures the epoch it was issued
+	 *  under and bails if the store has moved on, so a stale in-flight load can never
+	 *  write one identity's boards into another's state, namespace, or server row. */
 	private epoch = 0;
 	private flushHooked = false;
-	/** True only after we've reconciled with the server (loaded its board, or
-	 *  seeded an empty one). Until then we NEVER push to the server — otherwise a
-	 *  fresh device (empty localStorage → default board) would save that default
-	 *  and clobber another device's real board before its load lands. */
+	/** True only once we have reconciled with the server (loaded its board, or seeded
+	 *  an empty one). Until then we NEVER push: a fresh device's default board would
+	 *  clobber another device's real one before its load lands. */
 	private serverReconciled = false;
 	/** Boards created BEFORE the reconcile landed — the load's wholesale replace
 	 *  unions these in (and pushes) instead of silently deleting a just-made view. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive private bookkeeping, never rendered
 	private pendingLocalIds = new Set<string>();
-	/** True once the user explicitly picked/created a board this session — the
-	 *  server load then keeps that choice instead of re-resolving it away. */
+	/** True once the user explicitly picked/created a board this session — the server
+	 *  load then keeps that choice instead of re-resolving it away. */
 	private userPicked = false;
-	/** True once THIS session actually changed something. Untouched sessions never
-	 *  push: a stale tab flushing its boot snapshot on hide/close would erase
-	 *  boards saved from another device in the meantime. */
+	/** True once THIS session changed something. An untouched session never pushes: a
+	 *  stale tab flushing its boot snapshot on hide/close would erase boards saved
+	 *  from another device in the meantime. */
 	private dirty = false;
 	private saveTimer: ReturnType<typeof setTimeout> | undefined;
 	private mqls: MediaQueryList[] = [];
 	private resolveReady!: () => void;
-	/** Resolves once the server board has loaded (or failed to). Callers that mutate
-	 *  the board right after mount (e.g. planting a freshly grown tree) await this so
-	 *  the one-time server load can't clobber their change. Re-created when a new
-	 *  owner adopts the store, so it always tracks the CURRENT owner's load. */
+	/** Resolves once the server board has loaded (or failed to). A caller mutating the
+	 *  board right after mount awaits this so the one-time load cannot clobber the
+	 *  change. Re-created on adoption, so it always tracks the CURRENT owner's load. */
 	ready: Promise<void> = new Promise((r) => (this.resolveReady = r));
 
 	/** The storage key for `base` under the current owner (legacy bare key
@@ -331,33 +303,25 @@ export class DashboardStore {
 	}
 
 	/**
-	 * Bind the store to an identity — `user:<id>` when signed in, `local` for
-	 * the on-device profile. Each owner has its OWN namespaced cache (boards,
-	 * pins, seed marker), so a new signup or an account switch on a shared
-	 * browser starts from ITS boards — a fresh default for a brand-new account,
-	 * never the previous account's — while the previous owner's cache stays
-	 * intact for their return.
+	 * Bind the store to an identity — `user:<id>` when signed in, `local` for the
+	 * on-device profile. Each owner gets its OWN namespaced cache (boards, pins, seed
+	 * marker), so an account switch on a shared browser starts from ITS boards while
+	 * the previous owner's cache stays intact for their return.
 	 *
-	 * The pre-ownership unscoped cache is never taken over by a signed-in
-	 * identity: its provenance is unknown (often another account's on a shared
-	 * browser), it must not even FLASH before the server load lands, and the
-	 * identity's own server row is authoritative anyway. It is PARKED aside
-	 * (`<base>_legacy`), so no later signup can inherit it either. Only the
-	 * `local` profile may claim the parked/legacy cache: it is the one identity
-	 * with no server row to restore from, and on a pre-ownership NATIVE install
-	 * that cache IS its boards — parking (never deleting) is what lets them
-	 * survive even when an account signs in first.
+	 * A signed-in identity never takes over the pre-ownership unscoped cache: its
+	 * provenance is unknown and it must not even FLASH before the load lands. It is
+	 * PARKED aside (`<base>_legacy`) rather than deleted, so no later signup inherits
+	 * it AND the one identity that legitimately owns it can still claim it — `local`,
+	 * which has no server row to restore from and on a pre-ownership native install IS
+	 * those boards.
 	 *
-	 * Deliberately NO flush of the previous owner here: the sync port's save
-	 * closure resolves its bearer token per request, so a flush issued at
-	 * switch time would write the PREVIOUS identity's boards under the NEW
-	 * identity's session. The debounce and the visibility/pagehide flushes
-	 * already covered the old owner while their token was live; at worst the
-	 * final sub-second of edits at an explicit account switch is dropped —
-	 * never cross-saved.
+	 * DELIBERATELY NO FLUSH of the previous owner. The sync port's save closure
+	 * resolves its bearer per request, so a flush issued at switch time would write the
+	 * PREVIOUS identity's boards under the NEW identity's session. At worst the last
+	 * sub-second of edits is dropped; never cross-saved.
 	 *
-	 * Re-adopting the same owner is a no-op. A different owner re-arms server
-	 * sync, so the configureSync that follows loads THAT owner's row.
+	 * Re-adopting the same owner is a no-op. A different owner re-arms server sync, so
+	 * the configureSync that follows loads THAT owner's row.
 	 */
 	adopt(owner: string) {
 		if (this.owner === owner) return;
@@ -371,8 +335,8 @@ export class DashboardStore {
 		this.dirty = false;
 		this.userPicked = false;
 		this.pendingLocalIds.clear();
-		// Settle the superseded generation's promise (no-op if already settled)
-		// so nothing that captured it awaits forever, then start a fresh one.
+		// Settle the superseded generation's promise so nothing that captured it
+		// awaits forever, then start a fresh one.
 		this.resolveReady();
 		this.ready = new Promise((r) => (this.resolveReady = r));
 		let cached: DashboardState | null = null;
@@ -381,8 +345,8 @@ export class DashboardStore {
 			if (scoped) {
 				cached = JSON.parse(scoped) as DashboardState;
 			} else if (owner === 'local') {
-				// Claim the parked (preferred: it is the pre-ownership original) or
-				// still-unscoped legacy cache into the local namespace.
+				// Claim the parked cache (preferred — it is the pre-ownership original),
+				// else the still-unscoped one, into the local namespace.
 				for (const base of [KEY, ACTIVE_KEY, SEED_KEY]) {
 					const v = localStorage.getItem(`${base}_legacy`) ?? localStorage.getItem(base);
 					if (v !== null) localStorage.setItem(`${base}:${owner}`, v);
@@ -392,10 +356,9 @@ export class DashboardStore {
 				const claimed = localStorage.getItem(this.k(KEY));
 				if (claimed) cached = JSON.parse(claimed) as DashboardState;
 			} else if (localStorage.getItem(KEY) !== null) {
-				// Signed-in identity + unscoped legacy cache: park it (see docstring)
-				// and start from defaults. Nothing of it is written under this
-				// owner's keys, so an interrupted first reconcile can never
-				// resurrect it as this owner's trusted cache.
+				// Park it and start from defaults. Nothing of it is written under this
+				// owner's keys, so an interrupted first reconcile can never resurrect
+				// it as this owner's trusted cache.
 				for (const base of [KEY, ACTIVE_KEY, SEED_KEY]) {
 					const v = localStorage.getItem(base);
 					if (v !== null) {
@@ -433,10 +396,8 @@ export class DashboardStore {
 		this.knownTypes = knownTypes;
 		if (this.started) return;
 		this.started = true;
-		// The active board follows the viewport LIVE: crossing a breakpoint
-		// re-resolves exactly like a reload would (an explicit per-device pin
-		// still wins) — dragging the window from phone to desktop width flips
-		// the shell to the sidebar without a refresh.
+		// The active board follows the viewport LIVE, so dragging a window from phone
+		// to desktop width flips the shell to the sidebar without a refresh.
 		if (typeof window !== 'undefined' && window.matchMedia) {
 			const reresolve = () => {
 				if (!this.state.dashboards.length) return;
@@ -444,13 +405,11 @@ export class DashboardStore {
 				const pins = readActivePins(this.k(ACTIVE_KEY), this.state.dashboards);
 				const next = resolveActiveId(this.state.dashboards, pins);
 				if (next === this.state.activeId) return;
-				// Recency arbitration (wide bands only): crossing a breakpoint must not
-				// undo a FRESHER explicit pick made at another width — switch boards at
-				// 900px, maximize, watch it snap back to a stale old pin = the bug. When
-				// the current board was explicitly picked more recently than anything
-				// pinned at the destination width, the fresh choice travels: it becomes
-				// this width's pin instead of being reverted. The phone band (<768) is
-				// exempt so narrow windows always land on width-appropriate content.
+				// Recency arbitration, wide bands only: a board picked more recently than
+				// anything pinned at the destination width TRAVELS — it becomes that
+				// width's pin rather than being reverted to a months-old one. The phone
+				// band (<768) is exempt, so a narrow window always lands on
+				// width-appropriate content.
 				const current = this.state.activeId;
 				if (factor !== 'mobile' && this.state.dashboards.some((d) => d.id === current)) {
 					const currentAt = Math.max(
@@ -492,9 +451,9 @@ export class DashboardStore {
 		} catch {
 			/* a broken record just means the default dashboard */
 		}
-		// One-time upgrade of a legacy single-id pin to the per-factor shape —
-		// persisted NOW, filed under this width, so a later read at another width
-		// can't re-file it there and re-glue one board to every width.
+		// Upgrade a legacy single-id pin to the per-factor shape NOW, filed under this
+		// width — otherwise a later read at another width re-files it there and
+		// re-glues one board to every width.
 		try {
 			const rawPin = localStorage.getItem(this.k(ACTIVE_KEY));
 			if (rawPin && !rawPin.startsWith('{'))
@@ -526,10 +485,10 @@ export class DashboardStore {
 		this.port = port;
 		if (this.syncLoaded) return;
 		this.syncLoaded = true;
-		// Flush any pending debounced save when the app backgrounds or closes, so a
-		// last change (e.g. picking a tree's sky/ground) isn't lost before its 800 ms
-		// timer fires. `visibilitychange→hidden` is the reliable signal (the page is
-		// still alive, so the request can complete); `pagehide` covers reload/close.
+		// Flush a pending debounced save when the app backgrounds or closes, so a last
+		// change is not lost before its 800 ms timer fires. `visibilitychange→hidden`
+		// is the reliable signal — the page is still alive, so the request can
+		// complete; `pagehide` covers reload/close.
 		if (typeof document !== 'undefined' && !this.flushHooked) {
 			// Once per app lifetime, not per configureSync — adopting a new owner
 			// re-arms sync, and re-registering here would stack duplicate flushes.
@@ -540,12 +499,10 @@ export class DashboardStore {
 			});
 			window.addEventListener('pagehide', flush);
 		}
-		// The load may still be in flight when a different identity adopts the
-		// store (same-tab logout → login). Everything below bails on an epoch
-		// mismatch: a stale load must never write the previous identity's boards
-		// into the new one's state, namespace, or (via the reconcile flags +
-		// queued save) server row. The resolver is captured so the stale load
-		// settles ITS generation's `ready`, not the new owner's.
+		// The load may still be in flight when a different identity adopts the store
+		// (same-tab logout → login), so everything below bails on an epoch mismatch.
+		// The resolver is captured too, so a stale load settles ITS generation's
+		// `ready` rather than the new owner's.
 		const epoch = this.epoch;
 		const resolveReady = this.resolveReady;
 		void port
@@ -559,18 +516,18 @@ export class DashboardStore {
 						widgets: d.widgets.filter((w) => w && this.knownTypes.has(w.type))
 					}));
 				if (server.length) {
-					// Boards created HERE while the load was in flight aren't in the
-					// server copy — union them in (and push below) instead of silently
-					// deleting the view the user just made.
+					// Boards made HERE while the load was in flight are not in the server
+					// copy — union them in (and push below) rather than deleting a view
+					// the user just made.
 					const pendingLocal = this.state.dashboards.filter(
 						(d) => this.pendingLocalIds.has(d.id) && !server.some((s) => s.id === d.id)
 					);
 					const dashboards = [...server, ...pendingLocal];
-					// The active board is per-device — resolve from THIS device's pin +
-					// viewport, never from the synced remote.activeId (that's another
-					// device's choice and would e.g. force the desktop board onto a phone).
-					// One exception: a board the user explicitly picked while the request
-					// was in flight stays put — the load must not undo a switch it raced.
+					// The active board is per-device: resolve it from THIS device's pin +
+					// viewport, never from `remote.activeId`, which is another device's
+					// choice and would force e.g. the desktop board onto a phone. One
+					// exception — a board picked while the request was in flight stays
+					// put, because the load must not undo a switch it raced.
 					const keep = this.userPicked && dashboards.some((d) => d.id === this.state.activeId);
 					this.state = {
 						version: 1,
@@ -590,32 +547,28 @@ export class DashboardStore {
 						this.queueSave();
 					}
 				} else {
-					// Reconciled with an empty server row — seed it from this device
-					// (and flush any change made meanwhile). Safe: under an owner the
-					// scoped cache holds only that owner's own writes (a pre-ownership
-					// cache is parked in adopt(), never carried into a namespace), and
-					// a brand-new account arrives here holding the promised defaults.
+					// An empty server row: seed it from this device. Safe because a scoped
+					// cache holds only its own owner's writes (adopt() parks the
+					// pre-ownership one rather than carrying it into a namespace), so a
+					// brand-new account arrives here holding the promised defaults.
 					this.serverReconciled = true;
 					this.dirty = true;
 					this.queueSave();
 				}
-				// Now that we've reconciled with the real board, top up any empty one
-				// with the default essentials (once) so nobody lands on a blank home.
 				this.seedEmptyBoards();
 				this.pendingLocalIds.clear();
 			})
 			.catch(() => {
-				// Offline / load failed: stay on the local board and keep `serverReconciled`
-				// false so we don't risk pushing a stale local board over the real one.
+				// Offline / load failed: stay on the local board, and leave
+				// `serverReconciled` false so nothing pushes over the real one.
 			})
 			.finally(() => resolveReady());
 	}
 
-	/** Debounced push of the whole board to the server (when sync is configured).
-	 *  No-op until we've reconciled with the server, so a fresh device's default
-	 *  board can't overwrite the real one during the initial load window — and
-	 *  no-op while this session hasn't changed anything, so it can't clobber
-	 *  newer boards saved from another device with a stale snapshot. */
+	/** Debounced push of the whole board. A no-op until the reconcile lands (a fresh
+	 *  device's default must not overwrite the real board during the load window) and
+	 *  while this session is clean (a stale snapshot must not clobber a newer board
+	 *  saved from another device). */
 	private queueSave() {
 		if (!this.port || !this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
@@ -624,19 +577,17 @@ export class DashboardStore {
 			void this.port
 				?.save(this.state)
 				.then(() => {
-					// Saved: this session is clean again, so an idle tab's visibility
-					// flush stops re-pushing the same snapshot forever — and a later
-					// owner switch has nothing stale left to be tempted by.
+					// Clean again, so an idle tab's visibility flush stops re-pushing
+					// the same snapshot forever.
 					if (epoch === this.epoch) this.dirty = false;
 				})
 				.catch(() => {});
 		}, 800);
 	}
 
-	/** Save the board right now, cancelling any pending debounce — used when the app
-	 *  backgrounds/closes so the latest change reaches the server. Synchronous
-	 *  fire-and-forget on purpose: a pagehide handler can't await, the request
-	 *  (keepalive) must be ISSUED before the document is torn down. */
+	/** Save now, cancelling any pending debounce — for the app backgrounding or
+	 *  closing. Fire-and-forget ON PURPOSE: a pagehide handler cannot await, so the
+	 *  (keepalive) request only has to be ISSUED before the document is torn down. */
 	private flushSave() {
 		if (!this.port || !this.serverReconciled || !this.dirty) return;
 		clearTimeout(this.saveTimer);
@@ -650,12 +601,11 @@ export class DashboardStore {
 			.catch(() => {});
 	}
 
-	/** Awaitable {@link flushSave} for callers about to leave the page ON PURPOSE
-	 *  (e.g. navigating to the Tree Studio): resolves when the write settles, so a
-	 *  just-added widget is on the server before the navigation — the return
-	 *  trip's reconcile would drop anything unsynced. The `ready` wait is bounded
-	 *  so a click right after mount can't hang navigation; check `port` FIRST —
-	 *  in never-synced modes (local/BYOK) `configureSync` never runs and `ready`
+	/** Awaitable {@link flushSave} for a caller about to leave the page ON PURPOSE
+	 *  (the Tree Studio): the return trip's reconcile drops anything unsynced, so a
+	 *  just-added widget has to be on the server before the navigation. The `ready`
+	 *  wait is bounded so a click right after mount cannot hang navigation, and `port`
+	 *  is checked FIRST — in never-synced modes `configureSync` never runs, so `ready`
 	 *  never resolves. */
 	async flush(): Promise<void> {
 		if (!this.port) return;
@@ -667,9 +617,9 @@ export class DashboardStore {
 		this.saveTimer = undefined;
 		const epoch = this.epoch;
 		try {
-			// Bounded too: a hung request must not hang the caller's navigation.
-			// The request itself isn't cancelled — it may still land. `dirty` only
-			// clears on the save actually resolving, never on the timeout.
+			// Bounded too, so a hung request cannot hang the navigation. The request
+			// is not cancelled and may still land; `dirty` clears only on the save
+			// resolving, never on the timeout.
 			await bounded(
 				this.port.save(this.state).then(() => {
 					if (epoch === this.epoch) this.dirty = false;
@@ -681,39 +631,27 @@ export class DashboardStore {
 		}
 	}
 
-	/** Make sure the home is never blank on any width. Two parts:
+	/** Make sure the home is never blank at any width, in two parts:
 	 *
-	 *  1. GUARANTEE a Home board for every device type. A state saved by an older
-	 *     build (or another device) can lack the tablet/desktop board entirely,
-	 *     which strands those widths on a blank or foreign board. This is always
-	 *     safe — the store always intends all three — so it isn't gated.
-	 *  2. TOP UP any EMPTY board, and REFLOW any board still holding an untouched
-	 *     older default, to the current default set. Gated by the default-set
-	 *     VERSION (per device): it runs once per new set, so a board the user
-	 *     deliberately emptied is re-seeded — and a stale default layout upgraded —
-	 *     at most once when the defaults improve, never on every load.
-	 *
-	 *  Runs after the server reconcile and pushes any change like a normal edit
-	 *  (queueSave gates on reconcile). A board the user ACTUALLY arranged (moved,
-	 *  resized, or added to) matches no default signature and is left untouched. */
+	 *  1. GUARANTEE a Home board per device type — a state written by an older build
+	 *     can lack the tablet/desktop board and strand those widths. Ungated.
+	 *  2. TOP UP an EMPTY board and REFLOW one still holding an untouched older
+	 *     default, gated on {@link SEED_VERSION} so it runs at most once per new
+	 *     default set: a board deliberately emptied must not be re-seeded every load,
+	 *     and a board actually arranged matches no default signature at all. */
 	private seedEmptyBoards() {
 		let changed = false;
 		let boards = [...this.state.dashboards];
-		// 1) Add any missing device board, laid out for its grid.
 		for (const type of DEVICE_TYPES) {
 			if (boards.some((d) => d.type === type)) continue;
 			boards.push({ id: `home-${type}`, name: 'Home', type, widgets: defaultWidgets(type) });
 			changed = true;
 		}
-		// 2) Version-gated seed pass: top up an EMPTY board, and reflow one still
-		//    holding an UNTOUCHED older default to the current layout (so the dense v3
-		//    home reaches already-seeded devices exactly once). A board the user
-		//    actually arranged never matches isUntouchedDefault, so it stays put.
 		let canSeed = false;
 		try {
 			canSeed = localStorage.getItem(this.k(SEED_KEY)) !== SEED_VERSION;
 		} catch {
-			// No storage → we can't remember we ran, so don't risk re-seeding (stays false).
+			// No storage means no memory of having run, so never risk re-seeding.
 		}
 		if (canSeed) {
 			boards = boards.map((d) => {
@@ -765,10 +703,9 @@ export class DashboardStore {
 		];
 		this.state.activeId = id;
 		this.userPicked = true;
-		// Created before the server reconcile landed → the load must union it in
-		// rather than replace it away.
+		// Made before the reconcile landed, so the load must union it in rather than
+		// replace it away.
 		if (!this.serverReconciled) this.pendingLocalIds.add(id);
-		// Adding a board switches to it at this width on this device.
 		writeActivePin(this.k(ACTIVE_KEY), deviceFactor(), id, this.state.dashboards);
 		this.persist();
 	}
@@ -805,30 +742,25 @@ export class DashboardStore {
 	}
 
 	/**
-	 * Place a new widget in the FIRST GAP it fits, scanning row by row — not at
-	 * `max(y + h)`, which is what this did before.
-	 *
-	 * The board runs `float: true`, so nothing compacts upward to close a hole. A
-	 * board with any gap in it therefore appended every new widget below the last
-	 * row, which on a 2-column phone is several screens down: the palette closed,
-	 * the board did not visibly change, and the widget read as "not added" (it was,
-	 * just off-screen). Filling the first hole keeps the add where the user can see
-	 * it; the caller scrolls to it as well, because a gap can still be below the
-	 * fold on a long board.
+	 * Place a new widget in the FIRST GAP it fits, never at `max(y + h)`. The board
+	 * runs `float: true`, so nothing compacts upward to close a hole, and appending
+	 * below the last row on a 2-column phone lands several screens down — an add that
+	 * worked, reading as an add that failed. The caller scrolls to it as well, because
+	 * a gap can be below the fold too.
 	 */
 	add(type: string, size: WidgetSize, config?: Record<string, unknown>): string {
 		const { w, h } = SIZE_SPANS[size];
 		const uid = newUid();
 		this.updateActive((ws) => {
 			const cols = GRID_BY_TYPE[this.active.type].columns;
-			// Clamp to the board: a span wider than the grid can never fit, and
-			// scanning for it would run to the bottom and place it there anyway.
+			// Clamp to the board: a span wider than the grid fits nowhere, so scanning
+			// for it just runs to the bottom.
 			const pw = Math.min(w, cols);
 			const hits = (x: number, y: number) =>
 				ws.some((p) => x < p.x + p.w && p.x < x + pw && y < p.y + p.h && p.y < y + h);
 			const bottom = ws.reduce((m, p) => Math.max(m, p.y + p.h), 0);
-			// First free cell, scanning left-to-right then down; a new row below the
-			// last one is always free, so the fallback is the old behaviour.
+			// First free cell, left-to-right then down. A new row below the last one is
+			// always free, so the scan always terminates somewhere.
 			const spot = () => {
 				for (let y = 0; y <= bottom; y++) {
 					for (let x = 0; x + pw <= cols; x++) if (!hits(x, y)) return { x, y };
@@ -852,9 +784,8 @@ export class DashboardStore {
 		this.persist();
 	}
 
-	/** Merge a patch into a placement's per-placement config (e.g. the media
-	 *  widget's chosen library item id) and persist it — durable in localStorage
-	 *  and, when sync is configured, mirrored to the server (config rides the wire). */
+	/** Merge a patch into a placement's own config and persist it. Config rides the
+	 *  wire, so it is mirrored to the server wherever sync is configured. */
 	setConfig(uid: string, patch: Record<string, unknown>) {
 		this.updateActive((ws) =>
 			ws.map((p) => (p.uid === uid ? { ...p, config: { ...p.config, ...patch } } : p))
@@ -862,12 +793,11 @@ export class DashboardStore {
 		this.persist();
 	}
 
-	/** Like {@link setConfig}, but for a placement on WHICHEVER board holds it —
-	 *  active board first (the seeded default uids repeat across the Home boards,
-	 *  so an ambiguous uid resolves to the board the user is looking at). Returns
-	 *  false when no board holds the uid. Used by the Tree Studio return trip,
-	 *  which must fill the exact widget it was launched from even if the active
-	 *  board re-resolved while the user was away. */
+	/** Like {@link setConfig}, but for a placement on WHICHEVER board holds it, active
+	 *  board first — the seeded default uids repeat across the Home boards, so an
+	 *  ambiguous uid resolves to the board the user is looking at. False when no board
+	 *  holds it. For the Tree Studio return trip, which must fill the widget it was
+	 *  launched from even if the active board re-resolved while the user was away. */
 	setConfigAnywhere(uid: string, patch: Record<string, unknown>): boolean {
 		const holds = (d: Dashboard) => d.widgets.some((p) => p.uid === uid);
 		const target = holds(this.active) ? this.active : this.state.dashboards.find(holds);

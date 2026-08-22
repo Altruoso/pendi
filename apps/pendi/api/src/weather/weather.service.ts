@@ -49,7 +49,7 @@ function hhmm(iso: string | null | undefined): string | undefined {
 export class WeatherService {
   private readonly logger = new Logger(WeatherService.name);
   private readonly cache = new Map<string, CacheEntry>();
-  private readonly ttl = 30 * 60 * 1000; // 30 min — past/future days
+  private readonly ttl = 30 * 60 * 1000; // past/future days
   /** "Today" recomputes eagerly: the forecast refreshes and a now-clearing sky
    *  must not keep showing a stale storm for half an hour. */
   private readonly todayTtl = 10 * 60 * 1000;
@@ -57,35 +57,26 @@ export class WeatherService {
   private readonly negativeTtl = 5 * 60 * 1000;
   /**
    * label → coordinates, in flight or resolved. A place does not move, so this
-   * never expires; the reason it exists is that the weather cache is keyed by
-   * DATE, so a label-only profile re-geocoded the same city for every day and
-   * every person asking about it — a measurable share of a cold availability
-   * matrix, spent looking up an answer that cannot change. Promises are stored
-   * rather than values so concurrent askers share one lookup instead of racing
-   * (the fan-out that computes several days at once would otherwise send the
-   * same request several times over).
+   * never expires. Promises rather than values, so the fan-out that computes
+   * several days at once shares one lookup instead of racing.
    */
   private readonly geoCache = new Map<
     string,
     Promise<{ lat: number; lon: number } | null>
   >();
 
-  /** Weather for a specific ISO date (YYYY-MM-DD): live `current` for today, the
-   *  daily forecast for upcoming days, the historical archive for past days.
-   *  `opts.refresh` forces a refetch (user pull-to-refresh) while still falling
-   *  back to last-known-good on an upstream outage.
-   *  Returns undefined outside Open-Meteo's range (≈3 months back, 16 days ahead). */
+  /** Weather for one ISO date (YYYY-MM-DD). `opts.refresh` forces a refetch and
+   *  still falls back to last-known-good on an upstream outage. Undefined
+   *  outside Open-Meteo's range (≈3 months back, 16 days ahead). */
   async forLocationOnDate(
     location: GeoLocation,
     isoDate: string,
     opts: { refresh?: boolean } = {},
   ): Promise<WeatherSummary | undefined> {
     const serverToday = new Date().toISOString().slice(0, 10);
-    // Whether `isoDate` is "today" depends on the LOCATION's clock, not the
-    // server's UTC date (a Mohali 1am request for its local today hit the daily
-    // branch and read the day-aggregate "drizzle" as "now"). The ±1-day window
-    // is generous on purpose so the location's real local-today always lands on
-    // the live path — and on the eager TTL.
+    // "Today" is the LOCATION's clock, not the server's UTC date; the ±1-day
+    // window is generous so the location's real local-today always lands on the
+    // live path, and on the eager TTL.
     const dayDiff = (Date.parse(isoDate) - Date.parse(serverToday)) / 86400000;
     const isTodayish = dayDiff >= -1 && dayDiff <= 1;
     const freshTtl = isTodayish ? this.todayTtl : this.ttl;
@@ -110,8 +101,6 @@ export class WeatherService {
         lon = geo?.lon;
       }
       if (lat != null && lon != null) {
-        // Near-today dates go through a combined call that returns the
-        // location's local time and lets us pick live-vs-forecast correctly.
         value = isTodayish
           ? await this.nearToday(lat, lon, isoDate)
           : await this.daily(lat, lon, isoDate, isoDate < serverToday);
@@ -119,16 +108,12 @@ export class WeatherService {
     } catch (err) {
       this.logger.warn(`Weather lookup failed: ${(err as Error).message}`);
     }
-    // Stamp the place the reading is FOR, so a surface showing the number can say
-    // where it came from without asking the profile — which by then may hold a
-    // different location than the one this summary was fetched against. Stamped
-    // per summary rather than per cache entry, and the cache is keyed by the same
-    // label, so a stamped value can never be handed out for another place.
+    // Stamp the place the reading is FOR: by the time a surface renders it the
+    // profile may hold a different location than this was fetched against.
     if (value && location.label) value = { ...value, place: location.label };
     if (value === undefined && hit?.value) {
-      // Upstream outage: serve the last-known-good summary instead of blank,
-      // and keep it alive so the next failure window does the same — backdated
-      // to this date's TTL so a resurrected "today" still retries on the eager
+      // Upstream outage: serve last-known-good rather than blank, backdated to
+      // this date's TTL so a resurrected "today" still retries on the eager
       // cadence once upstream recovers.
       this.cache.set(key, {
         at: Date.now() - freshTtl + this.negativeTtl,
@@ -141,11 +126,9 @@ export class WeatherService {
   }
 
   /**
-   * Hyperlocal rain (pre-monsoon convection, sea-breeze showers) routinely
-   * slips past any single model — best_match said "clear" through a Mohali
-   * morning that demonstrably rained while GEM had it. Pull precipitation from
-   * several models so a hour the headline model missed can still be marked —
-   * but only on genuine AGREEMENT (≥2 models), never on a lone outlier.
+   * Hyperlocal rain (pre-monsoon convection, sea-breeze showers) routinely slips
+   * past any single model, so precipitation is pulled from several — but acted
+   * on only where ≥2 agree, never on a lone outlier.
    */
   private async precipConsensus(
     lat: number,
@@ -243,9 +226,6 @@ export class WeatherService {
     const c = data.current;
     const localToday = c?.time?.slice(0, 10);
     if (c && localToday === isoDate) {
-      // best_match's live `weather_code` over-calls thunderstorms — run it through
-      // the SAME multi-model consensus the timeline uses, so the headline can never
-      // claim a storm the other models (and the vetoed timeline) don't see.
       const liveCode = liveHeadlineCode(c, data.hourly, consensus, events);
       return {
         tempC: c.temperature_2m,
@@ -254,14 +234,9 @@ export class WeatherService {
         isDaylight: c.is_day === 1,
         sunrise: hhmm(data.daily?.sunrise?.[0]),
         sunset: hhmm(data.daily?.sunset?.[0]),
-        // The live observation wins for the hour happening NOW: a clear sky
-        // right now can't display a forecast storm right now.
         events: reconcileCurrentHour(events, data.hourly, c),
       };
     }
-    // Not today at the location — use the requested date's daily aggregate, but
-    // run the headline through the consensus correction so a phantom daily storm
-    // can't outvote the (vetoed) timeline.
     const d = data.daily;
     const code = d?.weather_code?.[0];
     const max = d?.temperature_2m_max?.[0];
@@ -350,7 +325,6 @@ export interface Consensus {
   stormVotes: number[];
 }
 
-/** Credible precip — the same floor the legacy single-model rescue used. */
 const CREDIBLE_PRECIP_MM = 0.2;
 
 function median(xs: number[]): number {
@@ -360,12 +334,10 @@ function median(xs: number[]): number {
 }
 
 /**
- * Aggregate the multi-model hourly response into per-hour agreement. Open-Meteo
- * flattens each model into `precipitation_<model>` / `weather_code_<model>`
- * series; we count how many independently see precip / a storm and take the
- * MEDIAN wet amount (a lone downpour can't inflate the kind). Null = a model
- * doesn't cover this hour → a non-vote, never a "dry" vote. Pure + exported for
- * tests.
+ * Per-hour agreement across the models. Open-Meteo flattens each one into
+ * `precipitation_<model>` / `weather_code_<model>` series; a null is a model
+ * that does not cover the hour, so it is a non-vote and never a "dry" vote. The
+ * wet amount is the MEDIAN, so a lone downpour cannot inflate the kind.
  */
 export function computeConsensus(
   hourly: Record<string, (number | null)[] | string[]> | undefined,
@@ -413,24 +385,11 @@ const PRECIP_KINDS = new Set<WeatherEvent['kind']>([
 ]);
 
 /**
- * The live `current` reading is an OBSERVATION, strictly better than the
- * forecast for the hour happening now. When it's dry/clear right now, no
- * forecast precip/storm band may cover the current hour — so a sunny "now" can
- * never display a storm "now". Bands are trimmed/split/dropped only for that one
- * hour; other hours and non-precip bands (wind/cloud/fog) are untouched. A live
- * WET reading leaves the forecast alone (it already agrees, or the headline
- * shows the live wet code). Pure + exported for tests.
- *
- * `current.time` and `hourly.time` are both LOCAL wall-clock (timezone=auto), so
- * we match on the date+hour STRING — never Date.parse, which would reinterpret
- * the offset-less string as UTC and shift the hour.
- */
-/**
- * Index of the model hour covering `currentTime` — an exact local "YYYY-MM-DDTHH"
- * match, else the latest entry at or before it. -1 when the clocks aren't
- * comparable as local strings (a trailing Z/offset would shift the hour).
- * timezone=auto makes both sides local wall-clock, so we compare STRINGS, never
- * Date.parse (which would reinterpret the offset-less string as UTC). Pure.
+ * Index of the model hour covering `currentTime` — an exact local
+ * "YYYY-MM-DDTHH" match, else the latest entry at or before it. -1 when the
+ * clocks aren't comparable as local strings. timezone=auto makes both sides
+ * local wall-clock, so they are compared as STRINGS: Date.parse would
+ * reinterpret the offset-less string as UTC and shift the hour.
  */
 function currentHourIndex(
   times: string[] | undefined,
@@ -448,6 +407,13 @@ function currentHourIndex(
   return idx;
 }
 
+/**
+ * The live `current` reading is an OBSERVATION, better than the forecast for the
+ * hour happening now: when it is dry, no forecast precip band may cover that
+ * hour, so a sunny "now" can never display a storm "now". Only that hour is
+ * trimmed or split; other hours, non-precip bands, and a live WET reading are
+ * left alone.
+ */
 export function reconcileCurrentHour(
   events: WeatherEvent[] | undefined,
   hourly: HourlyData | undefined,
@@ -459,13 +425,12 @@ export function reconcileCurrentHour(
   const idx = currentHourIndex(times, current.time);
   if (idx < 0) return events;
   const liveKind = kindOf(current.weather_code);
-  if (liveKind != null && PRECIP_KINDS.has(liveKind)) return events; // live is wet
+  if (liveKind != null && PRECIP_KINDS.has(liveKind)) return events;
   const winStart = hhmm(times[idx]);
   const winEnd = idx + 1 < times.length ? hhmm(times[idx + 1]) : '23:59';
   if (!winStart || !winEnd) return events;
   const out: WeatherEvent[] = [];
   for (const e of events) {
-    // Untouched: non-precip bands, and bands that don't overlap [winStart,winEnd).
     if (
       !PRECIP_KINDS.has(e.kind) ||
       e.endLocal <= winStart ||
@@ -474,7 +439,6 @@ export function reconcileCurrentHour(
       out.push(e);
       continue;
     }
-    // Carve the now-clear hour out of the overlapping precip band.
     if (e.startLocal < winStart) out.push({ ...e, endLocal: winStart });
     if (e.endLocal > winEnd) out.push({ ...e, startLocal: winEnd });
   }
@@ -531,22 +495,19 @@ const PRECIP_RANK: Record<string, number> = {
 };
 
 /**
- * The day's HEADLINE WMO code, corrected by the same multi-model consensus the
- * timeline uses. best_match's DAILY aggregate over-calls storms — a single
- * model's worst hour becomes the whole day's code, surfacing a phantom
- * "Thunderstorm" headline (and triggering the engine's indoor substitutions) on
- * a merely-cloudy day. When the raw code claims precip/storm (≥51), we ignore it
- * and trust the consensus-built `events` instead: take the most significant
- * precip that actually survived agreement, or — if none did — the day's real sky
- * from the hourly NON-precip codes. A dry raw code is returned untouched. Pure +
- * exported for tests.
+ * The day's HEADLINE WMO code, corrected by the same consensus the timeline
+ * uses. best_match's DAILY aggregate over-calls storms — one model's worst hour
+ * becomes the whole day's code, surfacing a phantom "Thunderstorm" (and the
+ * engine's indoor substitutions) on a merely-cloudy day. A precip/storm claim
+ * (≥51) is therefore ignored in favour of whatever survived agreement in
+ * `events`; a dry raw code is returned untouched.
  */
 export function headlineCode(
   rawCode: number,
   hourly: HourlyData | undefined,
   events: WeatherEvent[] | undefined,
 ): number {
-  if (rawCode < 51) return rawCode; // already dry — no phantom precip to correct
+  if (rawCode < 51) return rawCode;
   let worst: WeatherEvent['kind'] | null = null;
   for (const e of events ?? []) {
     if (
@@ -557,8 +518,8 @@ export function headlineCode(
     }
   }
   if (worst) return KIND_CODE[worst];
-  // No precip survived consensus → the day is dry; show its actual sky (the most
-  // significant non-precip hourly code: overcast/fog over partly-clear).
+  // Nothing survived consensus → the day is dry; show its real sky, the most
+  // significant non-precip hourly code.
   const dry = (hourly?.weather_code ?? []).filter(
     (c): c is number => c != null && c <= 48,
   );
@@ -566,15 +527,11 @@ export function headlineCode(
 }
 
 /**
- * The headline for a LIVE "today" reading. Open-Meteo's `current.weather_code` is
- * best_match's nowcast, and it OVER-CALLS thunderstorms — a sky that other services
- * (and the multi-model consensus) read as merely rainy kept headlining
- * "Thunderstorm" on the dashboard while the timeline below showed only drizzle/
- * showers. So a live STORM claim is kept only when ≥2 models independently call a
- * storm at the current hour; otherwise it's demoted to the consensus-corrected
- * headline (the day's worst SURVIVING precip, or the real dry sky) — never a phantom
- * storm. Any non-storm live code (clear/cloud/fog/drizzle/rain/showers/snow) is a
- * trustworthy observation and passes through untouched. Pure + exported for tests.
+ * The headline for a LIVE "today" reading. `current.weather_code` is
+ * best_match's nowcast and it OVER-CALLS thunderstorms, so a live storm claim
+ * survives only when ≥2 models independently call one at the current hour;
+ * otherwise it is demoted to the consensus-corrected headline. Every non-storm
+ * live code is a trustworthy observation and passes through untouched.
  */
 export function liveHeadlineCode(
   current: { time?: string; weather_code: number } | undefined,
@@ -583,22 +540,20 @@ export function liveHeadlineCode(
   events: WeatherEvent[] | undefined,
 ): number {
   const raw = current?.weather_code ?? 0;
-  if (raw < 95) return raw; // only a live STORM claim is the over-call we correct
+  if (raw < 95) return raw;
   const idx = currentHourIndex(hourly?.time, current?.time);
-  // No models to check against (upstream consensus failed, or the hour isn't
-  // locatable) → trust the live reading, exactly as the archive path trusts
-  // best_match. We only VETO when we have evidence the storm is unsupported.
+  // No models to check against (consensus failed, or the hour isn't locatable)
+  // → trust the live reading. We only VETO on evidence the storm is unsupported.
   if (!consensus || idx < 0) return raw;
   const storms = consensus.stormVotes[idx] ?? 0;
-  if (storms >= 2) return raw; // ≥2 models corroborate a storm now — it's real
-  return headlineCode(raw, hourly, events); // demote to the surviving headline
+  if (storms >= 2) return raw;
+  return headlineCode(raw, hourly, events);
 }
 
 /**
- * Collapse the day's hourly codes + wind into contiguous marked stretches:
- * precipitation/sky kinds first, wind (gusty ≥ 45 km/h gusts, breezy ≥ 25 km/h
- * sustained) where nothing else is happening; gusty precipitation gets a
- * "· gusty" suffix on its label. Pure + exported for tests.
+ * Collapse the day's hourly codes and wind into contiguous marked stretches:
+ * sky/precipitation kinds first, wind only where nothing else is happening;
+ * gusty precipitation gets a "· gusty" suffix.
  */
 export function buildEvents(
   h?: HourlyData,
@@ -616,20 +571,16 @@ export function buildEvents(
     const amt = consensus?.precipAmt[i] ?? 0;
     const storms = consensus?.stormVotes[i] ?? 0;
     // Rain rescue, but only on AGREEMENT: best_match marked nothing wet yet ≥2
-    // models independently saw credible precip. Kind comes from the CONSENSUS
-    // amount (median) — never a single model's code — and only escalates to a
-    // thunderstorm when ≥2 models actually call one. One outlier changes nothing.
+    // models saw credible precip. The kind comes from the consensus MEDIAN
+    // amount, never one model's code.
     if (!wet && votes >= 2) {
       sky = amt >= 2.5 ? 'showers' : amt >= 1 ? 'rain' : 'drizzle';
       if (storms >= 2) sky = 'thunderstorm';
     } else if (sky === 'thunderstorm' && consensus && storms < 2) {
-      // Storm VETO — symmetric to the rescue. best_match alone called a
-      // thunderstorm that fewer than 2 models corroborate: the phantom storm the
-      // dashboard kept showing on a merely-cloudy day (confirmed wrong vs other
-      // services + the window). Keep it wet only if the models at least see
-      // credible precip (≥2 votes), demoted to rain by amount; otherwise it's a
-      // lone phantom and the hour gets no precip band at all. Only acts when we
-      // HAVE consensus data — the archive/past path (no models) trusts best_match.
+      // Storm VETO, symmetric to the rescue: fewer than 2 models corroborate
+      // best_match's thunderstorm, so it keeps a band only if they at least see
+      // credible precip. Acts only where consensus EXISTS — the archive path
+      // has no models and trusts best_match.
       sky =
         votes >= 2
           ? amt >= 2.5
@@ -642,8 +593,7 @@ export function buildEvents(
       (sky === 'rain' || sky === 'showers' || sky === 'drizzle') &&
       storms >= 2
     ) {
-      // best_match called rain but under-counted it, with corroborating storms.
-      // Only rain-like kinds escalate — never reclassify snow/fog as a storm.
+      // Only rain-like kinds escalate — never reclassify snow or fog as a storm.
       sky = 'thunderstorm';
     }
     if (sky) return { kind: sky, windy: gust >= 45 };

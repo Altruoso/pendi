@@ -3,9 +3,9 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { StoriesService } from './stories.service';
 
 /**
- * Hourly sweep that reclaims expired stories and abandoned upload drafts.
- * Reads already hide expired stories via the lazy `expiresAt` filter; this just
- * frees the S3 objects + view rows. Reentrancy-guarded like the other pollers.
+ * Reclaims expired stories and abandoned upload drafts. Reads already hide an
+ * expired story through the lazy `expiresAt` filter, so all this frees is the
+ * stored objects and view rows.
  */
 @Injectable()
 export class StoriesPoller {

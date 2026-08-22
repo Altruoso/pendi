@@ -1,21 +1,9 @@
 <script lang="ts">
 	// The focus timer, as a VIEW. Every piece of state it draws lives in
-	// `focusState` (a server-held row, cached), so this component owns nothing
-	// but the two idle pickers and whether its own sheet is open.
-	//
-	// That is what makes the timer survive: closing the sheet or navigating away
-	// keep the same run, because neither is where the run is kept. The countdown
-	// is derived from the row on every tick rather than decremented here, so a
-	// sleeping laptop wakes up correct.
-	//
-	// Reloading the tab and picking up a different device keep it too, but only
-	// where the row is on a server. A standalone profile (byok / on-device) holds
-	// the session in memory, so it lasts as long as the page does and has no
-	// other device to travel to — the store's header states that trade honestly,
-	// and this component draws whichever of the two it is given without caring.
-	//
-	// Recording is the server's job now — `stop('finish')` returns what it wrote
-	// down, which is why there is no `recordFocus` call left in this file.
+	// `focusState`, so this component owns nothing but the two idle pickers and
+	// whether its own sheet is open — which is what makes a run survive closing the
+	// sheet, navigating away, and (on a server-backed profile) the tab itself.
+	// `stop('finish')` returns what was recorded; nothing here writes a stat.
 	import { toast } from 'svelte-sonner';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import * as Select from '@pendi/ui/select';
@@ -36,8 +24,8 @@
 		onrecorded?: () => void;
 	} = $props();
 
-	// The only local state: what a NEW run would be. Once one is running its
-	// lengths come from the row, so every surface agrees on them.
+	// What a NEW run would be. Once one is running its lengths come from the row, so
+	// every surface agrees on them.
 	let workMin = $state('25');
 	let breakMin = $state('5');
 
@@ -49,16 +37,15 @@
 		else await focusState.start(Number(workMin), Number(breakMin), todoId);
 	}
 
-	/** Reset ABANDONS the run: nothing is recorded, exactly as before. Done is
-	 *  the explicit way to keep it. */
+	/** Reset ABANDONS the run and records nothing; Done is the way to keep it. */
 	async function reset() {
 		await focusState.stop('abandon');
 	}
 
 	async function finish() {
-		// Close FIRST: `stop` clears the session the moment it is called, so a
-		// sheet still open would sit on the idle pickers for the whole round trip
-		// — a flash of "start a timer" as a reward for finishing one.
+		// Close FIRST: `stop` clears the session the moment it is called, so a sheet
+		// still open sits on the idle pickers for the whole round trip — a flash of
+		// "start a timer" as the reward for finishing one.
 		open = false;
 		const { recorded } = await focusState.stop('finish');
 		if (!recorded) return;
@@ -113,8 +100,8 @@
 					</p>
 				{/if}
 				{#if focusState.stale}
-					<!-- An offer to tidy up, never an alarm: Pendi doesn't end what it
-					     doesn't own, so the buttons below stay exactly as they were. -->
+					<!-- An offer to tidy up, never an alarm: Pendi does not end what it does
+					     not own, so the buttons below stay exactly as they were. -->
 					<p class="text-xs text-muted-foreground">
 						This one's been going a long while — still at it?
 					</p>
@@ -124,8 +111,8 @@
 
 		<div class="flex justify-center gap-2">
 			{#if !running || phase === 'paused'}
-				<!-- Disabled until the server's answer lands, so a press during
-				     hydration can't start a second timer over a running one. -->
+				<!-- Disabled until the server's answer lands, so a press during hydration
+				     cannot start a second timer over a running one. -->
 				<Button class="gap-1.5" onclick={startOrResume} disabled={focusState.loading}>
 					<Play class="size-4" /> Start
 				</Button>
@@ -146,12 +133,8 @@
 	</div>
 </ResponsiveModal>
 
-<!-- The session survives dismissal: a small floating pill (docked above the nav
-     pill and clear of the system bar) keeps the countdown in view and reopens
-     the timer on tap. It now follows the RUN rather than the page: wherever
-     this component is mounted, it draws whatever session the store holds —
-     which, on a server-backed profile, is one a reload or another tab finds
-     still going. -->
+<!-- The pill follows the RUN rather than the page: wherever this component is
+     mounted it draws whatever session the store holds. -->
 {#if !open && running}
 	<button
 		type="button"

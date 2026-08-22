@@ -43,12 +43,8 @@ const clock = (min: number): string =>
 /** How many day plans the availability matrix computes at once. */
 const FREE_FANOUT = 6;
 
-/**
- * `items.map(fn)` in parallel, at most `limit` in flight, results in order.
- * The cap is the point: these tasks each make an upstream call, so unbounded
- * fan-out over a large circle would trade one slow request for a thundering
- * herd. Never rejects — `fn` owns its own error handling.
- */
+/** At most `limit` in flight, results in order. Never rejects: `fn` owns its
+ *  own error handling. */
 async function gatherCapped<T, R>(
   limit: number,
   items: T[],
@@ -69,13 +65,12 @@ async function gatherCapped<T, R>(
 }
 
 /**
- * The pitch's social layer: friends + privacy-scoped free/busy sharing +
- * mutual free-window matching ("you and Priya are both free Saturday 4–6pm")
- * + meetup invites that land as connection blocks on BOTH calendars.
+ * Friends, privacy-scoped free/busy sharing, mutual free-window matching, and
+ * meetup invites that land as connection blocks on BOTH calendars.
  *
- * Privacy model: availability is computed only between accepted friends where
- * BOTH sides keep sharing on, and only free/busy intervals are intersected —
- * block titles never cross accounts.
+ * Availability is computed only between accepted friends where BOTH sides keep
+ * sharing on, and only free/busy INTERVALS are intersected — block titles never
+ * cross accounts.
  */
 @Injectable()
 export class SocialService {
@@ -97,11 +92,10 @@ export class SocialService {
     return row.requester === userId ? row.addressee : row.requester;
   }
 
-  /** Send (or auto-accept a reciprocal) friend request by email. */
   async request(userId: string, email: string): Promise<{ ok: true }> {
     const target = await this.users.findByEmail(email);
-    // Your own email isn't a privacy concern — reject it honestly rather than
-    // silently no-op (which looked like you'd friended yourself).
+    // Your own email is not a privacy concern, so this one refuses out loud
+    // rather than taking the silent branch below.
     if (target && target.id === userId) {
       throw new BadRequestException(
         "You can't send a friend request to yourself",
@@ -113,7 +107,7 @@ export class SocialService {
     if (existing?.status === 'accepted') return { ok: true };
     if (existing?.status === 'pending') {
       if (existing.requester === target.id) {
-        // They already asked us — that's mutual intent; accept.
+        // They asked first: two requests are mutual intent.
         await this.friendships.save({ ...existing, status: 'accepted' });
         this.realtime?.emitToUsers([userId, target.id], {
           type: 'friends.changed',
@@ -126,8 +120,8 @@ export class SocialService {
       requester: userId,
       addressee: target.id,
       status: 'pending',
-      shareByRequester: true, // sender opts in by asking
-      shareByAddressee: true, // recipient's default-on; they can pause anytime
+      shareByRequester: true,
+      shareByAddressee: true, // default-on; the recipient can pause any time
       createdAt: new Date().toISOString(),
     });
     this.realtime?.emitToUsers([userId, target.id], {
@@ -137,8 +131,8 @@ export class SocialService {
     return { ok: true };
   }
 
-  /** Notify the other party of a friend request / acceptance (best-effort).
-   *  Shared with the circles invite flow, which opens the same friendship. */
+  /** Best-effort, and shared with the circles invite flow, which opens the same
+   *  friendship. */
   private pushFriend(
     recipientId: string,
     actorId: string,
@@ -168,8 +162,6 @@ export class SocialService {
             : row.requester === userId
               ? 'pending-out'
               : 'pending-in',
-        // Visibility is grant-based: I share if I've granted them (or everyone /
-        // a shared circle); they share if they've granted me.
         iShare: await this.visibility.canSee(userId, otherId),
         theyShare: await this.visibility.canSee(otherId, userId),
         createdAt: row.createdAt,
@@ -205,13 +197,12 @@ export class SocialService {
     }
     const row = await this.friendships.between(userId, otherId);
     if (!row) throw new NotFoundException('Not friends');
-    // The toggle writes a person grant (no expiry); the grants UI adds expiry.
+    // A person grant with no expiry; the grants UI is where expiry is set.
     await this.visibility.setPersonGrant(userId, otherId, share);
-    // The other side's "they share with you" flips — refresh both friend lists.
     this.realtime?.emitToUsers([userId, otherId], { type: 'friends.changed' });
   }
 
-  /** Mutual free windows over the next `days` (both friends, both sharing). */
+  /** Mutual free windows over the next `days`, capped at a week. */
   async availability(
     userId: string,
     otherId: string,
@@ -226,7 +217,6 @@ export class SocialService {
     if (!row || row.status !== 'accepted') {
       throw new NotFoundException('Not friends');
     }
-    // I can see our mutual windows only if they've granted me their free/busy.
     if (!(await this.visibility.canSee(otherId, userId))) {
       throw new ForbiddenException(
         'They are not sharing their free time with you right now.',
@@ -258,20 +248,11 @@ export class SocialService {
     return windows;
   }
 
-  // ── Manual availability marks (the hand-drawn graph) ──────────────────────
-  // No computation behind these — a mark exists exactly because someone drew
-  // it. Reading follows the surface: an accepted friendship shows the pair's
-  // marks; a circle shows its members'. Marking is global to the user — one
-  // set of windows per date, whichever surface you drew them on — so every
-  // surface agrees on when you said you're free.
-  //
-  // A date holds AS MANY windows as the user drew: "free 09:00–12:00 and again
-  // 18:00–20:00" is one day with two windows, not a second draw overwriting the
-  // first. Each one is addressed by an opaque id, and every write here is
-  // scoped by the caller's own user id, so a token seen on the shared graph
-  // addresses nothing of anyone else's. The repository re-merges the date after
-  // every write (overlapping OR touching windows become one), so what these
-  // methods hand back is the canonical day rather than what the client guessed.
+  // The hand-drawn marks below. Marking is GLOBAL to the user — one set of
+  // windows per date whichever surface they were drawn on — and a date holds as
+  // many windows as were drawn, each addressed by an opaque id. Every write here
+  // is scoped by the caller's own user id, so an id seen in someone else's lane
+  // on the shared graph addresses nothing the repository will write through.
 
   async availabilityMarks(
     userId: string,
@@ -304,52 +285,42 @@ export class SocialService {
    * Draw one free-time window: `req.id` absent adds one to the date, present
    * re-draws that one (a move or a resize, including onto another date).
    *
-   * Returns the date's windows AFTER the write — read back from storage, not
-   * predicted — so the bar the user just drew arrives with the id the
-   * per-window delete needs, and a draw that merged into its neighbour comes
-   * back as the one wider window it now is instead of the two the client drew.
-   *
-   * `userId` is the authenticated caller and the only owner anything is written
-   * for; the request carries no user field, so a client cannot name someone
-   * else's day, and an `id` from someone else's lane on the shared graph names
-   * nothing the repository will write through.
+   * Returns the date's windows read back AFTER the write, never predicted, so
+   * the new bar arrives with the id the per-window delete needs and a draw that
+   * merged into its neighbour comes back as the one wider window it now is.
    */
   async saveAvailabilityMark(
     userId: string,
     req: SaveAvailabilityMarkRequest,
   ): Promise<SavedAvailabilityMark[]> {
     const day = await this.marks.saveWindow(userId, req);
-    // Same fan-out as computed availability: friends + circle-mates refetch.
     void this.availabilityNotifier.availabilityChanged(userId);
     return day;
   }
 
-  /** Remove ONE drawn window by its opaque id (the × on a bar). Idempotent —
-   *  an id naming no window of THIS user's is a no-op rather than an error, so
-   *  a double-tap, a retry, and a bar a second tab already deleted all settle
-   *  on "it's gone". Fans out like every other write: the window vanishing from
-   *  everyone else's graph is the whole point of deleting it. */
+  /** Idempotent: an id naming no window of THIS user's is a no-op, so a
+   *  double-tap, a retry and a bar a second tab already deleted all settle on
+   *  "it's gone". */
   async deleteAvailabilityMarkById(userId: string, id: string): Promise<void> {
     await this.marks.removeById(userId, id);
     void this.availabilityNotifier.availabilityChanged(userId);
   }
 
-  /** Clear a whole date — every window the user drew on it. The per-window
-   *  delete above did not replace this: "I'm not free that day after all" is
-   *  one gesture on the graph and stays one request. */
+  /** Clear a whole date. Not replaced by the per-window delete: "I'm not free
+   *  that day after all" is one gesture and stays one request. */
   async clearAvailabilityMarks(userId: string, date: string): Promise<void> {
     await this.marks.removeForDate(userId, date);
     void this.availabilityNotifier.availabilityChanged(userId);
   }
 
   /**
-   * Computed free time — the schedule gaps (within open hours) that back the
-   * matrix's base tint, as `AvailabilityMark`-shaped segments. Unlike the
-   * hand-drawn marks (an explicit "I'm free here", always shared), this is
-   * derived from a private day plan, so it is sharing-gated: a member's own
-   * free time always shows to themselves, another person's only when they
-   * share (the open-hours grant, per friend or per circle). Segments are
-   * clamped to the calendar day; pre-wake and past-midnight time is not "free".
+   * Computed free time — schedule gaps within open hours, shaped as
+   * `AvailabilityMark` segments clamped to the calendar day.
+   *
+   * Unlike a hand-drawn mark, which is an explicit "I'm free here" and always
+   * shared, this is derived from a PRIVATE day plan and so is sharing-gated:
+   * a viewer's own free time always shows, another person's only under their
+   * open-hours grant for this friend or circle.
    */
   async availabilityFree(
     viewerId: string,
@@ -357,7 +328,6 @@ export class SocialService {
     from: string,
     days: number,
   ): Promise<AvailabilityMark[]> {
-    // Resolve whose computed free time the viewer may see.
     let userIds: string[];
     if (scope.circle) {
       const membership = await this.circleMembers.get(scope.circle, viewerId);
@@ -392,11 +362,9 @@ export class SocialService {
     }
 
     // Every (person, day) is an independent read — generateForDate writes
-    // nothing — so they run together rather than one after another. It matters:
-    // a cold answer is dominated by ONE network call per (location, date) for
-    // weather, and serialized that is people × days round trips before the
-    // graph can paint. A DM measured 2.5s cold this way; a circle multiplies it.
-    // Capped so a big circle can't fan out into a burst of upstream calls.
+    // nothing — and a cold one is dominated by a weather call per (location,
+    // date), so serializing them is people × days round trips before the graph
+    // can paint. Capped so a big circle cannot burst upstream.
     const cells = Array.from({ length: days }, (_, i) =>
       addDays(from, i),
     ).flatMap((date) => userIds.map((uid) => ({ uid, date })));
@@ -409,10 +377,9 @@ export class SocialService {
     const out: AvailabilityMark[] = [];
     cells.forEach(({ uid, date }, i) => {
       for (const [s, e] of results[i] ?? []) {
-        // windowedFreeIntervals works in wake-unfolded minutes (a night owl's
-        // window can run past 1440). Keep only the portion on THIS calendar
-        // day: the next day's own computation covers its morning, and pre-wake
-        // hours aren't free time — so clamping here avoids double-counting.
+        // `windowedFreeIntervals` works in wake-unfolded minutes, so a night
+        // owl's window runs past 1440. The next day's own computation covers
+        // its morning; clamping here is what stops the overlap counting twice.
         const cs = Math.max(0, Math.min(1440, s));
         const ce = Math.max(0, Math.min(1440, e));
         if (ce > cs) {
@@ -428,8 +395,6 @@ export class SocialService {
     });
     return out;
   }
-
-  // ── Meetups ───────────────────────────────────────────────────────────────
 
   private async toWire(row: MeetupRow, userId: string): Promise<Meetup | null> {
     const otherId = row.proposer === userId ? row.invitee : row.proposer;
@@ -478,12 +443,7 @@ export class SocialService {
     return wire;
   }
 
-  /**
-   * A plan being made with another person: proposed, or answered. Rides the
-   * `planTogether` category with the `planTogether` kind, carrying the meetup
-   * id as `entityId` so a tap opens the invite itself, and collapsing per
-   * meetup so a fast back-and-forth leaves one notice.
-   */
+  /** Collapsed per meetup, so a fast back-and-forth leaves one notice. */
   private async pushMeetup(
     recipientId: string,
     actorId: string,

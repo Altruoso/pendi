@@ -3,10 +3,9 @@ import type { CacheService } from '../cache/cache.service';
 import { EmbedService } from './embed.service';
 
 /**
- * Live end-to-end check of the embed resolver: real OG fetch + the SSRF guard
- * (DNS resolution + private-IP rejection). Hits the network, so it only runs
- * with RUN_NET_TESTS set (`RUN_NET_TESTS=1 pnpm --filter @pendi/api exec jest
- * embed.live`); auto-skips in CI.
+ * A LIVE check of the embed resolver — a real OG fetch, and the SSRF guard's DNS
+ * resolution and private-IP rejection. It hits the network, so it runs only with
+ * `RUN_NET_TESTS` set and auto-skips in CI.
  */
 const live = process.env.RUN_NET_TESTS ? describe : describe.skip;
 

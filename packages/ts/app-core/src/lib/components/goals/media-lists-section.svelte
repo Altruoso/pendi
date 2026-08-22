@@ -39,19 +39,14 @@
 	import { computeBacklog, unitOf } from './media-backlog.js';
 	import MediaDetailDialog from './media-detail-dialog.svelte';
 
-	// The watch/read/game lists — the show tracker, moved here from the Reader
-	// tab (releases still land on the timeline the day they drop). New here:
-	// kind-group pills, "make it a pursuit" on finite items, and the quiet
-	// game↔amenity cross-suggestion.
+	// The watch/read/game lists. Releases land on the timeline the day they drop.
 	let {
 		pursuitMediaIds = new Set<string>(),
 		onPromote,
 		sectionOpen = $bindable(false)
 	}: {
-		/** TrackedMedia ids that already have a pursuit (hides promote). */
 		pursuitMediaIds?: Set<string>;
 		onPromote?: (t: TrackedMedia) => void;
-		/** Bindable: the Continue rail's overflow card opens the Playlist here. */
 		sectionOpen?: boolean;
 	} = $props();
 
@@ -68,7 +63,6 @@
 	let detailItem = $state<TrackedMedia | null>(null);
 	let completedOpen = $state(false);
 
-	// All · Watch · Read · Play — the lists, grouped how people think of them.
 	type Group = 'all' | 'watch' | 'read' | 'play';
 	let group = $state<Group>('all');
 	const GROUPS: { v: Group; l: string }[] = [
@@ -85,7 +79,6 @@
 	const inGroup = (t: { kind: MediaKind }): boolean =>
 		group === 'all' || GROUP_KINDS[group].includes(t.kind);
 
-	// Human noun for each filter's empty state.
 	const GROUP_NOUN: Record<Group, string> = {
 		all: 'shows, games or books',
 		watch: 'shows or movies',
@@ -93,8 +86,6 @@
 		play: 'games'
 	};
 
-	// Open the add sheet in the active tab's context: seed the search kind from the
-	// current filter, so Add on Play searches games, on Read searches manga, etc.
 	function openAdd() {
 		if (group !== 'all') mediaKind = GROUP_KINDS[group][0];
 		addOpen = true;
@@ -106,11 +97,9 @@
 		media.releases.filter((r) => group === 'all' || GROUP_KINDS[group].includes(r.kind))
 	);
 
-	// ── New-release heads-up invitation (opt-IN, asked once, in context) ───────
-	// Release pushes default OFF: a content broadcast should never arrive because
-	// of a schema default. The ask lives HERE, where tracking actually happens,
-	// and only once someone tracks something episodic (a movie you added years
-	// ago is not a reason to ask about new episodes).
+	// Release pushes default OFF: a content broadcast must never arrive because of a
+	// schema default. So the invitation is opt-IN, asked once, and only once somebody
+	// tracks something episodic.
 	const serverBacked = () => {
 		const m = runtime.mode();
 		return m === 'hosted' || m === 'self-hosted';
@@ -157,9 +146,8 @@
 			}
 			const current = await api.getNotificationPrefs();
 			await api.setNotificationPrefs({ ...current, mediaReleases: true });
-			// The pref is saved from here on, so nothing below may claim the SAVE
-			// failed. A pref with no OS permission is a silent no-op, though, so ask
-			// for permission too and report what actually happened.
+			// The pref is saved from here on, so nothing below may claim the SAVE failed.
+			// A pref with no OS permission is a silent no-op, so ask for that too.
 			let granted = true;
 			try {
 				if (runtime.notifications()) {
@@ -176,8 +164,8 @@
 				releaseNudgeOpen = false;
 				return;
 			}
-			// Permission was declined or unavailable. Say so plainly, and leave the
-			// invitation UNANSWERED so it is still here once they allow it.
+			// Declined or unavailable: say so plainly, and leave the invitation UNANSWERED
+			// so it is still here once they allow it.
 			toast.info(
 				"Saved. Notifications are off in your device's system settings, so turn them on there to get it."
 			);
@@ -188,7 +176,7 @@
 		}
 	}
 
-	// ── Game↔amenity cross-suggestion (one quiet chip, dismiss leaves no trace) ─
+	// One quiet chip; dismissing it leaves no trace.
 	let amenitySuggestion = $state<{ title: string; tags: string[]; imageUrl?: string } | null>(null);
 
 	async function maybeSuggestAmenity(r: MediaSearchResult) {
@@ -226,7 +214,6 @@
 		}
 	}
 
-	// ── Search + track (verbatim from the Reader's watchlist) ──────────────────
 	function onMediaQuery() {
 		clearTimeout(debounceTimer);
 		const q = mediaQuery.trim();
@@ -275,7 +262,7 @@
 		if (t) detailItem = t;
 	}
 
-	// ── Backlog (aired-but-unwatched, per series; shared with the Continue rail) ─
+	// Aired-but-unwatched, per series; shared with the Continue rail.
 	const backlogSeries = $derived(
 		computeBacklog(media.tracked, media.releases, media.pastReleases).filter((i) => inGroup(i.t))
 	);
@@ -299,22 +286,14 @@
 
 	const episodesOf = (t: TrackedMedia): number => t.meta?.episodes ?? 0;
 
-	// ── Poster shelves ─────────────────────────────────────────────────────────
-	// Each group renders as a horizontal snap rail of portrait tiles (the
-	// media-picker-card pattern) instead of a wall of full-width rows; "See all"
-	// unfolds the same tiles into a wrapped grid. All row actions live in the
-	// detail dialog a tile opens.
+	// Every row action lives in the detail dialog a tile opens.
 	type PosterTile = {
 		key: string;
 		imageUrl?: string | null;
 		title: string;
-		/** Muted second line (kind, progress, release label…). */
 		caption?: string;
-		/** Leading accent on the second line, in primary (release day, "pursuit"). */
 		accent?: string;
-		/** 0..1 fill for the thin bar on the poster's bottom edge. */
 		progress?: number | null;
-		/** Finished items render dimmed with a check badge. */
 		done?: boolean;
 		onOpen: () => void;
 	};
@@ -336,8 +315,8 @@
 	const trackingTiles = $derived<PosterTile[]>(
 		tracking.map((t) => {
 			const eps = episodesOf(t);
-			// Every out episode watched while the run is still open: the show stays
-			// on this shelf (it isn't finished, there's just nothing to watch yet).
+			// Every episode out is watched but the run is still open, so the show stays
+			// on this shelf: there is just nothing to watch yet.
 			const caughtUp = eps > 0 && t.watchedEpisodes.length >= eps;
 			return {
 				key: t.id,
@@ -362,8 +341,8 @@
 		}))
 	);
 
-	// One glanceable line for the collapsed section header: what to continue,
-	// else the next drop. Nothing when there's nothing to say.
+	// What to continue, else the next drop, and nothing when there is nothing to
+	// say.
 	const sectionSummary = $derived.by(() => {
 		if (media.unavailable || !media.loaded) return undefined;
 		if (backlogSeries.length === 1) {
@@ -392,9 +371,9 @@
 
 	onMount(() => {
 		void media.load();
-		// "Coming up" is windowed from *today* server-side, so a tab that lives
-		// past midnight shows yesterday's list. Reload on day rollover — checked
-		// on a slow tick AND on focus/visibility (timers sleep with the laptop).
+		// "Coming up" is windowed from *today* server-side, so a tab left open past
+		// midnight shows yesterday's list. The rollover is checked on a slow tick AND
+		// on focus/visibility, because timers sleep with the laptop.
 		let day = new Date().toDateString();
 		const refreshIfNewDay = () => {
 			if (new Date().toDateString() === day) return;
@@ -411,9 +390,8 @@
 		};
 	});
 
-	// The chat's "Edit in form" hand-off: open the detail dialog for the item
-	// the card pointed at. A deep-link can arrive before load() finishes, so
-	// wait for it; a stale id/label consumes the intent and opens nothing.
+	// A deep-link can arrive before load() finishes, so wait for it; a stale id or
+	// label consumes the intent and opens nothing.
 	async function openFromIntent(req: LifeEditRequest) {
 		if (!media.loaded) await media.load();
 		const label = req.label?.toLowerCase().trim();
@@ -432,9 +410,7 @@
 		void openFromIntent(req);
 	});
 
-	// AI edits to the watchlist land mid-conversation; refetch so the lists
-	// show them without a reload. Mount-time version is the baseline (onMount
-	// already loads).
+	// AI edits land mid-conversation, so refetch rather than wait for a reload.
 	let seenSignal = lifeSignal.version;
 	$effect(() => {
 		const v = lifeSignal.version;
@@ -529,23 +505,23 @@
 {/snippet}
 
 {#if media.unavailable}
-	<!-- Local/on-device mode: tracking is server-bound; teach, don't error. -->
+	<!-- Tracking is server-bound: teach, don't error. -->
 	<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 		Tracking shows, games and books lives on a Pendi server. Link one from Settings → Account and
 		your lists will appear here. Pursuits, quotas and to-dos all work right on this device.
 	</p>
 {:else}
 	<div class="space-y-4">
-		<!-- Every way to add to the playlist lives behind + Add: search-to-track in a
-		     platform sheet/dialog, so the page opens on your lists, not a search bar. -->
+		<!-- Every way to add lives behind + Add, so the page opens on your lists
+		     rather than on a search bar. -->
 		<ResponsiveModal
 			bind:open={addOpen}
 			title="Add to your playlist"
 			description="Search shows, games and books to track. Tap a result to add it."
 		>
-			<!-- Search-to-track. The kind picker is joined to the field as ONE control so
-			     it reads as "what to search for", never a filter on the list below (that's
-			     the All/Watch/Read/Play pills). The placeholder names the kind to match. -->
+			<!-- The kind picker is joined to the field as ONE control, so it reads as
+			     "what to search for" and never as a filter on the list below — that is
+			     what the All/Watch/Read/Play pills are. -->
 			<div
 				class="flex items-stretch overflow-hidden rounded-lg border border-input transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
 			>

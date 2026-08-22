@@ -53,9 +53,8 @@
 	let staged = $state<Staged[]>([]);
 	let fileInput = $state<HTMLInputElement | null>(null);
 
-	// Voice notes: one recorder for the composer's lifetime. The mic replaces the
-	// Send button when the field is empty (WhatsApp-style), and recording mode
-	// takes over the whole input row until the user sends or discards.
+	// One recorder for the composer's lifetime. Recording mode takes over the whole
+	// input row until the user sends or discards.
 	const recorder = new VoiceRecorder();
 	let recording = $state(false);
 	let recordSupported = $state(false);
@@ -107,8 +106,8 @@
 		editor?.focus();
 	}
 
-	/** Stage a saved library gif: a klipy-saved gif keeps its CDN url; a self-
-	 *  uploaded one references its library S3 key (server re-validates + HEADs). */
+	/** A klipy-saved gif keeps its CDN url; a self-uploaded one references its
+	 *  library S3 key, which the server re-validates and HEADs. */
 	function stageLibraryGif(item: LibraryItem) {
 		let preview: MessageMedia;
 		let input: SendAttachment;
@@ -156,8 +155,7 @@
 		for (const file of Array.from(files)) {
 			const id = rid();
 			const kind = attachmentKind(file.type);
-			// image/video/audio get a local object URL for an instant optimistic
-			// preview; a generic file shows an icon, so it needs none.
+			// A generic file shows an icon, so it needs no object URL.
 			const local = kind === 'file' ? '' : URL.createObjectURL(file);
 			const preview: MessageMedia = {
 				source: 'upload',
@@ -170,10 +168,9 @@
 			staged = [...staged, { id, preview, input: null, status: 'uploading', progress: 0 }];
 			void uploadAttachment(file, (p) => patch(id, (s) => ({ ...s, progress: p })))
 				.then((input) => patch(id, (s) => ({ ...s, input, status: 'ready', progress: 1 })))
-				// `uploadAttachment` writes its own refusals ("That file is too large
-				// (max 25 MB)."), and those still reach the tile — `errorMessage` keeps
-				// a sentence somebody wrote. What it stops is the presign call's
-				// `PendiApiError`, whose `.message` is a status line and a route.
+				// `uploadAttachment`'s own refusals still reach the tile, because
+				// `errorMessage` keeps a sentence somebody wrote. What it stops is the
+				// presign call's `PendiApiError`, whose `.message` is a status line.
 				.catch((err: unknown) =>
 					patch(id, (s) => ({
 						...s,
@@ -275,12 +272,10 @@
 	}
 </script>
 
-<!-- Pads by the larger of the OS bar and the keyboard inset, so the input clears
-     the home indicator and lifts above the on-screen keyboard. The 0.5rem breath
-     is inside the bar term (not a fourth max) because the bar term goes to 0 while
-     the keyboard is up — the keys cover the home indicator — and without it the
-     input would sit flush on the keyboard whenever WebKit pans the page instead of
-     shrinking the viewport, which zeroes --kb-inset-bottom. -->
+<!-- The 0.5rem breath sits INSIDE the bar term rather than as a fourth max: that
+     term goes to 0 while the keyboard is up, so without it the input sits flush on
+     the keys whenever WebKit pans the page instead of shrinking the viewport,
+     which zeroes --kb-inset-bottom. -->
 <div
 	class="border-t pt-3"
 	style="padding-bottom: max(var(--kb-inset-bottom, 0px), calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 0.5rem))"
@@ -350,18 +345,10 @@
 							</span>
 						</div>
 					{:else if s.status === 'error'}
-						<!-- The tile is 80px square, so a long reason is clipped by the
-						     tile's own `overflow-hidden`. `title` recovers the tail for a
-						     pointer, and only for a pointer — a tooltip is unreachable by
-						     touch, which is where a chat composer mostly lives.
-						     The two sentences that land here are NOT written short for the
-						     box: at 56 and 63 characters they are the longest in
-						     `SOCIAL_FALLBACK`, in its smallest container. That is the trade
-						     social-copy.ts argues for — the tile's only control is the ✕, so
-						     the sentence names THAT instead of offering a "try again" the
-						     surface cannot do, and naming it costs more words than it saves.
-						     So the clip is real on touch, and the reason to accept it is the
-						     sentence being right rather than the sentence being short. -->
+						<!-- The 80px tile clips a long reason, and `title` recovers the tail
+						     for a pointer only. The clip is accepted deliberately: the
+						     sentences here are the longest in `SOCIAL_FALLBACK` because they
+						     name the ✕ rather than offer a retry this surface cannot do. -->
 						<div
 							class="absolute inset-0 flex items-center justify-center bg-destructive/70 p-1 text-center"
 							title={s.error}

@@ -2,28 +2,18 @@ import type { MediaComparisonMemberRow, MediaComparisonRow } from '@pendi/data';
 import { MediaComparisonFanoutService } from './media-comparison-fanout.service';
 
 /**
- * The live-update fan-out that runs on the EPISODE-MARKING write path.
- *
- * The twin of `comparison-fanout.spec.ts`, and it pins the same two things
- * pulling against each other: the cue must reach exactly the people entitled to
- * it — accepted, and still in the relationship the comparison was granted under
- * — and it must never, under any failure, become a reason somebody's place in
- * the show did not get saved.
- *
- * One property is this file's alone, and it is asserted on every emit rather
- * than once: the event is `media.comparison.changed` and never
- * `comparison.changed`. The two carry an identically-shaped `comparisonId` from
- * DIFFERENT tables, so the wrong type name sends every client's refetch to the
- * wrong endpoint — silently, because a miss there looks exactly like a
- * comparison that was deleted.
+ * One property is asserted on EVERY emit rather than once: the event is
+ * `media.comparison.changed` and never `comparison.changed`. The two carry an
+ * identically-shaped `comparisonId` from different tables, so the wrong type
+ * name sends a client's refetch to an endpoint where a miss is indistinguishable
+ * from a deleted comparison.
  */
 
 const MARKER = 'u-marker';
 /** The other PARTICIPANT — `row()` binds them a copy. */
 const OTHER = 'u-other';
 const INVITEE = 'u-invitee';
-/** Accepted an invitation to WATCH: nothing bound, no position of their own,
- *  and entitled to hear that somebody else's moved. */
+/** Accepted as a WATCHER: nothing bound, no position of their own. */
 const WATCHER = 'u-watcher';
 
 const MEDIA = `m-${MARKER}`;
@@ -33,7 +23,6 @@ function build(
   opts: {
     friends?: Array<[string, string]>;
     blocks?: Array<[string, string]>;
-    /** Who is in the circle, when the comparison is circle-scoped. */
     circle?: string[];
     comparison?: Partial<MediaComparisonRow>;
     listByMedia?: () => Promise<MediaComparisonMemberRow[]>;
@@ -122,7 +111,6 @@ const row = (
 /** The fan-out is deliberately not awaited, so give it a tick to land. */
 const settle = () => new Promise((r) => setImmediate(r));
 
-/** Nothing this service emits may ever be the tracker comparison's event. */
 const expectMediaEvent = (
   emitted: Array<{ type: string; comparisonId: string }>,
 ) => {
@@ -147,10 +135,6 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
   });
 
   it('tells the person who just marked — their own client cannot recompute it', async () => {
-    // Their client holds an optimistic count for the TRACKED ROW. The watching-
-    // together view is a join across every member at once, so it has nothing of
-    // its own to recompute and must re-read like anybody else — and this also
-    // reaches their OTHER devices, which know nothing about the write at all.
     const w = build([row(MARKER), row(OTHER)], {
       friends: [[MARKER, OTHER]],
     });
@@ -161,9 +145,6 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
 
   it('nudges a watcher, for whom a live cue is the whole of what watching means', async () => {
     // `kind` decides whose position is SHOWN, never who may hear that one moved.
-    // A watcher binds nothing, so they can never move the view themselves, and a
-    // stale one stays stale until they think to reload. Nothing here filters on
-    // `kind`, and nothing should.
     const w = build(
       [row(MARKER), row(WATCHER, { media: undefined, kind: 'watcher' })],
       { friends: [[MARKER, WATCHER]] },
@@ -195,8 +176,7 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
 
   it('stops reaching somebody once the friendship is gone', async () => {
     // Same rows, same accepted statuses — only the friendship is missing. An
-    // "accepted" member row is not evidence the relationship still exists, and
-    // even a bare refresh cue would tell them WHEN their ex-friend watched.
+    // "accepted" member row is not evidence the relationship still exists.
     const w = build([row(MARKER), row(OTHER)], { friends: [] });
     w.svc.mediaChanged(MARKER, MEDIA);
     await settle();
@@ -212,8 +192,7 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
 
   it('stays silent when the marker themselves has been unfriended', async () => {
     // A position nobody may read is not a position whose changes anybody gets
-    // told about — including the marker, whose own view of this comparison is
-    // dormant.
+    // told about — the marker included.
     const w = build([row(MARKER, { role: 'member' }), row(OTHER)], {
       friends: [],
       comparison: { owner: OTHER },
@@ -224,8 +203,7 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
   });
 
   it('stops reaching somebody the marker has blocked, circle or not', async () => {
-    // The friendship is gone (a block severs it) but this is a CIRCLE-scope
-    // comparison, so both are still live and liveness alone would let the cue
+    // CIRCLE-scoped, so both are still live and liveness ALONE would let the cue
     // through — telling the blocked party exactly when the other one watched.
     const w = build([row(MARKER), row(OTHER)], {
       comparison: { scope: 'circle', audienceId: 'c-1' },
@@ -243,9 +221,8 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
       },
     ]);
 
-    // Control: same circle, same rows, no block — the cue does reach the other
-    // person, so the assertion above is the block doing the work and not the
-    // harness.
+    // Control: same circle, same rows, no block — so the assertion above is the
+    // block doing the work and not the harness.
     const open = build([row(MARKER), row(OTHER)], {
       comparison: { scope: 'circle', audienceId: 'c-1' },
       circle: [MARKER, OTHER],
@@ -256,11 +233,9 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
   });
 
   it('says nothing about WHICH episode, or who marked it', async () => {
-    // The coarseness is a privacy property, not a shortcut. Membership changes
-    // and progress marks are indistinguishable on this wire, so the socket never
-    // broadcasts that a particular person just watched something; recipients
-    // re-read the progress endpoint, which applies the per-viewer consent rules
-    // the socket does not know. An added field here would leak to everyone.
+    // The coarseness is a privacy property: a field added here goes to everyone
+    // on the stream, where the progress endpoint's per-viewer consent rules do
+    // not reach.
     const w = build([row(MARKER), row(OTHER)], {
       friends: [[MARKER, OTHER]],
     });
@@ -274,9 +249,6 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
   });
 
   it('ignores a copy that feeds no comparison', async () => {
-    // The overwhelming majority of marks land here: one indexed seek that
-    // returns nothing and stops. `listByMedia` IS the cheap early-out, which is
-    // why this fan-out needs no `participates`-style question first.
     const w = build([row(MARKER), row(OTHER)], {
       friends: [[MARKER, OTHER]],
     });
@@ -304,7 +276,7 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
 
   it('does nothing at all with no realtime hub wired', async () => {
     // `@Optional()` everywhere this is injected, so an API booted without the
-    // socket must degrade to silence rather than to a crash on the write path.
+    // socket degrades to silence rather than crashing on the write path.
     const svc = new MediaComparisonFanoutService(
       { byId: jest.fn() } as never,
       { listByMedia: jest.fn(), listByComparison: jest.fn() } as never,
@@ -323,9 +295,8 @@ describe('MediaComparisonFanoutService.mediaChanged', () => {
 
 describe('MediaComparisonFanoutService.emitTo', () => {
   it('emits the media event to an audience already resolved', async () => {
-    // Deletion's one path: the membership rows are gone by the time this runs,
-    // so `changed` has nothing left to read and the caller hands over the live
-    // set it captured first.
+    // Deletion's path: the membership rows are gone by the time this runs, so
+    // the caller hands over the live set it captured first.
     const w = build([]);
     w.svc.emitTo([OTHER, WATCHER], 'mcmp1');
     expect(w.emitted).toEqual([

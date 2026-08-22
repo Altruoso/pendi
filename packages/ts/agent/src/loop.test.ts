@@ -70,8 +70,6 @@ function fakeCtx() {
   return { ctx, save, appendVersion, examsUpdate, focusStop };
 }
 
-// ── Scripted provider messages ───────────────────────────────────────────────
-
 type Block =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: unknown }
@@ -165,8 +163,6 @@ function setup(
     run: () => runChatTurn(message, deps),
   };
 }
-
-// ── Tests ────────────────────────────────────────────────────────────────────
 
 describe("runChatTurn — card emission", () => {
   it("emits a ChatCard on tool_result, logs it for persistence, and hides it from the model", async () => {

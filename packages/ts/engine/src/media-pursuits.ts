@@ -1,10 +1,8 @@
 /**
  * Media → pursuit mapping — the pure part of promoting tracked media into
- * pursuits and of the promote-candidate suggestions. Extracted from the
- * server's `PursuitsService` so the on-device local factory runs the SAME
- * derivation (kind/unit/total) and the SAME suggestion shaping; the server
- * keeps its repo reads + best-effort HLTB heal and delegates the pure work
- * here. No I/O, no clocks — data in, decisions out.
+ * pursuits, and of the promote-candidate suggestions. Lives here so the server
+ * and the on-device local factory run the SAME derivation and the SAME
+ * suggestion shaping. No I/O, no clocks.
  */
 import type {
   CreatePursuitRequest,
@@ -43,10 +41,9 @@ export function kindOf(m: TrackedMedia): Pursuit["kind"] {
   return "finish-show";
 }
 
-/** Unit/total/minPerUnit derived from media metadata; watch progress credited.
- *  A serial still running keeps an OPEN total: the count on file is only what
- *  has been listed so far, not the ending — the finish line arrives when the
- *  run does (or the user sets a catch-up target on the card). */
+/** Unit/total/minPerUnit derived from media metadata, watch progress credited.
+ *  **A serial still running keeps an OPEN total** — the count on file is what
+ *  has been listed so far, not the ending. */
 export function derivedProgress(m: TrackedMedia): Pursuit["progress"] {
   const watched = m.watchedEpisodes.length;
   const settledCount = seriesCanAutoComplete(m.meta)
@@ -87,21 +84,17 @@ export function derivedProgress(m: TrackedMedia): Pursuit["progress"] {
 }
 
 /**
- * Finite items always qualify. "Ongoing" is a serialized-media state — a show
- * or comic still publishing qualifies once the user is actually watching it
- * (open finish line that arrives whenever the show's does). A game is NEVER
- * ongoing: no HLTB hours just means no estimate yet.
+ * "Ongoing" is a serialized-media state. **A game is NEVER ongoing** — no HLTB
+ * hours just means no estimate yet.
  */
 export function isFiniteMedia(m: TrackedMedia): boolean {
   return m.meta?.episodes != null || m.meta?.hltbMainHours != null;
 }
 
 /**
- * The media-derived fields of a pursuit created by promoting a tracked item —
- * kind/unit/total from its metadata, existing watch progress credited.
- * Watching/playing/reading tracked media is restorative play unless the user
- * says otherwise (the pro gamer edits the card). The caller merges in
- * request-scoped fields (`targetDate`, `linkedGoalLabel`) and creates it.
+ * The media-derived fields of a pursuit promoted from a tracked item. Tracked
+ * media is restorative play unless the user says otherwise — the pro gamer
+ * edits the card. The caller merges in the request-scoped fields and creates it.
  */
 export function pursuitInputFromMedia(
   media: TrackedMedia,
@@ -121,9 +114,8 @@ export function pursuitInputFromMedia(
 
 /**
  * Promote candidates: finite, non-completed tracked items that aren't pursuits
- * yet — plus profile game amenities that look finishable. Fully deterministic;
- * the caller reports `aiAvailable` separately. `classify` is the game↔amenity
- * heuristic (the server and local factory both pass `classifyGameHeuristic`).
+ * yet, plus profile game amenities that look finishable. Fully deterministic —
+ * the caller reports `aiAvailable` separately.
  */
 export function buildSuggestions(
   tracked: TrackedMedia[],
@@ -152,8 +144,7 @@ export function buildSuggestions(
       mediaId: m.id,
       imageUrl: m.imageUrl,
       progress: derivedProgress(m),
-      // An open run never promises "a real ending" — a still-airing show with
-      // a listed count is a journey, not a finish line.
+      // An open run never promises "a real ending", listed count or not.
       blurb:
         SERIAL_KINDS.has(m.kind) && !seriesCanAutoComplete(m.meta)
           ? `Still airing and you're with it. Keep the journey logged?`
@@ -168,8 +159,7 @@ export function buildSuggestions(
               : `It has a real ending — track the journey there?`,
     }));
 
-  // Game amenities that look finishable (mislabeled stories) get a gentle
-  // cross-suggestion the other way.
+  // The cross-suggestion the other way: a game amenity that looks finishable.
   const pursuitTitles = new Set(
     pursuits.map((p) => p.title.toLowerCase().trim()),
   );

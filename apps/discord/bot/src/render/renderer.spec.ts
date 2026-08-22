@@ -58,7 +58,6 @@ const button = (
   textFallback: `/focus stop`,
 });
 
-/** What Discord counts against ONE message's 6000-character embed budget. */
 const size = (embeds: APIEmbed[]): number =>
   embeds.reduce(
     (n, e) =>
@@ -172,11 +171,9 @@ describe('renderReply — cards', () => {
   });
 
   it('moves the edge with the accent — seven accents, seven edges', async () => {
-    // The trap this is written against, named in bot-core's own compare.test:
-    // an assertion pinning clementine passes on a build that never reads
-    // `reply.accent`, because clementine is exactly what such a build draws.
-    // So the property asserted here is that the edge FOLLOWS the accent, which
-    // one constant cannot satisfy however carefully it is chosen.
+    // An assertion pinning clementine passes on a build that never reads
+    // `reply.accent`, because clementine is exactly what such a build draws. So
+    // the property is that the edge FOLLOWS the accent.
     const edges = new Map<AppearanceAccent, number | undefined>();
     for (const accent of AppearanceAccent.options) {
       const rendered = await renderReply(
@@ -188,8 +185,7 @@ describe('renderReply — cards', () => {
     }
     expect(edges.size).toBe(AppearanceAccent.options.length);
     // Distinctness rather than seven pinned numbers: a build that read the
-    // accent and mapped every value onto one colour would be just as broken,
-    // and no amount of pinning individual values would notice.
+    // accent and mapped every value onto one colour is just as broken.
     expect(new Set(edges.values()).size).toBe(AppearanceAccent.options.length);
     for (const [accent, drawn] of edges) {
       expect(drawn).toBe(EMBED_EDGE[accent]);
@@ -213,11 +209,9 @@ describe('renderReply — cards', () => {
 
   it('re-derives every edge from app.css, so the table cannot drift', async () => {
     // The table in renderer.ts is a constant because the bot has no app.css at
-    // runtime. This is what keeps a constant honest: the same derivation, run
-    // against the real stylesheet, on every test run. Without it the table is
-    // seven transcribed numbers — right the day they were copied, and unable to
-    // notice app.css moving underneath them, or a hand-edit swapping two of
-    // them for each other.
+    // runtime, and this is what keeps a constant honest: the same derivation,
+    // against the real stylesheet, on every run. Without it the table is seven
+    // transcribed numbers that cannot notice app.css moving underneath them.
     const tokens = extractTokens(readFileSync(APP_CSS, 'utf8'));
     const ground = {
       light: resolveRgba(DISCORD_GROUND.light, () => undefined),
@@ -328,12 +322,10 @@ describe('renderReply — cards', () => {
 });
 
 describe('renderReply — the fold', () => {
-  // What `/day` actually sends: the text carries the WHOLE answer, heading
-  // included, because the poorest surface gets `text` and nothing else. The
-  // card then re-says the heading as its title. Drawn beside each other those
-  // were two boxes saying one thing; folded naively they stack into a title
-  // with the identical line directly under it, which is the same duplication
-  // one row further down.
+  // What `/day` actually sends: `text` carries the WHOLE answer, heading
+  // included, because the poorest surface gets it and nothing else — and the
+  // card re-says that heading as its title, which folded naively stacks into a
+  // title with the identical line directly under it.
   const day: Reply = {
     text: 'Monday 11 August\n09:00 Deep work\n11:00 Walk\n13:00 Lunch with Sam',
     card: {
@@ -417,10 +409,9 @@ describe('renderReply — the fold', () => {
   });
 
   it('spends the description, then continues in messages', async () => {
-    // A description holds 4096 and a message holds 2000, so the ceilings the
-    // two cuts answer to are different numbers. The alternative — refusing to
-    // fold anything over 4096 — would give the fullest days the bare-text
-    // layout this change exists to remove.
+    // A description holds 4096 and a message 2000, so the two cuts answer to
+    // different ceilings. Refusing to fold anything over 4096 would give the
+    // fullest days the bare-text layout.
     const text = 'word '.repeat(1400).trim();
     const rendered = await renderReply(
       { text, card: { title: 'A long one' } },
@@ -435,7 +426,6 @@ describe('renderReply — the fold', () => {
       expect(message.content.length).toBeLessThanOrEqual(2000);
       expect(message.embeds).toEqual([]);
     }
-    // Nothing but whitespace is dropped across the seam.
     const drawn = [description, ...rendered.followUps.map((m) => m.content)];
     expect(drawn.join('').replace(/\s+/g, '')).toBe(text.replace(/\s+/g, ''));
   });
@@ -475,10 +465,9 @@ describe('renderReply — the fold', () => {
 
   it('never lets a CONTINUATION absorb its own lead-in, image or not', async () => {
     // `degrade` builds card overflow as `{ text: "…and more:", card }`, so any
-    // tail of exactly one card lands in the fold — and an imageless card is the
-    // majority case, where `prominence` has no opinion to offer. Folded in, the
-    // lead-in becomes the last line INSIDE the final embed of the answer,
-    // promising rows that are not coming.
+    // tail of exactly one card lands in the fold — and folded in, the lead-in
+    // becomes the last line INSIDE the answer's final embed, promising rows
+    // that are not coming.
     const titles = Array.from({ length: 11 }, (_, i) => `t${i}`);
     const rendered = await renderReply(
       {
@@ -496,9 +485,8 @@ describe('renderReply — the fold', () => {
   });
 
   it('does not let a lone list ROW swallow the message it arrived in', async () => {
-    // The eleventh tracked title, pushed to a follow-up by itself. `entry` says
-    // "I am a row", and a row is a row whether or not it has siblings — so
-    // "…and more:" stays a message rather than becoming that title's blurb.
+    // A row is a row whether or not it has siblings, so "…and more:" stays a
+    // message rather than becoming that title's blurb.
     const rendered = await renderReply(
       {
         text: '…and more:',
@@ -516,10 +504,9 @@ describe('renderReply — the fold', () => {
   });
 
   it('keeps the heading off a row that has no picture to be recognised by', async () => {
-    // The case the old `inset` proxy could not see, and the case a carousel
-    // makes ordinary: one entry, no poster. Inferring the role from the image
-    // captioned this title with the whole list's heading — the reader was told
-    // that Andor is called "In your playlist:".
+    // The case a carousel makes ordinary: one entry, no poster. Inferring the
+    // role from the image captions this title with the list's heading — the
+    // reader is told that Andor is called "In your playlist:".
     const rendered = await renderReply(
       { text: 'In your playlist:', card: { title: 'Andor', role: 'entry' } },
       caps,
@@ -530,10 +517,8 @@ describe('renderReply — the fold', () => {
   });
 
   it('still folds an ANSWER that happens to carry a small picture', async () => {
-    // The other half of dropping the proxy, and the reason it was worth
-    // dropping: `inset` is a fact about how much room a picture claims, not
-    // about what the card IS. A one-card answer with a thumbnail keeps its own
-    // words inside it.
+    // `inset` is a fact about how much room a picture claims, not about what
+    // the card IS: a one-card answer with a thumbnail keeps its own words.
     const rendered = await renderReply(
       {
         text: 'Tracking it.',
@@ -575,7 +560,6 @@ describe('renderReply — lists and pictures', () => {
     expect(rendered.primary.embeds).toHaveLength(3);
     expect(rendered.primary.embeds.map((e) => e.title)).toEqual(titles);
     for (const embed of rendered.primary.embeds) {
-      // Small and right-aligned, so three rows still read as three rows.
       expect(embed.thumbnail?.url).toBe(`https://img/${embed.title}.jpg`);
       expect(embed.image).toBeUndefined();
       expect(embed.color).toBe(CLEMENTINE);
@@ -621,9 +605,8 @@ describe('renderReply — lists and pictures', () => {
 
   it('keeps every message under the aggregate embed budget', async () => {
     // Discord sums every character of every embed on a message and refuses the
-    // whole message over 6000 — the person sees NOTHING, which is the one
-    // failure mode this adapter trades clipped strings to avoid. Ten rows of
-    // four hundred characters is fine; ten of six hundred is over.
+    // whole message over 6000 — the person sees NOTHING, which is the failure
+    // this adapter trades clipped strings to avoid.
     const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
     const wordy = (title: string) => ({ title, subtitle: 'x'.repeat(600) });
     const rendered = await renderReply(
@@ -639,7 +622,6 @@ describe('renderReply — lists and pictures', () => {
     for (const message of messages) {
       expect(size(message.embeds)).toBeLessThanOrEqual(6000);
     }
-    // Spilled, never dropped — the seventh row is not less real than the sixth.
     expect(rendered.primary.embeds.length).toBeLessThan(10);
     expect(messages.flatMap((m) => m.embeds).map((e) => e.title)).toEqual(
       titles,
@@ -668,9 +650,8 @@ describe('renderReply — lists and pictures', () => {
     expect(fields.length).toBeGreaterThan(0);
     expect(fields.length).toBeLessThan(25);
     expect(rendered.primary.embeds[0]?.title).toBe('x');
-    // And the clip is VISIBLE. Every other cut in this file is marked, and a
-    // row is more load-bearing than a character: a reader who cannot see that
-    // rows went is a reader who thinks this is the whole card.
+    // And the clip is VISIBLE: a reader who cannot see that rows went is a
+    // reader who thinks this is the whole card.
     expect(fields.at(-1)?.value.endsWith('…')).toBe(true);
     expect(fields.slice(0, -1).every((f) => !f.value.endsWith('…'))).toBe(true);
   });
@@ -700,10 +681,9 @@ describe('renderReply — lists and pictures', () => {
   });
 
   it('keeps an instant inline however it was spelled', async () => {
-    // Same instant, three spellings, one rendered width. Keying off LENGTH made
-    // the 24-character Z form inline by a zero-margin coincidence and dropped
-    // the 29-character offset form full width, for markup Discord draws
-    // identically.
+    // Same instant, three spellings, one rendered width. Keying off LENGTH
+    // inlines the 24-character Z form by coincidence and drops the 29-character
+    // offset form full width, for markup Discord draws identically.
     const rendered = await renderReply(
       {
         text: 'x',
@@ -795,10 +775,8 @@ describe('renderReply — page controls', () => {
 
   it('draws no navigation for a reply that cannot describe its own list', async () => {
     // An empty cursor encodes to an id `decodeAction` refuses, so the buttons
-    // would be dead the moment they were drawn — the same failure the bounds
-    // prevent, arriving by a different door. `degrade` sanitises page and
-    // pageCount but cannot judge a cursor, since only the command that minted
-    // it knows what it says.
+    // are dead the moment they are drawn. `degrade` sanitises page and
+    // pageCount but cannot judge a cursor only its minter understands.
     const rendered = await renderReply(
       {
         text: 'Your playlist',
@@ -821,11 +799,10 @@ describe('renderReply — page controls', () => {
   });
 
   it('keeps the position on the message holding the buttons when rows pack', async () => {
-    // Attached before the deal, the footer travelled with the LAST row of the
-    // whole answer — so the first message carried Previous and Next with no
-    // idea where they led, and a trailing message ended "Page 2 of 4" with
-    // nothing to act on. The earlier footer spec used two small cards that
-    // never packed, so it could not see this.
+    // Attached before the deal, the footer travels with the LAST row of the
+    // whole answer — so the first message carries Previous and Next with no
+    // idea where they lead, and a trailing message ends "Page 2 of 4" with
+    // nothing to act on.
     const titles = Array.from({ length: 10 }, (_, i) => `t${i}`);
     const wordy = (title: string) => ({ title, subtitle: 'x'.repeat(600) });
     const rendered = await renderReply(
@@ -844,7 +821,6 @@ describe('renderReply — page controls', () => {
       store(),
     );
 
-    // It packed, or this proves nothing — and nothing was lost doing it.
     const spilled = rendered.followUps.filter((m) => m.embeds.length > 0);
     expect(spilled.length).toBeGreaterThan(0);
     expect(
@@ -853,7 +829,6 @@ describe('renderReply — page controls', () => {
         .map((e) => e.title),
     ).toEqual(titles);
 
-    // The position sits on the primary — the only message with components.
     const primaryEmbeds = rendered.primary.embeds;
     expect(primaryEmbeds.at(-1)?.footer).toEqual({ text: 'Page 2 of 4' });
     expect(labels(rendered)).toEqual(['Previous', 'Next']);

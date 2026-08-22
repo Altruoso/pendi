@@ -1,10 +1,9 @@
 <script lang="ts">
-	// The reverse-observability view: an ambient signal (system + metric + optional
-	// ref) resolved to a per-day series and drawn as a compact read-only mini, so a
-	// pursuit card / rhythm row / chat header shows "how this has been going" with
-	// zero setup. This is the same signal the Tracker widget derives — just embedded
-	// back where the activity lives. Server-only signals (messages, on device) fold
-	// to an empty series; the mini quietly shows an empty track, never an error.
+	// An ambient signal (system + metric + optional ref) resolved to a per-day
+	// series and drawn as a compact read-only mini, so a pursuit card or rhythm row
+	// shows "how this has been going" with zero setup — the same signal the Tracker
+	// widget derives, embedded back where the activity lives. A server-only signal
+	// on device folds to an empty series and draws an empty track, never an error.
 	import type { TrackerSystem } from '@pendi/types';
 	import { TrackerMini } from '@pendi/widgets';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
@@ -41,9 +40,9 @@
 		return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
 	}
 
-	// Read from the shared signal-keyed store cache: it dedups across every mini and
-	// widget on this signal, and refreshes the moment a capture calls
-	// `invalidateSignal` — no per-view refetch plumbing. `undefined` = still loading.
+	// The shared signal-keyed store cache dedups across every mini and widget on
+	// this signal, and refreshes the moment a capture calls `invalidateSignal`.
+	// `undefined` is still loading.
 	const end = $derived(localToday());
 	const from = $derived(shiftDay(end, -(windowDays - 1)));
 	const series = $derived(trackerState.signalSeries(system, metric, signalRef, from, end));

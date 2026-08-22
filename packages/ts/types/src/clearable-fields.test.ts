@@ -23,35 +23,19 @@ import {
 } from "./index";
 
 /**
- * A family of fields that could be SET and never UNSET.
+ * Every `Update*Request` here is a MERGE on the far side: absent leaves the
+ * stored value, `null` removes it, a value replaces it. `.optional()` alone
+ * cannot spell the removal — "I didn't touch this" and "I took this off" both
+ * travel as a missing key.
  *
- * Every `Update*Request` in this file is a MERGE on the far side: an absent key
- * leaves the stored value alone. That is the right default — a patch should not
- * have to restate a name to change a date — and it quietly made every optional
- * field permanent. `.optional()` cannot tell "I didn't touch this" from "I took
- * this off", because both travel as a missing key, so the removal gesture went
- * to the server, came back "Updated", and changed nothing. Reopen the dialog
- * and the thing you deleted is still there.
- *
- * It was found four times separately (a tracker's daily goal, an exam's date, a
- * to-do's deadline and its not-before gate) before anyone looked at it as one
- * shape. This file is the audit made executable: **absent leaves it, `null`
- * removes it, a value replaces it**, for every field a person can reasonably
- * take off — and the reasons, in tests, for the ones that stay merely optional.
- *
- * Two rules hold throughout:
- *
- * - **Nullability is layered onto the CREATE side's own field schema**
- *   (`CreateTodoRequest.shape.deadline.nullable()`), never restated. A limit
- *   typed twice is a limit that drifts; a limit borrowed cannot.
- * - **The create shapes stay non-nullable.** A thing being made has nothing to
- *   remove, and a `null` there is a caller confused about which door they are
- *   at.
+ * Nullability is layered onto the CREATE side's own field schema
+ * (`CreateTodoRequest.shape.deadline.nullable()`), never restated, and the
+ * create shapes stay non-nullable: a thing being made has nothing to remove.
  */
 
-/** The three branches, asserted the same way everywhere. `absent` proves the
- *  KEY is missing rather than merely undefined: the services spread these
- *  straight into a MERGE, and a present `x: undefined` is a different write. */
+/** `absent` proves the KEY is missing rather than merely undefined: services
+ *  spread these straight into a MERGE, and a present `x: undefined` is a
+ *  different write. */
 function threeBranches<T extends { parse: (v: unknown) => object }>(
   schema: T,
   field: string,
@@ -90,24 +74,16 @@ describe("UpdateTodoRequest — what an edit can take off", () => {
   });
 
   it("keeps priority merely optional — absent IS the default, so there is nothing to remove", () => {
-    // P2 is what an absent priority MEANS (`DEFAULT_PRIORITY`), so a "clear"
-    // and a "set it to 2" would be the same stored row. The chat tool used to
-    // advertise `null` here and the form had no control for it; the honest
-    // reconciliation was to drop the promise, not to add a no-op.
     expect(UpdateTodoRequest.safeParse({ priority: null }).success).toBe(false);
     expect(UpdateTodoRequest.parse({ priority: 0 }).priority).toBe(0);
   });
 
   it("keeps subtasks merely optional — an empty list already says none left", () => {
-    // A second spelling of the same statement is a way for two call sites to
-    // disagree about which one means it.
     expect(UpdateTodoRequest.safeParse({ subtasks: null }).success).toBe(false);
     expect(UpdateTodoRequest.parse({ subtasks: [] }).subtasks).toEqual([]);
   });
 
   it("borrows the create side's limits rather than restating them", () => {
-    // The bound that matters is the same object on both doors, so an edit can
-    // never accept what a create refuses.
     expect(UpdateTodoRequest.safeParse({ estimatedMin: 1 }).success).toBe(
       false,
     );
@@ -136,19 +112,16 @@ describe("UpdateExamPlanRequest.examDate — a date entered by mistake", () => {
   });
 
   it("still refuses a non-date", () => {
-    // Nullability widens the field by exactly one value, not by a type.
     expect(UpdateExamPlanRequest.safeParse({ examDate: "soon" }).success).toBe(
       false,
     );
   });
 
   it("refuses an unnamed sitting window at both REQUEST doors", () => {
-    // `ConfirmExamPlanRequest.slotLabel` picks the real sitting by name, so an
-    // unnamed window is one nobody can ever confirm — and it renders as a blank
-    // chip. These two are the HTTP doors; the chat tools are a third and a
-    // fourth that reach `ExamsService` with no runtime parse in between, so
-    // they are sealed by building their input from `ExamSlotInput` and pinned
-    // in the agent package's own tests, not here.
+    // `ConfirmExamPlanRequest.slotLabel` picks the sitting by name, so an
+    // unnamed window is one nobody can ever confirm. These are the two HTTP
+    // doors; the chat tools reach `ExamsService` with no runtime parse and are
+    // pinned in the agent package's own tests.
     const unnamed = [{ label: "", start: "09:00", end: "12:00" }];
     expect(UpdateExamPlanRequest.safeParse({ windows: unnamed }).success).toBe(
       false,
@@ -160,10 +133,9 @@ describe("UpdateExamPlanRequest.examDate — a date entered by mistake", () => {
   });
 
   it("leaves the STORED slot shape untightened, so no written plan is orphaned", () => {
-    // The bound is on `ExamSlotInput` (the doors) and not on `ExamSlot` (the
-    // entity). Tightening the entity would stop an already-written `""` slot
-    // parsing, and an unparseable plan is silently dropped by `listByUser` —
-    // the fix for a vanishing exam would itself vanish exams.
+    // Tightening the ENTITY instead would stop an already-written `""` slot
+    // parsing, and `listByUser` silently drops an unparseable plan — the fix
+    // for a vanishing exam would itself vanish exams.
     expect(
       ExamSlot.safeParse({ label: "", start: "09:00", end: "12:00" }).success,
     ).toBe(true);
@@ -171,7 +143,6 @@ describe("UpdateExamPlanRequest.examDate — a date entered by mistake", () => {
       ExamSlotInput.safeParse({ label: "", start: "09:00", end: "12:00" })
         .success,
     ).toBe(false);
-    // A stored plan carrying one still reads back whole.
     expect(
       ExamPlan.safeParse({
         id: "e1",
@@ -189,19 +160,12 @@ describe("UpdateExamPlanRequest.examDate — a date entered by mistake", () => {
 });
 
 /**
- * The same `.partial()` + `.default()` trap, at the one live site the first
- * sweep did not reach.
- *
- * `NotificationPrefs.partial().parse({ messages: false })` returns EVERY key at
- * its default, and `NotificationsService.setPrefs` layers what it is
- * handed over what is stored — so naming one category reset every other one:
- * the opt-INs forced off, and anything the user had silenced resurrected to
- * `true`, which `resolveNotificationPrefs` cannot repair because a written
- * `true` is an explicit answer rather than an absence.
- *
- * The count grows with the schema, and the growth is the hazard: `chatNudges`
- * arrived opt-IN, so the same bug now also silently un-links somebody's chat
- * channel from a request that never mentioned it.
+ * `.partial()` makes a key optional without stopping the `.default()` beneath
+ * it from firing, so `NotificationPrefs.partial()` returns EVERY category at
+ * its default — and `NotificationsService.setPrefs` layers what it is handed
+ * over what is stored, so naming one category answers for all of them. And a
+ * written `true` is an explicit answer rather than an absence, so
+ * `resolveNotificationPrefs` cannot repair it afterwards.
  */
 describe("UpdateNotificationPrefsRequest — absent means absent", () => {
   it("carries only the categories the caller named", () => {
@@ -212,9 +176,6 @@ describe("UpdateNotificationPrefsRequest — absent means absent", () => {
   });
 
   it("is what NotificationPrefs.partial() is not", () => {
-    // The comparison IS the test: the shape that looks right returns a full
-    // blob of decisions nobody made. Counted off the schema rather than
-    // hardcoded, so adding a key cannot quietly weaken this to a subset check.
     expect(
       Object.keys(NotificationPrefs.partial().parse({ messages: false })),
     ).toHaveLength(Object.keys(NotificationPrefs.shape).length);
@@ -224,10 +185,6 @@ describe("UpdateNotificationPrefsRequest — absent means absent", () => {
   });
 
   it("covers every category, and keeps covering them as categories are added", () => {
-    // Derived from `NotificationPrefs.shape` rather than restated, so a new
-    // category is patchable the day it is added. This pins the derivation: a
-    // key that stopped being covered would be one nobody could ever change
-    // without resetting their neighbours.
     expect(Object.keys(UpdateNotificationPrefsRequest.shape)).toEqual(
       Object.keys(NotificationPrefs.shape),
     );
@@ -250,10 +207,8 @@ describe("UpdatePursuitRequest — the three the editor lets you empty", () => {
   });
 
   it("does not offer a null cover — the cover endpoints own that link", () => {
-    // `mediaId`/`imageUrl` are set and cleared through the dedicated cover
-    // routes, and the wire `imageUrl` on an edit is a derived presigned url
-    // that must never be written back over the stored art. A nullable here
-    // would be a second, wronger door onto the same link.
+    // The wire `imageUrl` on an edit is a derived presigned url, never the
+    // stored art.
     expect(UpdatePursuitRequest.safeParse({ imageUrl: null }).success).toBe(
       false,
     );
@@ -284,18 +239,8 @@ describe("UpdateRhythmRequest — cadence, notes, and the un-log", () => {
   });
 
   it("no longer smuggles defaults into a patch nobody asked for", () => {
-    // `.partial()` makes a key optional; it does NOT stop the `.default()`
-    // underneath from firing. So a patch of one field came back carrying
-    // `category: 'other'`, `tags: []` and `archived: false`, and
-    // `RhythmsService.update` spreads that straight into the MERGE — renaming a
-    // rhythm dropped its category and its tags and un-archived it. The chat
-    // tool has always built its patch key-by-key for exactly this reason
-    // ("never clobber an existing category/cadence with a default"); this makes
-    // the HTTP door as careful as the tool.
     expect(UpdateRhythmRequest.parse({ notes: "x" })).toEqual({ notes: "x" });
     expect(UpdateRhythmRequest.parse({})).toEqual({});
-    // Still settable — the point is that absent means absent, not that the
-    // fields went away.
     expect(UpdateRhythmRequest.parse({ archived: true }).archived).toBe(true);
     expect(UpdateRhythmRequest.parse({ category: "hobby" }).category).toBe(
       "hobby",
@@ -331,25 +276,15 @@ describe("UpdateTrackerRequest.unit — the word beside the numbers", () => {
   });
 
   it("keeps name and colour merely optional — neither has a removed state", () => {
-    // The editor's colour picker offers a set of colours and no "none", and a
-    // tracker with no name is not a tracker. A clear nobody can reach is a
-    // branch that only ever goes wrong.
     expect(UpdateTrackerRequest.safeParse({ name: null }).success).toBe(false);
     expect(UpdateTrackerRequest.safeParse({ color: null }).success).toBe(false);
   });
 });
 
 /**
- * The last of the family, and the only one that is a whole nested OBJECT rather
- * than a scalar somebody typed.
- *
- * It was missed by the sweep that made the other sixteen nullable because
- * nothing in that pass reached it, and the gap it left is the biggest of the
- * set: a `derived` tracker's days are not stored, they are computed from this
- * spec on every read, so the spec IS the series. Until now "stop deriving this —
- * I'll log it myself" had no spelling on the wire at all. The removal gesture
- * went out as an absent key, which means "I didn't touch this", and the tracker
- * carried on describing an ambient signal its owner had walked away from.
+ * A `derived` tracker's days are not stored — they are computed from this spec
+ * on every read, so the spec IS the series, and "stop deriving this, I'll do it
+ * by hand" has no other spelling on the wire.
  */
 describe("UpdateTrackerRequest.signal — an ambient signal you can walk away from", () => {
   const SPEC = { system: "media", metric: "episodes", aggregate: "sum" };
@@ -359,9 +294,6 @@ describe("UpdateTrackerRequest.signal — an ambient signal you can walk away fr
   });
 
   it("borrows the create side's own spec schema, so neither can drift", () => {
-    // A nested shape restated is a nested shape that diverges. This is the
-    // clearest case in the file: the spec has a source list with a cap, a
-    // metric length, and an aggregate enum, and none of them are typed twice.
     expect(
       UpdateTrackerRequest.safeParse({
         signal: { system: "not-a-system", metric: "episodes" },
@@ -372,7 +304,7 @@ describe("UpdateTrackerRequest.signal — an ambient signal you can walk away fr
         signal: { system: "media", metric: "x".repeat(49) },
       }).success,
     ).toBe(false);
-    // And the create side's default still applies through the nullable wrapper.
+    // `sum` is the create side's default, still firing through the nullable.
     const parsed = UpdateTrackerRequest.parse({
       signal: { system: "media", metric: "episodes" },
     });
@@ -380,19 +312,15 @@ describe("UpdateTrackerRequest.signal — an ambient signal you can walk away fr
   });
 
   it("leaves the create shape alone", () => {
-    // Nothing to remove from a tracker being made; a null here is a caller at
-    // the wrong door.
     expect(
       CreateTrackerRequest.safeParse({ name: "Anime", signal: null }).success,
     ).toBe(false);
   });
 
   it("says nothing about `source`, which stays a plain replace", () => {
-    // The two are independent facts, deliberately. `source` has no removed
-    // state — a tracker is always produced somehow, and absent already MEANS
-    // `manual` — so it is not nullable, and clearing the spec is a separate
-    // sentence a caller has to say out loud. A server that inferred one from
-    // the other would destroy a spec nobody mentioned.
+    // An absent `source` already MEANS `manual`, so there is no removed state
+    // to spell; a server that inferred one of these from the other would
+    // destroy a spec nobody mentioned.
     expect(UpdateTrackerRequest.safeParse({ source: null }).success).toBe(
       false,
     );
@@ -402,29 +330,22 @@ describe("UpdateTrackerRequest.signal — an ambient signal you can walk away fr
   });
 });
 
-/**
- * The other half of an audit: the shapes that were LOOKED at and deliberately
- * left alone. Without these the next reader has to redo the reasoning, and the
- * cheapest wrong answer is "make them all nullable".
- */
 describe("the ones that stay merely optional, and why", () => {
   it("UpdateTimeSliceRequest keeps container and target un-clearable", () => {
     // A `container: null` would MERGE a null container while leaving the flat
-    // `containerId` mirror behind: the row stops parsing, so it vanishes from
-    // every list, yet still answers `listByContainer` on the stale id —
-    // invisible and not quite deleted. A slice with no container is not a
-    // slice, so the type refuses to represent it.
+    // `containerId` mirror behind: the row stops parsing and vanishes from
+    // every list, yet still answers `listByContainer` on the stale id.
     expect(UpdateTimeSliceRequest.safeParse({ container: null }).success).toBe(
       false,
     );
     expect(UpdateTimeSliceRequest.safeParse({ target: null }).success).toBe(
       false,
     );
-    // `days` IS clearable — unset means "every day the container runs", and a
-    // merge cannot reach that from a narrowed state without an explicit erase.
+    // An unset `days` means "every day the container runs", which a merge
+    // cannot reach from a narrowed state without an explicit erase.
     expect(UpdateTimeSliceRequest.parse({ days: null }).days).toBeNull();
-    // `natures` is not, because the empty list already says it — and the form
-    // sends `[]` on purpose so unticking every tag is saveable.
+    // The empty list already says it, and the form sends `[]` so unticking
+    // every tag is saveable.
     expect(UpdateTimeSliceRequest.safeParse({ natures: null }).success).toBe(
       false,
     );
@@ -433,11 +354,11 @@ describe("the ones that stay merely optional, and why", () => {
 
   it("UpdateProjectMemberRequest keeps dailyCapacityMin un-clearable", () => {
     // `ProjectMember.dailyCapacityMin` carries a `.default(60)`, so it is never
-    // absent on a stored row: there is no removed state to return to.
+    // absent on a stored row.
     expect(
       UpdateProjectMemberRequest.safeParse({ dailyCapacityMin: null }).success,
     ).toBe(false);
-    // `workingDays` already is clearable — absent means "the project's days".
+    // An absent `workingDays` means "the project's days".
     expect(
       UpdateProjectMemberRequest.parse({ workingDays: null }).workingDays,
     ).toBeNull();
@@ -446,17 +367,15 @@ describe("the ones that stay merely optional, and why", () => {
   it("UpdateTrackedRequest keeps imageUrl un-clearable", () => {
     // This field ADOPTS provider art onto a row that has none; removing a cover
     // is the cover endpoint's DELETE, which also owns the custom-cover link.
-    // Two doors onto one link is how they end up disagreeing.
     expect(UpdateTrackedRequest.safeParse({ imageUrl: null }).success).toBe(
       false,
     );
   });
 
   it("UpdateTrackedRequest keeps openToCompany a plain boolean, not a clearable", () => {
-    // Absent and `false` already mean the same thing to every reader, so a
-    // third spelling would be a third state nobody needs. What matters is that
-    // `false` is REPRESENTABLE: withdrawing consent has to keep working, and a
-    // set-only flag is a privacy switch with no off.
+    // Absent already means `false`; what matters is that `false` stays
+    // REPRESENTABLE, because withdrawing consent is a privacy switch with no
+    // off otherwise.
     expect(
       UpdateTrackedRequest.safeParse({ openToCompany: null }).success,
     ).toBe(false);
@@ -471,9 +390,8 @@ describe("the ones that stay merely optional, and why", () => {
 
 describe("UpdateMediaComparisonRequest — the display, and only the display", () => {
   it("clears imageUrl with an explicit null", () => {
-    // Absent leaves the shared art alone; `null` drops it and every client
-    // falls back to whatever the viewer's own row shows. Without the clear
-    // there is no way back from a snapshot taken off a row that had bad art.
+    // `null` drops the shared art and every client falls back to whatever the
+    // viewer's own row shows.
     threeBranches(UpdateMediaComparisonRequest, "imageUrl", "https://x/y.jpg");
   });
 
@@ -490,19 +408,13 @@ describe("UpdateMediaComparisonRequest — the display, and only the display", (
   });
 
   it("borrows the entity's own field schemas rather than restating them", () => {
-    // Same object on both doors, so a bound can never drift between what a
-    // comparison stores and what an edit accepts.
     expect(UpdateMediaComparisonRequest.shape.title.unwrap()).toBe(
       MediaComparison.shape.title,
     );
   });
 
-  /**
-   * The load-bearing absence. A steward may refresh what the group READS and
-   * nothing about WHAT is being compared: repointing a comparison at a
-   * different title would retarget every other member's consent at something
-   * they never agreed to watch, exactly as swapping its audience would.
-   */
+  // Repointing a comparison at a different title would retarget every other
+  // member's consent at something they never agreed to watch.
   it("cannot patch the title's identity, by any spelling", () => {
     for (const field of ["mediaKind", "provider", "externalId", "url"]) {
       expect(
@@ -510,9 +422,8 @@ describe("UpdateMediaComparisonRequest — the display, and only the display", (
         `UpdateMediaComparisonRequest must not expose ${field}`,
       ).toBe(false);
     }
-    // Zod strips unknown keys rather than throwing, so the proof that it is
-    // unpatchable is that the key does not survive the parse into the payload
-    // a service would spread into a MERGE.
+    // Zod strips unknown keys rather than throwing, so the proof is that the
+    // key does not survive into the payload a service would MERGE.
     const parsed = UpdateMediaComparisonRequest.parse({
       title: "Frieren",
       provider: "anilist",

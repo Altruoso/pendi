@@ -1,29 +1,14 @@
 /**
- * ONE project, today's layer — the pure core behind the project widget.
+ * ONE project, today's layer — the pure core behind the project widget. It
+ * answers what single piece of project work this day holds and what the person
+ * actually did on it, and is deliberately incapable of answering anything wider.
  *
- * Everything here answers a single question: *what is the one piece of project
- * work this day holds, and what did the person actually do on it?* It is
- * deliberately incapable of answering anything wider.
- *
- * **Why one.** Implementation intentions — a when/where/how plan, which is what
- * a day planner emits — help with ONE goal and do nothing or harm across a set:
- * people who planned six goals were LESS committed than people who merely
- * intended six, and the threshold where the benefit vanishes is three (Dalton &
- * Spiller 2012; docs/WELLBEING_EVIDENCE.md §4.3). And a standing portfolio
- * roll-up — "7 active projects", ranked completion percentages — manufactures
- * the perceived competition that goal conflict measures against distress
- * (r = .30, strongest in adults) while adding nothing anyone can act on (§4.4).
- * So this returns a focal project or nothing: never a list, never a count,
- * never a score. Cross-project TRUTH still belongs in Pendi — surfaced once, at
- * the moment of commitment, with the honest levers attached — but that is the
- * projects surface's job, not a tile someone lives beside.
- *
- * **Why behaviour and not outcomes.** Progress monitoring is the strongest
- * experimental finding in the canon (d⁺ = 0.40 over 138 randomised
- * experiments), but self-monitoring of OUTCOMES measured β = −0.47 in
- * app-based trials (Harkin 2016; Patterson 2022; §4.8). So the only number
- * offered here is minutes the person themselves logged — what they did — never
- * a completion percentage, a health grade, or a countdown to a target date.
+ * It returns a focal project or NOTHING: never a list, never a count, never a
+ * score, and the only number it offers is minutes the person logged themselves.
+ * `docs/WELLBEING_EVIDENCE.md` §4.3 (why one goal, not a set), §4.4 (why no
+ * portfolio roll-up) and §4.8 (why behaviour and not outcomes) carry the
+ * evidence. Cross-project truth still belongs in Pendi — at the moment of
+ * commitment, on the projects surface, not on a tile someone lives beside.
  *
  * Pure and framework-free: no Svelte, no DOM, no clock read that isn't passed
  * in, so the rules above are unit-testable.
@@ -70,33 +55,22 @@ export interface FocalProject {
 
 /**
  * May Pendi put a number on this project unprompted? Only when the person
- * declared it work-register.
+ * declared it work-register — a visible counter on an intrinsically enjoyable
+ * activity costs enjoyment, and consent does not protect against it (§4.1).
  *
- * A visible counter on an intrinsically enjoyable activity lowered both
- * enjoyment and subjective wellbeing; consent did not protect, and users chose
- * it anyway while forecasting the opposite (Etkin 2016; §4.1). So the judgment
- * belongs in the default.
- *
- * **UNSTATED counts as "no", not "yes".** `precisionFor` answers three ways on
- * purpose, and `!== 'window'` would fold `['personal']`, `['social']` and an
- * empty set — everything the person never classified, including the set
- * `toggleNature` leaves behind when they deselect everything — onto the
- * measured side. §8.1 says the opposite: when in doubt, default to the
- * unstructured treatment. A clock has a rendering excuse for guessing (a
- * timeline must draw something); a counter has none, because "no tally" is a
- * state this surface already renders happily.
+ * UNSTATED COUNTS AS "NO". `precisionFor` answers three ways on purpose, and
+ * `!== 'window'` would fold `['personal']`, `['social']` and the empty set —
+ * everything never classified — onto the measured side (§8.1 asks for the
+ * opposite). A timeline has a rendering excuse for guessing; a counter has none,
+ * because "no tally" is a state this surface renders happily.
  */
 export function isMeasurable(project: Project): boolean {
 	return precisionFor(project.nature) === 'slot';
 }
 
-/** Local calendar day of an instant, as `yyyy-mm-dd`.
- *
- *  A log entry's `at` is an instant (UTC); the viewed `date` is the person's
- *  local day. Comparing `at.slice(0, 10)` against it silently mis-files every
- *  evening session west of Greenwich, so the instant is resolved in the
- *  viewer's own zone — the same `en-CA` formatting the engine uses for
- *  `todayInTz`, and no millisecond arithmetic anywhere. */
+/** Local calendar day of an instant, as `yyyy-mm-dd`. A log entry's `at` is UTC
+ *  and the viewed `date` is the person's local day, so `at.slice(0, 10)`
+ *  mis-files every evening session west of Greenwich. */
 export function localDayOf(at: string): string {
 	const d = new Date(at);
 	if (Number.isNaN(d.getTime())) return at.slice(0, 10);
@@ -147,13 +121,9 @@ function placedSession(
 }
 
 /**
- * The project's next unstarted steps, excluding the focal one.
- *
- * The default bound is a SANITY cap on the array, not a design decision: how
- * many of these a surface shows is a question about the box it has (the widget
- * asks `rowsIn`), and a hard 3 here silently capped a 616 × 932 tile at three
- * rows of road-ahead while two thirds of it stayed empty. Callers that want a
- * specific number still pass one.
+ * The project's next unstarted steps, excluding the focal one. The default bound
+ * is a SANITY cap on the array and not a design decision — how many a surface
+ * shows is a question about the box it has, which the widget asks `rowsIn`.
  */
 const QUEUE_CAP = 12;
 function upcomingSteps(steps: ProjectStep[], focalId?: string, limit = QUEUE_CAP): ProjectStep[] {

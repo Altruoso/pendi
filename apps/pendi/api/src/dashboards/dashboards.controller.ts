@@ -10,23 +10,20 @@ import { DashboardState } from '@pendi/types';
 import { DashboardRepository } from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 
-/**
- * The signed-in account's home dashboards (the customizable widget board). One
- * row per user; the board JSON is stored verbatim. Per-device clients keep a
- * localStorage cache and sync here when logged in — last write wins.
- */
+/** One row per user, board JSON stored verbatim. Clients keep a per-device cache
+ *  and sync here when signed in, LAST WRITE WINS — there is no merge. */
 @Controller('dashboards')
 @UseGuards(AuthGuard)
 export class DashboardsController {
   constructor(private readonly dashboards: DashboardRepository) {}
 
-  /** The user's dashboards, or null when none have been synced yet. */
+  /** Null when nothing has ever been synced. */
   @Get()
   async get(@CurrentUserId() userId: string): Promise<DashboardState | null> {
     return this.dashboards.get(userId);
   }
 
-  /** Upsert the user's dashboards (the whole board state). */
+  /** The WHOLE board state; there is no partial write. */
   @Put()
   async save(
     @Body() body: unknown,

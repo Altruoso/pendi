@@ -7,10 +7,9 @@ import {
 } from './verification-claim.js';
 
 /**
- * The poll loop's contract. Time is injected, so these run instantly and assert
- * the things that actually matter: that a client which never gets its answer
- * gives up cleanly and cheaply, and — the harder half — that a client which is
- * merely having a bad minute does NOT.
+ * The poll loop's contract, with time injected. A client that never gets its
+ * answer gives up cleanly and cheaply; a client merely having a bad minute — the
+ * harder half — does not.
  */
 
 /** A clock that advances by exactly the amount each `sleep` asks for. */
@@ -78,9 +77,9 @@ describe('pollVerificationClaim', () => {
 	});
 
 	describe('a bad network is never terminal on its own', () => {
-		// The regression this block exists for: giving up after five consecutive
-		// errors killed a wait in 72 seconds, with thirteen minutes of budget
-		// left. Closing a laptop lid to go and fetch your phone was enough.
+		// A consecutive-error cap ends the wait with most of the budget unspent —
+		// five of them is 72 seconds, and closing a laptop lid to go and fetch your
+		// phone is enough to trip it.
 		it('keeps waiting through a long outage and still succeeds', async () => {
 			let calls = 0;
 			const { outcome } = run(async () => {
@@ -157,9 +156,9 @@ describe('pollVerificationClaim', () => {
 		});
 
 		it('asks one last time on the way out', async () => {
-			// Someone verifies at 13:50 and reopens the lid at 14:05. Checking the
-			// budget BEFORE the request would time them out without ever asking,
-			// against a claim that was live and verified the whole time.
+			// Somebody verifies at 13:50 and reopens the lid at 14:05: checking the
+			// budget BEFORE the request times them out without ever asking, against
+			// a claim that was live and verified the whole time.
 			let calls = 0;
 			let lastCallWasPastBudget = false;
 			const clock = fakeClock();
@@ -222,10 +221,9 @@ describe('pollVerificationClaim', () => {
 		});
 
 		it('hands the signal to redeem so an in-flight adopt can bail', async () => {
-			// redeemVerificationClaim mutates global auth state (bearer, user,
-			// entitlement). If the user gave up and signed into another account
-			// while a request was in flight, adopting would silently clobber it —
-			// so redeem needs to see the same signal the loop does.
+			// `redeemVerificationClaim` mutates global auth state, so a request still
+			// in flight after the user signed into another account would clobber it.
+			// Redeem has to see the same signal the loop does.
 			const signal = { aborted: false };
 			const seen: boolean[] = [];
 			const { outcome } = run(

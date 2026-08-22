@@ -50,24 +50,13 @@ describe('todoRequest', () => {
 		expect(out.ok && out.request.deadline).toBe('2026-05-14');
 	});
 
-	/**
-	 * THE regression this module exists for.
-	 *
-	 * With the bell open and no time picked, `add()` used to build the request
-	 * without `remindAt`, create the to-do, and clear the composer — so the
-	 * person who opened the bell believed a reminder existed. The to-do that
-	 * landed was indistinguishable from one they never wanted a reminder on, and
-	 * nothing anywhere said the reminder had been dropped.
-	 *
-	 * Nothing may be created here. `ok: false` is the whole assertion: a result
-	 * that succeeded-without-the-reminder is the bug wearing a different shape.
-	 */
+	/** Nothing may be created here: a result that succeeded WITHOUT the reminder
+	 *  leaves a to-do indistinguishable from one nobody wanted a reminder on. */
 	it('refuses the whole add when the bell is open with no time, rather than adding it without one', () => {
 		const out = todoRequest(draft({ remindOpen: true, remindAt: '' }));
 		expect(out.ok).toBe(false);
 		if (out.ok) return;
-		// Pointed at the reminder, not the title: the row marks the control the
-		// person has to touch, not whichever one happens to be under the cursor.
+		// The row marks the control the person has to touch.
 		expect(out.field).toBe('remindAt');
 		expect(out.message).toMatch(/time/i);
 	});
@@ -79,16 +68,10 @@ describe('todoRequest', () => {
 	});
 
 	/**
-	 * The other half of "which control is this about", and the one that used to
-	 * get it wrong.
-	 *
-	 * A `datetime-local` that degrades to a text box (or an autofill, or a paste)
-	 * can hand this function a value `new Date` is happy to parse and the field
-	 * cannot describe: `new Date('1/5/2026 10:00')` is a real instant, so the
-	 * reminder passes, and the deadline DERIVED from it — `slice(0, 10)`, which is
-	 * "1/5/2026 1" — is not a date. The schema then fails on `deadline`, a field
-	 * the composer does not show at all, and the old code answered that by
-	 * reddening the title: the one part of the row that was fine.
+	 * A `datetime-local` that degrades to a text box, or an autofill, or a paste, can
+	 * hand this a value `new Date` parses happily and the field cannot describe: the
+	 * reminder passes and the DERIVED deadline ("1/5/2026 1") is not a date. The
+	 * schema then fails on `deadline`, a field the composer does not show at all.
 	 */
 	it('blames the reminder, not the title, when a parseable time yields an impossible deadline', () => {
 		const out = todoRequest(draft({ remindOpen: true, remindAt: '1/5/2026 10:00' }));
@@ -99,8 +82,7 @@ describe('todoRequest', () => {
 	});
 
 	it('adds it plainly once the bell is closed again', () => {
-		// The message's own advice has to actually work: closing the bell is the
-		// other way out, and it must produce the to-do with no reminder on it.
+		// The message's own advice has to actually work.
 		const out = todoRequest(draft({ remindOpen: false, remindAt: '' }));
 		expect(out.ok).toBe(true);
 		if (!out.ok) return;
@@ -110,8 +92,8 @@ describe('todoRequest', () => {
 	});
 
 	it('never reports `scheduled` for a request that carries no reminder', () => {
-		// `scheduled` drives the reminders refetch; a true here with no `remindAt`
-		// would be the same lie one layer down.
+		// `scheduled` drives the reminders refetch, so a true with no `remindAt` is
+		// the same lie one layer down.
 		for (const d of [
 			draft(),
 			draft({ remindOpen: true, remindAt: '2026-05-14T09:30' }),

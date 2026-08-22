@@ -35,7 +35,6 @@ describe("isSourceActive", () => {
   });
 
   it("RETAINS access for a scheduled cancellation until the period ends", () => {
-    // canceled = cancel scheduled; access kept until expiresAt.
     expect(isSourceActive(src("canceled", { expiresAt: future }), NOW)).toBe(
       true,
     );
@@ -49,7 +48,6 @@ describe("isSourceActive", () => {
       true,
     );
     expect(isSourceActive(src("grace", { graceUntil: past }), NOW)).toBe(false);
-    // graceUntil takes precedence even if expiresAt already passed.
     expect(
       isSourceActive(
         src("grace", { graceUntil: future, expiresAt: past }),
@@ -68,13 +66,11 @@ describe("isSourceActive", () => {
   });
 
   it("retains a paused (Android) source until the PAID period ends", () => {
-    // The pause takes effect when the current billing period lapses — the
-    // user paid through expiresAt, so access is kept until then.
+    // A pause takes effect only once the current billing period lapses.
     expect(isSourceActive(src("paused", { expiresAt: future }), NOW)).toBe(
       true,
     );
     expect(isSourceActive(src("paused", { expiresAt: past }), NOW)).toBe(false);
-    // graceUntil takes the usual precedence over expiresAt.
     expect(
       isSourceActive(
         src("paused", { graceUntil: future, expiresAt: past }),
@@ -105,8 +101,8 @@ describe("entitlementHasActivePaidSource", () => {
   });
 
   it("is false without a PAID source (no source / comp)", () => {
-    // A bare Free record and a comp (promo/reviewer) grant must never block a
-    // real paid signup — comp is not a billing method.
+    // A comp (promo/reviewer) grant is not a billing method, so it must never
+    // block a real paid signup.
     expect(entitlementHasActivePaidSource(dto(undefined, undefined), NOW)).toBe(
       false,
     );
@@ -144,11 +140,9 @@ describe("entitlementHasActivePaidSource", () => {
   });
 
   it("paused counts as UNENDED even with a lapsed or absent expiry", () => {
-    // The exclusivity gate fails the OPPOSITE way from isSourceActive: a pause
-    // can resume billing, so a second method may not start meanwhile. The
-    // server really produces this DTO state — getEntitlement surfaces a
-    // past-period paused rc source (source 'rc', status 'paused', no
-    // aiEntitled) precisely so this branch fires end-to-end.
+    // Opposite polarity to `isSourceActive`: a pause can resume billing, so a
+    // second method may not start meanwhile. `getEntitlement` really produces
+    // this state — a past-period paused rc source with no `aiEntitled`.
     expect(entitlementHasActivePaidSource(dto("rc", "paused"), NOW)).toBe(true);
     expect(entitlementHasActivePaidSource(dto("rc", "paused", past), NOW)).toBe(
       true,

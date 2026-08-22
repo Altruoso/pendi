@@ -5,24 +5,18 @@ import {
 } from "./calendar.repository";
 
 /**
- * Contract tests for the outbound calendar feed row.
+ * Contract tests for the outbound calendar feed row. Each assertion guards a
+ * failure that is INVISIBLE at runtime until it costs a user something:
  *
- * Every assertion here guards a failure that is INVISIBLE at runtime until it
- * costs a user something:
- *
- *  - `UPSERT ... CONTENT` REPLACES a record. The row grew a public token, a uid
- *    salt and a revision counter; a `CONTENT` write anywhere on it silently
- *    wipes whichever of those the caller did not happen to include, and nothing
- *    surfaces until somebody rotates and their busy link dies.
+ *  - `UPSERT … CONTENT` REPLACES a record, so a `CONTENT` write anywhere on this
+ *    row silently wipes whichever of the public token, uid salt and revision the
+ *    caller did not include — and nothing surfaces until somebody rotates and
+ *    their busy link dies.
  *  - `$token` is a SurrealDB-protected variable, so the bind param must be
- *    `$tok`. Binding `$token` fails the whole query with a ValidationError,
- *    which 500s every feed fetch.
- *  - `bumpCalendarRevision` must not CREATE. An UPSERT there would mint
- *    token-less rows for every user who never opened the feed settings, and
- *    `CalendarFeed.parse` rejects those on read.
- *
- * The queries are asserted at the shape level against a recording fake handle,
- * so the regressions are caught without a live database.
+ *    `$tok`; binding `$token` fails the whole query and 500s every feed fetch.
+ *  - `bumpCalendarRevision` must not CREATE, or it mints token-less rows for
+ *    every user who never opened the feed settings and `CalendarFeed.parse`
+ *    rejects them on read.
  */
 
 interface Call {
@@ -67,8 +61,8 @@ describe("CalendarFeedRepository — writes never REPLACE the row", () => {
     const { r, calls } = repo([[], [row()]]);
     await r.getOrCreate("u1");
     const sql = writes(calls)[0]?.sql ?? "";
-    // Set-once semantics: an existing token, createdAt or revision survives a
-    // concurrent getOrCreate. Without these the second caller wins and resets.
+    // Set-once: an existing token, createdAt or revision survives a concurrent
+    // getOrCreate, which without these the second caller would reset.
     expect(sql).toContain("token = (token ?? $tok)");
     expect(sql).toContain("createdAt = (createdAt ?? $now)");
     expect(sql).toContain("revision = (revision ?? 0)");
@@ -114,8 +108,8 @@ describe("CalendarFeedRepository — the two token namespaces stay separate", ()
   });
 
   it("resolvePublic returns null when the feed is switched off", async () => {
-    // No row matches: disable UNSETs publicToken, so "off" and "never existed"
-    // are the same answer — which is what keeps the route from being an oracle.
+    // Disable UNSETs publicToken, so "off" and "never existed" are the same
+    // answer and the route is not an oracle.
     const { r } = repo([[]]);
     expect(await r.resolvePublic("abc")).toBeNull();
   });
@@ -174,8 +168,8 @@ describe("CalendarFeedRepository — resolution defaults", () => {
   });
 
   it("two resolutions of an unchanged row agree — the stamp does not move", async () => {
-    // This is the property ETags depend on. A `new Date()` fallback would make
-    // every render differ and no conditional GET would ever succeed.
+    // The property ETags depend on: a `new Date()` fallback makes every render
+    // differ, so no conditional GET ever succeeds.
     const stored = { id: "u1", createdAt: "2026-07-01T00:00:00.000Z" };
     const { r: a } = repo([[stored]]);
     const { r: b } = repo([[stored]]);
@@ -231,13 +225,11 @@ describe("CalendarFeedRepository — the public feed switch", () => {
   });
 
   it("rotatePublic cannot enable a disabled feed, and guards ATOMICALLY", async () => {
-    // Two bugs pinned at once. First: `SET publicToken = $tok` unconditionally
-    // turned the revoke button into a publish button, putting a world-readable
-    // availability url back on a user who had switched it off.
-    //
-    // Second: the guard must be a WHERE and not a read-then-write, because a
-    // `disablePublic` landing between the check and the follow-up write would be
-    // silently undone by it — the same bug in a narrower window.
+    // An unconditional `SET publicToken = $tok` turns the revoke button into a
+    // publish button, putting a world-readable availability url back on a user
+    // who switched it off. The guard must also be a WHERE rather than a
+    // read-then-write, or a `disablePublic` landing between the check and the
+    // write is silently undone by it — the same bug in a narrower window.
     const { r, calls } = repo([[], [], [row()]]);
     await r.rotatePublic("u1");
     const sql =
@@ -248,18 +240,18 @@ describe("CalendarFeedRepository — the public feed switch", () => {
     // row could be handed a live token whose feed still 404s.
     expect(sql).toContain("publicToken != NULL");
     expect(sql).toContain("publicToken != ''");
-    // UPDATE, not UPSERT: an UPSERT creates regardless of the WHERE, which would
-    // publish a feed for a user who never had one. Asserted on the guarded
-    // statement itself rather than by grepping the whole call log, so it cannot
-    // be satisfied by some other statement in the method.
+    // UPDATE and not UPSERT: an UPSERT creates regardless of the WHERE, which
+    // would publish a feed for a user who never had one. Asserted on the GUARDED
+    // statement rather than the whole call log, so another statement in the
+    // method cannot satisfy it.
     expect(sql.trimStart().startsWith("UPDATE")).toBe(true);
   });
 
   it("disable then enable mints a DIFFERENT token, not the retired one", async () => {
     const { r: d, calls: dc } = repo([[], [], [row()]]);
     await d.disablePublic("u1");
-    // disable UNSETs, so the row that enable sees has no publicToken and the
-    // `??` guard falls through to a freshly minted secret.
+    // Disable UNSETs, so the row enable sees has no publicToken and the `??`
+    // guard falls through to a freshly minted secret.
     const { r: e, calls: ec } = repo([[], [row()], [], [row()]]);
     await e.enablePublic("u1");
     const minted = writes(ec).find((c) => c.sql.includes("publicToken"))?.params
@@ -308,8 +300,8 @@ describe("CalendarFeedRepository — legacy rows", () => {
   it("getOrCreate does not overwrite a legacy row's token", async () => {
     const { r, calls } = repo([[], [legacy]]);
     await r.getOrCreate("u1");
-    // The `??` guards are what make this safe; a CONTENT write would have
-    // replaced the row and handed the user a new subscription url unasked.
+    // The `??` guards are what make this safe: a CONTENT write would replace the
+    // row and hand the user a new subscription url unasked.
     expect(writes(calls)[0]?.sql).toContain("token = (token ?? $tok)");
   });
 

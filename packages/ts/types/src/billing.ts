@@ -3,14 +3,10 @@
 
 import { z } from "zod";
 
-// ── Billing & entitlement ────────────────────────────────────────────────────
-// The paywall gates ONLY Pendi-hosted AI. BYOK + on-device (local) are exempt.
-// One `subscription:<userId>` record is the single source of truth; every AI
-// gate reads only it. Providers (Dodo, RevenueCat, comp-codes, future Stripe)
-// normalize their events into this shape — see `NormalizedSubEvent`.
-//
-// The model behind these shapes is argued in docs/BILLING.md; platform moves in
-// docs/BILLING_TRANSITIONS.md, dashboard config in docs/WEBHOOK_EVENTS.md.
+// The paywall gates ONLY Pendi-hosted AI; BYOK and on-device are exempt. One
+// `subscription:<userId>` record is the single source of truth and every AI gate
+// reads only it. docs/BILLING.md argues the model, docs/BILLING_TRANSITIONS.md
+// the platform moves, docs/WEBHOOK_EVENTS.md the dashboard config.
 
 /** Lifecycle status a subscription source can be in. Provider-agnostic. */
 export const SubStatus = z.enum([
@@ -33,9 +29,9 @@ export type SubTier = z.infer<typeof SubTier>;
 export const BillingProviderKind = z.enum(["dodo", "rc", "comp", "stripe"]);
 export type BillingProviderKind = z.infer<typeof BillingProviderKind>;
 
-/** Providers that represent a PAID billing method (everything except `comp`, a
- *  reviewer/promo grant). Key off this, never an inline `!== 'dodo' && !== 'rc'`,
- *  which silently treats a new paid provider as free. */
+/** Providers that represent a PAID billing method — everything except `comp`, a
+ *  reviewer/promo grant. Key off this, never an inline brand comparison, which
+ *  silently treats a new paid provider as free. */
 export const PAID_PROVIDERS: readonly BillingProviderKind[] = [
   "dodo",
   "rc",
@@ -77,15 +73,10 @@ const noFreeTrialField = { noFreeTrial: z.boolean().optional() };
 const trialAccessField = { trialAccessUntil: z.iso.datetime().optional() };
 
 /**
- * A single billing source on the subscription record — provider-agnostic. Every
- * source shares `SubSourceBase`. Of the rest, MOST belong to one adapter family
- * (web/desktop billing writes `customerId`/`currentPeriodEnd`/
- * `cancelAtPeriodEnd`, a store writes `store`/`multiStore`, a comp writes
- * `code`/`kind`); `subId` and `trialEndsAt` are fed by any family, and
- * `noFreeTrial`/`trialAccessUntil` are server-owned. See docs/BILLING.md §"One
- * record, many providers". Keyed by `BillingProviderKind` in
- * `SubscriptionRecord.sources`, so a NEW provider is a new key, never a new
- * field on the record.
+ * One billing source on the subscription record. Most fields below are written
+ * by one adapter family only and left absent by the others — a source is not a
+ * shape any single provider fills in full. docs/BILLING.md §"One record, many
+ * providers".
  */
 export const SubSource = z.object({
   ...SubSourceBase,
@@ -99,10 +90,9 @@ export const SubSource = z.object({
   /** Store field (store sources): app_store | play_store | mac_app_store | … */
   store: z.string().optional(),
   /** Set at reconcile when a store reports MORE THAN ONE live subscription for
-   *  this user — duplicate billing an admin should resolve. Refreshed on every
-   *  reconcile. */
+   *  this user. Refreshed on every reconcile, so it clears itself. */
   multiStore: z.boolean().optional(),
-  /** Comp (access-/discount-code) sources only: the redeemed code + its kind. */
+  /** Comp sources only: the redeemed code and its kind. */
   code: z.string().optional(),
   kind: z.enum(["free_forever", "free_days", "percent_off"]).optional(),
 });
@@ -117,9 +107,8 @@ export const SubscriptionRecord = z.object({
   id: z.string().optional(), // meta::id(id) === userId
   tier: SubTier,
   aiEntitled: z.boolean(),
-  /** Billing sources keyed by provider. A source is present only when the user
-   *  has (or had) that provider; a new provider is a new KEY, not a new record
-   *  field (it replaced named dodo/rc/comp slots for exactly that reason). */
+  /** Present for a provider the user has OR HAD, so presence is not
+   *  entitlement — read `isSourceActive`. */
   sources: z.partialRecord(BillingProviderKind, SubSource).optional(),
   /** Which pre-charge reminder buckets already fired this trial. */
   remindersSent: z.array(z.enum(["d3", "d2", "d1", "d0"])).optional(),
@@ -129,9 +118,9 @@ export const SubscriptionRecord = z.object({
 });
 export type SubscriptionRecord = z.infer<typeof SubscriptionRecord>;
 
-/** The concept a billing timeline row represents — named for the lifecycle
- *  event, never the provider (a `dodo`/`rc`/`stripe` refund is all `refund`).
- *  `reconciled` is our own local drift-heal, not a provider event. */
+/** The concept a billing timeline row represents, named for the lifecycle event
+ *  and never the provider. `reconciled` is Pendi's own drift-heal rather than
+ *  anything a provider sent. */
 export const BillingTimelineType = z.enum([
   "purchase",
   "renewal",
@@ -186,22 +175,20 @@ export const NormalizedSubEvent = z.object({
   reversal: z.boolean().optional(),
   /** True for an event proving the store took a genuinely NEW charge, or moved
    *  a live sub onto this account. Lifts a sticky refunded/disputed source but
-   *  NEVER clears the abuse flag. Without it a re-subscribing refunded user
-   *  would be charged with no access forever — see docs/BILLING.md
-   *  §"Revocation is sticky, and only two things lift it". */
+   *  NEVER clears the abuse flag. Without it a re-subscribing refunded user is
+   *  charged with no access forever — docs/BILLING.md §"Revocation is sticky,
+   *  and only two things lift it". */
   freshPurchase: z.boolean().optional(),
   /** Reconcile only: MORE THAN ONE live store subscription backs this user
-   *  (family sharing / cross-store races) — mirrored onto the source so the
+   *  (family sharing, cross-store races) — mirrored onto the source so the
    *  duplicate-billing alert can fire. */
   multiStore: z.boolean().optional(),
-  /** Reconcile only: the subscriber holds a LIVE store subscription while the
-   *  entitlement grants nothing, so the store keeps charging a user reconcile
-   *  writes as `expired`. Observability only (the write stays honest to the
-   *  entitlement); surfaces the `store_unmapped_sub` alert. */
+  /** Reconcile only: a LIVE store subscription against an entitlement that
+   *  grants nothing, so the store keeps charging someone reconcile writes as
+   *  `expired`. Observability only — the write stays honest to the
+   *  entitlement. */
   unmappedLiveSub: z.boolean().optional(),
-  /** Charge amount in MINOR units (e.g. 1000 = $10.00), normalized by the
-   *  adapter. Timeline/observability only — entitlement never reads it, so the
-   *  money paths stay untouched. */
+  /** MINOR units (1000 = $10.00). Timeline only — entitlement never reads it. */
   amount: z.number().int().optional(),
   /** ISO 4217 currency for `amount`. */
   currency: z.string().optional(),
@@ -226,11 +213,10 @@ export const NormalizedSubEvent = z.object({
 export type NormalizedSubEvent = z.infer<typeof NormalizedSubEvent>;
 
 /**
- * One append-only row in the per-user billing timeline (#131) — our own
- * normalized history of what the entitlement engine did, so a web→store move
- * reads as one continuous story. Keyed by `provider` + the `store` axis +
- * `origin`, NEVER a per-provider column. RETAINED THROUGH ACCOUNT DELETION for
- * money-safety. See docs/BILLING.md §"The timeline: our history, not a
+ * One append-only row in the per-user billing timeline (#131) — Pendi's own
+ * history of what the entitlement engine did, not a provider's.
+ * **RETAINED THROUGH ACCOUNT DELETION** for money-safety, unlike every other
+ * user-keyed row. docs/BILLING.md §"The timeline: our history, not a
  * provider's".
  */
 export const BillingTimelineEvent = z.object({
@@ -238,15 +224,14 @@ export const BillingTimelineEvent = z.object({
   userId: z.string(),
   at: z.iso.datetime(),
   provider: BillingProviderKind,
-  /** Store axis (app_store | play_store | web | …) when relevant; never a brand
-   *  branch — the value is carried, not switched on. */
+  /** Carried, never switched on. */
   store: z.string().optional(),
   type: BillingTimelineType,
   status: SubStatus,
-  /** The source's status BEFORE this transition, for feed fidelity. */
+  /** The source's status BEFORE this transition. */
   fromStatus: SubStatus.optional(),
   environment: z.enum(["production", "sandbox"]),
-  /** Charge amount in MINOR units when carried (see NormalizedSubEvent.amount). */
+  /** MINOR units — see {@link NormalizedSubEvent}.`amount`. */
   amount: z.number().int().optional(),
   currency: z.string().optional(),
   origin: BillingTimelineOrigin,
@@ -321,16 +306,14 @@ export function isSourceActive(
 }
 
 /**
- * Whether the entitlement view shows a PAID billing method that hasn't fully
- * ENDED — the client-side single-biller exclusivity gate: while this is true, no
- * OTHER billing method may open a checkout/payment sheet.
+ * The single-biller gate: while this is true, no OTHER billing method may open
+ * a checkout sheet.
  *
- * Deliberately WIDER than access-activeness, and fails the OPPOSITE way from
- * `isSourceActive`: a scheduled cancellation still owns billing until its period
- * lapses, and a `paused` store sub counts as unended even with no known expiry
- * (a pause can resume billing, and a second method would then double-bill).
- * Comp never counts — a promo grant must not stop a real paid signup. See
- * docs/BILLING.md §"Two questions about 'active', two directions to fail".
+ * Deliberately WIDER than access-activeness and fails the OPPOSITE way from
+ * {@link isSourceActive} — a `paused` store sub counts as unended even with no
+ * known expiry, because a pause can resume billing and a second method would
+ * then double-bill. docs/BILLING.md §"Two questions about 'active', two
+ * directions to fail".
  */
 export function entitlementHasActivePaidSource(
   dto:
@@ -352,37 +335,33 @@ export function entitlementHasActivePaidSource(
     )
   )
     return false;
-  // Paused = billing suspended but the method still owns the subscription —
-  // unended regardless of (or without) an expiry.
   if (s === "paused") return true;
   if (!dto.expiresAt) return true; // live with no known end → still owns billing
   return nowMs < Date.parse(dto.expiresAt);
 }
 
-/** Rolling token-usage summary surfaced to the client (for the warm "limit
- *  reached" state, never an upgrade paywall). The budget is a SLIDING
- *  `periodDays` window rather than a counter that zeroes on a date, so the
- *  client shows the window length and never a fake reset time. */
+/** Rolling token-usage summary. The budget is a SLIDING `periodDays` window,
+ *  not a counter that zeroes on a date, so a client must show the window length
+ *  rather than invent a reset time. */
 export const UsageSummary = z.object({
   tokensUsed: z.number(),
   tokenBudget: z.number().nullable(),
-  /** Length of the rolling usage window in days (admin-tunable per tier). */
   periodDays: z.number(),
   exhausted: z.boolean(),
 });
 export type UsageSummary = z.infer<typeof UsageSummary>;
 
-/** `GET /subscription` — the client's authoritative entitlement view. The
- *  client refetches this on every `subscription.changed` SSE. */
+/** `GET /subscription` — the client's authoritative entitlement view, refetched
+ *  on every `subscription.changed` SSE. */
 export const EntitlementDTO = z.object({
   aiEntitled: z.boolean(),
   tier: SubTier,
   status: SubStatus.optional(),
   /** The active source, if any. */
   source: BillingProviderKind.optional(),
-  /** Where the sub lives (global entitlement). */
+  /** Where the subscription lives, globally. */
   managementPlatform: ManagementPlatform,
-  /** Where THIS client can self-manage; "none" ⇒ show read-only + email link. */
+  /** Where THIS client can self-manage; "none" ⇒ read-only plus an email link. */
   manageOn: ManagementPlatform,
   expiresAt: z.iso.datetime().optional(),
   trialEndsAt: z.iso.datetime().optional(),
@@ -395,7 +374,8 @@ export const EntitlementDTO = z.object({
   trialEligible: z.boolean().optional(),
   /** Dunning/grace copy, e.g. "update your card to keep Pendi AI". */
   billingWarning: z.string().optional(),
-  /** True when both a Dodo and a store sub are active (double-billing). */
+  /** True when two paid providers are active at once — the user is being
+   *  charged twice. */
   duplicateBilling: z.boolean().optional(),
   usage: UsageSummary.optional(),
 });
@@ -409,10 +389,9 @@ export const BillingPrice = z.object({
 });
 export type BillingPrice = z.infer<typeof BillingPrice>;
 
-/** `config:billing` — admin-managed pricing. Flat $10/mo now; `regions` +
- *  `providerRefs` make regional pricing a DATA change later, not a code change.
- *  See docs/BILLING.md §"Config: pricing, product ids, and the sandbox escape
- *  hatch". */
+/** `config:billing` — admin-managed pricing, so a region or a product id is a
+ *  DATA change and never a deploy. docs/BILLING.md §"Config: pricing, product
+ *  ids, and the sandbox escape hatch". */
 export const BillingConfig = z.object({
   plan: z.string().default("personal"),
   trialDays: z.number().default(7),
@@ -429,9 +408,8 @@ export const BillingConfig = z.object({
         .optional(),
     })
     .default({}),
-  /** Store product ids keyed by STORE PLATFORM (ios/android), not the store
-   *  brand. Distinct from `providerRefs` (payment providers): the platform is
-   *  the axis a mobile client queries StoreKit/Play with. */
+  /** Keyed by PLATFORM, which is a different axis from `providerRefs`'s payment
+   *  provider — a store product id belongs to ios/android, not to a biller. */
   storeRefs: z
     .partialRecord(
       StorePlatform,
@@ -448,15 +426,12 @@ export const BillingConfig = z.object({
 });
 export type BillingConfig = z.infer<typeof BillingConfig>;
 
-/** `GET /config/billing` — the public slice the checkout UI needs. The store
- *  product ids let a mobile client (IAP bridge present) query StoreKit / Play
- *  for the product instead of hardcoding the id. */
+/** `GET /config/billing` — the public slice the checkout UI needs. */
 export const PublicBillingConfig = z.object({
   trialDays: z.number(),
   price: BillingPrice,
   enabled: z.boolean(),
-  /** Store product ids keyed by platform (ios/android) — a mobile client reads
-   *  `storeProductIds[platform]` to query StoreKit/Play, no brand-named field. */
+  /** What a mobile client queries StoreKit/Play with, rather than hardcoding. */
   storeProductIds: z.partialRecord(StorePlatform, z.string()).optional(),
 });
 export type PublicBillingConfig = z.infer<typeof PublicBillingConfig>;
@@ -511,13 +486,11 @@ export type AccessCode = z.infer<typeof AccessCode>;
 export const RedeemCodeRequest = z.object({ code: z.string().min(1) });
 export type RedeemCodeRequest = z.infer<typeof RedeemCodeRequest>;
 
-// ── IAP account attribution (StoreKit appAccountToken / Play obfuscated id) ──
-// StoreKit only accepts a UUID, so the client derives one DETERMINISTICALLY
-// from the Pendi userId (UUIDv5 under this fixed namespace): the same user
-// always attributes to the same token, so the server can correlate a bare store
-// transaction back to an account AND verify a receipt was bought by the
-// signed-in user. `iap-token.test.ts` pins the constant byte-identical. See
-// docs/BILLING.md §"Attributing a store purchase without a client SDK".
+// StoreKit's appAccountToken only accepts a UUID, so the client derives one
+// DETERMINISTICALLY from the Pendi userId (UUIDv5 under this namespace) and the
+// server can correlate a bare store transaction back to an account. Changing
+// the namespace orphans every token already in the stores; `iap-token.test.ts`
+// pins it. docs/BILLING.md §"Attributing a store purchase without a client SDK".
 
 export const PENDI_IAP_NAMESPACE = "9f2c1af4-52fd-4f6b-9a83-6c5c5d9f6c21";
 
@@ -531,8 +504,8 @@ type IapGlobals = {
   TextEncoder: new () => { encode(s: string): Uint8Array };
 };
 
-/** RFC 4122 v5 (SHA-1, name-based) UUID via WebCrypto — byte-identical on the
- *  browser (app-core) and node (API), which is the whole point. */
+/** RFC 4122 v5 (SHA-1, name-based) UUID — byte-identical on the browser and on
+ *  node, which is what lets both sides derive the same attribution token. */
 export async function uuidV5(name: string, namespace: string): Promise<string> {
   const g = globalThis as unknown as IapGlobals;
   const ns = namespace.replace(/-/g, "");
@@ -551,8 +524,8 @@ export async function uuidV5(name: string, namespace: string): Promise<string> {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** `POST /billing/iap/validate` — the client asks the server to reconcile its
- *  store purchase via RevenueCat (the server never trusts the client receipt). */
+/** `POST /billing/iap/validate` — asks the server to reconcile a store purchase
+ *  with the provider; the client's own receipt is never trusted. */
 export const IapValidateRequest = z.object({
   platform: z.enum(["ios", "android", "macos"]),
   productId: z.string().optional(),

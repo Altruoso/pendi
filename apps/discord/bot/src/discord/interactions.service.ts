@@ -1,41 +1,27 @@
-// Every interaction Discord sends, routed into the core.
+// Every interaction Discord sends, routed into the core. One listener, four
+// shapes — slash command, button, select row, modal submission — each becoming
+// a `handleCommand` or a `handleAction`, with the reply coming back through the
+// same relay. This file is transport.
 //
-// One listener, four shapes: a slash command, a pressed button, a picked select
-// row, a submitted modal. They differ in almost nothing — each becomes a
-// `handleCommand` or a `handleAction`, and the reply comes back through the
-// same relay — which is the point of an adapter: the product logic is one place
-// away, and this file is transport.
+// Three Discord facts the whole file is shaped by:
 //
-// Three decisions here are worth reading, because they are the ones that would
-// be easy to get subtly wrong:
+// **Defer immediately.** Discord gives an application THREE SECONDS to
+// acknowledge or the person sees "the application did not respond", and
+// anything touching the API can exceed that on a cold session mint.
 //
-// **Defer immediately.** Discord gives an application three seconds to
-// acknowledge an interaction or the person sees "the application did not
-// respond". Anything that touches the API — which is every command — can
-// exceed that on a cold session mint, so the acknowledgement goes out before
-// the work starts, every time.
+// **Ephemeral everywhere except the bot's own DM.** The question is "is anyone
+// else in the room?", and exactly one context answers no. The test is
+// `context === BotDM` and NOT `inGuild()`: `inGuild()` is false for a bot DM
+// *and* for a group DM *and* for a friend DM the bot was carried into by a user
+// install, so using it publishes somebody's life to a room full of their
+// friends. It fails CLOSED — `context` is nullable, and an unrecognised context
+// is not a bot DM. In the one non-ephemeral place privacy means a REAL message:
+// editable and fetchable for as long as it exists, which is why a focus card in
+// a DM keeps updating past the fifteen minutes a webhook lives.
 //
-// **Ephemeral everywhere except the bot's own DM.** A person's day, their
-// to-dos and their trackers are theirs, so the question is only ever "is this
-// conversation already private?" — and exactly one context is: a DM with THIS
-// bot, where the only two parties are the person and Pendi. A guild is
-// obviously shared; so is a group DM, and so is a friend DM the bot was carried
-// into by a user install, where the other human sees every non-ephemeral
-// message. The test is therefore `context === BotDM`, NOT `inGuild()`:
-// `inGuild()` is false for both the private one and the shared ones, which
-// would publish somebody's life to a room full of their friends.
-//
-// It fails CLOSED. `context` is nullable, and an unrecognised context is not a
-// bot DM, so it gets an ephemeral reply — the wrong-but-private answer.
-//
-// In the one non-ephemeral place, privacy means a REAL message: editable
-// forever, scrollable tomorrow, and the reason a focus card in a DM keeps
-// updating long past the fifteen minutes an interaction webhook lives.
-//
-// **A modal must be the first acknowledgement.** Discord will not open one on
-// an interaction that has already been deferred, which is why the defer above
-// is conditional on exactly one thing: whether the action about to run is known
-// to answer with a form.
+// **A modal must be the FIRST acknowledgement.** Discord will not open one on
+// an interaction that has already been deferred, which is why the defer is
+// conditional on whether the action is known to answer with a form.
 
 import {
   Injectable,
@@ -65,43 +51,28 @@ import { DiscordClientProvider } from './discord-client.provider';
 import { InteractionRelayTarget } from './interaction-target';
 import { argsFromOptions } from './spec-mapper';
 
-/**
- * Action kinds that answer with a modal rather than a message.
- *
- * An action listed here is NOT deferred, so `showModal` is still the first
- * acknowledgement Discord sees — which it has to be, because Discord refuses to
- * open a modal on an interaction that has already been acknowledged.
- *
- * `progress.pick` is the core's one two-halved action: `run` answers a picked
- * target by opening a form, and `submit` receives what was typed into it. Its
- * spec states the adapter's side of that contract outright — the modal is
- * labelled with the SAME action id that was just dispatched, so the submission
- * routes itself back with no second lookup table.
- */
+/** Action kinds that answer with a modal rather than a message. An action
+ *  listed here is NOT deferred, so `showModal` is still the first
+ *  acknowledgement Discord sees — which it has to be. The modal is labelled
+ *  with the SAME action id just dispatched, so the submission routes itself
+ *  back with no second lookup table. */
 const FORM_DRAWING_ACTIONS = new Set<BotActionKind>(['progress.pick']);
 
-/**
- * How long an interaction's webhook stays usable. Discord's own number, and the
- * reason an ephemeral card eventually stops updating on its own.
- */
+/** How long an interaction's webhook stays usable — Discord's own number, and
+ *  the reason an ephemeral card eventually stops updating on its own. */
 const INTERACTION_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 /**
  * What to add when a COMMAND answers with a form, which it cannot open.
  *
- * A command is deferred before its handler runs, because the handler reaches
- * the API first — `/progress` reads every pursuit, project and playlist entry
- * before it discovers it needs an amount — and that can outrun Discord's
- * three-second acknowledgement. A deferred interaction can never show a modal,
- * so racing the defer would trade a guaranteed-degraded answer for an
- * occasionally-lost one, and a missed acknowledgement is the failure Discord
- * shows the person in red.
+ * A command is deferred before its handler runs — the handler reaches the API
+ * first, and that can outrun the three-second acknowledgement — and a deferred
+ * interaction can never show a modal. Racing the defer trades a
+ * guaranteed-degraded answer for an occasionally-lost one.
  *
- * So the ask becomes words, and the words name the doors that DO work. Both of
- * them: the argument on this same command, and the bare command whose select
- * menu opens the modal properly. The core supplies the "what" (see
- * `RenderOptions.formNote`); this is the "how", which is a fact about slash
- * commands and belongs to the adapter.
+ * So the ask becomes words naming the doors that DO work. The core supplies the
+ * "what" (`RenderOptions.formNote`); this is the "how", a fact about slash
+ * commands and so the adapter's.
  */
 export const COMMAND_FORM_NOTES: Record<string, string> = {
   progress:
@@ -109,47 +80,24 @@ export const COMMAND_FORM_NOTES: Record<string, string> = {
     'or run `/progress` on its own and pick from the list.',
 };
 
-/**
- * What the bot says when it cannot reach Pendi at all.
- *
- * Not in `copy` on purpose: every string the core owns is about something that
- * happened to the PERSON, and this one is about a deployment missing a variable
- * — nothing they did, and nothing they can fix. It still says what to expect,
- * because "something went wrong" helps nobody.
- */
+/** What the bot says when it cannot reach Pendi at all. **Not in `copy` on
+ *  purpose:** every string the core owns is about something that happened to
+ *  the PERSON, and this is about a deployment missing a variable. */
 const NOT_CONFIGURED =
   "I can't reach Pendi from here just yet — that's on us, not you. " +
   'Try again in a little while and I should be back.';
 
-/**
- * What the bot says when a handler threw.
- *
- * Distinct from {@link NOT_CONFIGURED}, which is about a deployment missing a
- * variable and stays true until somebody redeploys. This one is about a single
- * command that fell over, so it invites the retry that one is worth.
- *
- * It exists because the alternative is silence: a slash command is answered by
- * `deferReply`, which shows "Pendi is thinking…" until something replaces it.
- * A throw with nothing to catch it leaves that placeholder up until Discord
- * times it out fifteen minutes later, so the failure a person actually sees is
- * a bot that stopped mid-sentence rather than one that said it could not.
- */
+/** What the bot says when a handler threw — distinct from
+ *  {@link NOT_CONFIGURED}, which stays true until somebody redeploys, so this
+ *  one invites a retry. **The alternative is silence:** `deferReply` shows
+ *  "Pendi is thinking…" until something replaces it, and an uncaught throw
+ *  leaves that up until Discord times it out fifteen minutes later. */
 const SOMETHING_BROKE =
   'That one fell over on my end — nothing you did. Give it another go.';
 
-/**
- * Whether this reply has to be ephemeral, which is everywhere but the bot's own
- * DM.
- *
- * The question is not "is this a server?" but "is anyone else in the room?",
- * and exactly one context answers no. `inGuild()` cannot express that: it is
- * false for a bot DM *and* for a group DM *and* for a friend DM the bot was
- * carried into by a user install — so using it would answer somebody's `/day`
- * in front of their friends. `context` names the case directly.
- *
- * Nullable, and an unknown context is not a bot DM, so this fails CLOSED: the
- * unrecognised case gets privacy it may not have needed, never exposure it did.
- */
+/** Whether this reply has to be ephemeral — everywhere but the bot's own DM.
+ *  The one place that question is answered; see the file header for why
+ *  `inGuild()` cannot express it and why an unknown context fails CLOSED. */
 export function isEphemeral(interaction: RepliableInteraction): boolean {
   return interaction.context !== InteractionContextType.BotDM;
 }
@@ -169,9 +117,9 @@ export class InteractionsService implements OnApplicationBootstrap {
     const client = this.clients.client;
     if (!client) return;
     client.on(Events.InteractionCreate, (interaction) => {
-      // Fire and forget with a floor: an unhandled rejection in a gateway
-      // listener takes the process down, and one person's failed command is not
-      // a reason for everybody else's to stop working.
+      // An unhandled rejection in a gateway listener takes the PROCESS down,
+      // and one person's failed command is not a reason for everybody else's to
+      // stop working.
       void this.dispatch(interaction).catch((err) => {
         this.log.error(`Interaction failed: ${String(err)}`);
       });
@@ -198,22 +146,17 @@ export class InteractionsService implements OnApplicationBootstrap {
   }
 
   /**
-   * Tell somebody the thing they asked for fell over.
+   * Tell somebody the thing they asked for fell over. **The acknowledgement
+   * already sent decides how, and the two are not interchangeable:**
    *
-   * The acknowledgement already sent decides how, and the two are not
-   * interchangeable:
+   *  - `deferReply` posted a "thinking" placeholder, which IS this reply, so it
+   *    is edited.
+   *  - `deferUpdate` posted nothing, and `editReply` there would rewrite the
+   *    card they pressed — so the failure is said BESIDE it as an ephemeral
+   *    follow-up.
    *
-   *  - A command was acknowledged with `deferReply`, which posted a "thinking"
-   *    placeholder. That placeholder IS this reply, so it is edited. Leaving it
-   *    is the bug this method exists for — Discord shows it for fifteen minutes
-   *    before giving up, so the person sees a bot that stopped mid-sentence.
-   *  - A button was acknowledged with `deferUpdate`, which posted nothing.
-   *    `editReply` there rewrites the card they pressed, so the failure is said
-   *    BESIDE it as an ephemeral follow-up and the card is left alone.
-   *
-   * Its own failure is logged and swallowed: this runs inside the handler for a
-   * throw, and a second throw here would replace a message nobody got with a
-   * crash nobody sees.
+   * Its own failure is logged and swallowed: a second throw inside a throw
+   * handler replaces a message nobody got with a crash nobody sees.
    */
   private async confess(interaction: Interaction): Promise<void> {
     if (!interaction.isRepliable()) return;
@@ -235,8 +178,6 @@ export class InteractionsService implements OnApplicationBootstrap {
       this.log.error(`Could not say that it failed: ${String(err)}`);
     }
   }
-
-  // ── Slash commands ───────────────────────────────────────────────────────
 
   private async onCommand(
     interaction: ChatInputCommandInteraction,
@@ -265,8 +206,7 @@ export class InteractionsService implements OnApplicationBootstrap {
         caps,
         store: this.runtimes.store,
         // A command is already acknowledged by the time its reply exists, so a
-        // form here becomes words — see COMMAND_FORM_NOTES for why, and what
-        // gets said instead.
+        // form here becomes words — see {@link COMMAND_FORM_NOTES}.
         ...(formNote ? { formNote } : {}),
       }),
     });
@@ -277,8 +217,6 @@ export class InteractionsService implements OnApplicationBootstrap {
       await this.syncLiveCard(interaction, reply, ephemeral, target);
     }
   }
-
-  // ── Buttons ──────────────────────────────────────────────────────────────
 
   private async onButton(interaction: ButtonInteraction): Promise<void> {
     const runtime = this.runtimes.runtime;
@@ -303,7 +241,7 @@ export class InteractionsService implements OnApplicationBootstrap {
         target,
         caps,
         store: this.runtimes.store,
-        // Only when we deliberately did not defer — see FORM_DRAWING_ACTIONS.
+        // Only where we deliberately did not defer — see FORM_DRAWING_ACTIONS.
         ...(drawsForm ? { modalId: interaction.customId } : {}),
       }),
     });
@@ -321,18 +259,15 @@ export class InteractionsService implements OnApplicationBootstrap {
     }
   }
 
-  // ── Select menus ─────────────────────────────────────────────────────────
-
   private async onSelect(
     interaction: StringSelectMenuInteraction,
   ): Promise<void> {
     const runtime = this.runtimes.runtime;
 
-    // The action is the picked VALUE, never the menu's own custom id — one menu
-    // carries many actions, so routing on the component would route every row
-    // to the same place. The menu's id is a marker that decodes to nothing by
-    // design, so deciding the modal question from it would decide it wrongly
-    // for every row. See render/custom-id.ts.
+    // The picked VALUE, never the menu's own custom id: one menu carries many
+    // actions, and the menu's id is a marker that decodes to nothing by design
+    // (render/custom-id.ts) — so deciding the modal question from it decides it
+    // wrongly for every row.
     const actionId = interaction.values[0];
     const decoded = actionId ? decodeAction(actionId) : null;
     const drawsForm = decoded ? FORM_DRAWING_ACTIONS.has(decoded.kind) : false;
@@ -366,8 +301,6 @@ export class InteractionsService implements OnApplicationBootstrap {
     );
   }
 
-  // ── Modal submissions ────────────────────────────────────────────────────
-
   private async onModalSubmit(
     interaction: ModalSubmitInteraction,
   ): Promise<void> {
@@ -385,9 +318,9 @@ export class InteractionsService implements OnApplicationBootstrap {
 
     this.rememberHandle(interaction);
     const caps = capabilitiesFor(ephemeral);
-    // Text inputs only. Discord's modals have grown selects, checkboxes and file
-    // uploads; a core `BotForm` asks for text and numbers, so anything else on
-    // a submission is not something this bot put there.
+    // Text inputs only. Discord's modals have grown selects, checkboxes and
+    // file uploads; a core `BotForm` asks for text and numbers, so anything
+    // else on a submission is not something this bot put there.
     const values: Record<string, string> = {};
     for (const field of interaction.fields.fields.values()) {
       if (field.type === ComponentType.TextInput) {
@@ -410,17 +343,13 @@ export class InteractionsService implements OnApplicationBootstrap {
     });
   }
 
-  // ── Shared ───────────────────────────────────────────────────────────────
-
   /**
    * Open the modal a reply asked for — or say why one could not be.
    *
-   * The warning is the safety net under {@link FORM_DRAWING_ACTIONS}: if an
-   * action starts answering with a form and nobody adds it to that set, the ask
-   * still reaches the person as words (a core reply's `text` always carries the
-   * complete answer) and the log names the one line that would restore the
-   * modal. Silence here is how `/progress` shipped asking a question with
-   * nothing to type into.
+   * The warning is the safety net under {@link FORM_DRAWING_ACTIONS}: an action
+   * that starts answering with a form and is not added to that set still
+   * reaches the person as words, and the log names the one line that would
+   * restore the modal.
    */
   private async openModalOrWarn(
     interaction: ButtonInteraction | StringSelectMenuInteraction,
@@ -432,13 +361,11 @@ export class InteractionsService implements OnApplicationBootstrap {
     if (drawsForm) {
       const modal = renderModal(reply, actionId);
       if (modal) await interaction.showModal(modal);
-      // A form-drawing action that answered with a MESSAGE instead — the
-      // stale-target branch of `progress.pick`, say — has already been
-      // delivered by the relay, which opens the response itself when nothing
-      // has acknowledged yet (see InteractionRelayTarget.edit). So this is not
-      // the delivery path; it is the residual case where nothing was sent at
-      // all, and an interaction nobody answered shows the person an error.
-      // Acknowledging costs one call and removes that.
+      // A form-drawing action that answered with a MESSAGE instead has already
+      // been delivered by the relay, which opens the response itself when
+      // nothing has acknowledged yet (`InteractionRelayTarget.edit`). This is
+      // the residual case where nothing was sent at all, and an interaction
+      // nobody answered shows the person an error.
       else if (!interaction.deferred && !interaction.replied) {
         await interaction.deferUpdate();
       }
@@ -468,12 +395,9 @@ export class InteractionsService implements OnApplicationBootstrap {
     );
   }
 
-  /**
-   * Start or stop watching the focus card this interaction just drew.
-   *
-   * A reply with a card is a running session; one without is the timer having
-   * stopped, and a card nobody should keep editing.
-   */
+  /** Start or stop watching the focus card this interaction just drew. A reply
+   *  with a card is a running session; one without is a stopped timer, and a
+   *  card nobody should keep editing. */
   private async syncLiveCard(
     interaction: RepliableInteraction,
     reply: Reply,
@@ -487,11 +411,10 @@ export class InteractionsService implements OnApplicationBootstrap {
     const drawn = target.primaryMessage;
     if (!drawn) return;
     // The handle follows the SAME question as the reply's privacy, and has to:
-    // an ephemeral message exists only inside its interaction and can be
-    // reached for fifteen minutes through that webhook, while the real message
-    // a bot DM gets is fetchable and editable for as long as it exists. Reading
-    // this from anything but `ephemeral` would hand a webhook handle to a
-    // message that has a channel, or the reverse.
+    // an ephemeral message lives only inside its interaction and is reachable
+    // for fifteen minutes through that webhook, while a bot DM's real message
+    // is fetchable for as long as it exists. Reading this from anything but
+    // `ephemeral` hands a webhook handle to a message that has a channel.
     const handle: LiveCardHandle = ephemeral
       ? {
           kind: 'webhook',
@@ -503,14 +426,10 @@ export class InteractionsService implements OnApplicationBootstrap {
     await this.live.register(interaction.user.id, ephemeral, handle);
   }
 
-  /**
-   * The deployment, not the person, is misconfigured. Say so warmly and stop.
-   *
-   * It has to cope with both acknowledgement states: a form-drawing action is
-   * deliberately left un-deferred so a modal can still open, and `editReply` on
-   * an interaction nobody has answered yet fails — which would turn a
-   * configuration problem into silence.
-   */
+  /** The deployment, not the person, is misconfigured. Copes with both
+   *  acknowledgement states: a form-drawing action is deliberately left
+   *  un-deferred, and `editReply` on an unanswered interaction FAILS — which
+   *  would turn a configuration problem into silence. */
   private async apologise(interaction: RepliableInteraction): Promise<void> {
     const body = { content: NOT_CONFIGURED, embeds: [], components: [] };
     if (interaction.deferred || interaction.replied) {

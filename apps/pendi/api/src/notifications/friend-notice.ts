@@ -5,13 +5,9 @@ import type { NotificationsService } from './notifications.service';
 export type FriendNoticeKind = 'friendRequest' | 'friendAccepted';
 
 /**
- * Tell someone a friend request arrived, or that theirs was accepted.
- *
- * This lives here rather than on a service because BOTH doors onto a friendship
- * send it: `SocialService.request`/`accept` and the circles invite flow, which
- * turns a friend-only invite to a registered user into a real in-app request.
- * They had a copy each, so a change to the wording or the category only ever
- * landed on one of them. One sender, one voice.
+ * Tell someone a friend request arrived, or that theirs was accepted. A free
+ * function because BOTH doors onto a friendship send it — `SocialService` and
+ * the circles invite flow — and one sender is what keeps them one voice.
  *
  * Best-effort by contract: a push that cannot be sent must never fail the
  * friendship write that prompted it.

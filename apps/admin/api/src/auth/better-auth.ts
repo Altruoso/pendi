@@ -3,7 +3,6 @@ import { bearer } from 'better-auth/plugins';
 import { surrealAdapter } from '@pendi/surreal-better-auth';
 import type { Surreal } from 'surrealdb';
 
-/** DI token for the admin's (read-only) Better Auth instance. */
 export const ADMIN_BETTER_AUTH = Symbol('ADMIN_BETTER_AUTH');
 
 export interface AdminAuthDeps {
@@ -14,12 +13,10 @@ export interface AdminAuthDeps {
 }
 
 /**
- * A minimal Better Auth instance used ONLY to validate sessions via
- * `auth.api.getSession` — it never mounts routes, exposes sign-in/sign-up, or
- * sends mail (hence no `emailAndPassword`). Because it shares the main API's
- * secret and the same SurrealDB (where sessions are persisted), it can verify
- * the bearer token the admin web obtained by logging into the normal Pendi
- * backend. The allowlist check on top (AdminGuard) is what grants admin access.
+ * VALIDATES sessions and nothing else: it mounts no routes, exposes no
+ * sign-in/sign-up and sends no mail (hence no `emailAndPassword`). Sharing the
+ * main API's secret and SurrealDB is what lets it verify a bearer token minted
+ * there. Admin ACCESS is granted by `AdminGuard`'s allowlist, never by this.
  */
 export function createAdminAuth(deps: AdminAuthDeps) {
   return betterAuth({

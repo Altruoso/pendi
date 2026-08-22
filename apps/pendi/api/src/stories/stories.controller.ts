@@ -20,13 +20,13 @@ import {
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { StoriesService } from './stories.service';
 
-/** Ephemeral stories (24h, per-story audience ACL). All media is private S3. */
+/** Ephemeral stories, 24h, per-story audience ACL. All media is private. */
 @Controller('stories')
 @UseGuards(AuthGuard)
 export class StoriesController {
   constructor(private readonly stories: StoriesService) {}
 
-  /** Step 1 of posting a story: presign the media upload (direct PUT to S3). */
+  /** Step 1 of posting a story: presign the media upload. */
   @Post('presign')
   async presign(
     @Body() body: unknown,
@@ -37,7 +37,7 @@ export class StoriesController {
     return this.stories.presign(userId, parsed.data);
   }
 
-  /** Step 2: publish — set metadata + caption + audience and go live for 24h. */
+  /** Step 2: publish, and go live for 24h. */
   @Post('finalize')
   async finalize(
     @Body() body: unknown,
@@ -48,19 +48,16 @@ export class StoriesController {
     return this.stories.finalize(userId, parsed.data);
   }
 
-  /** The viewer's story feed (connections' active stories, grouped by author). */
   @Get('feed')
   async feed(@CurrentUserId() userId: string): Promise<StoryFeed> {
     return this.stories.feed(userId);
   }
 
-  /** The signed-in user's own active stories + viewer counts. */
   @Get('mine')
   async mine(@CurrentUserId() userId: string): Promise<MyStory> {
     return this.stories.mine(userId);
   }
 
-  /** One author's active slides the viewer is allowed to see. */
   @Get('author/:userId')
   async author(
     @Param('userId') authorId: string,
@@ -69,7 +66,6 @@ export class StoriesController {
     return this.stories.authorStory(userId, authorId);
   }
 
-  /** Mark a story seen (records a view receipt). */
   @Post(':id/seen')
   @HttpCode(204)
   async seen(
@@ -79,7 +75,6 @@ export class StoriesController {
     await this.stories.markSeen(userId, id);
   }
 
-  /** Delete one of your own stories. */
   @Delete(':id')
   @HttpCode(204)
   async remove(

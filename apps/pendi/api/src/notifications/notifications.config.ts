@@ -17,15 +17,13 @@ export interface VapidConfig {
   subject: string;
 }
 
-/**
- * Reads optional push-transport credentials from the environment. Each getter
- * returns null when its transport isn't configured, so senders disable cleanly.
- */
+/** Each getter answers null when its transport is unconfigured, which is how a
+ *  sender disables itself. */
 @Injectable()
 export class NotificationsConfig {
   constructor(private readonly cfg: ConfigService) {}
 
-  /** FCM service account: a file path, or the parsed JSON (raw or base64). */
+  /** A file path, or the parsed JSON — raw or base64. */
   fcmCredential(): string | Record<string, unknown> | null {
     const path = this.cfg.get<string>('FCM_SERVICE_ACCOUNT_PATH');
     if (path) return path; // firebase-admin's cert() reads a path string directly

@@ -1,7 +1,6 @@
 // Poly Haven (https://polyhaven.com) — free CC0 HDRIs + PBR textures, no API key.
-// The tree environment editor browses these and pulls the chosen file's URL into
-// the placement config (skyHdrUrl / groundTexUrl); the scene loads it at render.
-// Everything is client-side fetch against the public API + CDN.
+// The tree environment editor browses these and puts the chosen file's URL in the
+// placement config; the scene loads it at render. All client-side fetch.
 
 const API = 'https://api.polyhaven.com';
 

@@ -1,24 +1,18 @@
 /**
- * Containment-aware layout for a day view.
+ * Containment-aware layout for a day view: `lane-pack.ts` answers "which of these
+ * intervals collide?", and this answers "which sit INSIDE another?".
  *
- * `lane-pack.ts` answers "which of these intervals collide?" — a flat question.
- * This module answers the layered one: "which of these intervals sit INSIDE
- * another?", so a project session carved out of the commitment it is paired
- * `during` draws as a nested block instead of a second colliding lane.
- *
- * Containment is a HINT, never an invariant (see `PlanBlock.parentUid`). This
- * mirrors the stance the engine takes in `busyInside` (engine/src/projects.ts),
- * where the container is identified by TIME rather than by uid spelling:
+ * CONTAINMENT IS A HINT, NEVER AN INVARIANT (`PlanBlock.parentUid`), and the
+ * container is identified by TIME rather than uid spelling — the same stance
+ * `busyInside` (engine/src/projects.ts) takes:
  *
  *  - a declared `parentUid` counts only while the child is still inside that
- *    container's span (a child that has drifted out degrades to a sibling);
+ *    container's span; a child that drifted out degrades to a sibling;
  *  - a missing parent is never an error — it falls through to time;
- *  - with nothing declared, the tightest interval that encloses this one is
- *    the container;
- *  - anything unresolved renders exactly the way it does today.
+ *  - with nothing declared, the tightest enclosing interval is the container.
  *
- * Pure and framework-free, like `lane-pack.ts`, so it can be unit-tested
- * without a DOM.
+ * Pure and framework-free, like `lane-pack.ts`, so it can be unit-tested without
+ * a DOM.
  */
 import { lanePack, type Lane } from './lane-pack.js';
 
@@ -229,25 +223,20 @@ export interface Placement extends Lane {
 }
 
 /**
- * Lay the resolved tree out horizontally. Siblings (including root-level ones)
- * are packed against each other with the flat packer, inside their container's
- * box, so two children of the same commitment still split it side by side when
- * they genuinely overlap.
+ * Lay the resolved tree out horizontally, packing siblings against each other
+ * inside their container's box.
  *
- * The fractions returned here satisfy `child.left >= parent.left` and
- * `child.left + child.width <= parent.left + parent.width` exactly. A RENDERER
- * that then subtracts a fixed pixel indent owes the same guarantee back: a flat
- * `max(width - Npx, floor)` breaks it at narrow track widths, in both
- * directions at once (a negative width that CSS clamps to an invisible zero, or
- * a floor wider than the parent). Cap the indent as a share of `width` instead;
- * `day-timeline.svelte`'s `xStyle` is the reference.
+ * The fractions returned satisfy `child.left >= parent.left` and
+ * `child.left + child.width <= parent.left + parent.width` exactly, and A
+ * RENDERER SUBTRACTING A PIXEL INDENT OWES THAT GUARANTEE BACK: a flat
+ * `max(width - Npx, floor)` breaks it at narrow track widths in both directions
+ * at once. Cap the indent as a share of `width`; `day-timeline.svelte`'s
+ * `xStyle` is the reference.
  *
- * Pack the NOMINAL spans, always. A `window` block is drawn across a wider,
- * rounded span (see `precision.ts`), but that widening is a LABELLING device
- * and must never decide who collides with whom: pack the drawn spans and a day
- * of strictly sequential blocks — a day with no overlaps at all — chains into
- * one cluster and splits into columns that exist for no reason. The overhang
- * is drawn behind the blocks instead, where it costs nothing.
+ * PACK THE NOMINAL SPANS, ALWAYS. A `window` block is drawn across a wider,
+ * rounded span (`precision.ts`), but that widening is a LABELLING device and must
+ * never decide who collides with whom — pack the drawn spans and a day with no
+ * overlaps at all chains into one cluster and splits into columns for no reason.
  *
  * `spans` shorter than the containment is tolerated (missing entries lay out at
  * the origin) so a mid-update render can never throw.
@@ -307,20 +296,15 @@ export interface GutteredLayout {
 }
 
 /**
- * Push every child below its container's header row, on the SPANS.
+ * Push every child below its container's header row, ON THE SPANS — a child drawn
+ * over its container's own title is what #180's "keep the parent visible next to
+ * the sub-goal" rule exists to prevent, and it is the common case: an engine
+ * `during` session starts on its commitment's own minute.
  *
- * A child drawn on top of its container's own title is the failure #180's
- * "keep the parent visible next to the sub-goal" rule exists to prevent, and it
- * is the common case, not an edge one: an engine `during` session starts on its
- * commitment's own minute.
- *
- * Why here, and not at render time. Lanes pack the spans they are handed. Shift
- * only the pixels and two children starting a few minutes apart both clamp to
- * the same top while the packer, looking at unshifted spans, still says they do
- * not collide — `cols: 1` each, identical geometry, one completely covering the
- * other. Shift the spans first and the packer sees the collision it now really
- * is. Same reason the bottom is clamped here: a floor applied after a clamp
- * overrides the clamp, and the child hangs out of the box it is inside.
+ * Here and not at render time, because lanes pack the SPANS they are handed:
+ * shift only the pixels and two children minutes apart clamp to the same top
+ * while the packer still says they do not collide. The bottom is clamped here for
+ * the same reason — a floor applied after a clamp overrides the clamp.
  *
  * Feed the result straight to {@link packGeometry}.
  */

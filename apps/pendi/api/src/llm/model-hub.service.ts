@@ -18,18 +18,8 @@ import type {
   LlmUsage,
 } from './llm-provider';
 
-/**
- * The LLM features the hub routes. Each maps (below) to an ordered list of
- * (provider, model) candidates; the hub serves the first whose provider is
- * configured. Add a member here + a default route to bring another call site
- * under per-feature provider control.
- *
- * The single-shot classification calls run THROUGH the hub (`complete()`). The
- * streaming chat agent runs its own Anthropic-SDK loop (`@pendi/agent`) but
- * takes its model/provider DECISION from the hub via `route()` and its client
- * from `agentClient()` — so it shows up in the admin switch UI too. The
- * free-form copy generators still call Anthropic directly.
- */
+/** Each maps to an ordered candidate list below; the first keyed provider
+ *  serves. */
 export type LlmFeature = 'amenity-enrich' | 'game-classify' | 'chat';
 const FEATURES: LlmFeature[] = ['amenity-enrich', 'game-classify', 'chat'];
 
@@ -39,25 +29,19 @@ interface Route {
 }
 
 const PROVIDERS = ['anthropic', 'sarvam', 'openrouter'] as const;
-/** How long an admin route override is cached before re-reading the DB. */
 const OVERRIDES_TTL_MS = 15_000;
 
 /**
- * Routes each feature to providers and picks which one runs. Provider/model is
- * a config decision, not a code change: env sets the defaults, and an admin
- * override in the shared DB (read here, cached briefly) repoints a feature at
- * runtime. The non-preferred provider stays on as a fallback, and a fully
- * unconfigured feature returns null so callers use their deterministic floor —
- * AI is a feature, never a gate. Every call is metered (best-effort).
+ * Picks which provider runs each feature: env sets the defaults, an admin
+ * override repoints one at runtime. A fully unconfigured feature resolves to
+ * null so callers fall to their deterministic floor.
  */
 @Injectable()
 export class ModelHubService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ModelHubService.name);
   private readonly providers: Record<string, LlmProvider>;
   private readonly models: Record<string, string>;
-  /** Selectable models per provider (first = the default above) — published to
-   *  the admin console to feed its model pickers. Free text still wins there;
-   *  this is the curated menu, not a constraint. */
+  /** A curated menu, not a constraint: free text still wins in the picker. */
   private readonly catalogs: Record<string, string[]>;
   private readonly routes: Record<LlmFeature, Route[]>;
   private overrides: Record<string, LlmRouteOverride> = {};
@@ -71,15 +55,14 @@ export class ModelHubService implements OnApplicationBootstrap {
     openrouter: OpenRouterProvider,
     private readonly hub: LlmHubRepository,
     // Optional so the pure-unit spec can construct the hub without the billing
-    // graph; DI supplies it in the app (BillingModule is @Global).
+    // graph; DI always supplies it in the app (BillingModule is @Global).
     @Optional() private readonly entitlement?: EntitlementService,
   ) {
     this.providers = { anthropic, sarvam, openrouter };
 
-    // Each provider's model for classification-style calls.
-    // trim + `||` (not `??`): prod forwards these as `${VAR:-}`, i.e. an empty
-    // string when unset, which `??` would NOT replace — leaving an empty model
-    // name / provider that breaks the LLM call.
+    // trim + `||`, never `??`, on every env read in this constructor: prod
+    // forwards these as `${VAR:-}`, i.e. an empty string when unset, which `??`
+    // would not replace — leaving an empty model name that breaks the call.
     this.models = {
       anthropic:
         config.get<string>('PENDI_SUGGEST_MODEL')?.trim() || 'claude-haiku-4-5',
@@ -104,11 +87,8 @@ export class ModelHubService implements OnApplicationBootstrap {
       return ranked.map((p) => ({ provider: p, model: this.models[p] }));
     };
 
-    // Chat is the agentic, streaming, tool-using loop in @pendi/agent, driven
-    // through the Anthropic SDK — so its candidates are the providers that
-    // expose an Anthropic-Messages-compatible client (`agentClient`):
-    // OpenRouter (its /messages compat endpoint) and Anthropic itself. Each
-    // gets a stronger default model than the classification tier.
+    // Chat streams through one SDK, so only providers exposing a compatible
+    // client can be candidates for it.
     const chatModels: Record<string, string> = {
       openrouter:
         config.get<string>('PENDI_OPENROUTER_CHAT_MODEL')?.trim() ||
@@ -132,18 +112,10 @@ export class ModelHubService implements OnApplicationBootstrap {
       })),
     };
 
-    // Curated model menus. OpenRouter's is env-extendable (comma-separated) —
-    // any OpenRouter model id works there, this is just the picker's shortlist.
-    //
-    // Every id here is verified against BOTH paths a picked model can be put
-    // on: the Anthropic-compat `/messages` endpoint the chat loop streams
-    // through (with tools), and `/chat/completions` for the classify tier. A
-    // model can be listed in OpenRouter's catalog and still 404 on one of
-    // them, so appearing in `/api/v1/models` is not the check.
-    //
-    // The leading `~` on the DeepSeek Flash alias is part of the id, not a
-    // typo: that entry always redirects to the newest V4 Flash revision, where
-    // the dated ids pin one.
+    // Verify a new id on BOTH paths a picked model can serve — the streaming
+    // endpoint and the completions one — because a model can be in the catalog
+    // and still 404 on one of them. The leading `~` is part of an id, not a
+    // typo: it tracks the newest revision where the dated ids pin one.
     const orCatalog = (
       config.get<string>('PENDI_OPENROUTER_MODELS')?.trim() ||
       'openai/gpt-oss-120b,google/gemini-2.5-flash-lite,moonshotai/kimi-k2.6,z-ai/glm-5.2,~deepseek/deepseek-v4-flash-latest,deepseek/deepseek-v4-pro'
@@ -165,13 +137,9 @@ export class ModelHubService implements OnApplicationBootstrap {
   }
 
   /**
-   * Publish a capabilities snapshot (which providers are keyed + each feature's
-   * env default) so the admin console can render the switch UI without holding
-   * provider API keys. Best-effort — a DB hiccup must never block boot.
-   *
-   * Runs on `onApplicationBootstrap` (not `onModuleInit`) so the publish fires
-   * after DbService has connected — `onModuleInit` ordering across the global
-   * DbModule isn't guaranteed, and an early run threw "Pendi DB not connected".
+   * `onApplicationBootstrap` and not `onModuleInit`: ordering against the global
+   * DbModule isn't guaranteed there, and an early run throws "Pendi DB not
+   * connected". Best-effort besides — a DB hiccup must never block boot.
    */
   async onApplicationBootstrap(): Promise<void> {
     const providers: Record<
@@ -186,9 +154,8 @@ export class ModelHubService implements OnApplicationBootstrap {
       };
     }
     const defaults: Record<string, LlmRouteOverride> = {};
-    // Eligible providers per feature = its route candidates (preference order,
-    // de-duped). This is the single source of truth the admin UI uses to scope
-    // the per-feature provider picker — so chat only ever offers Anthropic.
+    // Scopes the admin UI's picker, so it can never offer a provider a feature
+    // cannot route to.
     const featureProviders: Record<string, string[]> = {};
     for (const f of FEATURES) {
       defaults[f] = this.routes[f][0];
@@ -208,8 +175,8 @@ export class ModelHubService implements OnApplicationBootstrap {
     }
   }
 
-  /** Whether a provider is among a feature's route candidates AND keyed —
-   *  e.g. Sarvam can never serve chat, however an override points. */
+  /** The candidate check is what stops an override pointing a feature at a
+   *  provider that cannot serve it — Sarvam can never serve chat. */
   private eligible(feature: LlmFeature, providerId: string): boolean {
     return (
       this.routes[feature].some((r) => r.provider === providerId) &&
@@ -217,7 +184,6 @@ export class ModelHubService implements OnApplicationBootstrap {
     );
   }
 
-  /** Default env candidate chain → first configured provider. */
   private resolveDefault(
     feature: LlmFeature,
   ): { provider: LlmProvider; model: string } | null {
@@ -228,12 +194,8 @@ export class ModelHubService implements OnApplicationBootstrap {
     return null;
   }
 
-  /**
-   * Resolution order: the feature's admin override → the admin-set GLOBAL
-   * default route (the dashboard's "default provider/model" switch) → the env
-   * candidate chain. Each admin layer applies only while its provider is
-   * eligible for THIS feature and keyed, so a stale row can't strand a feature.
-   */
+  /** Feature override → global default route → env chain. Each admin layer
+   *  applies only while eligible, so a stale row can't strand a feature. */
   private resolve(
     feature: LlmFeature,
     override?: LlmRouteOverride,
@@ -249,20 +211,14 @@ export class ModelHubService implements OnApplicationBootstrap {
     return this.resolveDefault(feature);
   }
 
-  /** Whether any provider can serve this feature (drives the AI-on/off flag).
-   *  Independent of the override — it only narrows which keyed provider runs. */
+  /** Drives the AI-on/off flag, so it deliberately ignores the override: an
+   *  override narrows which keyed provider runs, never whether one exists. */
   isAvailable(feature: LlmFeature): boolean {
     return this.resolveDefault(feature) !== null;
   }
 
-  /**
-   * The (provider, model) that would serve `feature` right now — the admin
-   * override when its provider is keyed, else the env/default route. Unlike
-   * `complete()`, this exposes only the routing DECISION (and runs nothing), for
-   * callers that drive their own client instead of the single-shot seam — e.g.
-   * the streaming chat agent in @pendi/agent. Returns null when no provider is
-   * configured for the feature.
-   */
+  /** The routing DECISION alone, running nothing, for callers that drive their
+   *  own client instead of the `complete()` seam. */
   async route(
     feature: LlmFeature,
   ): Promise<{ provider: string; model: string } | null> {
@@ -273,8 +229,6 @@ export class ModelHubService implements OnApplicationBootstrap {
       : null;
   }
 
-  /** Per-feature override map (+ the global default route), refreshed from the
-   *  DB at most every 15s. */
   private async currentOverrides(): Promise<Record<string, LlmRouteOverride>> {
     const now = Date.now();
     if (now - this.overridesAt < OVERRIDES_TTL_MS) return this.overrides;
@@ -289,21 +243,14 @@ export class ModelHubService implements OnApplicationBootstrap {
     return this.overrides;
   }
 
-  /**
-   * The Anthropic-Messages-compatible client for a provider the `chat` route
-   * resolved to (Anthropic natively; OpenRouter via its compat endpoint). Null
-   * for providers that can't drive the agent loop or aren't keyed.
-   */
+  /** Null for a provider that can't drive the agent loop, or isn't keyed. */
   agentClient(providerId: string): Anthropic | null {
     return this.providers[providerId]?.agentClient?.() ?? null;
   }
 
-  /**
-   * Run a completion for a feature. Returns null when no provider is configured
-   * — callers treat that exactly like "no API key" and use their deterministic
-   * floor. Provider/transport errors propagate so the caller's try/catch can
-   * fall back the same way. Every call is metered (best-effort, non-blocking).
-   */
+  /** Null means no provider is configured, which callers treat exactly like "no
+   *  API key". A provider or transport error PROPAGATES instead, so the caller's
+   *  catch can fall back the same way. */
   async complete(
     feature: LlmFeature,
     req: Omit<LlmRequest, 'model'>,
@@ -345,12 +292,8 @@ export class ModelHubService implements OnApplicationBootstrap {
     }
   }
 
-  /**
-   * Record one model call that ran OUTSIDE the hub — the streaming chat agent
-   * drives its own Anthropic client (`route()` supplies the model), so it can't
-   * meter through `complete()`. This lands its usage in the same metrics, so
-   * chat shows up in the admin dashboard next to the routed features.
-   */
+  /** For a hub-ROUTED feature whose call ran outside `complete()`, so it still
+   *  lands in the same metrics. */
   recordUsage(
     feature: LlmFeature,
     call: {
@@ -376,14 +319,8 @@ export class ModelHubService implements OnApplicationBootstrap {
     );
   }
 
-  /**
-   * Meter a DIRECT-provider call (suggest / motivation / exam & project prefill /
-   * plan assess) that drives its own Anthropic client instead of routing through
-   * `complete()`. Lands the tokens in the admin metric AND — when a `userId` is
-   * passed — the user's rolling paywall budget, so these features can no longer
-   * burn entitlement without being counted. `feature` is a free label because
-   * these aren't hub-routed, so they need no `Route`.
-   */
+  /** For a call that never goes near the hub; without this it burns entitlement
+   *  uncounted. `feature` is a free label because these have no `Route`. */
   recordDirectUsage(
     feature: string,
     call: {
@@ -407,7 +344,6 @@ export class ModelHubService implements OnApplicationBootstrap {
     );
   }
 
-  /** Fire-and-forget metric write — never delays or fails a call. */
   private meter(
     feature: string,
     provider: string,
@@ -430,16 +366,12 @@ export class ModelHubService implements OnApplicationBootstrap {
         day,
       })
       .catch((err: unknown) =>
-        // Never blocks a classification, but log it — a silently-swallowed
-        // write once hid the metrics from ever landing at all.
         this.logger.warn(
           `Could not record model-hub metric: ${(err as Error).message}`,
         ),
       );
-    // Per-user token metering for the paywall's rolling budget — best-effort +
-    // non-blocking, exactly like the global metric above. Only when a userId is
-    // threaded through. A failed write must NOT be swallowed silently: an unlogged
-    // drop under-counts a user's budget and lets them exceed their tier unseen.
+    // Best-effort, but never SILENT: a dropped token count under-counts a
+    // user's budget and lets them exceed their tier unseen.
     if (userId) {
       void this.entitlement
         ?.recordTokens(

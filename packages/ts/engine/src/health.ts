@@ -27,9 +27,8 @@ export function sleepNeedMin(age: number): number {
   return 480;
 }
 
-// Debt is a recency-weighted shortfall: last night counts fully, a night
-// `DEBT_HALF_LIFE_NIGHTS` ago counts half (Van Dongen 2003 — restriction
-// accumulates, recovery washes old debt out). Index saturates at 10 h.
+// Recency-weighted shortfall: last night counts fully, a night this far back
+// counts half (Van Dongen 2003). The index saturates at DEBT_FULL_HOURS.
 const DEBT_HALF_LIFE_NIGHTS = 5;
 const DEBT_FULL_HOURS = 10;
 const DEBT_WINDOW_NIGHTS = 14;
@@ -83,10 +82,8 @@ function mainSessionPerDay(
 }
 
 /**
- * Sessions → per-night totals. A session belongs to the local day it *ends*
- * (the 23:30→07:10 night is "today"). Phones and watches both record the
- * same night, so totals are grouped per source and the richest source wins
- * per day — never summed across sources.
+ * Sessions → per-night totals. A session belongs to the local day it **ends**,
+ * so the 23:30→07:10 night is "today".
  */
 export function nightsFromSessions(
   sessions: SleepSessionLike[],
@@ -128,8 +125,8 @@ export function nightsFromSessions(
     if (deep + rem > 0) cur.staged = true;
     bySource.set(key, cur);
   }
-  // Richest source wins the night WHOLE - totals and breakdown travel
-  // together, never mixed across sources.
+  // A phone and a watch both record the same night, so the richest source wins
+  // it WHOLE — totals and breakdown travel together, never summed across them.
   const byDate = new Map<string, Tally>();
   for (const [key, tally] of bySource) {
     const date = key.slice(0, key.indexOf(" "));
@@ -174,8 +171,7 @@ export function computeSleepDebt(
   }
   const hours = weightedDebtMin / 60;
 
-  // Trend: mean shortfall over the newest 7 vs the 7 before (needs ≥10
-  // nights to say anything; otherwise "steady").
+  // Newest 7 vs the 7 before; under 10 nights it stays "steady".
   let trend: SleepDebt["trend"] = "steady";
   if (sorted.length >= 10) {
     const shortfall = (n: HealthNight) => Math.max(0, need - n.asleepMin);
@@ -207,11 +203,9 @@ function median(xs: number[]): number {
 }
 
 /**
- * Robust center of clock times (minutes mod 1440) — clock arithmetic wraps,
- * so 23:30 and 00:30 must center on 00:00, never 12:00. Circular mean
- * (atan2 of the summed unit vectors) finds the neighborhood; re-centering
- * every sample to ±720 min around it and taking the plain median makes the
- * estimate outlier-robust. `spreadMin` is the median absolute deviation.
+ * Robust center of clock times (minutes mod 1440). **Clock arithmetic wraps**,
+ * so 23:30 and 00:30 must center on 00:00, never 12:00 — hence the circular
+ * mean before the median. `spreadMin` is the median absolute deviation.
  */
 export function circularCenterMin(minutes: number[]): {
   center: number;
@@ -233,17 +227,14 @@ export function circularCenterMin(minutes: number[]): {
   return { center: Math.round(center), spreadMin };
 }
 
-// Pattern stability — enough consistent nights to re-anchor the physiology.
 const PATTERN_MIN_NIGHTS = 5;
 const PATTERN_MAX_SPREAD_MIN = 90;
 /** Onset clusters this far apart (each ≥2 nights) → the schedule flips. */
 const FLIP_GAP_MIN = 180;
 
 /**
- * Detects a bimodal onset pattern — shift-night sleep vs days-off sleep.
- * Recenter the onsets around their circular mean, sort, and look for the
- * largest gap: a ≥3 h split with at least two nights on each side means the
- * schedule flips (and the body clock never settles).
+ * A bimodal onset pattern — shift-night sleep vs days-off sleep. Needs at least
+ * two nights on EACH side of the gap, so one odd night is not a flip.
  */
 function detectFlipping(onsets: number[]): boolean {
   if (onsets.length < 4) return false;
@@ -267,9 +258,8 @@ function detectFlipping(onsets: number[]): boolean {
 
 /**
  * The observed sleep rhythm from per-night main-session onset/wake clocks.
- * Returns undefined below 3 nights (not even worth showing); `stable` flips
- * at ≥5 nights with ≤90 min spread on BOTH onset and wake. `spreadMin` and
- * `flipping` feed the entrainment estimate (§2d).
+ * **Undefined below 3 nights** — not enough to show at all — and `stable`
+ * requires the spread bound on BOTH onset and wake, never just one.
  */
 export function sleepPatternFrom(
   clocks: { onsetMin: number; wakeMin: number }[],
@@ -337,8 +327,6 @@ export function buildHealthSnapshot(
   const sessions = inputs.sleepSessions ?? [];
   const nights = nightsFromSessions(sessions, tzOffsetMin);
 
-  // The observed rhythm: circular medians of the main session's onset/wake
-  // clocks per day — what the physiology re-anchors on when stable.
   const mains = mainSessionPerDay(sessions, tzOffsetMin);
   const pattern = sleepPatternFrom(
     [...mains.values()].map((s) => ({
@@ -347,9 +335,8 @@ export function buildHealthSnapshot(
     })),
   );
 
-  // Last night = the longest session ending today; anything that *starts*
-  // after that night ends is a nap. Pre-main fragments (a broken night) stay
-  // part of the night via the per-source totals above.
+  // A nap is anything that STARTS after last night ends, so the fragments of a
+  // broken night stay part of the night via the per-source totals above.
   let lastNight: HealthLastNight | undefined;
   const naps: HealthNap[] = [];
   const todays = sessions.filter(
@@ -385,10 +372,9 @@ export function buildHealthSnapshot(
       kcal: w.calories,
     }));
 
-  // The activity ledger, one row per local day: logged workout minutes and
-  // the step-derived moderate-walking floor (~100 steps/min, Tudor-Locke
-  // 2018) — whichever is larger speaks. Steps record themselves; nobody
-  // should have to hand-log a walk for the movement chart to see it.
+  // One row per local day: logged workout minutes vs the step-derived
+  // moderate-walking floor (Tudor-Locke 2018), **whichever is LARGER** — steps
+  // record themselves, so nobody hand-logs a walk to be seen.
   const byDay = new Map<string, { sessions: number; workoutMin: number }>();
   for (const w of inputs.workouts ?? []) {
     if (w.end <= w.start) continue;

@@ -1,8 +1,7 @@
 <script lang="ts">
-	// Public, non-auth-gated Terms of Service. Rendered by thin /terms routes in
-	// both the web and native shells, and linked from the signup consent
-	// checkbox + Settings → About. Plain-language starting point — have it
-	// reviewed by counsel before relying on it.
+	// Public, non-auth-gated Terms of Service, rendered by thin /terms routes in
+	// both shells. A plain-language starting point — have it reviewed by counsel
+	// before relying on it.
 	import { resolve } from '$app/paths';
 	const effectiveDate = '19 June 2026';
 	const contactEmail = 'pr@altruoso.com';

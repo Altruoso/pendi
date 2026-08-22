@@ -1,11 +1,9 @@
 import { BaseRepository } from "../base.repository";
 
 /**
- * A media attachment stored on a message row. Provider-neutral (mirrors the
- * `MessageMedia` wire shape in @pendi/types) and kept as a local interface so
- * the data layer stays decoupled from the types package — like the flat reply
- * snapshot fields below. The `message` table is SCHEMALESS, so this needs no
- * migration; `SELECT *` round-trips it.
+ * A media attachment stored on a message row, mirroring the `MessageMedia` wire
+ * shape. The `message` table is SCHEMALESS, so this needs no migration and
+ * `SELECT *` round-trips it.
  */
 export interface MessageMediaRow {
   kind:
@@ -67,17 +65,14 @@ export interface MessageRow {
   sender: string;
   /** May be empty for an attachment-only message. */
   text: string;
-  /** Attachments (Klipy picks + user uploads). */
   attachments?: MessageMediaRow[];
   /** Frozen snapshots of the parent message(s) this one replies to. */
   replyTos?: MessageReplyRow[];
-  /** Resolved link previews (filled async after send). */
+  /** Resolved link previews, filled ASYNC after the send. */
   embeds?: MessageEmbedRow[];
   /** Author explicitly removed previews — async resolution must not re-add them. */
   embedsCleared?: boolean;
-  /** Set once edited. */
   editedAt?: string;
-  /** Soft-delete tombstone. */
   deleted?: boolean;
   deletedAt?: string;
   deletedBy?: string;
@@ -107,11 +102,8 @@ export class MessageRepository extends BaseRepository {
     return created as unknown as MessageRow;
   }
 
-  /**
-   * Merge a partial patch onto a message — used for edit (text/editedAt),
-   * soft-delete (deleted/deletedAt/deletedBy), and embed resolution (embeds).
-   * Undefined keys are dropped so we never write nulls. Returns the updated row.
-   */
+  /** Merge a partial patch onto a message. Undefined keys are dropped, so a
+   *  null is never written. */
   async update(
     id: string,
     patch: Partial<Omit<MessageRow, "id">>,
@@ -151,7 +143,6 @@ export class MessageRepository extends BaseRepository {
     return { rows: list.reverse(), hasMore };
   }
 
-  /** A single message by its record id, or null. */
   async byId(id: string): Promise<MessageRow | null> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM type::record('message', $id);`,
@@ -160,7 +151,6 @@ export class MessageRepository extends BaseRepository {
     return (this.plain(rows?.[0]) as MessageRow | null) ?? null;
   }
 
-  /** The most recent message in a conversation, or null. */
   async lastMessage(conversationId: string): Promise<MessageRow | null> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM message
@@ -196,10 +186,9 @@ export class MessageRepository extends BaseRepository {
     await this.db.query(`DELETE message WHERE sender = $uid;`, { uid: userId });
   }
 
-  /** Messages the user SENT within a UTC-ISO window — for per-day tracker
-   *  derivation (the caller buckets `createdAt` by local day). Optionally scoped
-   *  to one conversation (a specific DM/circle). Returns raw timestamps + the
-   *  conversation id so a "distinct people talked to" count is derivable. */
+  /** Messages the user SENT within a UTC-ISO window. Timestamps come back RAW
+   *  because the caller buckets them by LOCAL day, and the conversation id rides
+   *  along so "distinct people talked to" is derivable. */
   async sentBetween(
     userId: string,
     fromTs: string,
@@ -223,10 +212,9 @@ export class MessageRepository extends BaseRepository {
       }));
   }
 
-  /** Messages OTHERS sent to the user's conversations within a UTC-ISO window —
-   *  the inbound mirror of `sentBetween` (same tracker derivation, opposite
-   *  direction). Scoping to one conversation is how "messages they've sent me"
-   *  stays one person's: a DM has exactly two senders. */
+  /** The inbound mirror of {@link sentBetween}. Scoping to ONE conversation is
+   *  how "messages they've sent me" stays one person's: a DM has exactly two
+   *  senders. */
   async receivedBetween(
     userId: string,
     fromTs: string,
@@ -253,7 +241,8 @@ export class MessageRepository extends BaseRepository {
 
 /**
  * Per-user, per-conversation read marker. Composite NATURAL id
- * `[userId, conversationId]` → idempotent upsert, point-read by id, no index.
+ * `[userId, conversationId]`, so the upsert is idempotent and the read is a
+ * point-read needing no index.
  */
 export class ConversationReadRepository extends BaseRepository {
   protected tableName = "conversation_read";

@@ -1,81 +1,17 @@
 <script lang="ts">
-	// "Project time" — the day's ONE project, at today's layer.
+	// "Project time" — the day's ONE project, at today's layer: the step today is
+	// for, the project it serves, where the session sits, what is waited on, and
+	// what has gone in. DESIGN.md §"The tier ladder" and §"Content rules" are the
+	// layout calibration; DESIGN.md §"How a widget spends its vertical surplus" is
+	// the three-way split this body is built on.
 	//
-	// It shows: the step today is for, the project it serves (the parent, always
-	// visible next to its sub-goal), where in the day that session lives, what the
-	// person waits on, and what they have actually put in. That is the whole
-	// surface. It never shows a second project, a count of active projects, a
-	// completion percentage, a health grade, or a countdown to a target date — see
-	// focal.ts for the studies behind each of those omissions
+	// WHAT IT DELIBERATELY NEVER SHOWS: a second project, a count of active
+	// projects, a completion percentage, a health grade, or a countdown to a target
+	// date. `focal.ts` carries the study behind each omission
 	// (docs/WELLBEING_EVIDENCE.md §4.1, §4.3, §4.4, §4.5, §4.8).
 	//
 	// Register-aware, like every time-bearing surface: a passion project's session
 	// gets a window and no tally, an obligation's gets its clock (§4.2, §4.1).
-	//
-	// ── The layout ladder (DESIGN.md, "Widgets") ──────────────────────────────
-	// ONE composition, sized by the MEASURED box the shell hands it — never by the
-	// size token, which is what used to paint the one-row `wide` layout inside the
-	// 616 × 300 box a 744 board hands a 2×1 (11% of it covered) and the tile layout
-	// inside a 300 × 300 one:
-	//
-	//   the project      · one truncated line, the parent this step serves
-	//   THE STEP         · the headline, in a panel carrying the session's kind
-	//                      as an accent, clamped to the lines the box can hold,
-	//                      with the person's own note under it wherever it fits
-	//   the facts        · `rowsIn` says how many single-line rows fit WHOLE, in
-	//                      decision order: when it sits, what it waits on, what
-	//                      you put in — then the queue behind it if rows remain
-	//
-	// The step is the headline and the project the label above it because the step
-	// is the actionable fact (rule 2) — the parent stays beside it so the sub-goal
-	// is never severed from what it serves, which is the only thing focal.ts asks.
-	//
-	// ── How the surplus is spent (rule 3/6) ────────────────────────────────────
-	// A box is nearly always taller than one project's worth of facts, and there
-	// are three wrong answers to that. Stretching the tinted panel gave a
-	// 616 × 932 tower one rectangle 642 px tall around a single line of text.
-	// Anchoring two groups to the two edges (`justify-between` over a `shrink-0`
-	// subject and a `shrink-0` fact block) replaced it with a 600 px HOLE — and
-	// passed the gallery's fill probe by construction, because that probe scores
-	// the bounding box of the leaves and two edge-pinned lumps span it perfectly.
-	// Spreading FLAT children with `justify-between` fixed the hole and broke the
-	// composition instead: the residual went to every leaf equally, so "Then" sat
-	// as far from its own first step as two unrelated facts sat from each other,
-	// and a heading that far from its list is not a heading. DESIGN.md § Layout
-	// is explicit the other way — section gaps > intra-section gaps. So the
-	// surplus is spent, in this order:
-	//
-	//   1. MORE TO SAY. The note, the queue and the facts are gated on the room
-	//      that is really there (`rowsIn`), never on the token or on a width flag:
-	//      a 159 × 509 column has the height for the road ahead, and the queue
-	//      used to be refused it for being one cell wide.
-	//   2. BIGGER TO SAY IT. {@link SCALES} is ONE type ramp for the whole
-	//      composition and the step on it is CHOSEN BY FITTING — the largest at
-	//      which everything still fits whole, on BOTH axes ({@link oneLiners}).
-	//      A 616 × 616 block ends up with a 36 px headline where the tier table
-	//      alone said 18, which is the difference between a panel and a postage
-	//      stamp in the corner of it.
-	//   3. THE AIR, DIVIDED BY THE ROW — not poured into two holes. The body is
-	//      three blocks: the subject (project line + panel), the facts, the road
-	//      ahead ("Then" + its steps). Handing the whole residual to the two group
-	//      BOUNDARIES filled the box on paper and produced a 300 × 932 column that
-	//      was 68% ink-free gutter — two 320 px voids with three tiny clusters
-	//      marooned between them, which the reach probe scores 100% and the band
-	//      probe under-reads because it only reports the TALLEST single strip.
-	//      Capping the gutters is not the answer either: the remainder then falls
-	//      at the bottom as one void bigger than either it replaced.
-	//      So every ROW grows too. Each row and each gutter takes an equal share of
-	//      the free space (`flex-grow`, so CSS divides what is really left rather
-	//      than what this file predicted): a row's text stays centred in a taller
-	//      box, and because a row's growth lands half above and half below its
-	//      text, a group boundary ends up almost exactly TWICE an intra-group gap
-	//      — the ratio DESIGN.md § Layout asks for, arrived at rather than
-	//      asserted. Nothing is capped, so nothing is left over.
-	//
-	// Everything that leaves a compact box is still on the tile one size up; there
-	// is no control here to drop, because the widget's one action is "open this
-	// project", which the whole tile performs at every size (the header's chevron
-	// affords it, and the body draws its own where the header is too narrow to).
 	import type { Component } from 'svelte';
 	import type { ProjectStep } from '@pendi/types';
 	import type { WidgetProps } from '../../types.js';
@@ -120,7 +56,6 @@
 	const hasProjects = $derived((ctx.projects?.list.length ?? 0) > 0);
 	const loading = $derived(ctx.planLoading && !ctx.plan);
 
-	// ── When it lives, said in the block's own register ────────────────────────
 	const clockOf = (iso: string) => {
 		const h = Number(iso.slice(11, 13));
 		const m = iso.slice(14, 16);
@@ -152,15 +87,10 @@
 	 *  enjoyment, and opting in does not protect against it. */
 	const loggedMin = $derived(focal?.measurable ? focal.loggedTodayMin : 0);
 	/**
-	 * The road ahead, MINUS whatever is already named as a blocker.
-	 *
-	 * `focal.blockers` are step titles read off the block, and `focal.upcoming` is
-	 * every unstarted non-focal step — so the step you are waiting on is BOTH the
-	 * "Waiting on X" fact and, without this, the first "Then" row. That is the
-	 * same string printed twice on a 159 px column where it costs two of seven
-	 * rows, and rule 2 asks for the top N FACTS: a repeated string is not a second
-	 * fact. The blocker keeps the higher-ranked row it already has; the road ahead
-	 * starts after it.
+	 * The road ahead, MINUS whatever is already named as a blocker — the step you
+	 * are waiting on is otherwise both the "Waiting on X" fact and the first "Then"
+	 * row, which costs two of a 159 px column's seven rows to say one thing. The
+	 * blocker keeps the higher-ranked row it already has.
 	 */
 	const upcoming = $derived<ProjectStep[]>(
 		(focal?.upcoming ?? []).filter((s) => !blockers.includes(plain(s.title)))
@@ -179,8 +109,6 @@
 	/** The opener's accessible name says WHICH of the two things a press does, so
 	 *  the affordance is never one gesture meaning two things unannounced. */
 	const openLabel = $derived(ctx.openProject ? 'Open the project' : 'Show on the timeline');
-
-	// ── The facts, in decision order ───────────────────────────────────────────
 
 	/** One single-line row under (or beside) the step, in both of the forms it
 	 *  knows how to say itself. */
@@ -211,13 +139,10 @@
 	}
 
 	/**
-	 * The facts, both ways round. WHICH form a row uses is decided later, by
-	 * whether the long one fits on one line in the column it lands in
-	 * ({@link layoutFor}) — never by a width flag. `box.wide` was a proxy for
-	 * "is there room for the framing", and a proxy that answers on the cell's
-	 * width cannot see that the type has since grown: it is what put
-	 * "Waiting on Shoot th…" on a 300 px column while the 300 px TILE above it
-	 * showed the same fact whole.
+	 * The facts, both ways round. WHICH form a row uses is decided by whether the
+	 * long one fits on ONE LINE in the column it lands in ({@link layoutFor}),
+	 * never by a width flag — a flag answers on the cell's width and cannot see
+	 * that the type has since grown.
 	 */
 	const factsOf = $derived.by<Fact[]>(() => {
 		if (!focal) return [];
@@ -243,13 +168,10 @@
 			rows.push({ key: 'when', icon: Clock3, long: 'No time set yet' });
 		}
 		// The dependency is named, not hidden: a step severed from what it waits on
-		// is the one that gets delayed forever (§0.0). Its short form drops the
-		// PREFIX and never a blocker: "Waiting on " is 11 characters of an ~98 px
-		// line, and spending them on the framing truncated the blocker's own name
-		// away ("Waiting on S…") — a row that costs a row and delivers nothing.
-		// Rule 5 governs how a fact is cut, not whether what survives still IS the
-		// fact. The `Link2` icon says "waiting on" to a sighted reader; `lead` says
-		// it to everyone else.
+		// is the one that gets delayed forever (§0.0). The short form drops the
+		// PREFIX and never a blocker — "Waiting on " is 11 characters of an ~98 px
+		// line, and spending them truncates the blocker's own name away. Rule 5
+		// governs how a fact is cut, not whether what survives still IS the fact.
 		if (blockers.length)
 			rows.push({
 				key: 'waiting',
@@ -259,11 +181,9 @@
 				lead: 'Waiting on'
 			});
 		// "today" is the first word off the end of this row on one cell of width
-		// ("45m logged to…"), and losing a row's last word to an ellipsis is the
-		// same rule-2 failure as losing the blocker's name to its prefix. It is
-		// also the least of the three facts: the board is already showing ONE day
-		// and says which in its own header. So a narrow row says the datum and the
-		// verb, and a listener still gets the day.
+		// ("45m logged to…") and the least of the three facts — the board already
+		// shows ONE day and says which in its own header. `tail` keeps it for a
+		// listener.
 		if (loggedMin > 0) {
 			const logged = `${shortDuration(loggedMin)} logged`;
 			rows.push({
@@ -277,10 +197,9 @@
 		return rows;
 	});
 
-	// ── Type and geometry ──────────────────────────────────────────────────────
-	// ONE ramp for the whole composition, and every step carries the pixels it
+	// ONE type ramp for the whole composition, and every rung carries the pixels it
 	// really is: the fit below is arithmetic, and a class the arithmetic disagrees
-	// with is exactly how a layout overflows.
+	// with is how a layout overflows.
 
 	/** One rung of the ramp — the step title, everything else, and the panel that
 	 *  holds them. Line boxes are rounded UP off the step's own leading
@@ -315,11 +234,10 @@
 	}
 
 	/**
-	 * The ramp, smallest → largest. Rungs 0–3 ARE the old per-tier table (a rail's
-	 * `text-xs`, a micro's `text-sm`, a card's `text-base`, a rich's `text-lg`), so
-	 * every box keeps at least the type it had; 4–7 are what a box the tier ladder
+	 * The ramp, smallest → largest. Rungs 0–3 are the per-tier floors (a rail's
+	 * `text-xs` through a rich's `text-lg`); 4–7 are what a box the tier ladder
 	 * cannot tell apart — a 264 × 404 phone tower and a 616 × 932 iPad one are both
-	 * past `card` — gets to grow into.
+	 * past `card` — grows into.
 	 *
 	 * Static class strings, so the Tailwind scanner sees every one.
 	 */
@@ -491,14 +409,9 @@
 	 * Average glyph advance as a share of the type size, for estimating where a
 	 * HEADING wraps without measuring it.
 	 *
-	 * Deliberately GENEROUS (Inter measures ~0.50 for this copy; the app also ships
-	 * Atkinson and OpenDyslexic, which measure ~0.75). Erring wide can only
-	 * over-count lines, which can only choose a SMALLER rung — so a bad estimate
-	 * under-fills by a step and can never clip. The clamp the panel is finally
-	 * given is computed from the room that is really left, not from this. The step
-	 * title also renders in `font-display` above `card`, a different face again,
-	 * which is the other reason this one stays an estimate: it is a height budget
-	 * with a safe direction to be wrong in, not a verdict about a row's text.
+	 * Deliberately GENEROUS (Inter measures ~0.50 for this copy, OpenDyslexic
+	 * ~0.75). Erring wide can only over-count lines, which can only choose a
+	 * SMALLER rung — so a bad estimate under-fills by a step and can never clip.
 	 *
 	 * A ROW'S FIT is not estimated at all — see {@link fitProbes}.
 	 */
@@ -527,24 +440,15 @@
 	 * face the person is reading, at the type class the row will really be drawn
 	 * in.
 	 *
-	 * An average advance cannot answer this question, and no slack constant can
-	 * rescue it, because THE ERROR IS PER STRING RATHER THAN GLOBAL. A sample
-	 * mixing narrow and wide letters measured ~4% lighter than "Waiting on Shoot
-	 * the process photos", so a sample-derived advance said a 334 px row fitted
-	 * when it missed by a character and a half: the 334 × 509 tower printed
-	 * "Waiting on Shoot the process phot…" while the 334 × 334 block ABOVE it
-	 * printed the same fact whole. That is the rule-2 inversion this gate exists to
-	 * stop — a taller box showing less — and widening the slack to cover it costs
-	 * Inter the framing on rows with room to spare, while narrowing it costs
-	 * OpenDyslexic the blocker's name. Both directions are wrong at once because
-	 * the quantity being approximated is not a constant.
+	 * No slack constant rescues an average advance here, because THE ERROR IS PER
+	 * STRING RATHER THAN GLOBAL: widening it to admit "Waiting on Shoot the process
+	 * photos" costs Inter the framing on rows with room to spare, and narrowing it
+	 * costs OpenDyslexic the blocker's name. Both directions are wrong at once.
 	 *
-	 * So the strings are asked instead of modelled. Each renders once per type
-	 * class the ramp can put it on, in a hidden zero-box probe, and the layout
-	 * reads back real widths — a ResizeObserver catches the person switching faces
-	 * in settings and `document.fonts.ready` catches a webfont landing after first
-	 * paint. Until any of that has happened {@link PRE_MEASURE_ADVANCE} stands, so
-	 * SSR and the first frame still render something sane.
+	 * So the strings are asked instead. Each renders once per type class the ramp
+	 * can put it on, in a hidden zero-box probe; a ResizeObserver catches a face
+	 * switched in settings and `document.fonts.ready` a webfont landing after first
+	 * paint. Until then {@link PRE_MEASURE_ADVANCE} stands.
 	 */
 	interface FitProbe {
 		text: string;
@@ -673,7 +577,6 @@
 		const mainW = split ? box.w * (1 - SPLIT_QUEUE) - SPLIT_GAP_PX : box.w;
 		const queueW = split ? box.w * SPLIT_QUEUE : box.w;
 
-		// ── What to say ──────────────────────────────────────────────────────────
 		// TWO floors under the step, because the facts and the queue do not outrank
 		// it equally. A box two grid cells across renders a normal step title on ONE
 		// line, so on a 264 × 124 strip the facts may have the second — reserving two
@@ -711,20 +614,15 @@
 		 *  they cost this one nothing). */
 		const roadRows = (q: number) => (split || !q ? 0 : q + 1);
 
-		// ── How big to say it ────────────────────────────────────────────────────
 		/** A group of `n` single-line rows, welded at the intra-group gap. */
 		const groupH = (s: Scale, n: number) => (n ? n * s.row + (n - 1) * s.gap : 0);
 		/** The height the whole composition occupies on rung `s`. */
 		const measure = (s: Scale, withNote: boolean, nFacts: number, nRoad: number) => {
 			const textW = Math.max(24, mainW - 2 * s.padX - (block ? BAR_PX : 0));
 			const titleLines = Math.min(CLAMP.length, wrapLines(stepTitle || NO_STEP, s.headPx, textW));
-			// The note is budgeted at its CLAMP, never at the estimate. Every other
-			// box in this layout is bounded — the rows carry an explicit height, and
-			// `lines` below is derived from the room that is left — so the note is
-			// the one term a wrong guess could overflow, and {@link AVG_ADVANCE} sits
-			// well under the widest face the app ships. Reserving
-			// the clamp costs a line of budget on a short note and cannot clip on any
-			// face the app ships.
+			// The note is budgeted at its CLAMP, never at the estimate: every other
+			// term here is bounded, so it is the one a wrong guess could overflow.
+			// Reserving the clamp costs a line on a short note and cannot clip.
 			const noteLines = withNote ? NOTE_MAX_LINES : 0;
 			const panel =
 				2 * s.padY + titleLines * s.headLine + (noteLines ? s.gap + noteLines * s.bodyLine : 0);
@@ -734,14 +632,9 @@
 		};
 
 		// The note is the step in the person's own words — content, so it is decided
-		// before any type step and it OUTRANKS THE QUEUE, which this file has always
-		// called the last thing in and the first thing out: a note about the thing
-		// you are doing beats one more line of the road behind it. So the queue gives
-		// rows back until the note fits, and only then does the note give up.
-		// (It can only get harder as the type grows, so the tier's own rung is the
-		// whole question.) The old gate asked for `card` AND two title lines' worth
-		// of room it then did not use, which dropped it from a 334 × 334 block whose
-		// panel was two thirds empty.
+		// before any type step, and it OUTRANKS THE QUEUE: the queue gives rows back
+		// until the note fits, and only then does the note give up. Decided at the
+		// tier's own rung, since it can only get harder as the type grows.
 		let note = false;
 		if (noteText && stepTitle) {
 			for (let q = queue.length; q >= 0; q--) {
@@ -756,20 +649,13 @@
 
 		/**
 		 * Rule 2 on the OTHER axis: does every row this rung will draw still say
-		 * itself on ONE line?
+		 * itself on ONE line? Growth may buy bigger words; it may not buy them by
+		 * cutting the datum, or a TALLER box at the same width shows LESS.
 		 *
-		 * Height alone used to decide growth, so a TALLER box at the SAME width
-		 * showed LESS — a 300 × 932 column ellipsised "Waiting on Shoot th…" while
-		 * the 300 × 300 tile above it printed the whole fact, and OpenDyslexic lost
-		 * the blocker's name outright. Growth may buy bigger words; it may not buy
-		 * them by cutting the datum. Truncation a rung ALREADY has at the tier's own
-		 * floor is rule 5 working as designed and never vetoes growth — what is
-		 * forbidden is truncation that growth CREATES.
-		 *
-		 * The verdict is the string's REAL width in the face on screen
-		 * ({@link fitProbes}), not an average advance: the error in an average is
-		 * per-string, so it is a few per cent either way on every row at once, and
-		 * this row missed by 0.5% of its column.
+		 * Truncation a rung ALREADY has at the tier's own floor is rule 5 working as
+		 * designed and never vetoes growth — what is forbidden is truncation that
+		 * growth CREATES. The verdict is the string's REAL width in the face on
+		 * screen ({@link fitProbes}).
 		 */
 		const factW = (s: Scale) => Math.max(24, mainW - s.iconPx - ROW_ICON_GAP_PX);
 		/** The form a fact settles on at rung `s`: the fullest one its column can
@@ -777,9 +663,8 @@
 		const formAt = (f: Fact, s: Scale) =>
 			f.short && !oneLine(f.long, false, s, factW(s)) ? f.short : f.long;
 		// What each fact says at the tier's OWN rung is the baseline growth has to
-		// preserve. Test the shortest form instead and growth buys its type by
-		// quietly dropping "Waiting on" from a 616 px row with ample room for it —
-		// the same rule-2 inversion as the ellipsis, one word further along.
+		// preserve. Testing the shortest form instead lets growth buy its type by
+		// dropping "Waiting on" from a 616 px row with ample room for it.
 		const floorForm = facts.map((f) => formAt(f, base));
 		const oneLiners = (s: Scale): boolean[] => {
 			const leadW = Math.max(
@@ -838,13 +723,10 @@
 
 	/**
 	 * The rung the EMPTY state reads at. One short line is all it may say (rule 3),
-	 * so the only lever it has on rule 6 is the size of that line — and a 12 px
-	 * sentence in the middle of a 616 × 932 box is the dead-40% failure with
-	 * nothing else on the tile to hide behind. Same ramp, same fit.
-	 *
-	 * Two brakes, because this line is a quiet aside and not a headline: it stays
-	 * on ONE line (a wrapped "No projects yet." reads as an announcement), and it
-	 * never takes more than a quarter of the height it sits in.
+	 * so the size of that line is its only lever on rule 6. Two brakes, because it
+	 * is a quiet aside and not a headline: it stays on ONE line (a wrapped
+	 * "No projects yet." reads as an announcement), and it never takes more than a
+	 * quarter of the height it sits in.
 	 */
 	const EMPTY_MAX_SHARE = 4;
 	function emptyScale(box: ContentBox): Scale {
@@ -860,36 +742,18 @@
 
 	/**
 	 * The empty state's MARK, in pixels — 0 only where one genuinely cannot be
-	 * drawn.
+	 * drawn. A capped line alone leaves ~1% ink floating dead centre of a tall box
+	 * (rule 6), so the line gets a mark to belong to.
 	 *
-	 * A type ramp alone cannot close a tall box with one sentence in it: the line
-	 * is capped at a quarter of the height and at one line of the width, so the
-	 * result was ~1% ink floating dead centre — rule 3's failure, which the reach
-	 * probe misses only because the paragraph's BOX spans the body while its ink
-	 * does not. So the line gets a mark to belong to, and the two read as one
-	 * lockup instead of one orphan.
-	 *
-	 * IT IS DRAWN AT EVERY SIZE THAT CAN HOLD IT. Two earlier gates — `card` and
-	 * up, and a mark worth at least ~22% of the height — both fired hardest
-	 * exactly where the void was worst: a 159 × 509 phone column and a 300 × 932
-	 * one kept the bare centred line, 44–47% of each measuring ink-free. The
-	 * reasoning behind the share gate ("a 160 px glyph adrift in 880 px of
-	 * nothing") had the arithmetic backwards. Centred, the mark can only SHRINK
-	 * the void it sits in: dropping it takes the lockup from ~115 px of ink to
-	 * ~14 and turns two 38% bands into two 47% ones. A smaller mark is worse than
-	 * no mark only if it is not there.
-	 *
-	 * So the size is proportional and the only conditions are physical: it has to
-	 * be big enough to read as a mark ({@link EMPTY_MARK_MIN_PX} — below that the
+	 * DRAWN AT EVERY SIZE THAT CAN HOLD IT, and the conditions are physical only:
+	 * big enough to read as a mark ({@link EMPTY_MARK_MIN_PX} — below that the
 	 * small inline icon is the right answer), and the lockup has to FIT, or the
-	 * mark buys reach by pushing the line out of the box.
+	 * mark buys reach by pushing the line out of the box. A tier gate fires hardest
+	 * exactly where the void is worst, and a centred mark can only SHRINK the void
+	 * it sits in.
 	 *
-	 * The shares are generous on both axes because the mark is the only ink an
-	 * empty tile has to fill its box with, and because the void was measured in
-	 * the boxes where one axis binds hard — a 159 px column (the width binds) and
-	 * a 124 px tile (the height does). {@link EMPTY_MARK_MAX} is taste, not
-	 * arithmetic: past roughly this size the folder stops reading as a mark and
-	 * starts reading as a wireframe of one.
+	 * {@link EMPTY_MARK_MAX} is taste: past it the folder reads as a wireframe of a
+	 * mark rather than a mark.
 	 */
 	const EMPTY_MARK_W_SHARE = 0.85;
 	const EMPTY_MARK_H_SHARE = 0.62;
@@ -902,13 +766,10 @@
 	 * line, one share between them.
 	 *
 	 * Equal thirds reach furthest, but the mark and its line stop reading as one
-	 * thing the moment the gap between them equals the gap to the edge of the tile
-	 * — the pair has to stay a pair (DESIGN.md § Layout: section gaps >
-	 * intra-section gaps, the same rule the filled body obeys). Half again is the
-	 * most separation the outside can take before a 124 × 404 corridor stops
-	 * reaching its box; past 2 it does. It is the one number here settled against
-	 * the probe rather than derived, because both constraints are real and they
-	 * pull opposite ways.
+	 * thing the moment the gap between them equals the gap to the tile's edge
+	 * (DESIGN.md § Layout: section gaps > intra-section gaps). 1.5 is the most
+	 * separation the outside can take before a 124 × 404 corridor stops reaching
+	 * its box; past 2 it does.
 	 */
 	const EMPTY_EDGE_WEIGHT = 1.5;
 	function emptyMarkPx(box: ContentBox, e: Scale): number {
@@ -933,13 +794,10 @@
 	const headless = (t: ContentTier) => !tierAtLeast(t, 'strip');
 </script>
 
-<!-- The road ahead. "Then", never "Behind" — `ProjectHealth` already spends that
-     word on lateness, and a queue heading must not read as one.
-     ONE welded group, in both layouts: the heading and its steps sit at the same
-     intra-group gap as any two facts, and the residual is divided BETWEEN groups
-     (see the surplus note in the script). A heading a section-gap away from its
-     own list has stopped being a heading — DESIGN.md § Layout, "section gaps >
-     intra-section gaps". -->
+<!-- "Then", never "Behind" — `ProjectHealth` already spends that word on lateness,
+     and a queue heading must not read as one. ONE welded group in both layouts:
+     the heading sits at the same intra-group gap as any two facts, because a
+     heading a section-gap from its own list has stopped being a heading. -->
 {#snippet roadAhead(s: Scale, steps: ProjectStep[], grow: boolean)}
 	<span
 		class="flex min-w-0 shrink-0 items-center {s.label} font-medium tracking-wide text-muted-foreground/80 uppercase"
@@ -956,11 +814,9 @@
 	{/each}
 {/snippet}
 
-<!-- A group BOUNDARY's share of the residual — one share, the same one a row
-     takes, which is what makes a boundary read as twice an intra-group gap
-     without either being computed (see the surplus note in the script). Empty and
-     unlabelled on purpose: it paints nothing, so it buys the tile no reach it has
-     not earned. -->
+<!-- A group BOUNDARY's share of the residual — one share, the same one a ROW
+     takes, which is what makes a boundary come out at twice an intra-group gap
+     without either being computed. -->
 {#snippet gutter(weight: number)}
 	<span class="min-h-0 w-full" style="flex:{weight} 1 0%" aria-hidden="true"></span>
 {/snippet}
@@ -985,19 +841,12 @@
 		{:else if !focal}
 			{@const e = emptyScale(box)}
 			{@const mark = emptyMarkPx(box, e)}
-			<!-- Quiet on purpose. A stalled or finished project earns no red state,
-			     no overdue marker and no "start something" nudge (§4.5). One short
-			     line — and wherever a mark fits, a mark for it to belong to, so the
-			     tile is a composition that owns its box rather than a sentence adrift
-			     in the middle of one.
-			     THE AIR IS DIVIDED, HERE TOO. Centring the pair as one lump is right
-			     in a square tile and wrong in a 159 × 509 corridor, where it leaves
-			     ~38% dead above it and the same below. Three equal gutters — over the
-			     mark, between the pair, under the line — collapse to nothing when
-			     there is nothing to divide (a 124 px tile keeps its tight lockup) and
-			     open into an even three-part composition when the box is a column.
-			     Same rule as the filled state: the surplus goes to the parts, never
-			     into one hole. -->
+			<!-- Quiet on purpose: a stalled or finished project earns no red state, no
+			     overdue marker and no "start something" nudge (§4.5).
+			     THE AIR IS DIVIDED HERE TOO — three gutters (over the mark, between the
+			     pair, under the line) collapse to nothing on a 124 px tile and open
+			     into a three-part composition on a column, where centring the pair as
+			     one lump leaves ~38% dead above it and the same below. -->
 			<div class="flex h-full min-h-0 w-full flex-col items-center gap-1.5 text-muted-foreground">
 				{#if mark}
 					{@render gutter(EMPTY_EDGE_WEIGHT)}
@@ -1024,20 +873,12 @@
 			{@const L = layoutFor(box)}
 			{@const s = L.s}
 			<div class="flex h-full min-h-0 w-full {L.split ? 'flex-row gap-3' : 'flex-col'}">
-				<!-- The step, the parent it serves, and the facts under it. `min-w-0`
-				     twice over, because without it on the flex ancestor `truncate`
-				     does nothing.
-				     THREE GROUPS — the subject, the facts, the road ahead — welded
-				     internally at `s.gap`, parted by a gutter, and EVERY row and
-				     gutter taking an equal `flex-grow` share of what is really left.
-				     Flat children under `justify-between` divided the residual between
-				     every leaf and dissolved the composition ("Then" as far from its
-				     own first step as two unrelated facts were from each other);
-				     giving it all to the two boundaries instead rebuilt the hole one
-				     size larger (68% of a 300 × 932 column was gutter). A share per
-				     row lands the air as rhythm, and a boundary still reads as twice
-				     an intra-group gap because a row's own share falls half above and
-				     half below its text. -->
+				<!-- `min-w-0` twice over: without it on the flex ancestor `truncate`
+				     does nothing. THREE GROUPS — the subject, the facts, the road
+				     ahead — welded internally at `s.gap`, parted by a gutter, with
+				     every row and gutter taking an equal `flex-grow` share of what is
+				     really left (DESIGN.md §"How a widget spends its vertical
+				     surplus"). -->
 				<div class="flex min-h-0 min-w-0 flex-1 flex-col" style="gap:{s.gap}px">
 					<!-- THE SUBJECT: what this is, and what it is part of. -->
 					<div class="flex min-w-0 shrink-0 flex-col" style="gap:{s.gap}px">
@@ -1054,14 +895,11 @@
 							{/if}
 						</div>
 
-						<!-- The accent is the SESSION's kind. With no session placed there
-						     is no kind to take one from, and painting work blue over a
-						     project the person calls leisure would be the surface
-						     asserting a register they never declared.
-						     It is a bar INSIDE the panel rather than a left border on it:
-						     a 2 px border on a `rounded-lg` box paints as a stray arc at
-						     the corners, and the bar stretches to whatever the title and
-						     note really need. -->
+						<!-- The accent is the SESSION's kind, so no session means no accent:
+						     painting work blue over a project the person calls leisure would
+						     assert a register they never declared. A bar INSIDE the panel
+						     rather than a left border on it, because a 2 px border on a
+						     `rounded-lg` box paints as a stray arc at the corners. -->
 						<div class="flex min-w-0 shrink-0 items-center gap-2 rounded-lg bg-muted/40 {s.pad}">
 							{#if block}
 								<span
@@ -1130,17 +968,10 @@
 				</div>
 
 				{#if L.split && L.queue.length}
-					<!-- Two columns only where both get a real cell of width, so the road
-					     ahead uses the room a 616 × 300 board cell really has. It is ONE
-					     welded block, centred in its column: spread over the column with
-					     `justify-between` it landed on a pitch of its own — three steps
-					     ~74 px apart against the facts' ~41 px, aligned with nothing but
-					     the last row, and a 54 px hole under its own heading that grew to
-					     the whole column whenever the queue came down to one step. That is
-					     also why its rows do NOT take the residual the main column's do:
-					     this column holds a different number of rows, so an equal share
-					     here would be a different pitch, and two columns beating at two
-					     tempos is the thing being avoided. -->
+					<!-- ONE welded block, CENTRED rather than spread: this column holds a
+					     different number of rows than the main one, so an equal share of
+					     the residual here would be a different pitch, and two columns
+					     beating at two tempos is what is being avoided. -->
 					<div
 						class="flex min-w-0 shrink-0 basis-[38%] flex-col justify-center"
 						style="gap:{s.gap}px"
@@ -1155,20 +986,16 @@
 
 <!-- THE STRINGS THEMSELVES, asked rather than modelled — see `fitProbes`. Every
      candidate row, once per type class the ramp can put it on, so the fit verdict
-     is a measurement and not an average.
-     `invisible` rather than `sr-only`: each sample has to lay out at its real
-     width to be measurable, it must not be announced, and `visibility: hidden` is
-     the one state the ink probe already skips, so it buys the tile no reach it has
-     not earned.
-     The 0 × 0 clipping wrapper is the load-bearing part. `position: fixed` resolves
-     against the nearest TRANSFORMED ancestor, not the viewport, and gridstack
-     transforms a cell while it is dragged — so a bare fixed span would suddenly
-     measure ~440 px inside a 124 px cell and add that to the cell's scrollable
-     overflow, which gridstack's own `overflow-y: auto` turns into a scrollbar
-     around a tile that fits. A zero-box wrapper contributes none, and clipping
-     the paint costs nothing that is already invisible: `getBoundingClientRect`
-     still reports each sample's own natural width. `w-max` + `whitespace-pre` is
-     what stops the 0 px wrapper wrapping every sample to one glyph per line. -->
+     is a measurement and not an average. `invisible` rather than `sr-only`,
+     because a sample has to lay out at its real width to be measurable.
+     THE 0 × 0 CLIPPING WRAPPER IS LOAD-BEARING. `position: fixed` resolves against
+     the nearest TRANSFORMED ancestor, not the viewport, and gridstack transforms a
+     cell while it is dragged — so a bare fixed span measures ~440 px inside a
+     124 px cell and adds that to the cell's scrollable overflow, which gridstack's
+     own `overflow-y: auto` turns into a scrollbar around a tile that fits.
+     `getBoundingClientRect` still reports each sample's natural width through the
+     clip; `w-max` + `whitespace-pre` stops the 0 px wrapper wrapping every sample
+     to one glyph per line. -->
 <span
 	aria-hidden="true"
 	class="pointer-events-none invisible fixed top-0 left-0 h-0 w-0 overflow-hidden"

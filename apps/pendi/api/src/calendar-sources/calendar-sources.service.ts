@@ -20,8 +20,7 @@ import {
   normalizeCalendarUrl,
 } from './ics-fetch';
 
-/** How far back and forward we expand recurrence. Past days keep "what did I do
- *  yesterday" honest; the forward horizon is what planning actually reads. */
+/** How far recurrence is expanded either way. */
 const WINDOW_PAST_DAYS = 30;
 const WINDOW_FUTURE_DAYS = 365;
 
@@ -35,7 +34,7 @@ const shift = (iso: string, days: number) =>
     .toISOString()
     .slice(0, 10);
 
-/** Keep a stored sync error short and human — it renders in the settings row. */
+/** A stored sync error renders in the settings row, so keep it short. */
 const MAX_ERROR_LEN = 240;
 
 @Injectable()
@@ -54,11 +53,9 @@ export class CalendarSourcesService {
   }
 
   /**
-   * The user's IANA zone, used to resolve zoned/floating ICS times into the
-   * local wall-clock strings the rest of the app speaks. Device registrations
-   * are the reliable source (the profile's location only carries a `timezone`
-   * on the Open-Meteo geocoding path, so it is absent for most users); the
-   * profile is the fallback, and the host zone the last resort.
+   * The user's IANA zone. Device registrations first: the profile's location
+   * only carries a `timezone` on the geocoding path, so it is absent for most
+   * users.
    */
   async timeZoneFor(userId: string): Promise<string | undefined> {
     try {
@@ -101,8 +98,8 @@ export class CalendarSourcesService {
       ...(input.timeZone ? { timeZone: input.timeZone } : {}),
     });
 
-    // Pull the first batch in the background so the row appears instantly and
-    // fills in moments later; failures are recorded on the row, not thrown.
+    // Backgrounded so the row appears instantly; failures are recorded on the
+    // row rather than thrown.
     if (pollable && created.enabled) {
       void this.sync(userId, created.id).catch(() => undefined);
     }
@@ -131,8 +128,8 @@ export class CalendarSourcesService {
     return this.sources.patch(userId, id, patch);
   }
 
-  /** Removing a source must take its events with it, or they'd linger on every
-   *  future day with nothing left to explain or refresh them. */
+  /** Takes the source's events with it: orphans would linger on every future day
+   *  with nothing left to explain or refresh them. */
   async remove(userId: string, id: string): Promise<boolean> {
     const existing = await this.sources.get(userId, id);
     if (!existing) return false;
@@ -141,7 +138,7 @@ export class CalendarSourcesService {
     return true;
   }
 
-  /** Import raw ICS text into a source, creating one if none was named. */
+  /** Creates a source when none is named. */
   async importText(
     userId: string,
     opts: { sourceId?: string; name?: string; ics: string; timeZone?: string },
@@ -158,8 +155,6 @@ export class CalendarSourcesService {
       if (!source) {
         throw new BadRequestException('That calendar is no longer connected.');
       }
-      // A re-import from a client that now knows its zone corrects a source
-      // saved before we captured one (or after the user moved zones).
       if (opts.timeZone && opts.timeZone !== source.timeZone) {
         source = (await this.sources.patch(userId, source.id, {
           timeZone: opts.timeZone,
@@ -180,15 +175,10 @@ export class CalendarSourcesService {
   }
 
   /**
-   * Re-fetch a pollable source now — the manual "refresh" button and every
-   * poller round land here.
-   *
-   * `timeZone` is the caller's current client zone, present only for the manual
-   * refresh (the poller has no client). Persisting it means a re-sync from a
-   * now-zone-aware client SELF-HEALS a source connected before we captured one:
-   * the row keeps the zone, and every future poll re-expands against it too.
-   * That is what makes "just hit refresh" actually correct the times, rather
-   * than requiring a delete-and-re-add.
+   * `timeZone` is the caller's client zone, present only for a manual refresh —
+   * the poller has no client. It is PERSISTED, so hitting refresh from a
+   * zone-aware client heals a source connected before one was captured, for
+   * every future poll too, instead of needing a delete-and-re-add.
    */
   async sync(
     userId: string,
@@ -207,8 +197,8 @@ export class CalendarSourcesService {
         'This calendar has no subscription address yet.',
       );
     }
-    // Captured before the patch below can reassign `source` (which would widen
-    // `url` back to optional and lose this guard).
+    // Captured before the patch below reassigns `source`, which would widen
+    // `url` back to optional and lose the guard above.
     const url = source.url;
     if (timeZone && timeZone !== source.timeZone) {
       source = (await this.sources.patch(userId, id, { timeZone })) ?? {
@@ -221,23 +211,19 @@ export class CalendarSourcesService {
     try {
       text = await fetchIcsText(url);
     } catch (err) {
-      // Pass the cause: the user-facing string is deliberately vague (it must
-      // not become a blind-SSRF oracle), so without the log a genuine transport
-      // failure is undiagnosable from either side.
+      // The cause is logged because the user-facing string is deliberately vague
+      // — it must not become a blind-SSRF oracle — which leaves a genuine
+      // transport failure undiagnosable from either side otherwise.
       return this.stampFailure(userId, source, this.userMessage(err), err);
     }
     return this.ingest(userId, source, text);
   }
 
   /**
-   * Parse + replace the stored occurrences for one source, then stamp the
-   * outcome so the settings row can be honest about what happened.
-   *
-   * Replace (rather than a diff) is what makes "an event deleted upstream
-   * disappears here too" true: an upsert alone can only add or update, so a
-   * stale row would survive forever. `replaceForSource` does the delete and
-   * the write in ONE transaction, so there is no window where the calendar
-   * reads as empty — a failed refresh leaves the previous import standing.
+   * REPLACE rather than diff, so an event deleted upstream disappears here too;
+   * an upsert alone can only add or update, and a stale row would survive
+   * forever. `replaceForSource` is one transaction, so there is no window where
+   * the calendar reads as empty.
    */
   private async ingest(
     userId: string,
@@ -251,11 +237,9 @@ export class CalendarSourcesService {
         sourceId: source.id,
         from: shift(start, -WINDOW_PAST_DAYS),
         to: shift(start, WINDOW_FUTURE_DAYS),
-        // The client's captured zone wins: it is the only reliable read of the
-        // user's real timezone on web (no device row, and the profile location
-        // may never have been geocoded, so it defaults to UTC and shifts every
-        // event). The profile/device zone is the fallback for older sources
-        // saved before the client sent one.
+        // The client's captured zone WINS: on web there is no device row and the
+        // profile location may never have been geocoded, so the fallback
+        // defaults to UTC and shifts every event.
         timeZone: source.timeZone ?? (await this.timeZoneFor(userId)),
         maxEvents: MAX_EVENTS_PER_SOURCE,
       });
@@ -268,13 +252,10 @@ export class CalendarSourcesService {
       );
     }
 
-    // `replaceForSource` swaps the whole set in ONE transaction, so a failure
-    // here leaves the PREVIOUS occurrences intact rather than a blank or
-    // half-written calendar — which matters most for an `ics_file` upload,
-    // since it has no next poll to heal it. We still stamp the failure: the
-    // stored events are stale but real, and saying so is the honest reading.
-    // `eventCount` stays at whatever the row already claimed, because that is
-    // what is actually in the database after a rolled-back write.
+    // A failure here leaves the PREVIOUS occurrences intact rather than a blank
+    // or half-written calendar, which matters most for an `ics_file` upload
+    // since it has no next poll to heal it. The failure is still stamped: the
+    // stored events are stale but real.
     try {
       await this.events.replaceForSource(userId, source.id, parsed);
     } catch (err) {
@@ -290,9 +271,8 @@ export class CalendarSourcesService {
       lastSyncedAt: new Date().toISOString(),
       lastSyncStatus: 'ok',
       // Empty string, not `undefined`: the patch goes through SurrealDB MERGE,
-      // which cannot REMOVE a key — an undefined would leave the previous
-      // failure's text sitting on a now-healthy row. Readers gate on
-      // `lastSyncStatus`, so an empty string reads as "nothing wrong".
+      // which cannot REMOVE a key, so an undefined leaves the previous failure's
+      // text sitting on a now-healthy row.
       lastSyncError: '',
       eventCount: parsed.length,
     });
@@ -322,10 +302,9 @@ export class CalendarSourcesService {
     });
     return {
       source: stamped ?? { ...source, lastSyncStatus: 'error' },
-      // Every failure path now leaves the previous import intact: fetch/parse
-      // errors never reach the write, and the write itself is a transaction
-      // that rolls back. So the stored count is still accurate — a failed
-      // refresh must not empty the user's day, nor claim it did.
+      // Every failure path leaves the previous import intact, so the stored
+      // count is still accurate: a failed refresh must not empty the user's day,
+      // nor claim it did.
       eventCount: stamped?.eventCount ?? source.eventCount ?? 0,
       status: 'error',
       error,

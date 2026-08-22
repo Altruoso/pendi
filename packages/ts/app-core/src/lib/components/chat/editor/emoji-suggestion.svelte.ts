@@ -1,9 +1,7 @@
-// `:`-triggered emoji/sticker autocomplete for the TipTap composer. Rather than
-// imperatively mounting a Svelte component from the framework-neutral
-// @tiptap/suggestion render() hooks, the hooks drive a small reactive `$state`
-// controller; <EmojiSuggestionPopup> (rendered inside message-editor.svelte)
-// reads it. Matching is by shortcode OR keyword (so typing `surprised` can
-// surface `:amazed:`), powered by the shared emoji catalog.
+// `:`-triggered emoji/sticker autocomplete for the TipTap composer. The
+// framework-neutral @tiptap/suggestion render() hooks drive a reactive `$state`
+// controller rather than imperatively mounting a Svelte component;
+// <EmojiSuggestionPopup> reads it. Matching is by shortcode OR keyword.
 import { Extension } from '@tiptap/core';
 import Suggestion from '@tiptap/suggestion';
 import type { EmojiCatalogEntry } from '@pendi/types';
@@ -87,24 +85,21 @@ export function EmojiSuggestion() {
 					editor: this.editor,
 					char: ':',
 					allowSpaces: false,
-					// Let the trigger ':' appear in the query so typing the SECOND
-					// colon (`::` for a sticker) doesn't break the match and close the
-					// popup — it stays open in sticker mode.
+					// Let the trigger ':' appear in the query, so typing the SECOND colon
+					// (`::` for a sticker) does not break the match and close the popup.
 					allowToIncludeChar: true,
 					startOfLine: false,
-					// `:query` → emoji; `::query` → sticker. With a single ':' trigger,
-					// the second colon lands in `query` as a leading ':', so strip it
-					// for searching. The chosen item's image is the same either way —
-					// syntax (`:` vs `::`) drives size, mirroring syr/syren.
+					// `:query` → emoji, `::query` → sticker. With a single ':' trigger the
+					// second colon lands in `query` as a leading ':', so it is stripped for
+					// searching; the image is the same either way and the syntax drives
+					// size, mirroring syr/syren.
 					items: ({ query }) => {
 						const q = query.startsWith(':') ? query.slice(1) : query;
 						return emojiCatalog.search(q, 10);
 					},
 					command: ({ editor, props }) => {
-						// Recompute the replace span from the LIVE doc rather than trust the
-						// passed `range` (which can be a stale closure). Find the trailing
-						// `:query` / `::query` ending at the caret and replace exactly that
-						// with the emoji node + a trailing space, atomically.
+						// Recomputed from the LIVE doc rather than trusting the passed
+						// `range`, which can be a stale closure.
 						const { selection } = editor.state;
 						const to = selection.$from.pos;
 						const before = selection.$from.parent.textBetween(

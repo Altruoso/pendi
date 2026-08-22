@@ -15,7 +15,6 @@ import type { RecordKey } from '../db/plain';
 import { ADMIN_RESOURCE_META } from './registry';
 import { ResourcesService, type ListQuery } from './resources.service';
 
-/** A record key is a string/number, or a non-empty array of those (composite). */
 function isRecordKey(v: unknown): v is RecordKey {
   if (typeof v === 'string' || typeof v === 'number') return true;
   return (
@@ -26,10 +25,9 @@ function isRecordKey(v: unknown): v is RecordKey {
 }
 
 /**
- * The record key travels as a JSON-encoded query param so composite ids
- * (arrays) survive intact and ids containing slashes never touch the path. The
- * parsed value is validated so malformed keys (objects, booleans, null) return
- * 400 instead of reaching the database.
+ * A record key travels JSON-encoded in a QUERY param, so a composite id survives
+ * intact and an id containing slashes never touches the path. Anything that is
+ * not a key shape 400s here rather than reaching the database.
  */
 function parseKey(raw?: string): RecordKey {
   if (raw == null || raw === '') throw new BadRequestException('Missing key');
@@ -49,7 +47,7 @@ function parseKey(raw?: string): RecordKey {
 export class ResourcesController {
   constructor(private readonly resources: ResourcesService) {}
 
-  /** The registry — drives the web's generic tables and forms. */
+  /** What the web's generic tables and forms are built from. */
   @Get('meta')
   meta() {
     return ADMIN_RESOURCE_META;

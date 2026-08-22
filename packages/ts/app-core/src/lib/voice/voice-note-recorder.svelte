@@ -21,14 +21,14 @@
 		typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 	const LIVE_BARS = 48;
-	// Left-pad the rolling window so the row holds a stable width as it fills.
+	// Left-padded so the row holds a stable width as the window fills.
 	const liveBars = $derived.by(() => {
 		const b = recorder.bars;
 		if (b.length >= LIVE_BARS) return b;
 		return [...new Array(LIVE_BARS - b.length).fill(0), ...b];
 	});
 
-	// Announced to screen readers on each state change (not the ticking timer).
+	// Announced to screen readers on each state change, never the ticking timer.
 	const statusText = $derived(
 		recorder.state === 'recording'
 			? 'Recording'
@@ -39,7 +39,6 @@
 					: ''
 	);
 
-	// Preview playback of the just-recorded blob.
 	let previewAudio = $state<HTMLAudioElement | null>(null);
 	let previewPlaying = $state(false);
 	let previewMs = $state(0);
@@ -83,7 +82,7 @@
 			Close
 		</Button>
 	{:else if recorder.state === 'stopped' && recorder.result}
-		<!-- Preview: discard · play · waveform · duration · send. Never auto-sends. -->
+		<!-- Never auto-sends. -->
 		<audio
 			bind:this={previewAudio}
 			src={recorder.result.url}
@@ -134,7 +133,6 @@
 			<ArrowUp class="size-4" />
 		</Button>
 	{:else}
-		<!-- Recording (or briefly requesting the mic). -->
 		<button
 			type="button"
 			onclick={cancel}
@@ -157,7 +155,6 @@
 			<span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">Starting microphone…</span
 			>
 		{:else if reduceMotion}
-			<!-- Reduced motion: a single calm level bar, no scrolling animation. -->
 			<div class="flex h-7 min-w-0 flex-1 items-center">
 				<span
 					class="h-1.5 rounded-full bg-primary/60 transition-[width] duration-150"

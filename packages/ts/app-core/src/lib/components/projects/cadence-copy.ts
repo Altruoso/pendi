@@ -14,13 +14,9 @@ export const DAY_LABEL: Record<string, string> = {
 	SU: 'Sun'
 };
 
-/**
- * The stretch a volume spreads across, phrased to follow "every".
- *
- * Articles are exactly what must NOT come back here: the caller says "every",
- * so "a fortnight" produced "every a fortnight" on the default value of the
- * recommended arm — the single line most readers of this feature will ever see.
- */
+/** The stretch a volume spreads across, phrased to follow "every" — so an
+ *  ARTICLE must never come back from here: "a fortnight" reads "every a
+ *  fortnight". */
 function stretch(days: number): string {
 	if (days === 1) return 'day';
 	if (days === 7) return 'week';

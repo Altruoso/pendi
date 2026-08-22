@@ -16,18 +16,15 @@ const rendered = {
 };
 
 /**
- * The transport layer, driven through a real Express router — because every
- * property that matters here is invisible to `tsc` and to a service-level test.
+ * Driven through a real Express router, because every property here is invisible
+ * to `tsc` and to a service-level test: that `:token.ics` still routes under
+ * Express 5's path parser, that a 304 LEAVES as a 304 (Nest's passthrough path
+ * would rewrite it to the route's static code — hence the bare `@Res()`), that
+ * the management paths are not swallowed by the unguarded `:token.ics` handler,
+ * and that `publicSalt` never reaches the wire.
  *
- * Specifically: that `:token.ics` still routes under Express 5's path parser;
- * that a 304 actually LEAVES as a 304 (Nest's `@Res({ passthrough: true })` path
- * ends every handler with `response.status(<the route's static code>)`, which
- * would quietly rewrite it to a 200 — hence the bare `@Res()` in the
- * controller); that the management paths are not swallowed by the unguarded
- * `:token.ics` handler; and that `publicSalt` never reaches the wire.
- *
- * `.esm.spec.ts` rather than `.spec.ts`: `auth.guard` imports `better-auth/node`,
- * which ships ESM, and only the `esm` jest project transforms it.
+ * `.esm.spec.ts` because `auth.guard` imports `better-auth/node`, which ships
+ * ESM, and only the `esm` jest project transforms it.
  */
 describe('calendar feed transport', () => {
   let app: NestExpressApplication;
@@ -156,7 +153,7 @@ describe('calendar feed transport', () => {
   });
 
   it('does not let a management path be swallowed by :token.ics', async () => {
-    // GET on a management path is a 404 from the router, NOT a feed render.
+    // A 404 from the ROUTER, not a feed render against the token "public".
     const res = await request(app.getHttpServer()).get(
       '/api/calendar/feed/public/enable',
     );

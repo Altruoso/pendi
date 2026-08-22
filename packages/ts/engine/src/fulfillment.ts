@@ -1,25 +1,8 @@
 /**
- * "Round out your day" — the keyless fulfillment recommender (docs/GOALS.md).
+ * "Round out your day" — the fulfillment recommender (docs/GOALS.md).
  *
- * A day is not only what you planned. This fuses the signals the engine already
- * has into a short, ranked list of ways to make TODAY fuller — with NO AI key.
- * Two row kinds:
- *   • keep  — sessions the scheduler ALREADY placed (a pursuit push, a fresh
- *             release, a recovery nap). We surface them in fulfillment language;
- *             we never re-place them (the engine already did).
- *   • reach — the NEXT unmet needs the single-slot placers structurally couldn't
- *             fit: thin you-time / connection (actionable quota deficits) and the
- *             rhythms that have gone quiet. Tapping one lands an editable,
- *             reversible block — Pendi proposes, the person disposes.
- *
- * Asymmetry is load-bearing (QuotaReport, docs/GOALS.md): only `under` you-time
- * and social are deficits to relieve; leisure / movement are a LENS, never an
- * alarm, so they are never surfaced here as something you're failing to do.
- * Restraint over nagging: keep it short, let the UI snooze with a decaying
- * cooldown (passed back as `suppressed`), and go quiet on a full, rounded day.
- *
- * Pure + deterministic + keyless. The API's AI layer may re-order or warm the
- * copy on top — it is never the only door.
+ * Pure, deterministic and **keyless**: the API's AI layer may re-order or warm
+ * the copy on top, but it is never the only door.
  */
 import type {
   ActivityType,
@@ -42,8 +25,6 @@ import { quotaReportFor } from "./pursuits.js";
 import { rankRhythms } from "./rhythms.js";
 import { dayReferenceMs, todoDeadlineMs, urgencyScore } from "./urgency.js";
 
-/** Priority of an unmet quota: a base for the signal plus the size of the
- *  shortfall, so the budget furthest under its target leads (value-per-need). */
 const deficitValue = (base: number, targetMin: number, plannedMin: number) =>
   base + FULFILLMENT_TUNING.reachDeficitWeight * (targetMin - plannedMin);
 
@@ -61,7 +42,8 @@ export type FulfillmentSignal =
 export interface FulfillmentRow {
   /** Stable key for per-row snooze / decaying cooldown (UI-owned state). */
   id: string;
-  /** `keep` surfaces an already-placed block; `reach` proposes a new one. */
+  /** `keep` surfaces a block the scheduler ALREADY placed and never re-places
+   *  it; `reach` proposes a new, editable, reversible one. */
   kind: "keep" | "reach";
   signal: FulfillmentSignal;
   /** Warm, concrete one-liner — an observation/invitation, never a verdict. */
@@ -75,9 +57,8 @@ export interface FulfillmentRow {
     title: string;
     kind: TimeKind;
     activityType: ActivityType;
-    /** The seeding entity's declared register, carried so the placed block
-     *  keeps it. A prefill without natures produces a block `precisionForBlock`
-     *  reads as unstated, which is how a leisure pursuit ends up wearing a
+    /** The seeding entity's declared register. **Absent means unstated to
+     *  `precisionForBlock`**, which is how a leisure pursuit ends up wearing a
      *  clock time (docs/WELLBEING_EVIDENCE.md §4.2). */
     natures?: NatureTag[];
   };
@@ -101,7 +82,7 @@ export interface FulfillmentInput {
   /** Projects (docs/PROJECTS.md) — an at-risk/behind one earns a "project"
    *  reach row, suppressed when the day already keeps its placed session. */
   projects?: Project[];
-  /** Steps per project id — the health read needs the DAG. */
+  /** Steps per project id — keyed, because the health read needs the DAG. */
   projectSteps?: Record<string, ProjectStep[]>;
   /** Row ids the user dismissed/snoozed this cycle (cooldown lives in the UI). */
   suppressed?: ReadonlyArray<string>;
@@ -110,10 +91,9 @@ export interface FulfillmentInput {
   maxReach?: number;
 }
 
-/** A warm "<title>, due …" one-liner for a to-do / reminder reach row. */
-/** A short, locale-friendly day label ("Jul 5") from a `YYYY-MM-DD` string.
- *  composeFulfillment runs client-side, so this renders in the viewer's own
- *  locale — never surface a raw ISO date in user-facing copy. */
+/** A short day label ("Jul 5") from a `YYYY-MM-DD` string. composeFulfillment
+ *  runs client-side, so this renders in the VIEWER's locale — never surface a
+ *  raw ISO date in user-facing copy. */
 function fmtDay(day: string): string {
   const ms = Date.parse(`${day}T00:00:00`);
   if (Number.isNaN(ms)) return day;
@@ -202,10 +182,9 @@ function keepRow(uid: string, title: string): FulfillmentRow | null {
 }
 
 /**
- * Compose the day's "round it out" rows. Keyless and deterministic: with no
- * rhythms and no quotas set it still surfaces what the scheduler placed and any
- * default you-time/social deficit. Returns keep rows first, then the top reach
- * rows by largest actionable need.
+ * Compose the day's "round it out" rows: **keep rows first**, then the top
+ * `maxReach` reach rows by score. With no rhythms and no quotas set it still
+ * surfaces what the scheduler placed and any default you-time/social deficit.
  */
 export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
   const { plan, profile, date, rhythms, todos, reminders, weather } = input;
@@ -213,26 +192,22 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
   const suppressed = new Set(input.suppressed ?? []);
   const blocks = plan.blocks ?? [];
 
-  // ── keep: surface what the scheduler already placed (never re-place) ───────
   const keep: FulfillmentRow[] = [];
   for (const b of blocks) {
     const row = keepRow(b.uid, b.title);
     if (row && !suppressed.has(row.id)) keep.push(row);
   }
 
-  // ── reach: the next unmet needs the single-slot placers couldn't fit ───────
   const reach: FulfillmentRow[] = [];
 
-  // Quota deficits — ONLY `under` you-time / social are actionable. Leisure and
-  // movement are a lens (none|thin|ok|high), never surfaced here as a deficit.
+  // ONLY `under` you-time / social are actionable. Leisure and movement are a
+  // LENS, never surfaced here as something the person is failing to do.
   const quota: QuotaReport | undefined =
     plan.quota ??
     (plan.balance ? quotaReportFor(profile, plan.balance, blocks) : undefined);
   if (quota) {
     if (quota.youTime.state === "under") {
-      // Recharge dial (docs/ATTENTION_STYLE.md §3): an `engaged` profile's
-      // you-time reach suggests something alive — making or practicing —
-      // instead of only quiet rest.
+      // Recharge dial (docs/ATTENTION_STYLE.md §3).
       const engaged = profile.focusStyle?.recharge === "engaged";
       reach.push({
         id: "reach-youtime",
@@ -253,7 +228,6 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
         ),
       });
     }
-    // Social `under` — but never when the user set social to 0 by choice.
     const socialZeroByChoice = profile.quotas?.socialMin === 0;
     if (quota.social.state === "under" && !socialZeroByChoice) {
       reach.push({
@@ -275,10 +249,8 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
     }
   }
 
-  // To-dos + reminders — the deadline-driven work the day should make room for.
-  // Scored by priority × deadline proximity (urgencyScore), based at reachTodoBase
-  // so they ALWAYS outrank quiet rhythms (leisure), and an urgent one climbs past
-  // the quota deficits too. The reach cap + sort then surface the most pressing.
+  // Based at reachTodoBase so a deadline row ALWAYS outranks a quiet rhythm, and
+  // an urgent one climbs past the quota deficits too.
   const refMs = dayReferenceMs(date);
   const todoRow = (
     idPrefix: string,
@@ -299,9 +271,8 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
       FULFILLMENT_TUNING.reachTodoWeight *
         urgencyScore({ priority, deadlineMs, referenceMs: refMs }),
   });
-  // A `notBefore` gate hides an item from recommendations until that day arrives
-  // (e.g. an exam registration that opens later) — the moment it does, its priority
-  // takes over. Day-granular against the viewed date (ISO prefixes sort = sort).
+  // Day-granular against the VIEWED date, not the wall clock; ISO prefixes are
+  // ordered by string comparison, so no parse is needed.
   const gated = (notBefore?: string) =>
     !!notBefore && notBefore.slice(0, 10) > date;
   for (const t of todos ?? []) {
@@ -337,9 +308,8 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
     );
   }
 
-  // Projects leaning on their buffer — deadline work the day should make room
-  // for, scored like to-dos (base above quiet rhythms + urgency by date). A
-  // day already keeping the project's placed session is left alone.
+  // Projects leaning on their buffer. A day already keeping the project's
+  // placed session is left alone.
   for (const p of input.projects ?? []) {
     if (p.status !== "active" || !p.targetDate) continue;
     if (keep.some((k) => k.blockUid?.startsWith(`project-${p.id}-`))) continue;
@@ -364,12 +334,8 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
         title: `A session on ${p.title}`,
         kind: "work",
         activityType: "focus",
-        // Carry the project's own register. Without it the placed block has no
-        // natures, so `precisionForBlock` reads it as unstated and whatever
-        // resolves the absent case gives it a clock — which means one tap on a
-        // leisure-register project stamps a start time on it, the exact harm
-        // §4.2 measures (docs/WELLBEING_EVIDENCE.md). The register is the
-        // person's declaration and it has to survive the round trip.
+        // The register is the person's declaration and has to survive the round
+        // trip — drop it and one tap stamps a clock on a leisure project.
         natures: p.nature,
       },
       score:
@@ -382,8 +348,6 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
     });
   }
 
-  // Rhythms that have gone quiet — no auto-placer exists for these, so they are
-  // exactly the gaps the single-slot placers can't reach.
   if (rhythms?.length) {
     const ranked = rankRhythms(rhythms, date, { weather, limit: maxReach + 2 });
     let i = 0;

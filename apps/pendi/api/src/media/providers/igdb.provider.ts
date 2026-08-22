@@ -4,11 +4,9 @@ import type { MediaRelease, MediaSearchResult } from '@pendi/types';
 import { IgdbClient } from '@pendi/media-providers';
 
 /**
- * IGDB (igdb.com) — game metadata + box art, free via a Twitch developer
- * application (client-credentials OAuth). No keys configured → provider
- * reports unavailable and the app degrades gracefully. Thin `@Injectable` shim
- * over the shared `@pendi/media-providers` client (token cache + fetch +
- * mapping relocated), keyed off the same Twitch creds.
+ * A thin `@Injectable` shim over the shared `@pendi/media-providers` client.
+ * IGDB authenticates through a TWITCH developer application, which is why its
+ * credentials are named for Twitch rather than for it.
  */
 @Injectable()
 export class IgdbProvider {

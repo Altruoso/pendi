@@ -1,18 +1,14 @@
 <script lang="ts">
 	// Where a day's unresolved clashes get answered.
 	//
-	// The rule this whole surface exists to honour: PENDI NEVER MOVES WHAT IT
-	// DOES NOT OWN. An imported calendar event is a mirror of a row that lives
-	// somewhere else, so nothing offered here rewrites its time — against one you
-	// get "take it off my Pendi day" and "these are the same event", and that is
-	// all. When BOTH sides are imported, the sheet says so plainly instead of
-	// pretending it can fix it: the change belongs in the source calendar, and
-	// hiding a block in Pendi does not move the meeting. That honesty is the
-	// feature; an action that only looks like a fix would be worse than none.
+	// The rule this surface exists to honour: PENDI NEVER MOVES WHAT IT DOES NOT
+	// OWN. An imported calendar event mirrors a row living somewhere else, so
+	// nothing offered against one rewrites its time — only "take it off my Pendi
+	// day" and "these are the same event". With BOTH sides imported the sheet says
+	// so plainly: hiding a block in Pendi does not move the meeting, and an action
+	// that only looks like a fix would be worse than none.
 	//
-	// Presentational, plus a busy flag. Every write (the decision, the move, the
-	// hide) is the page's — it already owns the plan mutations, the toasts with
-	// Undo, and the refetch.
+	// Presentational, plus a busy flag. Every write is the page's.
 	import { untrack } from 'svelte';
 	import type { PlanBlock, PlanConflict, PlanConflictResolution } from '@pendi/types';
 	import { isExternalEventUid } from '@pendi/engine';
@@ -42,39 +38,33 @@
 		onOpenBlock
 	}: {
 		open?: boolean;
-		/** The clashes still awaiting an answer — already filtered by the page to
-		 *  the ones whose blocks are actually on this day. */
 		conflicts: PlanConflict[];
-		/** The day's blocks; the conflicts point at these by uid. */
+		/** The conflicts point at these by uid. */
 		blocks: PlanBlock[];
-		/** Open this conflict's section expanded — the timeline marker taps through
-		 *  to one specific clash. Absent = expand the first. */
+		/** Absent expands the first. */
 		focusId?: string;
-		/** Record the standing answer (`accepted` / `merged` / `distinct`). */
 		onDecide: (conflict: PlanConflict, resolution: PlanConflictResolution) => Promise<void> | void;
-		/** Move a PENDI-OWNED block to a new start (minutes from midnight). Never
+		/** Move a PENDI-OWNED block to a new start, in minutes from midnight. Never
 		 *  offered for an imported one. */
 		onMove: (block: PlanBlock, startMin: number) => Promise<void> | void;
 		/** Take a block off this day only — an `exclude`, never an edit of the source. */
 		onHide: (block: PlanBlock) => Promise<void> | void;
-		/** Open a block's own detail surface: the manual door, for moving it
-		 *  somewhere of the user's choosing rather than the one slot offered here. */
+		/** The manual door: somewhere of the user's own choosing, not the one slot
+		 *  offered here. */
 		onOpenBlock?: (block: PlanBlock) => void;
 	} = $props();
 
 	const isoMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
-	/** A block's end in minutes from midnight, un-folded so one running past
-	 *  midnight keeps counting instead of wrapping behind its own start. */
+	/** Un-folded, so a block running past midnight keeps counting rather than
+	 *  wrapping behind its own start. */
 	const endMinOf = (b: PlanBlock) => {
 		const s = isoMin(b.start);
 		const e = isoMin(b.end);
 		return e > s ? e : e + 1440;
 	};
-	/** Titles ride inside buttons: long enough to recognise, short enough that the
-	 *  label stays one readable line. */
+	/** Long enough to recognise, short enough that a button label stays one line. */
 	const short = (s: string, n = 26) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-	/** Join names the way a person would say them. */
 	const listNames = (names: string[]): string =>
 		names.length <= 1
 			? (names[0] ?? '')
@@ -85,33 +75,26 @@
 	const namesOf = (b: PlanBlock): string[] =>
 		b.origin?.sources.map((s) => s.name).filter((n) => !!n) ?? [];
 
-	/** One side of a clash: the block plus where it actually lives. */
 	type Side = {
 		block: PlanBlock;
-		/** Came in from a connected calendar — Pendi shows it, it does not own it.
-		 *  `origin` is the real signal; the uid prefix is the fallback for as long
-		 *  as provenance isn't stamped on every hop of the resolve chain. */
+		/** Pendi shows it and does not own it. `origin` is the real signal; the uid
+		 *  prefix is the fallback until provenance is stamped on every hop. */
 		external: boolean;
-		/** "Work" / "Work and Family" — the calendars it arrived from, if known. */
 		calendars: string;
 		range: string;
 	};
 
-	/** Everything one card needs, derived once so the markup stays declarative. */
 	type Card = {
 		conflict: PlanConflict;
 		sides: Side[];
-		/** The blocks Pendi placed itself — the only ones it may move. */
+		/** The only ones Pendi may move. */
 		mine: Side[];
 		imported: Side[];
-		/** The overlapping stretch, folded back to a clock for display. */
 		span: string;
-		/** Every calendar involved, for the "this belongs over there" line. */
 		sourceNames: string;
-		/** How many OTHER open clashes share a block with this one. A block sitting
-		 *  in three overlaps carries a single timeline mark (pointing at the
-		 *  earliest), so arriving here from it must not read as "this is the only
-		 *  one" — the count says out loud that there is more under this block. */
+		/** How many OTHER open clashes share a block with this one. A block in three
+		 *  overlaps carries a single timeline mark, so arriving here from it must not
+		 *  read as "this is the only one". */
 		alsoIn: number;
 	};
 
@@ -132,9 +115,8 @@
 				sides,
 				mine: sides.filter((s) => !s.external),
 				imported: sides.filter((s) => s.external),
-				// The span is stored in WAKE-UNFOLDED minutes (a night owl's 00:30 is
-				// 1470), so fold it back for the clock; an end of exactly 1440 is
-				// midnight, which folds to 0 and reads correctly.
+				// Stored in WAKE-UNFOLDED minutes (a night owl's 00:30 is 1470), so fold back
+				// for the clock. An end of exactly 1440 folds to 0, which reads as midnight.
 				span: formatClockRange(conflict.overlapStartMin % 1440, conflict.overlapEndMin % 1440),
 				sourceNames: listNames([...new Set(sides.flatMap((s) => namesOf(s.block)))]),
 				alsoIn: 0
@@ -150,11 +132,9 @@
 		}));
 	});
 
-	/** Where a Pendi block could go so it stops sharing the slot: just after the
-	 *  LAST of the other blocks ends — not after the overlap, which still lands
-	 *  inside the other event whenever that one is the longer of the two. Null
-	 *  when the day has no room left, in which case no move is offered and the
-	 *  block's own detail surface carries the manual path. */
+	/** Just after the LAST of the other blocks ends, **not** after the overlap, which
+	 *  still lands inside the other event whenever that one is longer. `null` when the
+	 *  day has no room left, and then no move is offered at all. */
 	function moveTargetFor(card: Card, side: Side): number | null {
 		const others = card.sides.filter((s) => s.block.uid !== side.block.uid);
 		if (!others.length) return null;
@@ -164,11 +144,9 @@
 		return target;
 	}
 
-	// One action at a time — every one of them writes and then refetches the day,
-	// and a second tap mid-flight would answer a clash that is already answered.
-	// The sheet does NOT close itself: the page drops the card as soon as the
-	// write lands (and closes the sheet when that was the last one), so answering
-	// one of three leaves the other two exactly where the user was reading them.
+	// One action at a time: each writes and then refetches, so a second tap mid-flight
+	// would answer a clash that is already answered. The sheet does NOT close itself —
+	// answering one of three leaves the other two where the user was reading them.
 	let busy = $state(false);
 	async function run(action: () => Promise<void> | void) {
 		if (busy) return;
@@ -180,19 +158,16 @@
 		}
 	}
 
-	// Sections, per CLAUDE.md, so several clashes don't scroll into a wall. A
-	// single clash needs no chrome — a chevron over one item is just furniture.
+	// A single clash needs no chrome: a chevron over one item is just furniture.
 	const sectioned = $derived(cards.length > 1);
 	let expanded = $state<string | null>(null);
-	// Opening lands on the clash that was asked for (a timeline marker names one);
-	// a bare "take a look" lands on the first. `cards` is untracked so answering
-	// one section doesn't yank the user back to the top of the list.
+	// Untracked, so answering one section doesn't yank the user back to the top.
 	$effect(() => {
 		const wanted = focusId;
 		if (open) expanded = wanted ?? untrack(() => cards[0]?.conflict.id) ?? null;
 	});
-	// The section that was open just got answered and is gone. Fall to whatever is
-	// still waiting rather than leaving every card collapsed with no explanation.
+	// Fall to whatever is still waiting, rather than leaving every card collapsed with
+	// no explanation.
 	$effect(() => {
 		const ids = cards.map((c) => c.conflict.id);
 		untrack(() => {
@@ -250,9 +225,8 @@
 		</ul>
 
 		{#if card.alsoIn}
-			<!-- One block, several clashes: the timeline shows a single mark on it
-			     (the earliest), so say plainly that answering this one won't have
-			     covered the rest. -->
+			<!-- The timeline shows a single mark on a block, so say plainly that answering
+			     this clash won't have covered the rest. -->
 			<p class="text-xs text-muted-foreground">
 				{card.alsoIn === 1
 					? 'One of these turns up in another overlap today too.'
@@ -286,9 +260,8 @@
 				</Button>
 			</div>
 		{:else if card.mine.length === 0}
-			<!-- The honest case: both sides mirror rows Pendi doesn't own, so there is
-			     nothing here it can genuinely fix. Say that, rather than offer an
-			     action that only looks like one. -->
+			<!-- Nothing here Pendi can genuinely fix, so say so rather than offer an action
+			     that only looks like one. -->
 			<Notice variant="neutral" icon={CalendarSync}>
 				<p class="leading-relaxed">
 					Both of these came in from your calendars, so Pendi can't move either one. The change
@@ -387,8 +360,7 @@
 	description="Pendi left these exactly as they are — it only moves what it put on your day itself."
 >
 	{#if cards.length === 0}
-		<!-- Answered from the timeline while this was open, or the day reflowed
-		     underneath it. Nothing to apologise for. -->
+		<!-- Answered from the timeline while this was open, or the day reflowed under it. -->
 		<p class="text-sm text-muted-foreground">Nothing left to look at here.</p>
 	{:else if !sectioned}
 		{@render cardBody(cards[0])}

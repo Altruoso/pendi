@@ -14,12 +14,10 @@ import {
 import { billingCoreProviders } from './billing-core.providers';
 
 /**
- * The shared `@pendi/billing` entitlement core, wired once and exported
- * globally so BOTH the billing endpoints AND the user purge use the same
- * hardened writers. `BillingDeletionService` is the money-safety half: an
- * admin purge must capture provider ids into the deletion-surviving
- * tombstone/ledger and cancel Dodo/RC BEFORE any rows are erased — otherwise
- * a purged paying user keeps getting charged.
+ * Global, so the billing endpoints AND the user purge share one set of writers.
+ * `BillingDeletionService` is the money-safety half: a purge must capture the
+ * provider ids into the deletion-surviving tombstone and cancel upstream BEFORE
+ * any row is erased, or a purged paying user keeps getting charged.
  */
 @Global()
 @Module({

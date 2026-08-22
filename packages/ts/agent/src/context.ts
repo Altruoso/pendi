@@ -1,9 +1,8 @@
 /**
- * The volatile context block — JSON ground truth (date/time, profile, today's
- * plan, releases, backlog, todos, pursuits, quotas) that sits AFTER the cached
- * persona breakpoint and is rebuilt every turn. Pure over a `ToolCtx`: it only
- * reads ports + engine helpers, so the server and the on-device client produce
- * an identical block from their own data.
+ * The volatile context block: JSON ground truth that sits AFTER the cached
+ * persona breakpoint and is rebuilt every turn. Pure over a `ToolCtx` — it
+ * reads only ports and engine helpers — so both runtimes produce an identical
+ * block from their own data.
  */
 import type {
   Todo,
@@ -27,8 +26,7 @@ import {
 } from "@pendi/engine";
 import type { ClientClock, ToolCtx } from "./ports.js";
 
-// The clock interface lives with the other ports; re-exported here so
-// `import { ClientClock } from "@pendi/agent"` callers keep resolving.
+// Re-exported so `import { ClientClock } from "@pendi/agent"` keeps resolving.
 export type { ClientClock } from "./ports.js";
 
 /**

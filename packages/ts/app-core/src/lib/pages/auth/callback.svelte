@@ -1,11 +1,7 @@
 <script lang="ts">
-	// Landing page for the token → session bridge. Two callers arrive here:
-	//  - OAuth: the bridge bounces the session token in the fragment (`#token=…`).
-	//  - Native handoff (e.g. iOS "grow a tree"): a single-use one-time token
-	//    (`#ott=…`) plus a `next=` path to forward to once logged in.
-	// We adopt the session, scrub the fragment, then move the user on — to `next`
-	// when present (guarded), else new social users into onboarding (which
-	// auto-skips the account step when already signed in), everyone else home.
+	// Landing page for the token → session bridge. Two callers arrive here: OAuth
+	// bounces a session token in the fragment (`#token=…`), and a native handoff
+	// brings a single-use `#ott=…` plus the `next=` path to forward to.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -25,10 +21,10 @@
 		// Drop the fragment so the token never lingers in the URL or history.
 		history.replaceState(null, '', location.pathname);
 
-		// Only same-origin relative paths may be forwarded to (guards open-redirect:
-		// reject absolute URLs and protocol-relative `//host`). The handoff target
-		// (the Tree Studio) is a static top-level page, not an app route, so it's
-		// navigated with `location`, not SvelteKit's goto.
+		// Only same-origin RELATIVE paths may be forwarded to — an absolute URL or a
+		// protocol-relative `//host` is an open redirect. The handoff target is a
+		// static top-level page, not an app route, so it is navigated with
+		// `location` rather than SvelteKit's goto.
 		const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : null;
 
 		const messageFor = (code: string | null) =>
@@ -56,8 +52,7 @@
 				return;
 			}
 			if (isNew) {
-				// Seed profile defaults (avatar now; name once onboarding creates the
-				// profile) from the provider. Best-effort — never block sign-in.
+				// Best-effort: this must never block sign-in.
 				try {
 					await syncProfileFromProvider();
 				} catch {

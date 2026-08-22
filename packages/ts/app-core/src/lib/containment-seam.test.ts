@@ -10,22 +10,13 @@ import { baselineEnergy, placeProjectBlocks } from '@pendi/engine';
 import { resolveContainment, applyHeaderGutter, packGeometry } from '@pendi/ui/containment';
 
 /**
- * The join nobody owned.
+ * The seam neither half can test: engine writes `parentUid` on a session carved out
+ * of its commitment, `@pendi/ui` resolves a declared parent into a nested box, and
+ * neither package depends on the other. This one depends on engine, ui AND types,
+ * which is why the test lives here.
  *
- * The engine tests that it writes `parentUid` on a session carved out of its
- * commitment. `@pendi/ui` tests that it resolves a declared parent into a
- * nested box. Neither can test the other — engine does not depend on ui, ui
- * does not depend on engine — so both halves of the issue's headline promise
- * were verified alone and the seam between them was not verified at all. It
- * could have broken for weeks without a red build.
- *
- * This package is the only one depending on engine, ui AND types, which is why
- * the test lives here rather than beside either half.
- *
- * What it asserts is the definition-of-done item verbatim: a project session
- * paired `during` its commitment renders as a CHILD of that commitment, not as
- * a colliding lane beside it. Before this branch it drew as two events
- * fighting over the same column.
+ * What it asserts: a project session paired `during` its commitment renders as a
+ * CHILD of that commitment, not as a colliding lane beside it.
  */
 
 const DATE = '2026-06-09';
@@ -136,9 +127,8 @@ describe('a during-paired session is a child of its commitment, not a lane besid
 	});
 
 	it('the parent survives the schema the wire is validated with', () => {
-		// PlanBlock.parse already ran. A field the schema dropped would arrive
-		// undefined here and the feature would be invisible to every client,
-		// while both halves kept passing their own tests.
+		// PlanBlock.parse already ran: a field the schema dropped arrives undefined
+		// here, invisible to every client, while both halves keep passing.
 		expect(session?.parentUid).toBeTruthy();
 	});
 
@@ -150,9 +140,8 @@ describe('a during-paired session is a child of its commitment, not a lane besid
 	});
 
 	it('the commitment keeps a single column, so the collision is gone not redrawn', () => {
-		// The regression this exists to prevent: without containment the packer
-		// saw two overlapping intervals and split the commitment into two
-		// half-width columns, its own session fighting it for the space.
+		// Without containment the packer sees two overlapping intervals and splits the
+		// commitment into two half-width columns, its own session fighting it.
 		const ci = blocks.findIndex((b) => b.uid === container?.uid);
 		const { geometry } = layout(blocks);
 		expect((geometry[ci] as { cols: number }).cols).toBe(1);

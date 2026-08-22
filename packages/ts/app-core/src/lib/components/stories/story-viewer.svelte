@@ -35,8 +35,8 @@
 	let muted = $state(true);
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let imgEl = $state<HTMLImageElement | null>(null);
-	// The image auto-advance timer waits for the image to actually load, so a
-	// slow connection isn't charged viewing time for a blank frame.
+	// The auto-advance timer waits for the image to actually load, so a slow
+	// connection is not charged viewing time for a blank frame.
 	let imgLoaded = $state(false);
 
 	const group = $derived(groups[groupIndex] as ViewerGroup | undefined);
@@ -57,8 +57,8 @@
 				if (progress >= 1) next();
 			}
 		}
-		// Always keep the chain alive — if next() closed the viewer, unmount
-		// cancels this frame in onDestroy.
+		// Always keep the chain alive — if next() closed the viewer, unmount cancels
+		// this frame in onDestroy.
 		raf = requestAnimationFrame(loop);
 	}
 
@@ -67,8 +67,6 @@
 			index += 1;
 			return;
 		}
-		// This author's run is done — roll into the next story with something
-		// unseen, or close when everything ahead has been seen.
 		for (let g = groupIndex + 1; g < groups.length; g++) {
 			const firstUnseen = groups[g].slides.findIndex((s) => !s.seen);
 			if (firstUnseen >= 0) {
@@ -99,7 +97,6 @@
 		}
 	}
 
-	// Reset + mark-seen whenever the active slide changes.
 	$effect(() => {
 		void groupIndex;
 		void index;
@@ -121,8 +118,8 @@
 		else if (e.key === 'ArrowLeft') prev();
 	}
 
-	// Swipe down to dismiss (touch): the viewer follows the finger, then closes
-	// past the threshold or springs back.
+	// Swipe down to dismiss: the viewer follows the finger, then closes past this
+	// or springs back.
 	const DISMISS_PX = 90;
 	let dragStartY = $state<number | null>(null);
 	let dragY = $state(0);
@@ -172,7 +169,6 @@
 	ontouchend={onTouchEnd}
 	ontouchcancel={onTouchCancel}
 >
-	<!-- Per-slide progress bars (current author's run) -->
 	<div class="flex gap-1 px-3 pt-3">
 		{#each slides as slide, i (slide.id)}
 			<div class="h-0.5 flex-1 overflow-hidden rounded-full bg-white/30">
@@ -184,7 +180,6 @@
 		{/each}
 	</div>
 
-	<!-- Header -->
 	<div class="flex items-center justify-between px-4 py-3">
 		<span class="truncate text-sm font-medium">{group?.title ?? ''}</span>
 		<div class="flex items-center gap-1">
@@ -219,7 +214,6 @@
 		</div>
 	</div>
 
-	<!-- Media -->
 	<div class="relative flex-1 overflow-hidden">
 		{#if current?.kind === 'video'}
 			<video
@@ -242,7 +236,6 @@
 			/>
 		{/if}
 
-		<!-- Tap zones: left = prev, middle = pause, right = next -->
 		<button
 			type="button"
 			class="absolute inset-y-0 left-0 w-1/3"
@@ -258,7 +251,7 @@
 		<button type="button" class="absolute inset-y-0 right-0 w-1/3" aria-label="Next" onclick={next}
 		></button>
 
-		<!-- Desktop chevrons -->
+		<!-- Desktop chevrons: the tap zones above are touch-only. -->
 		<button
 			type="button"
 			class="absolute top-1/2 left-2 hidden -translate-y-1/2 rounded-full bg-black/40 p-1.5 hover:bg-black/60 sm:block"
@@ -277,7 +270,6 @@
 		</button>
 	</div>
 
-	<!-- Footer: caption + (owner) viewer count -->
 	<div class="min-h-12 px-4 py-3 text-sm">
 		{#if current?.caption}
 			<p class="text-center">{current.caption}</p>

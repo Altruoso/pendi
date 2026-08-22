@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseIcs } from "./ics-parse.js";
 
-/** Wrap VEVENT bodies in a minimal VCALENDAR. */
 const cal = (...events: string[]) =>
   [
     "BEGIN:VCALENDAR",
@@ -126,7 +125,7 @@ describe("parseIcs", () => {
       ),
       OPTS,
     );
-    // The whole point of expanding here: `occursOn` would have said "every day".
+    // Without expanding here, `occursOn` would have said "every day".
     expect(out.map((e) => e.date)).toEqual(["2026-03-05", "2026-04-05"]);
     expect(new Set(out.map((e) => e.uid)).size).toBe(2);
   });
@@ -310,25 +309,15 @@ describe("parseIcs", () => {
     // 100x the series must not cost meaningfully more than the budget itself.
     expect(largeMs).toBeLessThan(Math.max(smallMs * 4, 45_000));
     // Deliberately hostile input (2k MINUTELY series running since 2010), so
-    // this legitimately takes seconds. The assertion above is the real guard;
-    // the harness timeout must sit above its budget or the harness fails first
-    // and the bound is never actually asserted.
+    // this legitimately takes seconds and the harness timeout must stay above
+    // the bound, or the harness fails first and the bound is never asserted.
     //
-    // BOTH NUMBERS ARE WALL CLOCK ON A SHARED MACHINE, which is what made the
-    // old 15s/30s pair fail in CI while passing everywhere else. This work is
-    // CPU-bound and vitest runs files in parallel workers: the same test takes
-    // ~4s alone, ~12s inside the local suite, and blew past 30s on a two-core
-    // runner — not because the parse got slower but because it spent most of
-    // that descheduled. The ratio half of the bound is immune to that (both
-    // halves are measured under the same contention); the absolute floor is not,
-    // so it is set for the slowest machine that runs this rather than the
-    // fastest.
-    //
-    // Loosening it costs nothing real. The regression this exists to catch is a
-    // budget that is not shared across series, and the comment at the top of the
-    // test is exact about what that does: it blocks for HOURS. Forty-five
-    // seconds separates that from a slow runner just as decisively as fifteen
-    // did, and unlike fifteen it does not fail on a machine that is merely busy.
+    // BOTH NUMBERS ARE WALL CLOCK ON A SHARED MACHINE. The work is CPU-bound
+    // and vitest runs files in parallel workers, so the same test takes ~4s
+    // alone and ~12s inside the local suite. The ratio half of the bound is
+    // immune to that; the absolute floor is not, so it is set for the slowest
+    // machine that runs this. The regression it catches — a budget not shared
+    // across series — blocks for HOURS, which no slow runner resembles.
   }, 120_000);
 
   it("still expands an old low-frequency series into the window", () => {
@@ -433,12 +422,10 @@ describe("parseIcs", () => {
     const standup = out.filter((e) => e.uid.startsWith("standup@a"));
     const yoga = out.filter((e) => e.uid.startsWith("yoga@b"));
 
-    // The standup must survive untouched at its own time.
     expect(standup).toHaveLength(1);
     expect(standup[0].title).toBe("Standup");
     expect(standup[0].start).toBe("2026-08-05T09:00:00");
 
-    // Only yoga is moved.
     expect(yoga).toHaveLength(1);
     expect(yoga[0].title).toBe("Yoga MOVED");
     expect(yoga[0].start).toBe("2026-08-05T18:00:00");

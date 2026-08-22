@@ -3,15 +3,14 @@ import { CircleMembershipRepository, FriendshipRepository } from '@pendi/data';
 import { RealtimeService } from '../realtime/realtime.service';
 
 /**
- * Fans an `availability.changed` event to everyone who can see a user's free/busy
- * — their accepted friends + every co-member of the circles they're in — so an
- * open contact-info or circle page recomputes mutual free-time the moment that
- * user reorganizes their open hours or their day schedule. The audience is the
- * full potential-viewer set; the server's availability computation still applies
- * sharing/visibility, and the client only recomputes when the changed user is the
- * friend it's viewing (or a member of the circle it's viewing). Lives in
- * PlansModule so both PlansService (schedule edits) and CirclesService (open-hours
- * edits) can emit through it without a circular dependency.
+ * Fans `availability.changed` to everyone who COULD see a person's free/busy.
+ * The audience is the full potential-viewer set, not the permitted one: the
+ * event carries no free/busy, the server's own computation still applies
+ * sharing and visibility, and the client recomputes only for the friend or
+ * circle it is actually viewing.
+ *
+ * In PlansModule so both PlansService and CirclesService can emit through it
+ * without a cycle.
  */
 @Injectable()
 export class AvailabilityNotifierService {
@@ -23,8 +22,8 @@ export class AvailabilityNotifierService {
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
-  /** Best-effort — callers fire-and-forget, so this never throws (a failed
-   *  notify must not fail or crash the mutation that triggered it). */
+  /** Never throws: callers fire-and-forget, and a failed notify must not take
+   *  down the mutation that triggered it. */
   async availabilityChanged(userId: string): Promise<void> {
     if (!this.realtime) return;
     try {
@@ -40,7 +39,7 @@ export class AvailabilityNotifierService {
           audience.add(m.user);
         }
       }
-      audience.delete(userId); // their own change shows from their own action
+      audience.delete(userId);
       if (audience.size) {
         this.realtime.emitToUsers([...audience], {
           type: 'availability.changed',

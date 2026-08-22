@@ -1,11 +1,8 @@
-// Shared state + fetch layer for the chat media picker (GIFs / stickers / clips
-// / memes via Klipy). Mirrors media-store.svelte.ts: server-backed, latches
-// `unavailable` on ServerRequiredError (local/on-device mode) so the picker can
-// teach instead of error-looping, and reports `available` (no server key) +
-// `aliveKinds` straight from the feed envelope. Page fetches are de-duped by a
-// composite key (syren's gifs.svelte.ts idiom) so an effect re-run or a double
-// scroll-trigger never double-loads. Provider-neutral on purpose — an upload or
-// emoji source could feed the same picker shell later.
+// Shared state + fetch layer for the chat media picker. Mirrors
+// media-store.svelte.ts: server-backed, latching `unavailable` on
+// ServerRequiredError so the picker can teach instead of error-looping. Page
+// fetches are de-duped by a composite key, so an effect re-run or a double
+// scroll-trigger never double-loads. Provider-neutral on purpose.
 import type {
 	ClipCategory,
 	ClipFeedEntry,
@@ -35,8 +32,8 @@ class ClipsStore {
 	#cats = new Map<ClipKind, ClipCategory[]>();
 	#inflight = new Map<string, Promise<ClipPage | null>>();
 
-	/** Fetch one page. De-duped by (kind,mode,q,page). Returns null on a
-	 *  transient error (the picker shows a retry), undefined-safe otherwise. */
+	/** Fetch one page, de-duped by (kind,mode,q,page). `null` is a transient error,
+	 *  which the picker answers with a retry. */
 	loadFeed(opts: {
 		kind: ClipKind;
 		mode: ClipFeedMode;

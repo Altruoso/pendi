@@ -83,7 +83,7 @@ import { DbService } from './db.service';
 import { PurgeService } from './purge.service';
 import { UserResolver } from './user-resolver.service';
 
-/** Every repository whose constructor is just (handle: DbHandle). */
+/** Those whose constructor is just `(handle: DbHandle)`. */
 const simpleRepos = [
   DashboardRepository,
   AvatarRepository,
@@ -162,11 +162,9 @@ const simpleRepos = [
   FocusStateRepository,
 ] as const;
 
-/**
- * @pendi/data repositories carry no Nest metadata, so they are provided via
- * factories keyed by the class itself — injection sites keep injecting by
- * type, unchanged. DbService implements the package's DbHandle.
- */
+/** `@pendi/data` repositories carry no Nest metadata, so they are provided by
+ *  factories keyed on the class itself and injection sites still inject by
+ *  type. */
 const repositoryProviders: Provider[] = [
   ...simpleRepos.map((Repo) => ({
     provide: Repo,
@@ -175,9 +173,9 @@ const repositoryProviders: Provider[] = [
   })),
   {
     // A commitment leaving the profile takes the time slices carved out of it
-    // (issue #180). It is composed here rather than enforced in the controller
-    // because `save` is the one crossing point every door shares — the HTTP
-    // route, the on-device path, and the `remove_commitment` chat tool.
+    // (#180). Composed here rather than in the controller because `save` is the
+    // one crossing point the HTTP route, the on-device path and the
+    // `remove_commitment` chat tool all share.
     provide: ProfileRepository,
     useFactory: (db: DbService, timeSlices: TimeSliceRepository) =>
       new ProfileRepository(db, {
@@ -193,11 +191,10 @@ const repositoryProviders: Provider[] = [
     inject: [DbService, TrackedMediaRepository],
   },
   {
-    // Todos own their linked reminder's lifecycle (complete/clear/move the cue
-    // with the todo), so this one is composed rather than simple. It also
-    // cascades the rows that hang off a todo from outside it — a time slice
-    // targeting it, and its ledger (issue #180) — because the chat tool
-    // `remove_todo` writes straight through the repository.
+    // Same crossing point: a to-do owns its linked reminder's lifecycle and
+    // cascades the rows hanging off it from outside — a time slice targeting
+    // it, and its ledger (#180) — because `remove_todo` writes straight
+    // through the repository.
     provide: TodoRepository,
     useFactory: (
       db: DbService,
@@ -220,7 +217,6 @@ const repositoryProviders: Provider[] = [
   },
 ];
 
-/** The syren db pattern: one connection service + thin per-table repositories. */
 @Global()
 @Module({
   providers: [DbService, PurgeService, UserResolver, ...repositoryProviders],

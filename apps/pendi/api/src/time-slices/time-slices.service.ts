@@ -19,29 +19,19 @@ import {
 } from '@pendi/data';
 
 /**
- * Time slices — the declared split of time the person ALREADY committed
- * (issue #180, L2 of the timeline). One mutation path for the manual form; the
- * engine reads the stored rows and does the placing.
+ * Time slices — the declared split of time the person ALREADY committed (#180,
+ * L2 of the timeline). This service owns referential honesty and nothing else:
+ * a container and a target that exist and are theirs, and `days` that narrows
+ * the container's days rather than widening them (the type's own promise, and
+ * the write is the only place it can be kept).
  *
- * What this service owns is referential honesty, and nothing else:
- *
- * - **A container must exist and be theirs.** A slice of a commitment nobody
- *   has is time that will never appear, and it degrades silently rather than
- *   loudly — the same reason `ProjectsService.assertPairable` rejects an
- *   unknown commitment at the door.
- * - **A target must exist and be theirs**, for every arm of the union that
- *   names one. `open` names nothing by design (its label IS the target).
- * - **`days` narrows the container's days; it never widens them.** That is the
- *   type's own promise, and the only place it can be kept is the write.
- *
- * What it deliberately does NOT own: clamping `minutesPerDay` against
- * `Commitment.headspaceMin`. That is placement arithmetic, it lives in the
- * engine where the day is actually built, and refusing the write would turn a
- * ceiling into a prohibition — docs/WELLBEING_EVIDENCE.md §0.0 spends judgment
- * on defaults, never on capability.
+ * It deliberately does NOT clamp `minutesPerDay` against
+ * `Commitment.headspaceMin`. That is placement arithmetic and belongs in the
+ * engine; refusing the write would turn a ceiling into a prohibition, and
+ * docs/WELLBEING_EVIDENCE.md §0.0 spends judgment on defaults, never capability.
  */
-/** Wire weekday codes read as noise to a person: "does not run on MO, TU".
- *  Every message this service produces is user-facing, so it speaks in days. */
+/** Every message this service produces is user-facing, and a wire code reads as
+ *  noise: "does not run on MO, TU". */
 const DAY_NAMES: Record<string, string> = {
   MO: 'Monday',
   TU: 'Tuesday',
@@ -103,15 +93,13 @@ export class TimeSlicesService {
     if (!existing) throw new NotFoundException('No such time slice');
     if (patch.container) await this.assertContainer(userId, patch.container);
     if (patch.target) await this.assertTarget(userId, patch.target);
-    // A patch may move the slice, narrow its days, or both — validate the
-    // RESULTING pair, never the half that happened to be sent.
+    // A patch may move the slice, narrow its days, or both, so validate the
+    // RESULTING pair rather than the half that happened to be sent.
     const container = patch.container ?? existing.container;
-    // `days` is NULLABLE, so `??` is wrong here: it folds an explicit `null`
-    // ("clear the narrowing") into "not sent" and validates the STORED days
-    // against the NEW container. Clearing the days while moving a slice was
-    // therefore rejected — although the resulting row has no days at all, which
-    // is trivially narrow. Three states, not two, and each means something
-    // different. Same idiom as engine/src/exam-planner.ts.
+    // `days` is NULLABLE and a plain `??` is wrong: it folds an explicit `null`
+    // ("clear the narrowing") into "not sent", then validates the STORED days
+    // against the NEW container and rejects a row that has no days at all.
+    // Three states, not two. Same idiom as engine/src/exam-planner.ts.
     const days =
       patch.days === null ? undefined : (patch.days ?? existing.days);
     await this.assertDaysNarrow(userId, container, days);
@@ -124,20 +112,16 @@ export class TimeSlicesService {
     await this.slices.remove(userId, id);
   }
 
-  /** Cascade a container's disappearance. Called when a pursuit is deleted and
-   *  when a commitment leaves the profile: a slice of time that no longer
-   *  exists is unreachable, so it goes with it rather than lingering as a row
-   *  the purge still has to carry. */
+  /** For a pursuit deleted or a commitment leaving the profile: a slice of time
+   *  that no longer exists is unreachable, so it goes rather than lingering as a
+   *  row the purge still has to carry. */
   async removeForContainer(userId: string, containerId: string): Promise<void> {
     await this.slices.removeByContainer(userId, containerId);
   }
 
-  /** Cascade a target's disappearance (a deleted project, pursuit or todo). */
   async removeForTarget(userId: string, targetId: string): Promise<void> {
     await this.slices.removeByTarget(userId, targetId);
   }
-
-  // ── Referential checks ─────────────────────────────────────────────────────
 
   private async assertContainer(
     userId: string,
@@ -164,8 +148,7 @@ export class TimeSlicesService {
     target: TimeSliceTarget,
   ): Promise<void> {
     switch (target.kind) {
-      // Purposeful time with no entity behind it — the label IS the target, so
-      // there is nothing to look up.
+      // The label IS the target, so there is nothing to look up.
       case 'open':
         return;
       case 'project':
@@ -183,9 +166,9 @@ export class TimeSlicesService {
         }
         return;
       case 'todo': {
-        // TodoRepository has no by-id read (its own service never needed one),
-        // and a todo list is small and already user-scoped, so the existence
-        // check rides the list rather than growing the repository's surface.
+        // TodoRepository has no by-id read, and a to-do list is small and
+        // already user-scoped, so the check rides the list rather than growing
+        // that repository's surface.
         const todos = await this.todos.listByUser(userId).catch(() => []);
         if (!todos.some((t) => t.id === target.id)) {
           throw new BadRequestException(
@@ -198,15 +181,13 @@ export class TimeSlicesService {
   }
 
   /**
-   * `TimeSlice.days` narrows the container's own days and never widens them.
    * Only a commitment container has weekdays to narrow, so a pursuit container
    * accepts whatever the person picked.
    *
-   * Rejected rather than silently intersected: an intersection can come back
-   * empty, and a slice that quietly runs on no days at all is worse than a
-   * sentence explaining the overlap. A commitment whose days change LATER is
-   * not an error — the stored slice degrades to the intersection at read,
-   * which is the same stance `busyInside` takes on containment.
+   * REJECTED rather than silently intersected, because an intersection can come
+   * back empty and a slice quietly running on no days at all is worse than a
+   * sentence about the overlap. A commitment whose days change LATER is not an
+   * error: the stored slice degrades to the intersection at read.
    */
   private async assertDaysNarrow(
     userId: string,
@@ -222,8 +203,8 @@ export class TimeSlicesService {
     const allowed = new Set(commitment.days);
     const stray = days.filter((d) => !allowed.has(d));
     if (stray.length) {
-      // No "slice", no "container", no raw weekday codes — none of the three
-      // has ever appeared in front of a person.
+      // No "slice", no "container", no raw weekday code — none of the three has
+      // ever appeared in front of a person.
       throw new BadRequestException(
         `${commitment.label} only runs on ${fmtDays(commitment.days)}, so this can go on those days.`,
       );

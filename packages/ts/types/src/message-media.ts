@@ -3,7 +3,6 @@
 
 import { z } from "zod";
 
-// ── Message media (provider-neutral attachment) ──────────────────────────────
 // A message can carry one attachment alongside (or instead of) its text.
 // `source` says where it came from and `kind` what it is, so the
 // gif/sticker/clip/meme picker (source "klipy") and user uploads (source
@@ -103,7 +102,6 @@ export const MediaConfig = z.object({
 });
 export type MediaConfig = z.infer<typeof MediaConfig>;
 
-// ── Send-time attachment input ───────────────────────────────────────────────
 // What the client may send. Discriminated by `source`: a Klipy pick echoes its
 // CDN urls back; an upload references the server-side S3 KEY (never a client url)
 // which the server validates against the user's prefix + HEADs, then mints a

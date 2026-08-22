@@ -1,9 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-// Parsed with the real request schemas, not eyeballed: the point of these
-// functions is that what they hand the client is something the API will accept,
-// and `CreateExamPlanRequest` is the only authority on that.
 import { CreateExamPlanRequest, UpdateExamPlanRequest, type Weekday } from '@pendi/types';
 import {
 	CadencePerWeekField,
@@ -18,15 +15,11 @@ import {
 	type CoachingDraft
 } from './exam-plan-payload.js';
 
-/**
- * Zod's own words, which none of these fields may ever show a person: "Too big:
- * expected number to be <=480", "Invalid input: expected int, received number",
- * "Invalid input: expected number, received number" (that last one is what
- * `Infinity` reads as). Matching this pattern is the failure.
- */
+/** Zod's own words, which none of these fields may ever show a person. Matching
+ *  this pattern is the failure. */
 const STOCK_ZOD = /^Too (big|small)\b|^Invalid input\b/i;
 
-/** The sentence this schema answers `v` with, or `''` if it accepted it. */
+/** `''` when the schema accepted it. */
 function refusal(schema: z.ZodType, v: unknown): string {
 	const r = schema.safeParse(v);
 	return r.success ? '' : (r.error.issues[0]?.message ?? '');
@@ -65,16 +58,6 @@ describe('windowsPayload', () => {
 		]);
 	});
 
-	/**
-	 * The bug this replaced: rows with a blank start were FILTERED OUT, so a
-	 * window sitting on screen was missing from what got saved with nothing said
-	 * about it — and when it was the only row, `windows: []` went out and
-	 * `CreateExamPlanRequest.windows.min(1)` refused the whole save as a generic
-	 * failure attached to no field at all.
-	 *
-	 * Both halves are asserted: nothing is dropped, and nothing ever assembles
-	 * into the empty array the DTO rejects.
-	 */
 	it('never drops a row, so a half-filled window can never vanish or empty the list', () => {
 		expect(windowsPayload([{ start: '', end: '' }])).toHaveLength(1);
 		expect(
@@ -141,18 +124,9 @@ describe('coachingUpdate', () => {
 	});
 
 	/**
-	 * THE regression this module exists for.
-	 *
-	 * The form used to send `coachingPayload() ?? null`, and `coachingPayload()`
-	 * returned `undefined` both when the switch was off AND when it was on with
-	 * no days ticked. So unticking your last class day on a plan that already had
-	 * coaching DELETED the coaching on save — the switch still reading "on", no
-	 * warning, nothing to undo it with.
-	 *
-	 * `undefined` is the answer here because the field is omitted from the patch
-	 * entirely, and `UpdateExamPlanRequest.coaching` leaves an omitted field
-	 * exactly as it was. Asserting `not.toBeNull()` alone would pass for the
-	 * object too, so both are pinned.
+	 * `undefined` omits the field from the patch entirely, and an omitted
+	 * `UpdateExamPlanRequest.coaching` is left exactly as it was. `not.toBeNull()`
+	 * alone would pass for the object too, so both are pinned.
 	 */
 	it('says nothing at all when the switch is on with no class days, rather than erasing', () => {
 		const out = coachingUpdate(coaching({ days: [] }));
@@ -160,11 +134,8 @@ describe('coachingUpdate', () => {
 		expect(out).not.toBeNull();
 	});
 
-	/**
-	 * The end-to-end shape of the same claim: the patch the dialog would send in
-	 * that state, parsed by the real schema, must not carry a `coaching` key.
-	 * A `null` here is a stored coaching block deleted on the server.
-	 */
+	/** The same claim end to end: a `null` here would be a stored coaching block
+	 *  deleted on the server. */
 	it('leaves `coaching` out of the patch entirely in that state', () => {
 		const drop = coachingUpdate(coaching({ days: [] }));
 		const patch = {
@@ -187,14 +158,9 @@ describe('coachingUpdate', () => {
 });
 
 /**
- * The exam's own date — a field whose form schema says out loud that `""` is a
- * real answer ("Optional, so `''` is a real answer"), while the dialog sent
- * `d.examDate || undefined` and folded that answer into silence.
- *
  * `UpdateExamPlanRequest` is a MERGE, so an absent key leaves the stored date
- * alone: clearing a date entered by mistake reached the server as "I didn't
- * touch this", the plan kept pacing to the wrong day, and reopening the dialog
- * showed the date still in the box. The gesture existed and could not travel.
+ * alone — which makes `|| undefined` a clear that cannot travel, and `''` a real
+ * answer the form schema admits.
  */
 describe('examDateUpdate', () => {
 	it('leaves the stored date alone by restating it, when nobody touched the box', () => {
@@ -215,11 +181,8 @@ describe('examDateUpdate', () => {
 		expect(examDateUpdate('2027-01-15')).toBe('2027-01-15');
 	});
 
-	/**
-	 * The end-to-end shape of the same claim, through the schema that has to
-	 * accept it: a `null` here is a stored date deleted on the server, and a patch
-	 * the API refuses would be no clear at all.
-	 */
+	/** The same claim through the schema that has to accept it: a patch the API
+	 *  refuses is no clear at all. */
 	it('assembles into a patch UpdateExamPlanRequest reads as a clear', () => {
 		const parsed = UpdateExamPlanRequest.parse({
 			label: 'CAT',
@@ -250,10 +213,9 @@ describe('examDateCreate', () => {
 });
 
 /**
- * The wiring, scanned rather than mounted — the `plate-section-unlink` idiom.
- * This package has no component harness, the call lives in an `onUpdate` inside
- * a `.svelte` file, and the way it regresses is somebody typing `|| undefined`
- * back in.
+ * Scanned rather than mounted — the `plate-section-unlink` idiom. This package has
+ * no component harness, the call lives in an `onUpdate` inside a `.svelte` file,
+ * and the way it regresses is somebody typing `|| undefined` back in.
  */
 describe('the dialog sends the date through these', () => {
 	const src = () => readFileSync('src/lib/components/goals/exam-plan-dialog.svelte', 'utf8');
@@ -272,13 +234,10 @@ describe('the dialog sends the date through these', () => {
 });
 
 /**
- * The two number fields, and the sentences they refuse with.
- *
  * These values are what typing does, not what a hostile client sends: `Stepper`
- * commits a typed value UNCLAMPED and clamps only on blur, so `9999`, `3.5` or
- * `1e999` answered with Enter — implicit submit, no blur — arrives at the schema
- * exactly as typed. Every case below is therefore a sentence a person can end up
- * reading under a field, and zod's own text is not one of those sentences.
+ * commits a typed value UNCLAMPED and clamps only on blur, so `9999` or `1e999`
+ * answered with Enter reaches the schema exactly as typed. Every case below is a
+ * sentence a person can end up reading under a field.
  */
 describe('DurationMinField', () => {
 	it('accepts what the stepper offers', () => {
@@ -335,11 +294,8 @@ describe('CadencePerWeekField', () => {
 	});
 });
 
-/**
- * The bounds are the API's, not ours to invent. A field that refuses warmly at a
- * number the server would have accepted is its own kind of lie, and one that
- * accepts what the server refuses spends a round trip to say so.
- */
+/** The bounds are the API's, not ours to invent: refusing warmly at a number the
+ *  server accepts is its own kind of lie. */
 describe('the field bounds match what the API enforces', () => {
 	it('agrees with `CreateExamPlanRequest` at every edge', () => {
 		const req = (over: Record<string, unknown>) =>
@@ -359,11 +315,8 @@ describe('the field bounds match what the API enforces', () => {
 	});
 });
 
-/**
- * The name, whose ceiling is READ off the request rather than restated — so the
- * number never appears in this file either. A test that hardcoded `80` would be
- * a third copy of the very thing the field exists to stop having copies of.
- */
+/** The ceiling is READ off the request rather than restated, here too: a hardcoded
+ *  number would be a third copy of the thing the field exists to stop copying. */
 describe('ExamLabelField', () => {
 	const MAX = CreateExamPlanRequest.shape.label.unwrap().maxLength ?? 0;
 

@@ -1,11 +1,9 @@
 /**
- * Spaced practice / retention — the deterministic forgetting-curve science for
- * pacing skill practice (docs/research). An FSRS-lite model: recall decays as a
- * power function of elapsed-time / stability, and each successful, well-spaced
- * session GROWS stability (the spacing effect — reviewing once recall has
- * dropped is a "desirable difficulty"). Pure: data in, dates out; no stored
- * per-session ratings required — a skill's stability is derived from the
- * spacing of its real sessions. Constants + sources: catalog.ts RETENTION_TUNING.
+ * Spaced practice / retention — the forgetting-curve model for pacing skill
+ * practice. The model and its sources are catalog.ts `RETENTION_TUNING`.
+ *
+ * Pure: data in, dates out. **No stored per-session ratings** — a skill's
+ * stability is derived from the spacing of its real sessions.
  */
 import { RETENTION_TUNING } from "./catalog.js";
 import { addDaysISO } from "./time.js";
@@ -43,10 +41,9 @@ export function nextIntervalDays(
 }
 
 /**
- * New stability after a SUCCESSFUL review found at retrievability `R`. A review
- * that was more "due" (lower R) grows stability more (the spacing effect).
- * Below the lapse line it's a relapse (forgotten): reset toward a small value,
- * prior learning part-credited.
+ * New stability after a review found at retrievability `R` — the more "due" it
+ * was, the more stability grows (the spacing effect). Below the lapse line it
+ * is a relapse: reset small, with prior learning part-credited.
  */
 export function reviewStability(
   stabilityDays: number,
@@ -73,10 +70,8 @@ export interface PracticeFreshness {
 }
 
 /**
- * Walk a skill's practice history (session timestamps, any order) through the
- * forgetting model to get its CURRENT freshness — deriving stability from the
- * spacing of real sessions, so no per-session rating or stored state is needed.
- * `null` when there's no history to reason from.
+ * A skill's CURRENT freshness from its practice history (session timestamps, in
+ * any order). `null` when there is no history to reason from.
  */
 export function freshnessFromSessions(
   sessionTimestamps: readonly string[],
@@ -121,10 +116,8 @@ export function ladderIntervalDays(reviewIndex: number): number {
 
 /**
  * Spaced review dates from `start` to an `exam` date — the Cepeda et al. 2008
- * "ridgeline": the first gap is a modest fraction of the runway and gaps EXPAND
- * toward the exam, with the last review a day before the sitting. Never a
- * night-before cram (the worst point on the retention curve). Returns ISO dates
- * (date-only, unique, sorted).
+ * "ridgeline", gaps expanding toward the sitting and the last review `leadDays`
+ * before it, **never a night-before cram**. ISO dates, unique and sorted.
  */
 export function examRidgelineDates(
   startISO: string,
@@ -136,7 +129,6 @@ export function examRidgelineDates(
   const start = startISO.slice(0, 10);
   const runway = daysFromTo(start, examISO.slice(0, 10));
   if (runway <= 1) return [start];
-  // Last review `lead` days before the sitting; gaps expand toward it.
   const span = Math.max(1, Math.round(runway) - lead);
   const out = new Set<string>();
   for (let i = 0; i < sessions; i++) {

@@ -1,23 +1,20 @@
 <script lang="ts">
-	// The tracker widget's OWN config. A tracker is a SURFACE over data that already
-	// exists — so this is mostly a picker, not a setup:
-	//   • WHICH tracker this placement shows (pick an existing one or make a new one).
-	//   • For a NEW/edited tracker, its SURFACE:
-	//       - "I log it"        → manual taps (off-app metrics: water, pushups).
-	//       - "From my activity" → an AMBIENT signal (messages, episodes, pursuits,
-	//                              rhythms, plan…) computed on read — nothing to set up.
-	//       - "External"        → fed by an outside app/script (POST …/ingest).
-	//   • HOW it's shown here (representation + span).
-	// Ambient signals can fold MANY sources (specific refs, a reusable group, or a
-	// dynamic "any of a kind" filter) by an operator — the "family" / "any anime" cases.
+	// The tracker widget's OWN config. A tracker is a SURFACE over data that
+	// already exists, so this is mostly a picker: which tracker this placement
+	// shows, how it is shown here (representation + span), and — for a new or
+	// edited tracker — its own definition. The three surfaces:
 	//
-	// The tracker's own definition is a real form: it validates against the same
-	// DTOs the ports take (`tracker-form.ts`), so a name the server would refuse
-	// is refused HERE, on the field, and a daily goal can finally be REMOVED —
-	// emptying it sends the update's `null`, where it used to send `undefined`,
-	// which under merge semantics meant "leave it exactly as it was". The
-	// placement itself (which tracker, which view, which span) is not part of that
-	// form: it is this widget's own config, not the tracker's.
+	//   "I log it"           manual taps, for off-app metrics (water, pushups).
+	//   "From my activity"   an AMBIENT signal (messages, episodes, pursuits,
+	//                        rhythms, plan…) computed on read. It can fold MANY
+	//                        sources — specific refs, a reusable group, or a
+	//                        dynamic "any of a kind" filter — by an operator.
+	//   "External"           fed by an outside app or script (POST …/ingest).
+	//
+	// The tracker's definition is a real form validating against the same DTOs the
+	// ports take (`tracker-form.ts`), so a name the server would refuse is refused
+	// HERE, on the field. The PLACEMENT (which tracker, which view, which span) is
+	// not part of that form — it is this widget's config, not the tracker's.
 	import { untrack } from 'svelte';
 	import { superForm } from 'sveltekit-superforms';
 	import { zod4Client } from 'sveltekit-superforms/adapters';
@@ -101,16 +98,14 @@
 		{ v: 'max', l: 'Peak' }
 	];
 
-	// ── placement config (this widget's, not the tracker's — so not in the form) ──
 	let pickedId = $state<string | null>(null);
 	let view = $state('heatmap');
 	let span = $state('quarter');
 
-	// ── the tracker entity's own form (create or edit) ──
 	// Seeded DATA-FIRST from the tracker being edited: `zod4(TrackerForm).defaults`
 	// is `{ target: null }` (superforms defaults every nullable field to null), so
-	// a form built from the bare schema would submit a CLEAR for a goal nobody
-	// touched. `trackerFormDefaults` is the one place that call is written.
+	// a form built from the bare schema submits a CLEAR for a goal nobody touched.
+	// `trackerFormDefaults` is the one place that call is written.
 	const form = superForm(trackerFormDefaults(null), {
 		SPA: true,
 		dataType: 'json',
@@ -119,12 +114,9 @@
 		async onUpdate({ form: f }) {
 			if (!f.valid) return;
 			saveError = '';
-			// An ambient tracker's unit is the catalog signal's, which is reference
-			// data rather than something the form owns — so this hands over the
-			// catalog's word and nothing else. WHETHER it still describes the number
-			// is the fold's business, and the payload builder settles that from the
-			// signal the form carries (`foldKeepsUnit`), so no call site has to
-			// remember the rule.
+			// The signal's own word and nothing else — WHETHER it still describes the
+			// number is the fold's business, which the payload builder settles from
+			// the signal the form carries (`foldKeepsUnit`).
 			const signalUnit = signalDef?.unit;
 			try {
 				if (showForm || !pickedId) {
@@ -153,7 +145,7 @@
 	let showForm = $state(false); // true while creating a new tracker
 	/** The surface, read straight off the form so there is one copy of it. */
 	const surface = $derived($formData.source ?? 'derived');
-	// derived-signal form (the picker chips — inputs to the signal, not fields of it)
+	// The picker chips — inputs to the signal, not fields of the form.
 	let sSystem = $state<TrackerSystem>('plan');
 	let sMetric = $state('personalMin');
 	let include = $state<'all' | 'specific' | 'group' | 'filter'>('all');
@@ -163,16 +155,15 @@
 	let sFold = $state<TrackerAggregate>('sum');
 	let settingsOpen = $state(false);
 	let groupsOpen = $state(false);
-	/** A port that refused the write. Widgets can't read a server's reason (that
-	 *  would need a new WidgetContext callback), so this says what is true and no
-	 *  more, rather than leaving the modal open in silence the way it used to. */
+	/** A port that refused the write. A widget cannot read the server's reason
+	 *  (that would need a new `WidgetContext` callback), so this says what is true
+	 *  and no more — the modal never fails in silence. */
 	let saveError = $state('');
 
-	// ── loaded reference data ──
 	let catalog = $state<TrackerSignalDef[]>([]);
-	/** The host answered about signals — even if the answer was "none". Separate
-	 *  from the catalog because an empty catalog is exactly what both an answer of
-	 *  "none" and a question never asked look like (see `signal-catalog.ts`). */
+	/** The host answered about signals — even if the answer was "none". Separate,
+	 *  because an empty list is exactly what both an answer of "none" and a
+	 *  question never asked look like (see `signal-catalog.ts`). */
 	let catalogAnswered = $state(false);
 	const askForCatalog = createSignalCatalogAsk();
 	let refs = $state<Array<{ id: string; label: string }>>([]);
@@ -183,22 +174,19 @@
 	const picked = $derived(pickedId ? ctx.resolveTracker?.(pickedId) : null);
 	const groups = $derived(ctx.listTrackerGroups?.() ?? undefined);
 
-	// The chosen signal's catalog def (unit/label/refKind/facets).
 	const signalDef = $derived(catalog.find((s) => s.system === sSystem && s.metric === sMetric));
-	// Groups usable with the current signal (matching refKind).
 	const usableGroups = $derived(
 		(groups ?? []).filter((g) => signalDef?.refKind && g.refKind === signalDef.refKind)
 	);
 	const canFold = $derived(
 		include === 'group' || include === 'filter' || (include === 'specific' && sRefs.length > 1)
 	);
-	// A derived signal must resolve to SOMETHING. A signal narrowed to "specific"
-	// with no refs (or a group/filter left unset) derives an empty series, and a
-	// needsRef signal can't run whole-system at all. Manual/external surfaces are
-	// always valid here. This predicate decides whether the form CARRIES a signal
-	// at all; `TrackerForm` turns its absence on a derived tracker into a field
-	// error, so an unresolved pick is now explained rather than silently sitting
-	// behind a Save button that won't press.
+	// A derived signal must resolve to SOMETHING: narrowed to "specific" with no
+	// refs (or a group/filter left unset) it derives an empty series, and a
+	// needsRef signal cannot run whole-system at all. This decides whether the form
+	// CARRIES a signal; `TrackerForm` turns its absence on a derived tracker into a
+	// field error, so an unresolved pick is explained rather than left behind a
+	// Save button that will not press.
 	const signalValid = $derived.by(() => {
 		if (surface !== 'derived') return true;
 		if (!signalDef) return false;
@@ -208,19 +196,18 @@
 		return !signalDef.needsRef; // include === 'all'
 	});
 	// The fold that will actually TRAVEL, which is not always the one the chips
-	// show. A lone specific ref is ONE source and there is nothing to fold it with:
+	// show: a lone specific ref is ONE source with nothing to fold it with, so
 	// "Did any" would replace its real daily count with a 0/1 flag and "How many"
-	// with a flat 1, so a plain total is the only honest answer there — which is
-	// why the "Combine as" row isn't offered at all (`canFold`). Everything that
-	// reads the fold — `buildSignal` below, and the unit this labels the goal with
-	// — has to answer for the one that gets STORED, not for the chip.
+	// with a flat 1. A plain total is the only honest answer there, which is also
+	// why the "Combine as" row is not offered (`canFold`). Everything downstream —
+	// `buildSignal`, and the unit this labels the goal with — reads the fold that
+	// gets STORED, never the chip.
 	const effectiveFold = $derived(canFold ? sFold : 'sum');
-	// The unit a "daily goal" is counted in. For a self-logged/external tracker it's
-	// whatever unit the user typed; for an ambient signal it's the signal's own unit
-	// (min / episodes / messages…) — EXCEPT where the fold makes the number mean
-	// something else, which is `foldKeepsUnit`'s call rather than a second copy of
-	// its reasoning here. Empty when there isn't one, and this label and the unit
-	// the tracker SAVES now come to that conclusion the same way.
+	// The unit a "daily goal" is counted in: whatever the person typed on a
+	// self-logged or external tracker, the signal's own word on an ambient one —
+	// except where the fold makes the number mean something else, which is
+	// `foldKeepsUnit`'s call and not a second copy of its reasoning. So this label
+	// and the unit the tracker SAVES reach their answer the same way.
 	const effectiveUnit = $derived(
 		surface !== 'derived'
 			? ($formData.unit ?? '').trim()
@@ -228,19 +215,16 @@
 				? (signalDef?.unit ?? '')
 				: ''
 	);
-	// What the "daily goal" field actually does, in plain language (shown on the
-	// info hint). Blank and `0` are both available and they are not the same
-	// answer — the only other place that says so is the validator's message for a
-	// negative number, which most people will never see.
+	// Blank and `0` are both available and they are not the same answer. The only
+	// other place that says so is the validator's message for a negative number,
+	// which most people will never see.
 	const goalHint = $derived(
 		`Optional. The number you're aiming to reach each day${effectiveUnit ? `, in ${effectiveUnit}` : ''}. Leave it blank to just watch the trend over time, or set 0 when “none today” is the goal.`
 	);
 	// How many comparisons this tracker's numbers already reach, so the goal field
-	// can say so where the number is actually changed — this editor carries no
-	// comparison context of its own, and the goal travels out of it (see
-	// WidgetContext.countTrackerComparisons). Only ever asked about a SAVED tracker:
-	// a form still being filled in is bound to nothing. A host that can't answer
-	// leaves the port off and this stays 0, which renders nothing at all rather than
+	// can say so at the place the number is changed. Only ever asked about a SAVED
+	// tracker — a form still being filled in is bound to nothing — and a host with
+	// no `countTrackerComparisons` leaves this 0, which renders nothing rather than
 	// a claim that the tracker is private.
 	const comparisonCount = $derived(
 		pickedId && !showForm ? (ctx.countTrackerComparisons?.(pickedId) ?? 0) : 0
@@ -252,17 +236,16 @@
 		wasOpen = open;
 	});
 
-	// Ask the host for the signal catalog once (it filters server-only signals in
-	// local mode, and may have none to offer at all). `askForCatalog` owns the
-	// "have we asked?" latch, because the catalog itself cannot answer that
-	// question and asking it that way spun this effect forever — see
-	// `signal-catalog.ts`.
+	// Ask the host for the signal list once — it filters server-only signals in
+	// local mode and may have none to offer at all. `askForCatalog` owns the "have
+	// we asked?" latch, since an empty list is what both "none" and "never asked"
+	// look like, so latching on the list itself spins this effect forever (see
+	// `signal-catalog.ts`). Both dependencies are read synchronously, so it re-runs
+	// when the editor opens AND when a host wires the port up after mount; a `null`
+	// answer means it did not ask, while an empty array is an ANSWER and lands once.
 	$effect(() => {
-		// Read both synchronously, so this depends on the editor opening AND on a
-		// host that wires the port up after we were already mounted.
 		const list = ctx.listTrackerSignals;
 		void askForCatalog(open, list).then((answer) => {
-			// `null` means it didn't ask. An empty array is an ANSWER, and lands once.
 			if (answer === null) return;
 			catalog = answer;
 			catalogAnswered = true;
@@ -283,10 +266,10 @@
 			.finally(() => (loadingRefs = false));
 	});
 
-	// The signal the chips currently describe, mirrored into the form so the
-	// schema can require one of a derived tracker and the payload builder stays
-	// pure. Written through `untrack` so reading `$formData` to set it doesn't
-	// make this effect depend on the rest of the form.
+	// The signal the chips describe, mirrored into the form so the schema can
+	// require one of a derived tracker and the payload builder stays pure. Written
+	// through `untrack`, or reading `$formData` to set it would make this effect
+	// depend on the rest of the form.
 	$effect(() => {
 		const next = surface === 'derived' && signalValid ? buildSignal() : undefined;
 		untrack(() => {
@@ -300,8 +283,6 @@
 		settingsOpen = false;
 		saveError = '';
 		if (manage) {
-			// Standalone editor (Life › You listing): edit the given tracker, or a
-			// blank create form. No placement picker / view / span here.
 			if (trackerId) {
 				pickedId = trackerId;
 				showForm = false;
@@ -320,7 +301,6 @@
 		if (!pickedId && (!list || list.length === 0)) startNew();
 	}
 
-	// When editing an existing tracker, seed the form from it.
 	let seededFor: string | null = null;
 	$effect(() => {
 		const t = picked;
@@ -359,8 +339,8 @@
 	function startNew() {
 		showForm = true;
 		pickedId = null;
-		// Cleared too, so picking the tracker that was just open re-seeds the form
-		// from it instead of leaving the blank create state standing.
+		// Cleared too, so picking the tracker that was just open re-seeds from it
+		// rather than leaving the blank create state standing.
 		seededFor = null;
 		saveError = '';
 		reset({ data: trackerFormSeed(null) });
@@ -384,9 +364,9 @@
 	}
 
 	function buildSignal(): TrackerSignalSpec {
-		// `effectiveFold` throughout, never `sFold`: whether the picked fold survives
-		// is judged in ONE place, so the signal that gets stored and the unit the
-		// editor labels the goal with can never disagree about which fold applies.
+		// `effectiveFold` throughout, never `sFold`: judged in ONE place, so the
+		// stored signal and the unit the editor labels the goal with cannot disagree
+		// about which fold applies.
 		if (include === 'group' && sGroupId)
 			return { system: sSystem, metric: sMetric, aggregate: effectiveFold, groupId: sGroupId };
 		if (include === 'filter' && sFilterKind)
@@ -449,7 +429,6 @@
 {/snippet}
 
 {#snippet fields()}
-	<!-- Surface -->
 	<div class="space-y-1.5">
 		<span class="text-[11px] font-medium text-muted-foreground">How is it tracked</span>
 		<div class="flex flex-col gap-1">
@@ -470,14 +449,12 @@
 	</div>
 
 	{#if surface === 'derived'}
-		<!-- Signal picker -->
 		<div class="space-y-1.5">
 			<span class="text-[11px] font-medium text-muted-foreground">What to track</span>
 			{#if catalog.length === 0}
-				<!-- The same conflation that spun the effect, said out loud: a host with
-				     no ambient signals (or no port for them) has ANSWERED, and a line
-				     that goes on claiming to be loading is simply untrue. It points at
-				     the surface that does work instead of stopping at the bad news. -->
+				<!-- A host with no ambient signals (or no port for them) has ANSWERED, so
+				     a line still claiming to be loading is untrue. It points at the
+				     surface that does work rather than stopping at the bad news. -->
 				<p class="text-xs text-muted-foreground">
 					{catalogAnswered || !ctx.listTrackerSignals
 						? 'Nothing to draw from yet — “I log it” tracks anything.'
@@ -498,15 +475,12 @@
 					{/each}
 				</select>
 			{/if}
-			<!-- "Pick some" with nothing picked used to be a Save button that simply
-			     wouldn't press. It says what is missing now. -->
 			{#if $errors.signal?._errors?.length}
 				<p class="text-xs text-destructive">{$errors.signal._errors[0]}</p>
 			{/if}
 		</div>
 
 		{#if signalDef?.refKind}
-			<!-- Which of them -->
 			<div class="space-y-1.5">
 				<div class="flex items-center justify-between">
 					<span class="text-[11px] font-medium text-muted-foreground">Which ones</span>
@@ -652,7 +626,6 @@
 		{/if}
 	{/if}
 
-	<!-- Name / icon / color (all surfaces) -->
 	<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 		<Form.Field {form} name="name" class="space-y-1.5 sm:col-span-2">
 			<Form.Control>
@@ -698,10 +671,9 @@
 						<InfoHint label="What is a daily goal?" text={goalHint} />
 					</div>
 					<div class="flex items-center gap-2">
-						<!-- Empty is `null`, which REMOVES the goal — the whole point of the
-						     field being nullable. `0` is a goal OF zero and stays `0`; a
-						     negative stays negative for the validator to refuse, because
-						     clamping it would invent an abstinence goal nobody typed. -->
+						<!-- Empty is `null`, which REMOVES the goal. `0` is a goal OF zero and
+						     stays `0`; a negative stays negative for the validator to refuse,
+						     since clamping would invent an abstinence goal nobody typed. -->
 						<Input
 							{...props}
 							type="number"
@@ -721,13 +693,10 @@
 			</Form.Control>
 			<Form.FieldErrors class="text-xs" />
 			{#if comparisonCount > 0}
-				<!-- The same fact the tracker picker states when somebody first agrees to a
-				     comparison, and the Life › You row repeats — met a third time, here at
-				     the field the goal is actually typed into. Nothing else on this editor
-				     mentions a comparison, so without this line a person changes what a
-				     group sees while reading a form that never said so. It informs; it does
-				     not warn — no icon, no caution colour, no suggestion that editing your
-				     own goal is a mistake. -->
+				<!-- Nothing else on this editor mentions a comparison, so without this line
+				     a person changes what a group sees while reading a form that never
+				     said so. It INFORMS — no icon, no caution colour, no suggestion that
+				     editing your own goal is a mistake. -->
 				<p class="text-[11px] text-muted-foreground">
 					In {comparisonCount === 1 ? 'a comparison' : `${comparisonCount} comparisons`}: this goal
 					is shared, with the tracker's daily numbers and unit — never its name.
@@ -746,7 +715,6 @@
 >
 	<form method="POST" use:enhance class="space-y-5">
 		{#if manage}
-			<!-- Standalone editor: just the tracker's definition (no placement chrome). -->
 			<section class="space-y-3">
 				{@render fields()}
 				{#if pickedId && !showForm && ctx.deleteTracker}
@@ -763,7 +731,6 @@
 				{/if}
 			</section>
 		{:else}
-			<!-- Which tracker -->
 			<section class="space-y-2">
 				<span class="text-xs font-medium text-muted-foreground">Tracker</span>
 				<div class="flex flex-wrap gap-2">
@@ -799,7 +766,6 @@
 				</div>
 			</section>
 
-			<!-- New tracker form -->
 			{#if showForm}
 				<section class="space-y-3 rounded-xl border bg-muted/30 p-3">
 					{@render fields()}
@@ -807,7 +773,6 @@
 			{/if}
 
 			{#if pickedId && picked && !showForm}
-				<!-- How it shows here -->
 				<section class="space-y-2">
 					<span class="text-xs font-medium text-muted-foreground">Show it as</span>
 					<div class="flex gap-1.5">
@@ -843,7 +808,6 @@
 					</div>
 				</section>
 
-				<!-- Edit this tracker's details -->
 				<Collapsible.Root bind:open={settingsOpen}>
 					<Collapsible.Trigger
 						class="flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors hover:bg-muted/60"

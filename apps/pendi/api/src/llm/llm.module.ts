@@ -4,12 +4,8 @@ import { SarvamProvider } from './sarvam.provider';
 import { OpenRouterProvider } from './openrouter.provider';
 import { ModelHubService } from './model-hub.service';
 
-/**
- * The model hub: provider adapters (Anthropic, Sarvam, OpenRouter) behind one
- * seam, with per-feature routing in ModelHubService. Global so any feature
- * service can inject ModelHubService without wiring imports (mirrors
- * CacheModule).
- */
+/** Provider adapters behind one seam, with per-feature routing in
+ *  `ModelHubService`. @Global so a feature can inject it without wiring. */
 @Global()
 @Module({
   providers: [

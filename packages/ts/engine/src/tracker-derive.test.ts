@@ -6,9 +6,8 @@ import {
   type TrackerDerivePorts,
 } from "./tracker-derive.js";
 
-// A port with every method defaulting to "no data"; override just what a test
-// exercises. counterSeries is a spy so we can assert the batching (one call per
-// captured system, not one per ref).
+// Every method defaults to "no data"; override what a test exercises.
+// `counterSeries` is a spy so the batching can be asserted.
 function makePorts(over: Partial<TrackerDerivePorts> = {}): TrackerDerivePorts {
   return {
     planBalanceHistory: async () => [],
@@ -57,7 +56,6 @@ describe("deriveTrackerSpec — capture batching", () => {
       TO,
       0,
     );
-    // Both rhythms done that day → distinct = 2.
     expect(out).toEqual({ "2026-07-15": 2 });
     // ONE query for the whole kind, carrying both refs — not one per ref.
     expect(counterSeries).toHaveBeenCalledTimes(1);
@@ -116,7 +114,6 @@ describe("deriveTrackerSpec — media filter expansion", () => {
       TO,
       0,
     );
-    // Watched an anime that day (m1) → presence = 1.
     expect(out).toEqual({ "2026-07-15": 1 });
     expect(counterSeries).toHaveBeenCalledWith("media", ["m1", "m3"], FROM, TO);
   });
@@ -268,7 +265,6 @@ describe("deriveTrackerSpec — window clamp + resilience", () => {
       0,
     );
     expect(warn).toHaveBeenCalled();
-    // Exactly the cap made it into the (single, batched) capture query.
     expect(counterSeries.mock.calls[0][1]).toHaveLength(MAX_TRACKER_SOURCES);
   });
 });

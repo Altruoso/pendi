@@ -29,7 +29,6 @@
 	let savingPricing = $state(false);
 	let savingLimits = $state(false);
 
-	// ── Pricing (all inputs kept as strings; typed payload built on save) ───────
 	let p = $state({
 		plan: 'personal',
 		trialDays: '7',
@@ -71,7 +70,6 @@
 		p[field.key] = productDefaults[field.envKey] ?? '';
 	}
 
-	// ── Per-tier limits ─────────────────────────────────────────────────────────
 	let lim = $state<
 		Record<Tier, { tokenBudget: string; periodDays: string; burstPerMinute: string }>
 	>({

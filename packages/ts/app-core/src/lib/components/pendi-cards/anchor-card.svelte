@@ -1,8 +1,7 @@
 <script lang="ts">
-	// The "filled-out form" card: an anchor was created/updated by a chat tool.
-	// Field rows mirror the manual editor's fields (only what was written), and
-	// Edit hands off to that editor via the life-intent store — the created
-	// thing stays editable, exactly like DESIGN.md's prefilled-form rule.
+	// The "filled-out form" card for an anchor a chat tool wrote. Its rows mirror the
+	// manual editor's fields, and Edit hands off to that editor, so the created thing
+	// stays editable — DESIGN.md's prefilled-form rule.
 	import type { ChatCard } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Pencil } from '@lucide/svelte';
@@ -19,10 +18,8 @@
 
 	const meta = $derived(ANCHOR_META[card.anchor]);
 	const Icon = $derived(meta.icon);
-	// The same gate the preview card states as the rule: offer the hand-off only
-	// where a manual surface can receive it. A caller passing `onEdit` says the
-	// CHAT can route an intent, not that this anchor has anywhere to route it —
-	// `settings` and `block` never did, and drew a button that went nowhere.
+	// A caller passing `onEdit` says the CHAT can route an intent, not that this
+	// anchor has anywhere to route it — `settings` and `block` do not.
 	const canEdit = $derived(FORM_EDIT_ANCHORS.has(card.anchor));
 </script>
 

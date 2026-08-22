@@ -30,7 +30,6 @@ export interface EventFields {
 	/** Ask for a quiet nudge shortly before this one starts. Per-block opt-in on
 	 *  top of the (off-by-default) Plan blocks notification category. */
 	notifyAtStart?: boolean;
-	/** Minutes of head start for that nudge. */
 	notifyLeadMin?: number;
 }
 
@@ -49,7 +48,6 @@ function rruleFor(days: Weekday[]): string {
 		: `FREQ=WEEKLY;BYDAY=${days.join(',')}`;
 }
 
-/** The editable fields of a rendered block (for prefilling the editor / drags). */
 export function fieldsOf(block: PlanBlock): EventFields {
 	const s = startMinute(block.start);
 	return {
@@ -83,9 +81,7 @@ const patchOf = (f: EventFields) => ({
 	notifyLeadMin: f.notifyLeadMin
 });
 
-// ── Add ──────────────────────────────────────────────────────────────────────
-
-/** Add a one-time event and return its uid (so callers can focus/scroll to it). */
+/** Returns the new uid, so a caller can focus or scroll to it. */
 export async function addOneTime(date: string, f: EventFields): Promise<string> {
 	const uid = newUid();
 	await api.saveOverride({ date, uid, op: 'add', patch: patchOf(f) });
@@ -119,8 +115,6 @@ export async function addRecurring(date: string, f: EventFields, days: Weekday[]
 	});
 }
 
-// ── Edit ─────────────────────────────────────────────────────────────────────
-
 /** Edit just this date. Recurring → `modify` override; one-time → re-save the add. */
 export function editThisDay(date: string, block: PlanBlock, f: EventFields): Promise<void> {
 	return api.saveOverride({
@@ -131,7 +125,7 @@ export function editThisDay(date: string, block: PlanBlock, f: EventFields): Pro
 	});
 }
 
-/** Edit all upcoming occurrences — append a schedule version with the block updated. */
+/** Appends a schedule version with the block updated. */
 export async function editAll(
 	date: string,
 	block: PlanBlock,
@@ -161,8 +155,7 @@ export async function editAll(
 	await api.updateSchedule({ blocks, validFrom: today(), source: 'user' });
 }
 
-// ── Drag (move / resize) — always a this-day change ──────────────────────────
-
+// A drag is always a this-day change.
 export function moveBlock(date: string, block: PlanBlock, startMin: number): Promise<void> {
 	return editThisDay(date, block, { ...fieldsOf(block), start: hhmm(startMin) });
 }
@@ -175,8 +168,6 @@ export function resizeBlock(
 ): Promise<void> {
 	return editThisDay(date, block, { ...fieldsOf(block), start: hhmm(startMin), durationMin });
 }
-
-// ── Delete ───────────────────────────────────────────────────────────────────
 
 /** Engine-suggested blocks (nap, release slots, pursuit/practice sessions)
  *  exist only inside the expansion — there's no `add` override to delete, so
@@ -200,12 +191,12 @@ export async function removeAll(date: string, block: PlanBlock): Promise<void> {
 	});
 }
 
-// ── Per-date wake override (the manual counterpart to the chat set_wake_time
-// tool — never AI-gated). Rides the override system as the special uid `wake`;
-// the engine re-anchors that day's energy curve and back-plans the bedtime. ──
+// The per-date wake override, the manual counterpart to the chat `set_wake_time`
+// tool. It rides the override system as the special uid `wake`; the engine
+// re-anchors that day's energy curve from it and back-plans the bedtime.
 
-/** Set a one-off wake time ("HH:MM") for a single date (overrides the standing
- *  wake just for that day). */
+/** Set a one-off wake time ("HH:MM"), overriding the standing wake for that day
+ *  alone. */
 export function setWakeForDay(date: string, hhmm: string): Promise<void> {
 	return api.saveOverride({
 		date,
@@ -215,7 +206,6 @@ export function setWakeForDay(date: string, hhmm: string): Promise<void> {
 	});
 }
 
-/** Clear a one-off wake override, returning the day to the standing wake. */
 export function clearWakeForDay(date: string): Promise<void> {
 	return api.deleteOverride(date, WAKE_OVERRIDE_UID);
 }

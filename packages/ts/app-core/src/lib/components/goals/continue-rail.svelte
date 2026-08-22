@@ -29,13 +29,9 @@
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 	import { computeBacklog, unitOf } from './media-backlog.js';
 
-	// The "Pick back up" rail: every open thread of a whole life, one small
-	// card each — each due rhythm, every pursuit that's underway (games and
-	// books included), the next episode of each tracked series, with a tail
-	// card into the Playlist when the backlog runs long. Life first, media
+	// The "Pick back up" rail: one small card per open thread. Life first, media
 	// last, so the top of the You tab reads as a day-and-wellbeing companion
-	// rather than a watchlist. Renders nothing at all when there's nothing to
-	// pick up (no empty chrome).
+	// rather than a watchlist.
 
 	let {
 		onMoreMedia
@@ -44,8 +40,8 @@
 		onMoreMedia?: () => void;
 	} = $props();
 
-	// Generous lane caps — DOM sanity, not curation. Media stays tighter so it
-	// can't crowd the first viewport; the tail "+N more" card is its doorway.
+	// DOM sanity, not curation. Media stays tighter so it cannot crowd the first
+	// viewport; the tail "+N more" card is its doorway.
 	const RHYTHM_LIMIT = 24;
 	const PURSUIT_LIMIT = 24;
 	const MEDIA_LIMIT = 8;
@@ -54,9 +50,7 @@
 	let pursuits = $state<Pursuit[]>([]);
 
 	onMount(() => {
-		// The media store dedupes, so this is free when Playlist loaded first.
-		// The other two are small owned lists; a failure just leaves that lane
-		// out of the rail (guest/on-device variants degrade the same way).
+		// A failure just leaves that lane out of the rail.
 		void media.load();
 		void api
 			.getRhythms()
@@ -68,10 +62,9 @@
 			.catch(() => {});
 	});
 
-	// Rhythms: the engine's canonical staleness ranking (due and near-due
-	// only), asked for explicitly more than its default so a rich life is
-	// never silently sampled; seeded suggestions carry no id and belong to
-	// the Rhythms section, not here.
+	// A limit asked for explicitly, above `rankRhythms`' default, so a rich life is
+	// never silently sampled. Seeded suggestions carry no id and belong to the
+	// Rhythms section, not here.
 	const rhythmCards = $derived(
 		rankRhythms(rhythms, localDateStr(), { limit: RHYTHM_LIMIT }).filter((s) => s.rhythmId)
 	);
@@ -82,17 +75,13 @@
 	const mediaCards = $derived(backlog.slice(0, MEDIA_LIMIT));
 	const mediaOverflow = $derived(backlog.length - mediaCards.length);
 
-	// Units the watchlist mirrors one-way onto a linked pursuit (media →
-	// pursuit): a raw +1 here would be snapped back by the next episode or
-	// chapter toggle, and a caught-up series has nothing real to log. Those
-	// threads are represented by the media lane's backlog cards instead.
-	// Pages is NOT mirrored (the engine snaps episodes/chapters only), so a
-	// pages-unit book pursuit keeps its rail card even when media-linked.
+	// The units the watchlist mirrors one-way onto a linked pursuit, where a raw +1
+	// would be snapped back by the next episode or chapter toggle — the media
+	// lane's backlog cards carry those threads instead. `pages` is deliberately
+	// absent: the engine snaps episodes and chapters only, so a pages-unit book
+	// pursuit keeps its rail card even when media-linked.
 	const MIRRORED_UNITS: ReadonlySet<string> = new Set(['episodes', 'chapters']);
 
-	// Pursuits: every active one that's underway — standalone (any unit),
-	// plus media-linked ones whose unit the watchlist never mirrors (hours,
-	// percent, sessions: games and misc), exam practice alike.
 	const pursuitCards = $derived(
 		pursuits
 			.filter(
@@ -127,12 +116,9 @@
 	/** Exam practice reads as study, whichever kind carries it. */
 	const pursuitIcon = (p: Pursuit): typeof Sparkles => (p.exam ? GraduationCap : KIND_ICON[p.kind]);
 
-	// The engine's `reason` is the canonical warm line (fact + category CTA,
-	// months tier included), but it leads with the label the card title
-	// already shows, joined by an em dash the interface never renders. Strip
-	// that known prefix by LENGTH, not by searching: a user label can itself
-	// contain " — ", and cutting at the first match would leak a label
-	// fragment plus an em dash into the subline.
+	// The engine's `reason` leads with the label the card title already shows.
+	// Stripped by LENGTH rather than by searching: a user label can itself contain
+	// " — ", and cutting at the first match leaks a label fragment into the subline.
 	const rhythmSubline = (reason: string, label: string): string => {
 		const prefix = `${label} — `;
 		const rest = reason.startsWith(prefix) ? reason.slice(prefix.length) : reason;
@@ -183,8 +169,8 @@
 		const unit = unitOf(t.kind);
 		try {
 			const updated = await media.patch(t.id, { watchedEpisodes: [...prev, n] });
-			// Undo restores the exact previous progress; if this mark finished the
-			// series, it also un-completes it (same shape as "Reset progress").
+			// Undo restores the exact previous progress, and un-completes the series
+			// when this mark is what finished it.
 			toast.success(`${unit} ${n} of “${t.title}” watched.`, {
 				action: {
 					label: 'Undo',

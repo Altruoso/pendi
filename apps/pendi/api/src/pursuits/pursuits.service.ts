@@ -42,12 +42,8 @@ import { LibraryService } from '../library/library.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { TimeSlicesService } from '../time-slices/time-slices.service';
 
-/**
- * Pursuits — the one mutation path for the Goals tab (REST and the chat tools
- * both come through here, like PlansService). Progress math lives in
- * @pendi/engine (`applyProgressLog`, `composeFinishPush`) so the embedded
- * local mode behaves identically.
- */
+/** The one mutation path for the Goals tab (docs/GOALS.md). The progress math
+ *  itself is @pendi/engine's, so on-device mode behaves identically. */
 @Injectable()
 export class PursuitsService {
   constructor(
@@ -59,19 +55,14 @@ export class PursuitsService {
     private readonly hltb: HltbProvider,
     private readonly library: LibraryService,
     private readonly media: MediaService,
-    /** The one ledger both old log shapes collapse into (issue #180) — a
-     *  pursuit is also a legal slice CONTAINER and ledger SUBJECT, so deleting
-     *  one has to take both with it. */
+    /** A pursuit is a ledger SUBJECT as well as a slice CONTAINER (#180), so
+     *  deleting one has to take both with it. */
     private readonly ledger: LedgerService,
     private readonly timeSlices: TimeSlicesService,
   ) {}
 
-  /**
-   * Games tracked while HLTB's endpoint was broken (or before the pace map
-   * existed) carry no hours — fetch them now and persist onto the tracked
-   * row so finish lines, chips and the AI pace map all light up. Best-effort:
-   * a miss just leaves the game unsized.
-   */
+  /** Backfills hours onto a game tracked without them, so its finish line and
+   *  pace map light up. Best-effort: a miss leaves the game unsized. */
   private async healGameHoursFor(
     userId: string,
     media: TrackedMedia,
@@ -105,14 +96,14 @@ export class PursuitsService {
   async create(userId: string, req: CreatePursuitRequest): Promise<Pursuit> {
     let progress = req.progress;
     let targetDate = req.targetDate;
-    // An eternal practice has no finish line by definition — a total or a
-    // target date on one is a contradiction; strip them quietly.
+    // Stripped quietly rather than rejected: an eternal practice has no finish
+    // line by definition, so this is a contradiction, not a mistake to lecture.
     if (req.kind === 'eternal') {
       progress = { ...progress, total: undefined };
       targetDate = undefined;
     }
-    // Endowed progress: a pursuit promoted from tracked media never starts at
-    // zero when watch progress already exists (Kivetz 2006; Nunes & Drèze).
+    // Endowed progress (Kivetz 2006; Nunes & Drèze): a pursuit promoted from
+    // tracked media never starts at zero when watch progress already exists.
     if (req.mediaId && progress.current === 0) {
       const media = (await this.trackedMedia.listByUser(userId)).find(
         (m) => m.id === req.mediaId,
@@ -126,8 +117,8 @@ export class PursuitsService {
       }
     }
     const now = new Date().toISOString();
-    // Endowed progress is recorded as an explicit log entry, not a silent
-    // starting number, so it can be corrected and audited like any other.
+    // An explicit log entry rather than a silent starting number, so the head
+    // start can be corrected and audited like any other delta.
     const endowed: PursuitLogEntry | undefined =
       progress.current > 0
         ? {
@@ -140,16 +131,11 @@ export class PursuitsService {
     const created = await this.pursuits.createFor(userId, {
       title: req.title,
       kind: req.kind,
-      // The user's tags are canonical; unset falls back to the kind's
-      // mechanical preset (story media/practices read personal+leisure,
-      // milestones plain personal). Exams arrive tagged obligation.
       nature: req.nature?.length ? req.nature : natureDefaultsForKind(req.kind),
       progress,
       mediaId: req.mediaId,
       imageUrl: req.imageUrl,
       targetDate,
-      // Exam scheduling (windows/cadence) — the engine derives rotating
-      // practice from this; without it an exam pursuit places nothing.
       exam: req.exam,
       linkedGoalLabel: req.linkedGoalLabel,
       affordances: req.affordances,
@@ -157,10 +143,8 @@ export class PursuitsService {
       log: endowed ? [endowed] : [],
       createdAt: now,
     });
-    // The endowed head start is a real recorded delta, so it belongs in the one
-    // ledger too — otherwise a promoted pursuit's ledger opens at zero while
-    // its own log opens at six episodes, and the ledger under-reports what the
-    // person actually did (issue #180).
+    // A real delta belongs in the ledger too (#180), or a promoted pursuit's
+    // ledger opens at zero while its own log opens at six episodes.
     if (endowed) {
       await this.ledger.mirror(userId, {
         at: endowed.at,
@@ -183,12 +167,11 @@ export class PursuitsService {
     if (!existing) throw new NotFoundException('No such pursuit');
     // `PursuitPatch`, not `Partial<Pursuit>`: a `null` on `targetDate`,
     // `linkedGoalLabel` or `appeal` is a real value here (the person took it
-    // off) and must survive to the MERGE, which stores it as the clear.
+    // off) and must survive to the merge, which stores it as the clear.
     const data: PursuitPatch = { ...patch };
-    // While a custom cover overrides the display, the wire `imageUrl` is a
-    // derived (presigned) url — an edit round-tripping the form must not
-    // overwrite the stored provider art with it. Covers change only through
-    // the dedicated cover endpoints.
+    // Under a custom cover the wire `imageUrl` is a derived presigned url, so an
+    // edit round-tripping the form would overwrite the stored provider art with
+    // something that expires. Covers change through the cover endpoints only.
     if (existing.coverItemId != null) delete data.imageUrl;
     if (patch.status === 'done' && existing.status !== 'done') {
       data.completedAt = new Date().toISOString();
@@ -206,23 +189,16 @@ export class PursuitsService {
   }
 
   async remove(userId: string, id: string): Promise<void> {
-    // A linked cover is the user's own library item — deleting the pursuit
-    // drops only the link; the image stays in their library.
     await this.pursuits.remove(userId, id);
-    // Its ledger, and any slice that named it as a container or a target, have
-    // nothing left to hang off. Best-effort: the pursuit is already gone, and
-    // failing here would only leave the caller thinking it wasn't.
+    // Best-effort by design: the pursuit is already gone, and failing here
+    // would only leave the caller thinking it wasn't.
     await this.ledger.removeForSubject(userId, id).catch(() => undefined);
     await this.timeSlices.removeForContainer(userId, id).catch(() => undefined);
     await this.timeSlices.removeForTarget(userId, id).catch(() => undefined);
   }
 
-  // ── Covers (docs/GOALS.md — especially standalone pursuits, which have
-  //    no provider art at all). A custom cover is a LINK to an owned image
-  //    library item; provider alternatives come from the linked media. ─────
-
-  /** Alternative covers for a pursuit: its linked media's source offers
-   *  them (posters, banners, artworks); a standalone pursuit has none. */
+  /** Empty for a standalone pursuit — the alternatives are the linked media
+   *  provider's, and it has none. */
   async coverOptions(userId: string, id: string): Promise<string[]> {
     const pursuit = await this.pursuits.get(userId, id);
     if (!pursuit) throw new NotFoundException('No such pursuit');
@@ -238,9 +214,6 @@ export class PursuitsService {
     );
   }
 
-  /** Point the cover somewhere: a provider alternative (replaces the art
-   *  copied from the linked media, https-only) or an owned image library
-   *  item (linked as the custom cover; the asset itself is untouched). */
   async setCover(
     userId: string,
     id: string,
@@ -253,8 +226,8 @@ export class PursuitsService {
         throw new BadRequestException('Cover urls must be https');
       }
       await this.pursuits.patch(userId, id, { imageUrl: req.url });
-      // An explicit source pick means "show THIS": it also unlinks any
-      // library cover, or the write above would hide behind it invisibly.
+      // An explicit pick means "show THIS", so it unlinks any library cover
+      // too — otherwise the write above hides behind it invisibly.
       if (existing.coverItemId) {
         await this.pursuits.setCoverItemId(userId, id, null);
       }
@@ -271,8 +244,8 @@ export class PursuitsService {
     return this.library.withCover(userId, fresh);
   }
 
-  /** Unlink the custom cover — the pursuit falls back to any provider art.
-   *  Unlink only: the image stays in the user's library. */
+  /** Unlink only — the image stays in the user's library, and the pursuit falls
+   *  back to any provider art. */
   async removeCover(userId: string, id: string): Promise<Pursuit> {
     const existing = await this.pursuits.get(userId, id);
     if (!existing) throw new NotFoundException('No such pursuit');
@@ -284,8 +257,8 @@ export class PursuitsService {
     return fresh;
   }
 
-  /** Record progress — the explicit act (Harkin 2016). Accepts a signed
-   *  delta or an absolute `current`; clamping/completion is engine logic. */
+  /** Takes either a signed `delta` or an absolute `current`; clamping and
+   *  completion belong to the engine. The act is the point (Harkin 2016). */
   async logProgress(
     userId: string,
     id: string,
@@ -294,18 +267,17 @@ export class PursuitsService {
   ): Promise<Pursuit> {
     let pursuit = await this.pursuits.get(userId, id);
     if (!pursuit) throw new NotFoundException('No such pursuit');
-    // The finish line can move in the same breath ("going for 100% — 181h"):
-    // re-aim total before applying the log so clamping uses the new line.
+    // The finish line can move in the same breath ("going for 100% — 181h"), so
+    // re-aim before applying the log or the clamp uses the old line.
     if (req.total != null && req.total !== pursuit.progress.total) {
       pursuit = {
         ...pursuit,
         progress: { ...pursuit.progress, total: req.total },
       };
     }
-    // A media-linked pursuit logs against its HONEST finish line: a stored
-    // total that merely mirrors an open run's listed count is machine-aimed
-    // and must not complete at the cour. A total re-aimed in THIS request is
-    // the user's own word, so the heuristic stands down for it.
+    // Only read when the request re-aims nothing: a stored total mirroring an
+    // open run's listed count is machine-aimed and must not complete at the
+    // cour, but a total the user just set outranks the heuristic.
     const linkedMeta =
       req.total == null && pursuit.mediaId
         ? (await this.trackedMedia.listByUser(userId)).find(
@@ -330,11 +302,9 @@ export class PursuitsService {
       ...(next.completedAt ? { completedAt: next.completedAt } : {}),
     });
     if (!updated) throw new NotFoundException('No such pursuit');
-    // Mirror into the one ledger (issue #180). `pursuit.log` stays
-    // authoritative and capped at 100; this row is the uncapped, addressable
-    // copy. A reader takes ONE of the two, never both. The delta is carried in
-    // the pursuit's OWN unit, which is why ProgressEvent stores a unit at all —
-    // hours and minutes both live in that table and differ by 60.
+    // The uncapped copy of a log `pursuit.log` caps at 100 (#180); a reader
+    // takes ONE of the two, never both. The delta rides in the pursuit's OWN
+    // unit — hours and minutes share that table and differ by 60.
     if (delta) {
       await this.ledger.mirror(userId, {
         at: next.log[next.log.length - 1]?.at ?? new Date().toISOString(),
@@ -345,7 +315,8 @@ export class PursuitsService {
         source,
       });
     }
-    // A correction re-opened a done pursuit → unset the stamp explicitly.
+    // A correction re-opened a done pursuit; the patch above cannot unset a
+    // field, so the stamp needs clearing explicitly.
     if (pursuit.completedAt && !next.completedAt) {
       await this.pursuits.clearCompletion(userId, id);
       return this.library.withCover(userId, {
@@ -356,9 +327,8 @@ export class PursuitsService {
     return this.library.withCover(userId, updated);
   }
 
-  /** Persist a drag-to-reorder: each owned id's position becomes its
-   *  `sortOrder`. Unknown/foreign ids are ignored (a card deleted mid-drag
-   *  must not fail the drop). */
+  /** Unknown and foreign ids are ignored rather than rejected: a card deleted
+   *  mid-drag must not fail the drop. */
   async reorder(userId: string, ids: string[]): Promise<Pursuit[]> {
     const owned = new Set(
       (await this.pursuits.listByUser(userId)).map((p) => p.id),
@@ -374,8 +344,7 @@ export class PursuitsService {
     );
   }
 
-  /** Promote a tracked media item — kind/unit/total derived from its
-   *  metadata, existing watch progress credited. Idempotent per item. */
+  /** Idempotent per media item: a second promote returns the first pursuit. */
   async promoteFromMedia(
     userId: string,
     req: PromotePursuitRequest,
@@ -387,8 +356,6 @@ export class PursuitsService {
     );
     if (!media) throw new NotFoundException('No such tracked item');
     media = await this.healGameHoursFor(userId, media);
-    // kind/unit/total + credited watch progress derive in @pendi/engine
-    // (shared with on-device mode); the request supplies target date + goal.
     return this.create(userId, {
       ...pursuitInputFromMedia(media),
       targetDate: req.targetDate,
@@ -396,12 +363,8 @@ export class PursuitsService {
     });
   }
 
-  /**
-   * Promote candidates: finite, non-completed tracked items that aren't
-   * pursuits yet — plus profile game amenities that look finishable. Fully
-   * deterministic; `aiAvailable` only reports whether the classifier could
-   * polish further asks.
-   */
+  /** Fully deterministic: `aiAvailable` is REPORTED, never consulted, so an
+   *  unkeyed deployment gets the same candidates without the polish. */
   async suggestions(
     userId: string,
     aiAvailable: boolean,
@@ -411,8 +374,7 @@ export class PursuitsService {
       this.pursuits.listByUser(userId),
       this.profiles.get(userId),
     ]);
-    // Games tracked without HLTB hours get a backfill attempt (a few per
-    // visit — best-effort, the rest catch up next time).
+    // Capped per visit: the rest catch up on the next one.
     let heals = 0;
     const tracked = await Promise.all(
       trackedRaw.map(async (m) => {
@@ -423,12 +385,9 @@ export class PursuitsService {
         return this.healGameHoursFor(userId, m);
       }),
     );
-    // The candidate shaping (finite filter, sort, blurbs, amenity
-    // cross-suggestions) is pure and lives in @pendi/engine, shared with
-    // on-device mode; this service owns only the repo reads + HLTB heal above.
-    // Suggestions deliberately carry RAW provider art (never a presigned
-    // custom cover): a suggestion's imageUrl prefills CreatePursuitRequest
-    // and persists on the new row, so it must be a durable url.
+    // Suggestions carry RAW provider art and never a presigned custom cover: a
+    // suggestion's `imageUrl` prefills `CreatePursuitRequest` and persists on
+    // the new row, so it has to be a durable url.
     return {
       aiAvailable,
       suggestions: buildSuggestions(
@@ -440,12 +399,9 @@ export class PursuitsService {
     };
   }
 
-  /**
-   * Book a finish push: a temporary higher-priority ranged schedule version
-   * reserving entertainment time for a near-complete pursuit. User-initiated
-   * only; eligibility is the goal gradient (`d_t ≤ 0.25`), and a fresh
-   * completion holds a short cooldown (the win breathes).
-   */
+  /** A temporary higher-priority ranged version reserving time for a
+   *  near-complete pursuit — the goal gradient, argued in docs/GOALS.md.
+   *  User-initiated only. */
   async planFinishPush(
     userId: string,
     id: string,
@@ -505,7 +461,8 @@ export class PursuitsService {
         'Those days are too full for a push — try a different stretch, or trim something first.',
       );
     }
-    // Honor the engine's range cap in the version bounds.
+    // The version's own bounds have to honour the engine's range cap, or a
+    // push whose blocks stop after a week stays effective for a month.
     const to = addDays(
       req.from,
       Math.min(
@@ -536,11 +493,8 @@ export class PursuitsService {
     };
   }
 
-  /**
-   * Cancel a push: versions are append-only, so this appends a same-priority
-   * version (effective today → the push's end) whose blocks are whatever
-   * would be effective WITHOUT push versions — paused blocks return early.
-   */
+  /** Versions are append-only, so cancelling is itself an append: whatever
+   *  would have been effective without any push, over its remaining days. */
   async cancelFinishPush(userId: string, id: string): Promise<void> {
     const prefix = pursuitPushUid(id);
     const versions = await this.schedules.listByUser(userId);
@@ -551,7 +505,7 @@ export class PursuitsService {
         isPushVersion(v.blocks) &&
         (v.validUntil == null || v.validUntil >= today()),
     );
-    if (active.length === 0) return; // nothing to cancel — fine
+    if (active.length === 0) return;
     const until = active
       .map((v) => v.validUntil)
       .sort()

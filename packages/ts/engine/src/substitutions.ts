@@ -1,13 +1,10 @@
 /**
- * Weather + amenity-aware substitutions — when the sky ruins the plan, swap
- * the *how*, not the *what*. An outdoor-unfriendly day doesn't cancel cardio;
- * it routes it through whatever indoor-capable amenity the user owns
- * (Beat Saber on a Quest 3, a treadmill, a skipping rope…).
+ * Weather + amenity-aware substitutions — when the sky ruins the plan, swap the
+ * *how*, not the *what*: an outdoor-unfriendly day routes cardio through
+ * whatever indoor-capable amenity the user owns rather than cancelling it.
  *
- * Amenities may be legacy strings or tagged objects; strings get a best-effort
+ * Amenities may be legacy strings or tagged objects; strings get best-effort
  * tag inference so substitution works before the user upgrades their list.
- * Grounded in attention-restoration + acute-exercise research: the point is to
- * keep movement (and ideally daylight) in the day, indoors when needed.
  */
 import type {
   Amenity,
@@ -67,29 +64,25 @@ const TAG_HINTS: [RegExp, string[]][] = [
   [/pool/i, ["cardio"]],
   [/park|trail/i, ["outdoor"]],
   [/kitchen/i, ["cooking", "indoor"]],
-  // Game hosts — organizational tags, no `cardio`, so they never become an
-  // indoor-cardio substitute; they just let "what runs games" read uniformly
-  // for a free-typed device (a Gaming PC is as much a host as a preset PS5).
+  // Game hosts get organizational tags and NO `cardio`, so they can never
+  // become an indoor-cardio substitute.
   [/gaming pc|\bpc\b|computer|desktop/i, ["pc", "indoor"]],
   [/playstation|ps[45]|xbox|switch|console/i, ["console", "indoor"]],
-  // Instruments & making — capability tags for grouping/seeding, not cardio.
+  // Capability tags for grouping/seeding, likewise never cardio.
   [/guitar|piano|keyboard|midi|violin|drums?/i, ["music", "indoor"]],
   [/easel|canvas|stylus|tablet|sketchbook/i, ["art", "indoor"]],
   [/e-?reader|kindle|kobo/i, ["reading", "indoor", "relax"]],
-  // The racket IS the cardio item (badminton/tennis drills travel anywhere)…
+  // The racket IS the cardio item (drills travel anywhere)…
   [/racket|racquet/i, ["cardio"]],
-  // …but a court is a PLACE: tag it `outdoor` ONLY, never `cardio`, or the
-  // tier-3 selector (`cardio` && !`outdoor`) would wrongly pull a "tennis
-  // court" indoors on a rainy day.
+  // …but a court is a PLACE: `outdoor` ONLY, never `cardio`, or the tier-3
+  // selector (`cardio` && !`outdoor`) pulls a tennis court indoors in the rain.
   [/court/i, ["outdoor"]],
 ];
 
 /**
- * Best-effort category for a free-text amenity label, from keyword hints. The
- * keyless floor behind amenity enrichment — the AI layer only refines this when
- * a key is present, and it degrades to it identically on server and on-device
- * (so the "✨" tagging is never gated behind the LLM). Kept next to
- * {@link inferAmenityTags} so both halves of enrichment share one home.
+ * Best-effort category for a free-text amenity label. **The keyless floor
+ * behind amenity enrichment** — the AI layer only refines this when a key is
+ * present, so the tagging is never gated behind the LLM.
  */
 export function inferCategory(label: string): AmenityCategory {
   const l = label.toLowerCase();
@@ -146,8 +139,7 @@ const hasTags = (a: Amenity, ...want: string[]): boolean =>
 
 /**
  * Rewrite recommendations for weather-hit blocks using what the user owns.
- * Movement blocks get an indoor-cardio route; leisure blocks that lean outdoor
- * get a gentle indoor nudge. Structure (times/energy) is never changed here.
+ * **Copy only — structure (times, energy) is never changed here.**
  */
 export function applyAmenitySubstitutions(
   blocks: PlanBlock[],

@@ -1,15 +1,14 @@
 <script lang="ts">
 	/**
-	 * The light onboarding touch for attention style (docs/ATTENTION_STYLE.md
-	 * §8): four soft, non-exclusive phrases inside act 1, fully skippable, all
-	 * defaulted to unset. Each phrase flips one focusStyle dial; the full
-	 * editor lives in Settings › How you focus and always wins later.
+	 * The light onboarding touch for attention style (docs/ATTENTION_STYLE.md §8):
+	 * four soft, non-exclusive phrases, fully skippable and all unset by default.
+	 * Settings › How you focus is the full editor, and always wins later.
 	 */
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { FocusStyle, OnboardingProfile } from '@pendi/types';
 
-	// `framed` keeps the standalone card look; onboarding's collapsed "tell
-	// Pendi a bit more" disclosure renders it bare (framed={false}).
+	// `framed` keeps the standalone card look; onboarding's collapsed disclosure
+	// renders it bare.
 	let { form, framed = true }: { form: SuperForm<OnboardingProfile>; framed?: boolean } = $props();
 	const { form: formData } = form;
 

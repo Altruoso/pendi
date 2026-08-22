@@ -17,9 +17,8 @@ const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 const DAY_MS = 86_400_000;
 const INACTIVE_DAYS = 30;
 
-/** Epoch SECONDS → ISO, or null when the aggregate came back as anything a
- *  Date can't hold (NONE, a decimal wrapper, a corrupt session row). The
- *  admin page must degrade to "never seen", never 500 on one bad row. */
+/** Epoch SECONDS → ISO. Null for anything a Date can't hold, so the page
+ *  degrades to "never seen" rather than 500ing on one corrupt session row. */
 const unixToIso = (v: unknown): string | null => {
   const n = Number(v);
   if (!Number.isFinite(n) || n <= 0) return null;
@@ -27,16 +26,15 @@ const unixToIso = (v: unknown): string | null => {
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 };
 
-/** Every user-scoped table — drives the 360 counts and the full-purge delete. */
+/** Drives both the 360 counts and the full-purge delete. */
 const SCOPED = ADMIN_RESOURCES.filter(
   (r) => r.owner.kind !== 'none' && r.table !== 'user',
 );
 
-/** Sorts the list query actually honors — echoed to the web so it never
- *  offers a sort header the API would silently ignore. */
+/** Echoed to the web, so it never offers a sort header the API would silently
+ *  ignore. */
 const SORTABLE = ['createdAt', 'updatedAt', 'email', 'name', 'emailVerified'];
 
-/** A linked auth provider (read-only view over Better Auth's account rows). */
 export interface ProviderLink {
   providerId: string;
   accountId: string;
@@ -62,10 +60,9 @@ export class UsersService {
     private readonly billingDeletion: BillingDeletionService,
   ) {}
 
-  /** Paginated, lightly-enriched roster (last-seen, providers, issue flags).
-   *  `q` matches email/name substring, an exact user id, or an exact OAuth
-   *  provider account id (the Discord snowflake / GitHub id a requester may
-   *  know); `filter` powers the Overview signal deep-links. */
+  /** `q` matches an email or name substring, an exact user id, or an exact
+   *  OAuth provider account id — the snowflake a support requester tends to
+   *  have. */
   async list(query: {
     page?: string;
     pageSize?: string;
@@ -86,7 +83,6 @@ export class UsersService {
 
     if (query.q) {
       const qraw = query.q.trim();
-      // Exact provider-account-id match → user ids (one indexed lookup).
       const acct = await db.query<[string[]]>(
         `SELECT VALUE userId FROM account WHERE accountId = $qraw;`,
         { qraw },
@@ -126,7 +122,7 @@ export class UsersService {
 
     if (query.tier && ['free', 'trial', 'paid', 'comp'].includes(query.tier)) {
       if (query.tier === 'free') {
-        // Record-less users count as free too.
+        // A user with no subscription row at all counts as free.
         preamble += `LET $nonFree = (SELECT VALUE meta::id(id) FROM subscription WHERE tier != 'free');`;
         clauses.push('meta::id(id) NOT IN $nonFree');
       } else {
@@ -136,8 +132,8 @@ export class UsersService {
       }
     }
 
-    // Billing-provider slot filter (dodo/rc). The value is whitelisted, so it is
-    // safe to interpolate as the field path (SurrealDB has no bind for a field).
+    // Interpolated as a field path, which SurrealDB has no bind for — safe only
+    // because the value is whitelisted on the line below.
     if (query.provider === 'dodo' || query.provider === 'rc') {
       preamble += `LET $provUids = (SELECT VALUE meta::id(id) FROM subscription WHERE ${query.provider}.subId != NONE);`;
       clauses.push('meta::id(id) IN $provUids');
@@ -188,7 +184,6 @@ export class UsersService {
     return { ...base, sortable: SORTABLE };
   }
 
-  /** The 360° view: identity, profile, per-table counts, and issue signals. */
   async detail(userId: string) {
     const db = this.db.getDb();
     const now = new Date().toISOString();
@@ -239,7 +234,6 @@ export class UsersService {
       };
     });
 
-    // Per-table counts in a single round-trip.
     const countSql = SCOPED.map(
       (r) =>
         `SELECT count() FROM ${r.table} WHERE ${ownerWhere(r.owner)} GROUP ALL;`,
@@ -269,15 +263,13 @@ export class UsersService {
     };
   }
 
-  /** Resolve user ids → {id, email, name, image?} for the web's user-column
-   *  links. `image` is included only when it's a plain http(s) URL (OAuth
-   *  avatars) — data-URI avatars would bloat the payload. */
+  /** `image` comes back only for a plain http(s) URL: a data-URI avatar would
+   *  bloat a payload that resolves a whole page of rows. */
   async resolve(
     ids: string[],
   ): Promise<Record<string, { email: string; name: string; image?: string }>> {
-    // Deduped + CHUNKED (500 per query), never sliced: callers legitimately
-    // pass more than 500 ids (the alerts view feeds two sections in one call),
-    // and a silent slice blanked email/name on every overflow row.
+    // CHUNKED, never sliced: callers legitimately pass more than 500 ids, and a
+    // silent slice blanks email and name on every overflow row.
     const clean = [
       ...new Set(ids.filter((s) => typeof s === 'string' && s.length)),
     ];
@@ -355,8 +347,8 @@ export class UsersService {
     return { ok: true, revoked };
   }
 
-  /** Suspend or reinstate an account. Suspending also revokes sessions; the
-   *  main API's AuthGuard + Better Auth session hook keep them locked out. */
+  /** Suspending revokes sessions too; the product API's AuthGuard and the
+   *  Better Auth session hook are what keep them locked out. */
   async setBanned(
     userId: string,
     banned: boolean,
@@ -386,23 +378,19 @@ export class UsersService {
     return { ok: true };
   }
 
-  /** Full erase: billing money-safety first, then every user-scoped table
-   *  (same shared statement list as the product API's purge, so circle
-   *  messages in circles the user doesn't own survive + get tombstoned),
-   *  then the Better Auth rows. */
+  /** Shares the product API's purge statements, so circle messages in circles
+   *  the user doesn't own survive and get tombstoned identically. */
   async purge(userId: string, admin: AdminContext): Promise<{ ok: true }> {
-    // MONEY SAFETY, before any rows disappear: capture provider ids into the
-    // deletion-surviving tombstone/ledger and cancel Dodo / delete the RC
-    // subscriber. Never throws — anything unfinished is drained by the
-    // product API's retry cron off the tombstone.
+    // MONEY SAFETY, and it must stay before any row disappears: it captures the
+    // provider ids into the deletion-surviving tombstone. Never throws —
+    // anything unfinished drains through the product API's retry cron.
     await this.billingDeletion.onBeforeDelete(userId);
 
     const db = this.db.getDb();
     await db.query(userPurgeStatements().join('\n'), { uid: userId });
 
-    // Belt-and-braces: any registered user-scoped table the shared list
-    // doesn't know about yet — minus deletion-surviving rows (trial ledger,
-    // cancel tombstones, deleted-user markers) and the auth tables below.
+    // Belt-and-braces for a registered table the shared list does not know
+    // about yet, minus the rows that must survive a deletion.
     const AUTH_TABLES = new Set(['session', 'account']);
     const deletes = SCOPED.filter(
       (r) =>
@@ -410,7 +398,6 @@ export class UsersService {
         !AUTH_TABLES.has(r.table) &&
         !USER_PURGE_TABLES.has(r.table),
     ).map((r) => `DELETE ${r.table} WHERE ${ownerWhere(r.owner)};`);
-    // Better Auth rows live alongside the app tables in the same database.
     deletes.push(
       `DELETE session WHERE userId = $uid;`,
       `DELETE account WHERE userId = $uid;`,
@@ -418,10 +405,9 @@ export class UsersService {
     );
     await db.query(deletes.join('\n'), { uid: userId });
 
-    // Surviving circle messages render as "Deleted user" via the tombstone
-    // (same semantics as the product purge). NOTE: S3 media (avatars/stories/
-    // circle photos) is NOT deleted here — the admin API has no storage
-    // client; the product API's sweeps reclaim orphans.
+    // The tombstone is what renders a surviving circle message as "Deleted
+    // user". NOTE: S3 media is NOT deleted here — the admin API has no storage
+    // client, and the product API's sweeps reclaim the orphans.
     const [survivors] = await db.query<[Array<{ c?: number }>]>(
       `SELECT count() AS c FROM message WHERE sender = $uid GROUP ALL;`,
       { uid: userId },
@@ -444,8 +430,6 @@ export class UsersService {
     return { ok: true };
   }
 
-  // ── helpers ────────────────────────────────────────────────────────────────
-
   private async lastSeenFor(ids: string[]): Promise<Map<string, string>> {
     if (!ids.length) return new Map();
     const rows = await this.db
@@ -463,7 +447,7 @@ export class UsersService {
     return out;
   }
 
-  /** Linked auth providers per user (read-only; never selects token columns). */
+  /** Never selects the token columns beside these. */
   private async providersFor(
     ids: string[],
   ): Promise<Map<string, ProviderLink[]>> {

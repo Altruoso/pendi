@@ -36,15 +36,14 @@ import { CacheService } from '../cache/cache.service';
 import { ModelHubService } from '../llm/model-hub.service';
 import { jsonSchemaBody } from '../llm/llm-provider';
 
-/** JSON Schema for the amenity-enrichment structured output (shared shape). The
- *  schema comes from `@pendi/agent`; this strips the `$schema` header for the
- *  hub's OpenAI-compatible providers (Sarvam). */
+/** The `$schema` header is stripped here because the hub's OpenAI-compatible
+ *  providers reject it. */
 const AMENITY_ENRICH_SCHEMA = jsonSchemaBody(ENRICH_SCHEMA);
 
 /**
- * Optional AI layer behind the "More ideas ✨" buttons and free-text amenity
- * tagging. No `ANTHROPIC_API_KEY` → curated presets still work; this simply
- * reports `aiAvailable: false` / falls back to keyword heuristics.
+ * The optional AI layer behind the "More ideas ✨" buttons. Every method returns
+ * its deterministic floor when no key is configured — the curated presets and
+ * keyword heuristics ARE the feature.
  */
 @Injectable()
 export class SuggestService {
@@ -68,12 +67,9 @@ export class SuggestService {
     return this.client !== null;
   }
 
-  /**
-   * Whether the PAID AI refinement may run for this user: entitled AND within the
-   * rolling budget. The deterministic heuristic floor is always returned anyway
-   * (AI.md: AI is a feature, never a gate), so a 429 here degrades to the
-   * heuristic rather than erroring. Open-access / no entitlement layer → allowed.
-   */
+  /** Entitled AND within the rolling budget; a refusal degrades to the floor
+   *  rather than erroring. No entitlement layer at all means an open-access
+   *  server, where it is allowed. */
   private async aiAllowed(userId?: string): Promise<boolean> {
     if (!this.ent || !userId) return true;
     if (!(await this.ent.isAiEntitled(userId))) return false;
@@ -85,11 +81,8 @@ export class SuggestService {
     }
   }
 
-  /** AI-personalized suggestions to supplement the curated presets. */
-  /** Count a direct-Anthropic accelerator's tokens against the caller's rolling
-   *  paywall budget (and the admin metric). These calls drive their own client
-   *  rather than routing through the hub's `complete()`, so without this they'd
-   *  burn entitlement uncounted. No-op metering when `userId` is absent. */
+  /** The methods below drive their own client rather than the hub's
+   *  `complete()`, so without this they burn entitlement uncounted. */
   private meterCall(
     feature: string,
     startedAt: number,
@@ -144,12 +137,10 @@ export class SuggestService {
   }
 
   /**
-   * One warm line for the Motivator widget, generated to a length the CALLER asks
-   * for — a small tile passes a smaller `maxWords` so the line actually fits its
-   * box; `seed` varies it (a tap shuffles). Cached per (length, seed, day) so a
-   * resize back-and-forth or a second device doesn't re-bill the model. Optional
-   * accelerator: no key → `text: null`, and the widget shows its built-in warm
-   * vocabulary instead. The deterministic lines are never gated behind this.
+   * Sized to the CALLER's `maxWords` so a small tile gets a line that fits, and
+   * varied by `seed` so a tap shuffles. Cached per (length, seed, day), so a
+   * resize back-and-forth or a second device does not re-bill the model. `null`
+   * sends the widget back to its own warm vocabulary.
    */
   async motivate(
     opts: {
@@ -164,7 +155,7 @@ export class SuggestService {
     const day = new Date().toISOString().slice(0, 10);
     const cacheKey = `motivate:${maxWords}:${seed}:${day}`;
 
-    // A cache hit made no model call, so nothing to meter.
+    // A hit made no model call, so nothing to meter.
     const cached = await this.cache.getJson<string>(cacheKey);
     if (cached) return { text: cached, aiAvailable: true };
 
@@ -192,13 +183,10 @@ export class SuggestService {
   }
 
   /**
-   * Prefill the exam-prep form from an exam name (the form's "✨ Autofill"
-   * button). Looks up the exam's candidate sitting WINDOWS — many exams run
-   * several shifts, and listing them all lets practice rotate across them —
-   * plus a sensible practice length and cadence, and a plausible next date for
-   * well-known fixed-schedule exams. Everything is a starting point the user
-   * reviews and edits; coaching is never guessed (it's the user's own
-   * circumstance). No key → the form and presets carry on (`aiAvailable: false`).
+   * Prefills the exam-prep form, every field of which stays editable. Several
+   * sitting WINDOWS come back because many exams run several shifts, and listing
+   * them all lets practice rotate across them. Coaching is never guessed — that
+   * is the user's own circumstance.
    */
   async suggestExam(
     label: string,
@@ -227,7 +215,7 @@ export class SuggestService {
         JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)),
       );
       if (!parsed.success) return empty;
-      // Cap the windows so a chatty model can't flood the form.
+      // Capped so a chatty model can't flood the form.
       const windows = parsed.data.windows?.slice(0, 5);
       return { ...parsed.data, windows, aiAvailable: true };
     } catch (err) {
@@ -236,12 +224,8 @@ export class SuggestService {
     }
   }
 
-  /**
-   * Draft a step decomposition for the project form's "✨ Draft steps" button
-   * (docs/PROJECTS.md). Prompt + parser live in @pendi/agent's refine seam so
-   * the on-device BYOK path shares them verbatim. The reply only PREFILLS the
-   * editable step list; no key means the form simply starts empty.
-   */
+  /** Drafts steps for the project form (docs/PROJECTS.md). It PREFILLS the
+   *  editable list; no key means the form simply starts empty. */
   async suggestProjectPlan(
     req: SuggestProjectPlanRequest,
   ): Promise<SuggestProjectPlanResponse> {
@@ -278,16 +262,13 @@ export class SuggestService {
     }
   }
 
-  /**
-   * Tiny judge behind the post-edit prompt: given the (deterministic) day and
-   * the user's manual change, is an AI re-tune worth offering? Costs ~150
-   * tokens on the cheap model; never blocks the edit itself.
-   */
+  /** Judges whether a manual edit is worth offering a re-tune for, and never
+   *  blocks the edit itself. */
   async assessPlan(
     plan: GeneratedDayPlan,
     change: string,
   ): Promise<AssessPlanResponse> {
-    // Heuristic floor (also the no-key fallback): conflicts always warrant it.
+    // The floor, and the no-key answer: a conflict always warrants a re-tune.
     const heuristic: AssessPlanResponse = {
       recommend: plan.conflictNotes.length > 0,
       reason: plan.conflictNotes[0] ?? '',
@@ -336,18 +317,15 @@ export class SuggestService {
     }
   }
 
-  /** Capability tags + category for a free-text amenity (heuristics + AI).
-   *  Runs through the model hub — Sarvam by default, Claude as fallback — with
-   *  JSON-schema structured output. Results cache by label — "Beat Saber" is
-   *  the same answer for everyone. */
+  /** Cached by LABEL rather than per user: "Beat Saber" is the same answer for
+   *  everyone. */
   async enrichAmenity(
     label: string,
     userId?: string,
     opts: {
-      /** False for anonymous callers (build-first onboarding guests): the AI
-       *  polish never runs unmetered for anonymous traffic — the keyword
-       *  heuristic floor answers. A missing userId otherwise means an
-       *  open-access server, where the polish IS allowed. */
+      /** Pass false for an anonymous caller, so the polish never runs unmetered
+       *  for traffic no budget can be charged for. Absent is not the same as
+       *  false: a missing `userId` alone means an open-access server. */
       allowAi?: boolean;
     } = {},
   ): Promise<EnrichAmenityResponse> {
@@ -358,10 +336,8 @@ export class SuggestService {
     };
     if (opts.allowAi === false) return heuristic;
     if (!this.hub.isAvailable('amenity-enrich')) return heuristic;
-    // The keyword heuristic above is the OPEN floor every user gets; the AI polish
-    // on top is the paid layer. An unentitled / over-budget user keeps the
-    // heuristic (aiAvailable:false) instead of a 402 that would strand their
-    // amenity as category:'other', tags:[] and quietly degrade engine placement.
+    // Not a 402: refusing here would strand the amenity as category 'other' with
+    // no tags, quietly degrading engine placement for an unentitled user.
     if (!(await this.aiAllowed(userId))) return heuristic;
     const cacheKey = `amenity:enrich:v1:${label.trim().toLowerCase()}`;
     const cached = await this.cache.getJson<EnrichAmenityResponse>(cacheKey);

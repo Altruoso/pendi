@@ -55,11 +55,7 @@ export const Commitment = z.object({
 });
 export type Commitment = z.infer<typeof Commitment>;
 
-// ── Time slices: the declared split of time you already committed ────────────
-
-/** What a slice is carved out of. A container is time the person has ALREADY
- *  declared — the point of a slice is to name what happens inside it, never to
- *  claim new hours. */
+/** What a slice is carved out of — time the person has ALREADY declared. */
 export const TimeSliceContainerKind = z.enum(["commitment", "pursuit"]);
 export type TimeSliceContainerKind = z.infer<typeof TimeSliceContainerKind>;
 
@@ -69,15 +65,9 @@ export const TimeSliceContainer = z.object({
 });
 export type TimeSliceContainer = z.infer<typeof TimeSliceContainer>;
 
-/**
- * What the carved-out time is FOR — a union rather than a kind+optional-id
- * pair, so a reference with nothing to refer to is unrepresentable.
- *
- * `open` is purposeful time with no entity behind it: the three hours a
- * founder spends on marketing, or headspace they simply want kept clear. Its
- * label is required because the name IS the target — it is the only thing
- * distinguishing "marketing" from "admin".
- */
+/** What the carved-out time is FOR. `open` is purposeful time with no entity
+ *  behind it (the hours a founder spends on marketing), so its label IS the
+ *  target and nothing else distinguishes one from another. */
 export const TimeSliceTarget = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), label: z.string().min(1).max(80) }),
   z.object({ kind: z.literal("project"), id: z.string() }),
@@ -87,15 +77,14 @@ export const TimeSliceTarget = z.discriminatedUnion("kind", [
 export type TimeSliceTarget = z.infer<typeof TimeSliceTarget>;
 
 /**
- * A declared split of a container's time — the middle layer of the timeline,
- * between "a nine-hour workday" and "the task I am doing at 11am".
+ * A declared split of a container's time. NET-ZERO on the calendar: it
+ * subdivides time the person already gave and never invents new hours.
  *
- * NET-ZERO on the calendar by construction: it subdivides time the person
- * already gave, and never invents evening hours. It does NOT replace
- * `Project.commitment`, whose `around` means "same context, ordinary free
- * time" while a slice always means INSIDE (docs/PROJECTS.md §"Commitment
- * projects"). Where both describe the same project on the same container the
- * slice wins on minutes, under `Commitment.headspaceMin` as the shared ceiling.
+ * Not a replacement for `Project.commitment`, whose `around` means "same
+ * context, ordinary free time" while a slice always means INSIDE
+ * (docs/PROJECTS.md §"Commitment projects"). Where both describe the same
+ * project on the same container the slice wins on minutes, under
+ * `Commitment.headspaceMin` as the shared ceiling.
  */
 export const TimeSlice = z.object({
   id: z.string(),
@@ -176,11 +165,7 @@ export const TimeWindow = z.enum([
 ]);
 export type TimeWindow = z.infer<typeof TimeWindow>;
 
-/**
- * A recurring personal goal/practice (game, piano, cardio, art…). **Uncapped.**
- * `category` drives placement defaults; `preferredWindow` overrides when it goes;
- * `cadencePerWeek`/`byDays` say how often; `durationMin` how long.
- */
+/** A recurring personal goal/practice (game, piano, cardio, art…). Uncapped. */
 export const Goal = z.object({
   label: z.string().min(1),
   category: GoalCategory.default("other"),
@@ -220,12 +205,9 @@ export const RecoveryAffordance = z.enum([
 ]);
 export type RecoveryAffordance = z.infer<typeof RecoveryAffordance>;
 
-/**
- * Something the user has access to (kitchen, gym, Quest 3, Beat Saber…).
- * `tags` are free-form capability markers ("indoor", "cardio", "vr"…) the
- * engine and AI use for substitutions — a rainy day swaps an outdoor run for an
- * amenity tagged `indoor`+`cardio`.
- */
+/** Something the user has access to (kitchen, gym, Quest 3, Beat Saber…).
+ *  `tags` are free-form capability markers ("indoor", "cardio", "vr"…) the
+ *  engine matches on when substituting one activity for another. */
 export const Amenity = z.object({
   label: z.string().min(1),
   category: AmenityCategory.default("other"),
@@ -286,11 +268,9 @@ export type DayBreak = z.infer<typeof DayBreak>;
  */
 export const Essentials = z.object({
   breaks: z.array(DayBreak).max(12).optional(),
-  // ── Superseded by `breaks`, kept so old rows survive the read ────────────
-  // The pre-`breaks` meal anchors. Zod strips unknown keys, so dropping them
-  // would destroy a stored profile the first time it was parsed, before
-  // anything could migrate it. `essentialsToBreaks` folds them in on read;
-  // nothing writes them any more.
+  // Zod strips unknown keys, so declaring these is what stops a stored profile
+  // being destroyed the first time it is parsed. Nothing writes them any more;
+  // `essentialsToBreaks` folds them in on read.
   /** @deprecated read-only migration source — use `breaks`. */
   breakfast: OptionalClockTime,
   /** @deprecated read-only migration source — use `breaks`. */
@@ -321,19 +301,16 @@ export const DEFAULT_BREAK_MIN: Record<BreakKind, number> = {
   pause: 10,
 };
 
-/** Breakfast is the short one — it predates the per-kind defaults. */
+/** Per-meal lengths a pre-`breaks` profile migrates to, so a stored day keeps
+ *  the shape it had rather than being rounded to the per-kind defaults. */
 const LEGACY_MEAL_MIN: Record<string, number> = {
   breakfast: 30,
   lunch: 45,
   dinner: 45,
 };
 
-/**
- * The one place a stored `Essentials` becomes a break list, so every reader
- * agrees. Already migrated → returned as-is; otherwise the legacy meal anchors
- * are folded in with their times and skips. Pure and idempotent — safe to call
- * on every read, which is how it is used.
- */
+/** The one place a stored `Essentials` becomes a break list, so every reader
+ *  agrees. Pure and idempotent — safe on every read, which is how it is used. */
 export function essentialsToBreaks(essentials?: Essentials): DayBreak[] {
   if (essentials?.breaks) return essentials.breaks;
   const e = essentials ?? {};
@@ -355,10 +332,9 @@ export const breakDurationMin = (b: DayBreak): number =>
   b.durationMin ?? DEFAULT_BREAK_MIN[b.kind];
 
 /**
- * Time quotas the user tends from the Goals tab — all **per wake→sleep cycle**
- * (the engine's native unit; calendar dates are viewports), so they stay
- * meaningful on night-shift rhythms. Every amount is optional and blanks fall
- * back to research defaults. See docs/GOALS.md §"Quotas".
+ * Time quotas, all **per wake→sleep cycle** rather than per calendar date, so
+ * they stay meaningful on a night-shift rhythm. Blanks fall back to the
+ * research defaults in docs/GOALS.md §"Quotas".
  */
 export const ProfileQuotas = z.object({
   /** Target sleep per cycle, minutes. Default: age-banded sleep need. */
@@ -391,31 +367,22 @@ export const FocusWindow = z.object({
 export type FocusWindow = z.infer<typeof FocusWindow>;
 
 /**
- * Attention style — how someone tends to work: functional, self-described dials
- * acting as engine *modifiers*, opt-in, never a diagnosis, never named back to
- * the user. Every field optional and **absent = exactly today's behavior**.
- * Dials may change placement and what counts as restorative; they never add a
- * target to miss, a streak, or a red state. Section refs below are
- * docs/ATTENTION_STYLE.md.
+ * Self-described dials that act as engine modifiers. Every field is optional
+ * and **absent = exactly today's behavior**. Section refs below are
+ * docs/ATTENTION_STYLE.md, which argues each dial.
  */
 export const FocusStyle = z.object({
-  /** Task initiation cost. `hard` turns on activation scaffolding (tiny first
-   *  step + if-then plan) and anchors hard-to-start work after engaging
-   *  blocks — §1. */
+  /** Task initiation cost — §1. */
   activation: z.enum(["easy", "hard"]).optional(),
-  /** `sticky` adds transition buffers after high-interest blocks and protects
-   *  downstream anchors from overrun; cues stay soft, never alarms — §2. */
+  /** How hard it is to stop; `sticky` buys transition buffers — §2. */
   disengagement: z.enum(["easy", "sticky"]).optional(),
-  /** What restores. `engaged` lets mastery/control activity count toward
-   *  restorative you-time at a discount, not only quiet minutes — §3. */
+  /** What restores: quiet minutes, or engaged mastery/control activity — §3. */
   recharge: z.enum(["quiet", "engaged"]).optional(),
-  /** Day shape: `shorter-varied` = more, shorter, interleaved events;
-   *  `fewer-longer` = fewer consolidated immersive blocks — §4. */
+  /** Day shape: many short interleaved blocks, or few long ones — §4. */
   loadShape: z.enum(["fewer-longer", "shorter-varied"]).optional(),
-  /** `optimistic` widens buffers and effort spreads more than it shifts point
-   *  estimates — §5. */
+  /** How estimates land; `optimistic` widens buffers — §5. */
   timeSense: z.enum(["reliable", "optimistic"]).optional(),
-  /** Optional peak-focus window — see {@link FocusWindow}. Unset = no change. */
+  /** Unset = no change. */
   focusWindow: FocusWindow.optional(),
 });
 export type FocusStyle = z.infer<typeof FocusStyle>;
@@ -435,11 +402,8 @@ export const ADULT_AGE = 18;
 /** Upper sanity bound for a stated age / derived age from a date of birth. */
 export const MAX_AGE = 120;
 
-/**
- * Whole-years age from an ISO `YYYY-MM-DD` date of birth, computed against the
- * current local date. Uses @internationalized/date — never raw `Date` math, per
- * DESIGN.md — so it stays correct across DST/timezones and at the birthday edge.
- */
+/** Whole years from an ISO `YYYY-MM-DD` date of birth, against `on` or the
+ *  current LOCAL date. */
 export function computeAge(dob: string, on?: CalendarDate): number {
   const t = on ?? today(getLocalTimeZone());
   const b = parseDate(dob);
@@ -448,11 +412,9 @@ export function computeAge(dob: string, on?: CalendarDate): number {
   return age;
 }
 
-/**
- * The profile's age. Derived from `dob` when present (so it's always current —
- * a user who crosses 18 passes the adult gate on their actual birthday), else
- * the legacy stored `age` (back-compat for profiles created before DOB).
- */
+/** The profile's age. Derived from `dob` when present, so a user who crosses 18
+ *  passes the adult gate on their actual birthday; the stored `age` is the
+ *  fallback for profiles that predate `dob`. */
 export function profileAge(p: { dob?: string; age: number }): number {
   return p.dob ? computeAge(p.dob) : p.age;
 }
@@ -492,11 +454,9 @@ export const UnderstandingNote = z.object({
 });
 export type UnderstandingNote = z.infer<typeof UnderstandingNote>;
 
-/** Pendi's OWN evolving read of the user — the mirror of the user's `bio`, but
- *  authored by the assistant from conversation (via update_understanding) rather
- *  than by the user. Always visible and fully editable/deletable in the app; the
- *  one mutation exempt from the chat confirm gate (it changes no plan and no
- *  canonical field). Optional → round-trips with no migration. */
+/** Pendi's OWN read of the user, authored by the assistant from conversation —
+ *  not the user's `bio`. The one mutation exempt from the chat confirm gate
+ *  (AI.md), because it changes no plan and no canonical field. */
 export const Understanding = z.object({
   summary: z.string().max(1200).optional(), // a few sentences of synthesis
   notes: z.array(UnderstandingNote).max(40).default([]),
@@ -562,9 +522,7 @@ export const OnboardingProfile = z.object({
    *  introverts log social time (their deliberate spend), extroverts log
    *  you-time (theirs). Unset = in between / unsaid; nothing is asked. */
   personality: Personality.optional(),
-  /** Attention style — optional dials that tune placement, day shape, and
-   *  what counts as restorative (docs/ATTENTION_STYLE.md). Absent = exactly
-   *  today's behavior; never a diagnosis, never named back to the user. */
+  /** Absent = exactly today's behavior — see {@link FocusStyle}. */
   focusStyle: FocusStyle.optional(),
   /** Signup-time acceptance of Privacy Policy + Terms (16+ self-attestation).
    *  Optional so pre-existing profiles validate; new signups always set it. */
@@ -585,8 +543,6 @@ export const OnboardingProfile = z.object({
   onboardingComplete: z.boolean().optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
-
-// ── Suggestions (curated presets + optional AI "more ideas") ─────────────────
 
 export const SuggestKind = z.enum(["goals", "amenities", "feeds"]);
 export type SuggestKind = z.infer<typeof SuggestKind>;
@@ -625,10 +581,9 @@ export const SuggestResponse = z.object({
 });
 export type SuggestResponse = z.infer<typeof SuggestResponse>;
 
-/** POST /motivation — ask the AI layer for ONE warm line, sized to the caller.
- *  `maxWords` lets a small widget request a shorter line; `seed` varies it (taps).
- *  An optional accelerator: with no key the response carries `text: null` and the
- *  caller falls back to its built-in warm lines. */
+/** POST /motivation — ONE warm line, sized to the caller. `seed` varies it
+ *  across taps. With no key the response carries `text: null` and the caller
+ *  falls back to its own built-in lines. */
 export const GenerateMotivationRequest = z.object({
   maxWords: z.number().int().min(3).max(40).optional(),
   seed: z.number().int().optional(),

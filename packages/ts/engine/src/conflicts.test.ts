@@ -29,7 +29,6 @@ const block = (over: Partial<PlanBlock> & { uid: string }): PlanBlock => ({
   ...over,
 });
 
-/** An imported block, with the provenance the duplicate check needs. */
 const imported = (
   uid: string,
   sourceId: string,
@@ -67,8 +66,8 @@ describe("double_booked", () => {
   });
 
   it("says nothing about a mobile block sitting under a meeting", () => {
-    // A recurring, unpinned, non-work block is one Pendi owns — `resolve-day`
-    // is free to move it, so there is no decision to hand the user.
+    // A recurring, unpinned, non-work block is one Pendi owns and `resolve-day`
+    // is free to move, so there is no decision to hand the user.
     expect(
       detect([
         block({ uid: "extcal-standup", start: at("09:00"), end: at("10:00") }),
@@ -120,8 +119,7 @@ describe("double_booked", () => {
   });
 
   it("still flags two immovable blocks that share a span exactly", () => {
-    // Identical spans are not container-and-contents. Two meetings booked for
-    // the same hour is the clearest double-booking there is.
+    // Identical spans are not container-and-contents.
     const conflicts = detect([
       block({ uid: "extcal-a", start: at("14:00"), end: at("15:00") }),
       block({ uid: "extcal-b", start: at("14:00"), end: at("15:00") }),
@@ -210,7 +208,6 @@ describe("suspected_duplicate", () => {
 
   it("asks once, not twice — it does not also report the pair as double-booked", () => {
     // Both are imported and immovable, so the double-booking rule matches too.
-    // One pair, one question: answering "are these the same meeting?" settles it.
     const conflicts = detect([
       imported("a", "src-1", { title: "Weekly design review", ...sameHour }),
       imported("b", "src-2", { title: "Weekly design review", ...sameHour }),
@@ -335,11 +332,9 @@ describe("everything it emits is a coherent span", () => {
 
 describe("a settled duplicate must not keep hiding a real double-booking", () => {
   // The duplicate question SUPPRESSES the double-booking for its pair, which is
-  // right while it is open — two questions about one observation reads as
-  // broken. But once answered `distinct`, the service filters the duplicate
-  // away and the double-booking was never emitted, so Pendi goes quiet about two
-  // genuinely different meetings on the same minutes. That is new information
-  // the user has never been shown.
+  // right while it is open. Once answered `distinct` the service filters the
+  // duplicate away, so without re-emitting, Pendi goes quiet about two genuinely
+  // different meetings on the same minutes.
   const imported = (
     uid: string,
     src: string,
@@ -380,8 +375,6 @@ describe("a settled duplicate must not keep hiding a real double-booking", () =>
       "extcal-bbb",
     ]);
     const found = run(new Set([key]));
-    // The settled question is gone AND the real clash is now visible — the
-    // whole point. Before this, both were silent.
     expect(found.map((c) => c.kind)).toEqual(["double_booked"]);
   });
 });

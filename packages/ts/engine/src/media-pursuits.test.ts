@@ -17,8 +17,6 @@ import {
   SERIAL_KINDS,
 } from "./media-pursuits.js";
 
-// ── Fixtures ────────────────────────────────────────────────────────────────
-
 const media = (over: Partial<TrackedMedia> = {}): TrackedMedia => ({
   id: "m1",
   kind: "tv",
@@ -43,8 +41,6 @@ const profile = (over: Partial<OnboardingProfile> = {}): OnboardingProfile => ({
   essentials: {},
   ...over,
 });
-
-// ── kindOf / SERIAL_KINDS ─────────────────────────────────────────────────────
 
 describe("kindOf", () => {
   it("maps games to finish-game", () => {
@@ -80,8 +76,6 @@ describe("SERIAL_KINDS", () => {
     }
   });
 });
-
-// ── derivedProgress ───────────────────────────────────────────────────────────
 
 describe("derivedProgress", () => {
   it("credits watched episodes and total for a serial (tv)", () => {
@@ -149,8 +143,8 @@ describe("derivedProgress", () => {
   });
 
   it("keeps the total OPEN for a serial whose run is still going", () => {
-    // The listed count of a still-airing show is what's out so far, not the
-    // ending: promoting it must not manufacture a finish line at the cour.
+    // The listed count of a still-airing show is what is out so far, not the
+    // ending, so promoting it must not manufacture a finish line at the cour.
     const p = derivedProgress(
       media({
         kind: "anime",
@@ -167,7 +161,6 @@ describe("derivedProgress", () => {
       }),
     );
     expect(ch.total).toBeUndefined();
-    // A finished run's count is a real finish line.
     const done = derivedProgress(
       media({
         kind: "anime",
@@ -177,8 +170,6 @@ describe("derivedProgress", () => {
     expect(done.total).toBe(12);
   });
 });
-
-// ── isFiniteMedia ─────────────────────────────────────────────────────────────
 
 describe("isFiniteMedia", () => {
   it("is true with an episode count or HLTB hours", () => {
@@ -196,8 +187,6 @@ describe("isFiniteMedia", () => {
     expect(isFiniteMedia(media({ kind: "book" }))).toBe(false);
   });
 });
-
-// ── pursuitInputFromMedia ─────────────────────────────────────────────────────
 
 describe("pursuitInputFromMedia", () => {
   it("produces a CreatePursuitRequest shape crediting watch progress", () => {
@@ -225,8 +214,6 @@ describe("pursuitInputFromMedia", () => {
     });
   });
 });
-
-// ── buildSuggestions ──────────────────────────────────────────────────────────
 
 const classify = (
   title: string,

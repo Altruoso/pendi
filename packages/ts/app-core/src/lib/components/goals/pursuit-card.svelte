@@ -41,9 +41,8 @@
 	import { loadProfile, saveProfile } from '$lib/profile.js';
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 
-	// One pursuit: progress, pace feedback (Locke & Latham — trajectory AND
-	// required pace), and the explicit one-tap log (Harkin — recording beats
-	// acknowledging). The finish-push CTA arms on the home stretch only.
+	// One pursuit: progress, pace feedback (Locke & Latham — trajectory AND required
+	// pace), and the explicit one-tap log (Harkin — recording beats acknowledging).
 	let {
 		pursuit,
 		linkedMedia = null,
@@ -57,46 +56,35 @@
 		onReload
 	}: {
 		pursuit: Pursuit;
-		/** The tracked media row this pursuit was promoted from, if any. */
 		linkedMedia?: TrackedMedia | null;
-		/** True when a finish-push schedule layer is currently live for this pursuit. */
 		pushActive?: boolean;
 		onChanged: (p: Pursuit) => void;
 		onEdit: (p: Pursuit) => void;
 		onFinishPush: (p: Pursuit) => void;
-		/** Tear down the live finish push (paused blocks return immediately). The
-		 *  manual counterpart to the chat tool — never AI-gated. */
+		/** Tear down the live finish push; paused blocks return immediately. The manual
+		 *  counterpart to the chat tool — never AI-gated. */
 		onCancelPush?: (p: Pursuit) => void;
-		/** Reorder grip: pointerdown starts the list drag (section owns it).
-		 *  Absent → no grip renders (shelved/done cards, single-card shelves). */
+		/** Pointerdown starts the list drag, which the section owns. Absent renders no
+		 *  grip at all (shelved/done cards, single-card shelves). */
 		onGrip?: (e: PointerEvent) => void;
-		/** Keyboard fallback for the same affordance: move one slot up/down. */
 		onNudge?: (dir: -1 | 1) => void;
-		/** Refetch after a shared media write (episode mark) so this row reflects it. */
 		onReload?: () => void;
 	} = $props();
 
-	// The user's LOCAL day — the pace/trajectory math must reckon "today" by the
-	// user's calendar, not UTC (toISOString would roll a day early west of UTC).
+	// The pace math must reckon "today" by the user's calendar: `toISOString` rolls
+	// a day early west of UTC.
 	const today = (): string => localDayISO();
 
 	const d = $derived(goalDistanceOf(pursuit));
 
-	// A structural show's real finish line: the pursuit's own total, or — for a
-	// media-linked show whose episode count wasn't captured at promote time (TMDB
-	// shows) — the linked media's count. This caps "+1 ep" so you can't log past
-	// the show's length, the way the library shows tab tracks explicit episodes.
 	const structuralCount = $derived(
 		pursuit.progress.unit === 'episodes' || pursuit.progress.unit === 'chapters'
 	);
-	// The listed episode/chapter count bounds what can be MARKED, but while the
-	// linked series' run is still open it is not a finish line: reaching it is
-	// being caught up, never finishing. Only a settled run's count (or the
-	// user's own total) may complete anything — and a STORED total that merely
-	// mirrors an open run's listed count is machine-aimed (legacy promotes
-	// wrote it before the run status existed), so pursuitFinishTotal sets it
-	// aside; a total that differs from the listed count is the user's own and
-	// always wins.
+	// The listed count bounds what can be MARKED, but while the run is still open it
+	// is not a finish line: reaching it is being caught up, never finishing. Only a
+	// settled run's count or the user's own total may complete anything, so
+	// `pursuitFinishTotal` sets aside a machine-aimed total that merely mirrors an
+	// open run's listed count.
 	const knownCount = $derived(
 		structuralCount ? (linkedMedia?.meta?.episodes ?? undefined) : undefined
 	);
@@ -104,11 +92,9 @@
 	const effectiveTotal = $derived(
 		pursuitFinishTotal(pursuit, linkedMedia?.meta) ?? (linkedSettled ? knownCount : undefined)
 	);
-	// Only clamp episode/chapter shows — hour-based pursuits (comfort games)
-	// intentionally run past their estimate, so they're never capped.
-	// A media-linked episode/chapter pursuit shares the watchlist's watched-episode
-	// set as its source of truth: the count derives from it, and marking flows the
-	// same way, so a mark in either surface shows here without a separate credit.
+	// The watchlist's watched-episode set is the source of truth, so a mark in either
+	// surface shows here without a separate credit. Only these clamp: an hours-based
+	// comfort game intentionally runs past its estimate.
 	const isEpisodeMedia = $derived(pursuit.mediaId != null && structuralCount && !!linkedMedia);
 	const watchedFromMedia = $derived(isEpisodeMedia ? linkedMedia!.watchedEpisodes.length : null);
 	const currentValue = $derived(watchedFromMedia ?? pursuit.progress.current);
@@ -120,15 +106,14 @@
 	const atFinish = $derived(
 		structuralCount && effectiveTotal != null && currentValue >= effectiveTotal
 	);
-	// Everything listed so far is watched but the series is still running: a
-	// resting state, not a finish. The card waits with the show.
+	// Everything listed is watched but the run is still open — a resting state, not
+	// a finish.
 	const caughtUpOpenRun = $derived(
 		isEpisodeMedia && !linkedSettled && knownCount != null && (watchedFromMedia ?? 0) >= knownCount
 	);
-	// The lowest episode number not yet watched (1..count) — the one a mark
-	// records next. Bounded by the LISTED count regardless of run status: an
-	// airing show has no finish line, but episode 13 of a 12-listed run still
-	// isn't a thing to mark.
+	// The lowest episode not yet watched, bounded by the LISTED count regardless of
+	// run status: an airing show has no finish line, but episode 13 of a 12-listed
+	// run still isn't a thing to mark.
 	const nextUnwatched = $derived.by(() => {
 		if (!linkedMedia) return null;
 		const watched = new Set(linkedMedia.watchedEpisodes);
@@ -137,12 +122,9 @@
 		return null;
 	});
 
-	// A fully-watched FINISHED show reads as done, not a lingering "Caught up"
-	// active card: mirror the auto-completion the minute-log path already does at
-	// the total. Fires once; the server bridge handles this too the moment the
-	// last episode is marked, so this is the safety net for shows already at
-	// 100%. Never fires for a still-running series (effectiveTotal stays open
-	// there) — being caught up with an airing show is not finishing it.
+	// A fully-watched FINISHED show reads as done rather than lingering as "Caught
+	// up". The server bridge does this the moment a last episode is marked, so this
+	// is the safety net for shows already at 100%.
 	let reconciledDone = $state(false);
 	$effect(() => {
 		if (
@@ -175,11 +157,7 @@
 		pursuit.status === 'active' && !comfort && d != null && d <= PURSUIT_TUNING.pushMaxDistance
 	);
 
-	// Open-finish-line tag. "Ongoing" is a serialized-media state — a show or
-	// comic still publishing. A game (or plain book) without a total is never
-	// "ongoing"; it just doesn't have an estimate yet.
-	// Nature tag: which time budget the sessions draw from (silent for
-	// personal — it's the default and the common case).
+	// Which time budget the sessions draw from — silent for personal, the default.
 	const natureTag = $derived.by(() => {
 		const bits = [
 			pursuit.nature.includes('obligation') ? 'obligation' : null,
@@ -187,6 +165,8 @@
 		].filter(Boolean);
 		return bits.length ? ` · ${bits.join(' · ')}` : '';
 	});
+	// "Ongoing" is a serialized-media state. A game or plain book without a total is
+	// never ongoing; it just has no estimate yet.
 	const openTag = $derived.by(() => {
 		if (pursuit.kind === 'eternal') return ' · eternal'; // no finish line, by design
 		if (effectiveTotal != null || !pursuit.mediaId) return '';
@@ -196,7 +176,6 @@
 		return k === 'manga' || k === 'webtoon' || k === 'fiction' ? ' · ongoing' : '';
 	});
 
-	// HLTB ambitions for game pursuits — tap to re-aim the finish line.
 	const hltbChips = $derived.by(() => {
 		if (pursuit.kind !== 'finish-game' || pursuit.progress.unit !== 'hours') return [];
 		const m = linkedMedia?.meta;
@@ -225,8 +204,6 @@
 		}
 	}
 
-	// Comfort-game nudge: dismissable per pursuit, warmly worded — the reasons
-	// are theirs and all of them are fine.
 	const COMFORT_KEY = 'pendi_comfort_dismissed';
 	let comfortDismissed = $state<string[]>([]);
 	$effect(() => {
@@ -262,9 +239,8 @@
 								label: pursuit.title,
 								category: 'game',
 								tags: ['gaming'],
-								// A custom cover's wire url is derived (presigned/inline) and
-								// would rot on the amenity row; only durable provider art
-								// carries over.
+								// A custom cover's wire url is derived (presigned/inline) and would
+								// rot on the amenity row; only durable provider art carries over.
 								...(pursuit.coverItemId || !pursuit.imageUrl ? {} : { imageUrl: pursuit.imageUrl }),
 								openEnded: true
 							}
@@ -306,16 +282,15 @@
 			const updated = await api.logPursuitProgress(pursuit.id, {
 				delta,
 				note,
-				// Re-aim the finish line to the show's real length the first time we
-				// know it (TMDB shows had no total), so the server clamps the count and
-				// auto-completes at the finale instead of letting +1 run forever.
+				// Re-aim the finish line the first time we know the show's real length, so
+				// the server clamps the count and auto-completes at the finale.
 				...(pursuit.progress.total == null && effectiveTotal != null
 					? { total: effectiveTotal }
 					: {})
 			});
 			onChanged(updated);
-			// The logged session is a point on this pursuit's ambient signal; drop its
-			// cached series so the recent-activity mini shows it right away.
+			// Drop the cached series so the recent-activity mini shows the new point
+			// right away.
 			trackerState.invalidateSignal('pursuit', pursuit.id);
 			if (updated.status === 'done') {
 				toast.success(`"${updated.title}". Finished. Savor it.`);
@@ -330,8 +305,8 @@
 		}
 	}
 
-	// Mark the next episode watched on the SHARED watchlist record (the same op the
-	// library's episode toggle calls); the server mirrors it back onto this pursuit.
+	// The SHARED watchlist record, the same op the library's episode toggle calls;
+	// the server mirrors it back onto this pursuit.
 	async function markEpisode() {
 		if (busy || !pursuit.mediaId || !linkedMedia || nextUnwatched == null) return;
 		busy = true;
@@ -365,10 +340,8 @@
 		}
 	}
 
-	// When time was logged, bucketed by LOCAL day over a fixed recent window. Every
-	// pursuit shows this same deterministic shape — derived straight from the log,
-	// so there is no async signal to wait on and no loading skeleton. The finish
-	// projection (below) rides on top only when the pursuit has a finish line.
+	// Bucketed by LOCAL day, derived straight from the log, so there is no async
+	// signal to wait on and no loading skeleton.
 	const ACTIVITY_DAYS = 30;
 	const localDayNum = (d: Date) =>
 		Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86_400_000);
@@ -384,8 +357,6 @@
 	});
 	const hasActivity = $derived(activity.some((v) => v > 0));
 
-	// Cumulative progress from the log, for the finish-line projection that layers
-	// under the activity bars when the pursuit is finishable (and a date is projectable).
 	const pacePoints = $derived.by(() => {
 		let v = 0;
 		const out: { at: string; value: number }[] = [];
@@ -418,9 +389,7 @@
 					{shownCurrent}/{effectiveTotal}
 					{pursuit.progress.unit}{pct != null ? ` · ${pct}%` : ''}{natureTag}
 				{:else}
-					<!-- Open finish line (an airing show, an unsized game/book) — the
-					     journey logs all the same; edit to set a target anytime. The
-					     shared watchlist count leads for media-linked shows. -->
+					<!-- The shared watchlist count leads for media-linked shows. -->
 					{shownCurrent}
 					{pursuit.progress.unit} so far{natureTag}{openTag}
 				{/if}
@@ -428,8 +397,8 @@
 			</p>
 		</div>
 		{#if onGrip}
-			<!-- Reorder handle: drag (any pointer — it's a dedicated target, so no
-			     hold-to-disambiguate needed), or focus + arrow keys. -->
+			<!-- A dedicated target, so any pointer drags it without a hold to
+			     disambiguate; focus and arrow keys do the same. -->
 			<button
 				type="button"
 				class="shrink-0 cursor-grab touch-none rounded-md p-1.5 text-muted-foreground/60 transition-colors select-none [-webkit-touch-callout:none] hover:bg-muted hover:text-muted-foreground active:cursor-grabbing"
@@ -481,7 +450,6 @@
 
 	{#if pursuit.status === 'active'}
 		{#if hltbChips.length}
-			<!-- The HLTB pace map: pick the ambition; the finish line follows. -->
 			<div class="flex flex-wrap items-center gap-1.5">
 				<span class="text-[10px] tracking-wide text-muted-foreground uppercase">HLTB</span>
 				{#each hltbChips as chip (chip.label)}
@@ -506,8 +474,6 @@
 		{/if}
 
 		{#if comfort && !comfortDismissed.includes(pursuit.id)}
-			<!-- Well past the estimate, no credits yet — gently offer the kinder
-			     frame. Their reasons are theirs; all of them are fine. -->
 			<div class="space-y-2 rounded-lg border border-dashed p-2.5">
 				<p class="flex items-start gap-1.5 text-xs leading-relaxed text-muted-foreground">
 					<Armchair class="mt-0.5 size-3.5 shrink-0" />
@@ -537,8 +503,7 @@
 			</div>
 		{/if}
 
-		<!-- One consistent representation for every pursuit: when time was logged.
-		     Empty reads as a calm flat line, never a loading skeleton. -->
+		<!-- Empty reads as a calm flat line, never a loading skeleton. -->
 		<div class="relative">
 			<Sparkline
 				data={activity}
@@ -556,8 +521,6 @@
 			{/if}
 		</div>
 
-		<!-- Finish-line projection, layered under the activity base only when the
-		     pursuit is finishable and a date can be projected from the pace. -->
 		{#if pacePoints.length > 1 && effectiveTotal != null && projected}
 			<PursuitPace
 				points={pacePoints}
@@ -567,8 +530,7 @@
 			/>
 		{/if}
 
-		<!-- Pace feedback: trajectory, then (only when a date asks) the required
-		     pace — informational, never red. -->
+		<!-- Informational, never red. -->
 		{#if pace > 0 && projected}
 			<p class="text-xs text-muted-foreground">
 				At about {hoursish(pace)} a week you'll finish around {dayLabel(projected)}.

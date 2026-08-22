@@ -1,13 +1,10 @@
 import { formatPlanDate, formatPlanWhen } from './when';
 
-/**
- * Notification copy cannot reach the user's clock preference (it lives in
- * `pendi_prefs` in the browser), so the date has to read the same everywhere.
- */
+/** Notification copy cannot reach the reader's clock preference, so the date has
+ *  to read the same everywhere. */
 describe('plan-together date wording', () => {
   it('spells the date instead of numbering it', () => {
-    // "01/08" is 1 August or 8 January depending on the reader. "Sat 1 Aug"
-    // is one day in every locale.
+    // "01/08" is 1 August or 8 January depending on the reader.
     expect(formatPlanDate('2026-08-01')).toBe('Sat 1 Aug');
   });
 

@@ -48,7 +48,6 @@ const utc = (iso: string) => Date.parse(iso);
 const at = (curve: number[], clockMin: number) =>
   curve[Math.round(clockMin / SAMPLE_STEP)];
 
-/** A 23:10→06:40 night ending on DATE with realistic stages. */
 const goodNight = (): SleepSessionLike => ({
   start: utc("2026-06-10T23:10:00Z"),
   end: utc("2026-06-11T06:40:00Z"),
@@ -113,7 +112,6 @@ describe("health snapshot builder", () => {
     expect(
       (night.deepMin ?? 0) + (night.remMin ?? 0) + (night.lightMin ?? 0),
     ).toBe(night.asleepMin);
-    // A bare phone session has no breakdown to claim.
     const bare = nightsFromSessions(
       [
         {
@@ -276,7 +274,7 @@ describe("curve shaping (§2b)", () => {
       },
     });
     expect(effectiveWakeMin(profile, DATE, early)).toBe(5 * 60 + 30);
-    // The curve is awake (not rest floor) at 06:00 with the early anchor.
+    // 0.05 is the rest floor.
     const curve = healthAdjustedBaseline(profile, DATE, { health: early });
     expect(at(curve, 6 * 60)).toBeGreaterThan(0.05);
     // A nap mis-filed as the night (wake 15:00) is rejected.
@@ -373,8 +371,7 @@ describe("multipliers", () => {
     // age 30 → need 480 → shortfall 0.5 → 1 − 0.12 − 0.08·0.5 = 0.84
     const base = sleepMultiplier(wrecked, profile, DATE);
     expect(base).toBeCloseTo(0.84, 5);
-    // A higher quota need (600) means a bigger shortfall → a lower multiplier;
-    // the old flat-480 default would have ignored this entirely.
+    // A higher quota need (600) means a bigger shortfall, so a lower answer.
     expect(
       sleepMultiplier(
         wrecked,
@@ -382,7 +379,7 @@ describe("multipliers", () => {
         DATE,
       ),
     ).toBeLessThan(base);
-    // An explicit needMin override still wins (caller-supplied), back-compat.
+    // An explicit caller-supplied needMin still wins over the quota.
     expect(
       sleepMultiplier(
         wrecked,
@@ -432,7 +429,7 @@ describe("workout boosts", () => {
     expect(at(boosted, 8 * 60)).toBeCloseTo(0.6, 2);
     expect(at(boosted, 9 * 60)).toBeGreaterThan(0.5);
     expect(at(boosted, 9 * 60)).toBeLessThan(at(boosted, 8 * 60));
-    expect(at(boosted, 7 * 60)).toBe(0.5); // nothing before it
+    expect(at(boosted, 7 * 60)).toBe(0.5);
   });
 
   it("no boost within 90 min of habitual sleep; long-vigorous halves", () => {
@@ -590,7 +587,6 @@ describe("naps", () => {
       Number(nap!.start.slice(11, 13)) * 60 + Number(nap!.start.slice(14, 16));
     expect(startMin).toBeGreaterThanOrEqual(11 * 60); // wake 07:00 + 4h
     expect(startMin).toBeLessThanOrEqual(880); // ends by 15:00
-    // No overlap with any other block.
     for (const b of plan.blocks) {
       if (b.uid === "nap") continue;
       expect(nap!.start >= b.end || nap!.end <= b.start).toBe(true);
@@ -713,7 +709,6 @@ describe("pipeline", () => {
       expect(p.value).toBeGreaterThanOrEqual(0);
       expect(p.value).toBeLessThanOrEqual(1);
     }
-    // And it differs from the no-health plan.
     const plain = expandSchedule(buildBaseSchedule(profile), profile, DATE);
     expect(plan.energyCurve.map((p) => p.value)).not.toEqual(
       plain.energyCurve.map((p) => p.value),

@@ -20,25 +20,22 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { IntegrationsService } from './integrations.service';
 
 /**
- * The person's side of a chat-platform link: see what is asking, say yes, list
- * what is connected, and disconnect it (docs/BOT.md).
+ * The person's side of a chat-platform link (docs/BOT.md).
  *
- * Everything here is authed as a HUMAN, never by the bot's shared secret —
+ * **Every route is authed as a HUMAN, never by the bot's shared secret** —
  * including the two reads a service caller might expect to own. Peeking at a
- * pending code is user-authed so that a forwarded approval URL, opened by a
- * stranger, shows them nothing; resolving a tagged handle is user-authed and
- * friendship-gated so that it stays "the app naming someone you know" rather
- * than a people-search built out of platform ids.
+ * pending code is user-authed so a forwarded approval URL shows a stranger
+ * nothing; resolving a tagged handle is friendship-gated so it stays "the app
+ * naming someone you know" rather than a people-search over platform ids.
  *
- * NOTE: route ORDER matters — the static routes (`request`, `approve`,
- * `lookup`) are declared BEFORE `:id` so `:id` never shadows them.
+ * NOTE: route ORDER matters — the static routes are declared before `:id`, or
+ * `:id` shadows them.
  */
 @Controller('integrations')
 @UseGuards(AuthGuard)
 export class IntegrationsController {
   constructor(private readonly integrations: IntegrationsService) {}
 
-  /** Every platform account this person has connected — the Settings list. */
   @Get()
   list(@CurrentUserId() userId: string): Promise<IntegrationLink[]> {
     return this.integrations.list(userId);
@@ -56,7 +53,7 @@ export class IntegrationsController {
     return this.integrations.requestInfo(code);
   }
 
-  /** "Yes, that's me." Single-use: the code is spent by the attempt. */
+  /** Single-use: the code is spent by the ATTEMPT, not by the success. */
   @Post('approve')
   approve(
     @Body() body: unknown,
@@ -67,7 +64,7 @@ export class IntegrationsController {
     return this.integrations.approve(userId, parsed.data);
   }
 
-  /** Who a platform id belongs to — linked AND an accepted friend, or 404. */
+  /** Linked AND an accepted friend, or 404. */
   @Get('lookup')
   lookup(
     @CurrentUserId() userId: string,
@@ -82,7 +79,7 @@ export class IntegrationsController {
     return this.integrations.lookup(userId, parsed.data, platformUserId);
   }
 
-  /** Disconnect — immediate, and it takes the sessions this link minted. */
+  /** Immediate, and it takes the sessions this link minted with it. */
   @Delete(':id')
   async remove(
     @CurrentUserId() userId: string,

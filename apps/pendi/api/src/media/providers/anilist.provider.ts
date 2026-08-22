@@ -6,12 +6,8 @@ import type {
 } from '@pendi/types';
 import { AnilistClient } from '@pendi/media-providers';
 
-/**
- * AniList — anime & manga metadata and *airing schedules*, free GraphQL with
- * no key. Thin `@Injectable` shim over the shared `@pendi/media-providers`
- * client (same fetch + mapping, relocated so on-device local mode reuses it);
- * the client's warnings ride the Nest logger.
- */
+/** An `@Injectable` shim over the `@pendi/media-providers` client, which
+ *  on-device local mode shares. Its warnings ride the Nest logger. */
 @Injectable()
 export class AnilistProvider {
   readonly id = 'anilist';

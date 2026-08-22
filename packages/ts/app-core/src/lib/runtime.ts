@@ -11,13 +11,9 @@ import { registerNativeSheet } from '@pendi/ui/native-sheet';
 import { accentHex } from './accent.js';
 
 /**
- * The platform seam. Everything that differs between the web shell and the
- * native (Tauri) shell lives behind this one interface:
- *  - web: apiUrl = build-time PUBLIC_API_URL; token in localStorage; fetch =
- *    window.fetch; api = remote PendiClient.
- *  - native: apiUrl = the runtime-configurable connection store; token in the
- *    Tauri store; fetch = tauri-plugin-http; api = remote client OR the
- *    embedded-database adapter for local profiles.
+ * The platform seam: everything that differs between the web shell and the
+ * native (Tauri) shell lives behind this one interface. Each optional member's
+ * ABSENCE is meaningful — see its own line.
  */
 export interface AppRuntime {
 	apiUrl(): string;
@@ -28,93 +24,50 @@ export interface AppRuntime {
 		clear(): void;
 	};
 	fetchImpl(): typeof fetch;
-	/**
-	 * Fetch a (possibly cross-origin) binary asset's bytes — e.g. a baked tree
-	 * blob behind a presigned S3 URL. Separate from {@link fetchImpl} because the
-	 * WebView's own `fetch` is CORS-bound: the native shell routes this through the
-	 * Tauri HTTP plugin so reading bytes off an arbitrary object-store origin works
-	 * (the API client's CORS allowlist doesn't cover the storage host). `data:`
-	 * URLs are decoded directly (on-device blobs), avoiding a WebView round-trip.
-	 */
+	/** Separate from {@link fetchImpl} because the WebView's own `fetch` is
+	 *  CORS-bound and the API client's allowlist does not cover a storage host:
+	 *  the native shell routes this through the Tauri HTTP plugin instead. */
 	assetBytes?(url: string): Promise<ArrayBuffer>;
-	/** Called when a stored session turns out to be invalid. */
 	onAuthInvalid?(): void;
-	/**
-	 * Open a URL outside the app's own view. Provided by the native shell (opens
-	 * the system browser via the opener plugin) so OAuth runs in a real browser
-	 * and returns via a deep link. Left undefined on web, where social sign-in
-	 * just navigates the current tab.
-	 */
+	/** Undefined on web, where social sign-in navigates the current tab; the
+	 *  native shell opens the system browser so OAuth returns via a deep link. */
 	openExternal?(url: string): Promise<void> | void;
-	/**
-	 * Centralized api factory — THE single communications layer. Defaults to
-	 * the remote PendiClient over apiUrl/token/fetch above; the native shell
-	 * returns its embedded-store adapter for local profiles. Call resetApi()
-	 * after changing what this returns.
-	 */
+	/** THE single communications layer: the remote client by default, the native
+	 *  shell's embedded-store adapter for a local profile. Call `resetApi()` after
+	 *  changing what this returns. */
 	createApi?(): PendiApi;
-	/**
-	 * Erase everything on this device: wipe the embedded database and clear the
-	 * local-profile markers so the shell returns to a fresh /welcome. Provided by
-	 * the native shell for on-device mode; undefined on web/hosted (there is no
-	 * local data to wipe). Backs the local "delete account" action.
-	 */
+	/** Wipes the embedded database and the local-profile markers, returning the
+	 *  shell to a fresh /welcome. Undefined on web/hosted: no local data to wipe. */
 	wipeLocal?(): Promise<void>;
-	/**
-	 * Native-only health-data bridge (HealthKit / Health Connect). Provided by
-	 * the mobile shell; web/desktop leave undefined and health UI stays hidden.
-	 */
+	/** HealthKit / Health Connect. Undefined off mobile, and the health UI hides. */
 	health?: HealthBridge;
-	/**
-	 * Native in-app-purchase bridge (StoreKit 2; Play Billing later). Provided
-	 * by the mobile shell; web/desktop leave it undefined. Its PRESENCE is the
-	 * provider-selection signal (#97): bridge present → store IAP, absent →
-	 * web checkout. Entitlement still always comes from the server.
-	 */
+	/** StoreKit 2 / Play Billing. Its PRESENCE is the provider-selection signal
+	 *  (#97) — present → store IAP, absent → web checkout — though entitlement
+	 *  still always comes from the server. */
 	iap?: IapBridge;
-	/**
-	 * Apple-only native bottom nav (Liquid Glass tab bar). Provided by the
-	 * native shell on iOS/macOS; everywhere else it's undefined and the shared
-	 * HTML nav pill renders instead.
-	 */
+	/** The Liquid Glass tab bar. Undefined off iOS/macOS, and the shared HTML nav
+	 *  pill renders instead. */
 	nativeNav?: NativeNavBridge;
-	/**
-	 * Native biometric app-lock bridge. Provided by the mobile shell; web/desktop
-	 * leave it undefined and app lock shows as unavailable.
-	 */
+	/** Undefined off mobile, and app lock shows as unavailable. */
 	lock?: LockBridge;
-	/**
-	 * Native speech-to-text bridge for AI-chat dictation. Provided by the mobile
-	 * shell (wraps a Tauri STT plugin over SFSpeechRecognizer / SpeechRecognizer);
-	 * web/desktop leave it undefined and dictation uses the browser Web Speech API.
-	 */
+	/** Undefined off mobile, and dictation uses the browser Web Speech API. */
 	stt?: SttBridge;
-	/**
-	 * Native push bridge (FCM/APNs token registration). Provided by the mobile
-	 * shell; web uses Web Push instead and desktop leaves it undefined.
-	 */
+	/** FCM/APNs token registration. Undefined off mobile; web uses Web Push. */
 	notifications?: NotificationsBridge;
-	/**
-	 * Native OS share-sheet bridge. Provided by the mobile shell only; its
-	 * PRESENCE is the mobile-native signal shared code uses to show the
-	 * "Invite to Pendi" action (web/desktop leave it undefined and hide it).
-	 */
+	/** The OS share sheet, and by its PRESENCE the mobile-native signal shared code
+	 *  reads to show the "Invite to Pendi" action. */
 	share?: ShareBridge;
 	/**
-	 * Mobile-only override for opening the Tree Studio. The FloraSynth engine
-	 * can't run on iOS or Android (the vendored library ships only desktop
-	 * binaries, and mobile webviews lack the cross-origin-isolated wasm the studio
-	 * needs), so instead of navigating to the (broken) inline studio the native
-	 * shell provides this to hand off to the hosted web portal — opening the
-	 * system browser already logged in (one-time-token) on the studio, where the
-	 * tree is grown and saved server-side, then synced back. Its PRESENCE is the
-	 * "intercept the studio" signal: when defined, {@link openTreeStudio}
-	 * delegates to it entirely. Undefined everywhere the inline studio works.
+	 * Mobile-only hand-off of the Tree Studio to the hosted web portal, because
+	 * FloraSynth cannot run on iOS or Android at all: the vendored library ships
+	 * desktop binaries only, and mobile webviews lack the cross-origin-isolated
+	 * wasm the studio needs. Its PRESENCE is the "intercept the studio" signal —
+	 * when defined, {@link openTreeStudio} delegates to it entirely.
 	 */
 	openTreeStudioExternal?(opts?: { spec?: TreeSpec }): Promise<void> | void;
 }
 
-/** Decode a `data:` URL to its raw bytes (base64 or percent-encoded). */
+/** Base64 and percent-encoded alike. */
 export function dataUrlToBytes(url: string): ArrayBuffer {
 	const comma = url.indexOf(',');
 	const meta = url.slice(0, comma);
@@ -128,8 +81,7 @@ export function dataUrlToBytes(url: string): ArrayBuffer {
 	return new TextEncoder().encode(decodeURIComponent(data)).buffer as ArrayBuffer;
 }
 
-/** Default asset fetch: decode `data:`, else the WebView fetch. The native shell
- *  overrides the HTTP path with the CORS-bypassing Tauri plugin. */
+/** The native shell overrides the HTTP path with the CORS-bypassing plugin. */
 const defaultAssetBytes = async (url: string): Promise<ArrayBuffer> => {
 	if (url.startsWith('data:')) return dataUrlToBytes(url);
 	const res = await globalThis.fetch(url);
@@ -141,7 +93,6 @@ const TOKEN_KEY = 'pendi_token';
 let memToken: string | undefined =
 	typeof localStorage !== 'undefined' ? (localStorage.getItem(TOKEN_KEY) ?? undefined) : undefined;
 
-/** Default token store: localStorage (works in browsers and Tauri webviews). */
 const localStorageToken: AppRuntime['token'] = {
 	get: () => memToken,
 	set: (v) => {
@@ -164,17 +115,14 @@ let current: AppRuntime = {
 	assetBytes: defaultAssetBytes
 };
 
-/** Configure the runtime — call from the app shell's root layout, at module
- *  scope or before any page mounts. Partial: unset fields keep defaults. */
+/** Call from the app shell's root layout, before any page mounts. Unset fields
+ *  keep their defaults. */
 export function initRuntime(rt: Partial<AppRuntime> & Pick<AppRuntime, 'apiUrl'>): void {
 	current = { ...current, ...rt };
-	// Client boot is also where the wire schemas learn to answer in Pendi's voice
-	// rather than zod's ("Too small: expected number to be >=1" is what somebody
-	// who typed -3 into "Every (days)" used to read). Here rather than in
-	// `@pendi/types`' module scope because the API parses the SAME schemas and
-	// wants the operator and the bound in its logs — so the client asks, and the
-	// server never does. Idempotent, and safe to re-call: the native shell
-	// re-inits when its connection changes.
+	// Here rather than in `@pendi/types`' module scope because the API parses the
+	// SAME schemas and wants zod's own operator and bound in its logs: the client
+	// asks for Pendi's voice, and the server never does. Idempotent, so the native
+	// shell may re-init when its connection changes.
 	installFormVoice();
 }
 
@@ -190,28 +138,20 @@ export const runtime = {
 	fetchImpl: () => current.fetchImpl(),
 	assetBytes: (url: string): Promise<ArrayBuffer> => (current.assetBytes ?? defaultAssetBytes)(url),
 	authInvalid: () => current.onAuthInvalid?.(),
-	/** The shell's external-URL opener, or undefined on web (uses redirects). */
 	openExternal: (): AppRuntime['openExternal'] => current.openExternal,
 	createApi: (): PendiApi | undefined => current.createApi?.(),
-	/** Erase on-device data (native local mode only), or undefined on web/hosted. */
 	wipeLocal: (): AppRuntime['wipeLocal'] => current.wipeLocal,
 	health: (): HealthBridge | undefined => current.health,
-	/** The native store-IAP bridge, or undefined on web/desktop (its absence
-	 *  routes billing to the web checkout instead — see #97). */
+	/** Absent routes billing to the web checkout (#97). */
 	iap: (): IapBridge | undefined => current.iap,
 	nativeNav: (): NativeNavBridge | undefined => current.nativeNav,
 	lock: (): LockBridge | undefined => current.lock,
 	stt: (): SttBridge | undefined => current.stt,
 	notifications: (): NotificationsBridge | undefined => current.notifications,
-	/** The native share-sheet bridge, or undefined on web/desktop (also the
-	 *  mobile-native signal — defined only when running on a phone). */
 	share: (): ShareBridge | undefined => current.share,
-	/** Mobile-only Tree Studio handoff, or undefined where the inline studio works. */
 	openTreeStudioExternal: (): AppRuntime['openTreeStudioExternal'] => current.openTreeStudioExternal
 };
 
-// Wire the shared ResponsiveModal's native-sheet seam to this runtime: it presents
-// the iOS liquid-glass sheet through `nativeNav` (undefined off iOS, so the modal
-// falls back to the web sheet) and tints it with the live accent. Lazy getters, so
-// they always read the current runtime even though it's (re)configured after load.
+// Lazy getters, so the sheet seam always reads the CURRENT runtime even though it
+// is configured — and on native re-configured — after this module loads.
 registerNativeSheet({ bridge: () => current.nativeNav, tint: () => accentHex() });

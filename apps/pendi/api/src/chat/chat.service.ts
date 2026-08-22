@@ -40,8 +40,7 @@ import { ModelHubService } from '../llm/model-hub.service';
 
 export type { ClientClock } from '@pendi/agent';
 
-/** The chat route the hub resolved for this turn: which provider runs, on
- *  which model, through which Anthropic-compatible client. */
+/** `client` is any Anthropic-COMPATIBLE client, not necessarily Anthropic's. */
 interface ChatRoute {
   provider: string;
   model: string;
@@ -49,32 +48,23 @@ interface ChatRoute {
 }
 
 /**
- * The hosted chat endpoint — a thin NestJS wrapper around @pendi/agent. It
- * wires its injected services into the runtime-agnostic `ToolCtx`, builds the
- * volatile context block, and bridges the agent's event sink to the exact
- * `event:/data:` SSE frames the client already consumes. The persona, context
- * builder, the 25 tools, and the agentic loop all live in @pendi/agent, shared
- * verbatim with the on-device (BYOK) path — so hosted behaviour can't drift.
- *
- * Provider + model + client come from the model hub per turn (admin-switchable,
- * ~15s cache): the loop itself speaks the Anthropic Messages API, which both
- * Anthropic (natively) and OpenRouter (its /messages compat endpoint) serve.
+ * The hosted chat endpoint — a thin NestJS wrapper around @pendi/agent, which
+ * owns the persona, the tools and the agentic loop and is shared VERBATIM with
+ * the on-device path, so hosted behaviour cannot drift from it.
  */
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
   private readonly busy = new Set<string>();
-  /** Per-user commit serialization — one preview commits at a time so parallel
-   *  confirms don't race the profile read-modify-write. */
+  /** One commit at a time per user: every tool does freshProfile → save, so
+   *  parallel confirms silently drop a write. */
   private readonly commitLocks = new Map<string, Promise<unknown>>();
-  /** The in-flight streaming turn per user. A turn persists its message (and
-   *  preview cards) only at stream end, so a commit/dismiss that arrives
-   *  mid-stream must wait for it — settling earlier finds no stored card,
-   *  silently no-ops, and a reload re-offers the already-actioned preview. */
+  /** A turn persists its message and preview cards only at stream END, so a
+   *  commit/dismiss arriving mid-stream must wait — settling earlier finds no
+   *  stored card, no-ops, and a reload re-offers the actioned preview. */
   private readonly turnDone = new Map<string, Promise<void>>();
-  /** Automatic web lookups in chat (server-side search; billed per search on
-   *  the provider). On by default — `PENDI_CHAT_WEB_SEARCH=off` is the
-   *  kill-switch for cost-sensitive deployments. */
+  /** Server-side web search, billed per search. `PENDI_CHAT_WEB_SEARCH=off` is
+   *  the kill-switch for cost-sensitive deployments. */
   private readonly webSearchEnabled: boolean;
 
   constructor(
@@ -91,11 +81,8 @@ export class ChatService {
     private readonly overrides: OverrideRepository,
     private readonly reminders: ReminderRepository,
     /** The SERVICE and not the repository, exactly as `trackers` below is: a
-     *  title marked or dropped in chat moves this person's position in every
-     *  comparison the row feeds, and the cue for that is issued by
-     *  `TrackedMediaService`. Bound straight through as `trackedMedia`, so
-     *  `mark_watched` and `untrack_media` reach the same announcement the app's
-     *  own write paths do. */
+     *  title marked in chat moves this person's position in every comparison the
+     *  row feeds, and only the service issues that cue. */
     private readonly trackedMedia: TrackedMediaService,
     private readonly healthSnapshots: HealthSnapshotRepository,
     private readonly pursuitsSvc: PursuitsService,
@@ -106,11 +93,9 @@ export class ChatService {
     private readonly media: MediaService,
     private readonly trackersSvc: TrackerService,
     private readonly focusSvc: FocusService,
-    // Optional so unit/local constructions without the billing module still work;
-    // when present it powers the mid-turn token-budget stop in `streamTurn`.
+    // Optional so a construction without the billing module still works.
     @Optional() private readonly entitlement?: EntitlementService,
-    // Optional for the same reason, and because `social` is the one port that
-    // is genuinely allowed to be absent (see `ToolCtx.social`).
+    // Optional because `ToolCtx.social` is the one port allowed to be absent.
     @Optional() private readonly socialSvc?: SocialService,
   ) {
     this.webSearchEnabled =
@@ -123,14 +108,11 @@ export class ChatService {
     return this.hub.isAvailable('chat');
   }
 
-  /** The chat model, resolved live from the model hub (admin-overridable, ~15s
-   *  cache). Undefined when no chat-capable provider is keyed. */
+  /** Undefined when no chat-capable provider is keyed. */
   async resolveModel(): Promise<string | undefined> {
     return (await this.resolveRoute())?.model;
   }
 
-  /** The full chat route for a turn — provider, model, and the ready
-   *  Anthropic-compatible client. Null when no chat provider is keyed. */
   private async resolveRoute(): Promise<ChatRoute | null> {
     const route = await this.hub.route('chat');
     if (!route) return null;
@@ -142,8 +124,6 @@ export class ChatService {
     return this.busy.has(userId);
   }
 
-  /** Wire the injected NestJS services into the shared `ToolCtx` port —
-   *  they satisfy the port interfaces structurally, so no service edits. */
   private toolCtx(
     userId: string,
     profile: OnboardingProfile,
@@ -172,12 +152,8 @@ export class ChatService {
       mediaSearch: this.media,
       trackers: this.trackersSvc,
       focus: this.focusSvc,
-      // Adapted rather than passed straight through: SocialService answers the
-      // app's shapes (a friend EDGE carries sharing flags and a status), and the
-      // port wants the two facts a tool actually needs. Only ACCEPTED friends
-      // are resolvable by name — a pending request is not somebody you can plan
-      // with, and letting a half-formed edge answer would leak that a name was
-      // recognised.
+      // Only ACCEPTED friends are resolvable by name: letting a pending edge
+      // answer would leak that a name was recognised.
       ...(this.socialSvc
         ? {
             social: {
@@ -196,11 +172,6 @@ export class ChatService {
     };
   }
 
-  /**
-   * The agentic SSE turn. Bridges the agent's event sink to SSE and persists
-   * the exchange via the chat-message repository; the loop itself lives in
-   * @pendi/agent and is identical to the on-device path.
-   */
   async streamTurn(
     userId: string,
     message: string,
@@ -213,8 +184,6 @@ export class ChatService {
     const send = (event: string, data: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
-    // Bridge the agent's transport-agnostic events to the SSE wire verbatim:
-    // the event name IS the `type`; the rest of the object is the data.
     const sink: ChatSink = {
       emit: ({ type, ...data }) => send(type, data),
     };
@@ -243,19 +212,17 @@ export class ChatService {
         (await this.healthSnapshots.get(userId).catch(() => null)) ??
         undefined;
       const ctx = this.toolCtx(userId, profile, resolvedHealth, clock);
-      // A capable client runs the keyless media providers itself (its own IP,
-      // per-user rate buckets) — the turn's search port becomes the hybrid.
       if (lookups) ctx.mediaSearch = this.hybridMediaSearch(userId, sink);
       const [history, context, budget] = await Promise.all([
         this.chatMessages.history(userId, HISTORY_LIMIT),
         buildContextBlock(ctx, clock, onboarding),
-        // Start-of-turn budget snapshot; null = open-access / unlimited tier.
+        // null = open-access / unlimited tier.
         (
           this.entitlement?.budgetSnapshot(userId) ?? Promise.resolve(null)
         ).catch(() => null),
       ]);
-      // Accumulates THIS turn's tokens so the loop can stop before overshooting
-      // the rolling budget (the request-start gate only saw pre-turn usage).
+      // THIS turn's tokens, so the loop can stop before overshooting the rolling
+      // budget — the request-start gate only saw pre-turn usage.
       let turnTokens = 0;
       await runChatTurn(message, {
         client: route.client,
@@ -282,8 +249,6 @@ export class ChatService {
         },
         onError: (err) =>
           this.logger.warn(`Chat turn failed: ${(err as Error).message}`),
-        // Meter each model call into the hub so chat shows up in the admin
-        // dashboard, attributed to whichever provider the route resolved.
         onModelCall: ({ ok, latencyMs, inputTokens, outputTokens }) => {
           turnTokens += (inputTokens ?? 0) + (outputTokens ?? 0);
           this.hub.recordUsage('chat', {
@@ -295,13 +260,11 @@ export class ChatService {
             userId,
           });
         },
-        // Stop before a continuation call that would cross the token budget.
         beforeModelCall: budget
           ? () => budget.used + turnTokens < budget.budget
           : undefined,
-        // Provider-shaped web search: Anthropic-direct takes the native
-        // server tool; OpenRouter takes their model-agnostic web plugin
-        // (its /messages upstreams don't all accept Anthropic server tools).
+        // OpenRouter takes its model-agnostic web plugin rather than the native
+        // server tool: its /messages upstreams do not all accept one.
         webSearch: !this.webSearchEnabled
           ? false
           : route.provider === 'anthropic'
@@ -318,9 +281,7 @@ export class ChatService {
     }
   }
 
-  /** Wait (bounded — never past a proxy read-timeout) for the user's in-flight
-   *  streaming turn, so a mid-stream commit/dismiss settles AFTER the turn
-   *  persists its message instead of no-oping against a not-yet-written card. */
+  /** Bounded so it never outlasts a proxy read-timeout. */
   private async awaitTurnIdle(userId: string): Promise<void> {
     const inflight = this.turnDone.get(userId);
     if (!inflight) return;
@@ -331,12 +292,10 @@ export class ChatService {
   }
 
   /**
-   * The hybrid mediaSearch port for one streaming turn: keyed providers
-   * (TMDB/IGDB — server secrets) run here, while the keyless slice (AniList /
-   * TVmaze / Open Library) is delegated to the user's browser via a `lookup`
-   * stream event and answered on `POST /chat/lookup`. A browser that doesn't
-   * answer in time (closed tab, old client) costs one extra server-side
-   * keyless pass — never a stalled or thinner turn.
+   * Keyed providers run here (they hold server secrets); the keyless slice is
+   * delegated to the user's browser for its IP and rate buckets. A browser that
+   * does not answer in time costs one extra server-side keyless pass — never a
+   * stalled or thinner turn.
    */
   private hybridMediaSearch(userId: string, sink: ChatSink): MediaSearchPort {
     return {
@@ -353,22 +312,17 @@ export class ChatService {
           providers: [...new Set([...keyed.providers, ...keyless.providers])],
         };
       },
-      // Detail stays server-side either way (keyed or keyless providers alike
-      // answer a direct id lookup fine from here) — only search needs the
-      // browser's IP for rate-bucket relief.
+      // Server-side either way: only SEARCH needs the browser's IP.
       detail: (provider, externalId, kind) =>
         this.media.detail(provider, externalId, kind),
     };
   }
 
   /**
-   * Commit ONE previewed change deterministically — no model call. The client
-   * hands back the exact tool + input a preview card carried; we force
-   * confirm:true and run just that tool against the user's own ctx. This is how
-   * a per-card Confirm writes a single form instead of a chat "yes" re-committing
-   * the whole turn's batch. It's a form edit the user could also make by hand
-   * (never an AI capability), so it isn't AI-gated — a lapsed trial can still
-   * confirm a pending preview.
+   * Commit ONE previewed change deterministically — no model call, so a per-card
+   * Confirm writes a single form instead of a chat "yes" re-committing the whole
+   * turn's batch. Deliberately NOT entitlement-gated: it is a form edit the user
+   * could make by hand, so a lapsed trial can still confirm a pending preview.
    */
   async commitTool(
     userId: string,
@@ -376,9 +330,6 @@ export class ChatService {
     input: Record<string, unknown>,
     health?: HealthSnapshot,
   ): Promise<{ summary: string; card?: ChatCard; planUpdated: boolean }> {
-    // Serialize a user's commits: two rapid Confirms (or a "Confirm all") must
-    // not race on the profile read-modify-write — each tool does freshProfile →
-    // save, so parallel commits would silently drop a write.
     const prev = this.commitLocks.get(userId) ?? Promise.resolve();
     const run = prev
       .catch(() => {})
@@ -398,13 +349,10 @@ export class ChatService {
     input: Record<string, unknown>,
     health?: HealthSnapshot,
   ): Promise<{ summary: string; card?: ChatCard; planUpdated: boolean }> {
-    // Only the mutating tools that preview may be committed this way — never a
-    // read/LLM/external tool (which would be an un-metered abuse path).
+    // Only the mutating tools that PREVIEW may be committed this way. A read,
+    // LLM or external tool reachable from here is an un-metered abuse path.
     if (!COMMITTABLE_TOOLS.has(tool))
       throw new Error('That change cannot be confirmed here.');
-    // A confirm racing the still-streaming turn would write the data but settle
-    // nothing (the card isn't stored yet) AND contend with the turn's own
-    // profile writes — run strictly after the turn.
     await this.awaitTurnIdle(userId);
     const profile = await this.profiles.get(userId);
     if (!profile) throw new Error('Set up your profile first.');
@@ -413,14 +361,11 @@ export class ChatService {
       (await this.healthSnapshots.get(userId).catch(() => null)) ??
       undefined;
     const ctx = this.toolCtx(userId, profile, resolvedHealth);
-    // commitInputFor forces the tool's OWN write flag (confirm:true, or apply:true
-    // for update_exam_plan) — a blind confirm:true would clobber that tool's
-    // `confirm` object and fail its schema.
+    // `commitInputFor` forces the tool's OWN write flag; a blind `confirm: true`
+    // would clobber the `confirm` OBJECT some tools take and fail their schema.
     const outcome = await runLlmTool(tool, ctx, commitInputFor(tool, input));
-    // Swap the stored preview for its committed form so a reload can't re-run
-    // it, and badge any matching picker tile — both best-effort (the write
-    // already landed either way), and both, not either/or: the same title can
-    // sit in a picker AND a spoken-pick preview.
+    // Both, not either/or: the same title can sit in a picker AND a spoken-pick
+    // preview. Best-effort — the write already landed.
     await this.chatMessages
       .settlePreview(
         userId,
@@ -443,11 +388,8 @@ export class ChatService {
   }
 
   /**
-   * Dismiss ONE previewed change durably — the mirror of {@link commitTool}. No
-   * model call and no write beyond flagging the stored card, so a reopened or
-   * reloaded chat shows it settled ("not done") instead of re-offering Confirm.
-   * Idempotent and touches only the chat message (never the profile), so it
-   * needs no commit lock.
+   * The mirror of {@link commitTool}. Idempotent, and touches only the chat
+   * message rather than the profile, so it needs no commit lock.
    */
   async dismissTool(
     userId: string,

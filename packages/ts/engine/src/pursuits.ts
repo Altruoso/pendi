@@ -57,8 +57,6 @@ import {
 
 export { FINISH_PUSH_PRIORITY, PURSUIT_TUNING, QUOTA_TUNING };
 
-// ── Identity helpers (uids shared by engine, API, local mode, UI) ───────────
-
 const sanitize = (id: string): string => id.replace(/[^a-zA-Z0-9_-]/g, "-");
 
 /** uid of the suggested (dismissable) session block for a pursuit. */
@@ -157,8 +155,6 @@ export function sortPursuits(list: Pursuit[]): Pursuit[] {
   });
 }
 
-// ── Goal distance & pace (Kivetz 2006; Locke & Latham 2002) ─────────────────
-
 /** Proportional distance to the finish line: `d_t = (total − current)/total`.
  *  `null` when the pursuit has no measurable total. */
 export function goalDistanceOf(p: Pursuit): number | null {
@@ -222,8 +218,6 @@ export function projectedFinishDate(p: Pursuit, date: string): string | null {
   if (remaining == null || pace <= 0) return null;
   return addDaysISO(date, Math.ceil((remaining / pace) * 7));
 }
-
-// ── Progress logging (Harkin 2016 — one shared pure mutation) ───────────────
 
 /** Units where the total is STRUCTURE (a real last episode/chapter/page)
  *  rather than an estimate — these clamp and auto-complete. Hours are an
@@ -420,8 +414,6 @@ export function inCompletionCooldown(
   });
 }
 
-// ── Game disposition heuristic (SLP criterion, keyless floor) ────────────────
-
 /** Keyword hints for games that are repeatable engines, not finishable
  *  stories — the casual-leisure/amenity side of the trichotomy. */
 const AMENITY_GAME_HINTS: [RegExp, string[]][] = [
@@ -467,8 +459,6 @@ export function classifyGameHeuristic(title: string): {
     ? { disposition: "amenity", tags: [...tags] }
     : { disposition: "either", tags: [] };
 }
-
-// ── Quotas (per wake→sleep cycle — docs/GOALS.md) ────────────────────────────
 
 /** The user's sleep target: their quota, else the age-banded need. */
 export function needMinFor(profile: OnboardingProfile): number {
@@ -699,8 +689,6 @@ export function quotaNotes(
   return notes;
 }
 
-// ── Suggested session (mirrors the release-block suggestion) ─────────────────
-
 const CATEGORY_FOR_KIND: Record<Pursuit["kind"], GoalCategory> = {
   "finish-game": "play",
   "finish-show": "play",
@@ -900,8 +888,6 @@ export function placePursuitBlock(
     ...(p.appeal ? { appeal: p.appeal } : {}),
   };
 }
-
-// ── Finish push (temporary ranged schedule version — docs/GOALS.md) ──────────
 
 export interface FinishPushComposition {
   /** The push version's full block list (base − paused + push blocks). */

@@ -16,39 +16,33 @@ export type FocusPhase = z.infer<typeof FocusPhase>;
  * **The row records explicit ACTIONS only — start, pause, resume, retarget —
  * and everything between them is derived** ({@link deriveFocusNow}). Nothing
  * ticks: no cron advances a phase, no client writes a countdown back, and a
- * session left alone for six hours is simply read forward when someone next
- * asks. That is what lets three devices and a bot agree without a heartbeat,
- * and why a dropped connection costs nothing.
+ * session left alone for six hours is simply read forward when someone asks.
  *
- * **Two invariants hold, and they are asserted by the services that write this
- * row rather than by a `.refine()`**: a refinement on an entity schema makes
- * `.omit()` and `.partial()` THROW at module evaluation — which takes the API
- * down at import and is invisible to `tsc` (AI.md, "Beware refinements").
+ * **Two invariants hold, asserted by the services that write this row rather
+ * than by a `.refine()`** — a refinement on an entity schema makes `.omit()` and
+ * `.partial()` THROW at module evaluation, taking the API down at import,
+ * invisibly to `tsc`:
  *
- *  1. `phaseEndsAt` is absent **if and only if** the timer is paused. A running
- *     phase always knows when it ends; a paused one has no end to know.
- *  2. `pausedFrom` and `pausedRemainingSec` are present **if and only if** the
- *     timer is paused — they are what a resume rebuilds the next deadline from.
+ *  1. `phaseEndsAt` is absent **iff** the timer is paused.
+ *  2. `pausedFrom` and `pausedRemainingSec` are present **iff** it is paused.
  *
  * {@link deriveFocusNow} reads the STRUCTURE rather than trusting the label, so
- * a row that breaks either invariant derives as paused instead of misreporting
- * a countdown; it never throws.
+ * a row breaking either invariant derives as paused instead of misreporting a
+ * countdown, and never throws.
  *
- * There is no `id`: one live session per person, keyed by the user (the
- * `focus_state` row id IS the user id), so "start a second timer" is a state
- * the storage layer cannot represent. `version` is the CAS token every write
- * carries — see {@link UpdateLiveFocusRequest} and `FocusStateRepository`.
+ * There is no `id`: the `focus_state` row id IS the user id, so "a second live
+ * timer" is a state the storage layer cannot represent. `version` is the CAS
+ * token every write carries.
  */
 export const LiveFocusSession = z.object({
-  /** When the whole run began — the stat the recorded {@link FocusSession}
-   *  inherits, and what "you've been at this for 40 minutes" reads. */
+  /** When the whole RUN began, not the current phase. */
   startedAt: z.iso.datetime(),
   workMin: z.number().int().min(5).max(120),
-  /** `0` is a legal, deliberate choice: no breaks, so work intervals run
-   *  back to back and each one still counts. */
+  /** `0` is legal and deliberate: work intervals then run back to back, and
+   *  each one still counts. */
   breakMin: z.number().int().min(0).max(60),
   phase: FocusPhase,
-  /** When the CURRENT phase began (a resume re-stamps it). */
+  /** When the CURRENT phase began; a resume re-stamps it. */
   phaseStartedAt: z.iso.datetime(),
   /** When the current phase is due to end. ABSENT ⟺ paused (invariant 1). */
   phaseEndsAt: z.iso.datetime().optional(),
@@ -56,23 +50,21 @@ export const LiveFocusSession = z.object({
   pausedFrom: z.enum(["work", "break"]).optional(),
   /** What was left of that phase when it was paused. Present ⟺ paused. */
   pausedRemainingSec: z.number().int().min(0).optional(),
-  /** Work intervals finished BEFORE the current phase. The live total is
-   *  this plus whatever has rolled by since — never read it alone. */
+  /** Intervals finished BEFORE the current phase. The live total is this plus
+   *  whatever has rolled by since — never read it alone. */
   completedIntervals: z.number().int().min(0).default(0),
-  /** What this run is for, if anything: a to-do, or a block on today's plan.
-   *  Both optional — a timer needs no subject to be useful. */
+  /** What the run is for. Both optional: a timer needs no subject. */
   todoId: z.string().optional(),
   blockUid: z.string().optional(),
-  /** Bumped by every accepted write. A caller sends the version it rendered;
-   *  a mismatch is somebody else's change, not a retry (409). */
+  /** A caller sends the version it rendered; a mismatch is somebody else's
+   *  change rather than a retry, and answers 409. */
   version: z.number().int().min(1),
   updatedAt: z.iso.datetime(),
 });
 export type LiveFocusSession = z.infer<typeof LiveFocusSession>;
 
-/** Begin a run. `replace` is the answer to "you already have one going": false
- *  (the default) refuses with `FOCUS_ALREADY_ACTIVE` so a second device asks
- *  first, true abandons the standing timer and starts this one. */
+/** `replace: false` refuses with `FOCUS_ALREADY_ACTIVE` when a timer is already
+ *  running, so a second device asks first; `true` abandons the standing one. */
 export const StartFocusRequest = z.object({
   workMin: z.number().int().min(5).max(120).default(25),
   breakMin: z.number().int().min(0).max(60).default(5),
@@ -83,15 +75,12 @@ export const StartFocusRequest = z.object({
 export type StartFocusRequest = z.infer<typeof StartFocusRequest>;
 
 /**
- * Re-point a running timer at (or away from) what it is for.
+ * Re-point a running timer at, or away from, what it is for. The family rule
+ * `UpdateTodoRequest` (todos.ts) states applies: absent leaves it, `null`
+ * REMOVES it, a value replaces it.
  *
- * **Absent leaves it; `null` REMOVES it; a value replaces it** — the family
- * rule `UpdateTodoRequest` (todos.ts) states in full. Both fields are things a
- * person genuinely takes OFF ("this stopped being about that to-do"), and
- * `.optional()` alone cannot tell "I didn't touch this" from "I unlinked it".
- *
- * `version` is not optional here: retargeting is a write like any other, and a
- * stale one must lose rather than silently win.
+ * `version` is not optional: retargeting is a write like any other, and a stale
+ * one must lose rather than silently win.
  */
 export const UpdateLiveFocusRequest = z.object({
   version: z.number().int().min(1),
@@ -100,8 +89,7 @@ export const UpdateLiveFocusRequest = z.object({
 });
 export type UpdateLiveFocusRequest = z.infer<typeof UpdateLiveFocusRequest>;
 
-/** End a run. `finish` records what was completed; `abandon` throws it away —
- *  the difference between "that's my session" and "never mind, mis-tap". */
+/** `finish` records what was completed; `abandon` throws it away. */
 export const StopFocusRequest = z.object({
   version: z.number().int().min(1),
   outcome: z.enum(["finish", "abandon"]),
@@ -117,21 +105,17 @@ export const StopFocusResponse = z.object({
 });
 export type StopFocusResponse = z.infer<typeof StopFocusResponse>;
 
-// ── Derivation: the row plus a clock, and nothing else ───────────────────────
-
 /** What a live row means at one instant — see {@link deriveFocusNow}. */
 export interface DerivedFocus {
   phase: FocusPhase;
-  /** Seconds left in `phase`, never negative and never more than that phase
-   *  lasts. `0` means the phase is due to turn over this second. */
+  /** Never negative and never more than the phase lasts. `0` means the phase is
+   *  due to turn over this second. */
   remainingSec: number;
-  /** Work intervals finished by now — the row's stored count plus every one
-   *  that rolled by unattended. Never decreases as `nowMs` advances. */
+  /** The row's stored count plus every interval that rolled by unattended.
+   *  Never decreases as `nowMs` advances. */
   completedIntervals: number;
-  /** Nothing has touched this timer in over twelve hours: almost certainly a
-   *  run someone walked away from. Callers surface it as an offer to tidy up
-   *  ("still going?"), never as an alarm, and never by deleting it — Pendi
-   *  does not silently repair what it does not own. */
+  /** Almost certainly a run someone walked away from. Surface it as an offer to
+   *  tidy up, never as an alarm and never by deleting the row. */
   stale: boolean;
 }
 
@@ -156,22 +140,17 @@ const secondsLeft = (ms: number, capSec: number) =>
 /**
  * What a live timer means at `nowMs` — the single answer every surface renders.
  *
- * Deterministic and clock-free: `nowMs` is the ONLY time source, so the API,
- * the web timer, the native app and a bot rendering the same row at the same
- * instant cannot disagree, and a test can walk it minute by minute.
+ * Deterministic and clock-free: `nowMs` is the ONLY time source, so two surfaces
+ * rendering the same row at the same instant cannot disagree.
  *
- * **Running timers roll forward.** The stored phase is counted down to its end,
- * and any time past that is spent on the alternating phases that would have
- * followed — work, break, work, … — so a session left alone through three
- * cycles reports the phase it is genuinely in and the intervals it genuinely
- * finished. With `breakMin === 0` the alternation is work after work, and every
- * one of them still counts.
+ * **Running timers roll forward.** Time past the stored phase's end is spent on
+ * the alternating phases that would have followed, so a session left alone
+ * through three cycles reports the phase it is genuinely in and the intervals it
+ * genuinely finished.
  *
- * **Paused timers hold.** A paused row reports the remainder it was paused
- * with, its intervals unchanged, and no countdown at all — that is the whole
- * point of a pause. A row that breaks the file's invariants (paused-looking but
- * carrying an end, or running-looking with none) is read as paused rather than
- * throwing: a corrupt row should be recoverable by hand, not a 500 on read.
+ * **Paused timers hold**, reporting the remainder they were paused with and no
+ * countdown at all. A row breaking the file's invariants is read as paused
+ * rather than throwing: a corrupt row should be recoverable by hand, not a 500.
  */
 export function deriveFocusNow(
   s: LiveFocusSession,
@@ -212,13 +191,11 @@ export function deriveFocusNow(
     };
   }
 
-  // Past the boundary: the stored phase finished, and a work phase that
-  // finishes is an interval earned.
+  // Past the boundary: a work phase that finishes is an interval earned.
   const elapsed = nowMs - endsMs;
   const earned = s.completedIntervals + (stored === "work" ? 1 : 0);
 
   if (breakMs <= 0) {
-    // No breaks: every phase from here is work, and each completed one counts.
     const rolled = Math.floor(elapsed / workMs);
     return {
       phase: "work",
@@ -228,15 +205,14 @@ export function deriveFocusNow(
     };
   }
 
-  // Alternating: one full [work, break] pair per cycle, whichever half we
-  // start on. `cycles` full pairs have gone by, each containing one work phase.
+  // One full [work, break] pair per cycle whichever half we start on, so each
+  // elapsed cycle contains exactly one work phase.
   const cycleMs = workMs + breakMs;
   const cycles = Math.floor(elapsed / cycleMs);
   const rest = elapsed % cycleMs;
   const intervals = earned + cycles;
 
   if (stored === "work") {
-    // …so the sequence from the boundary is break, work, break, work.
     return rest < breakMs
       ? {
           phase: "break",
@@ -252,8 +228,8 @@ export function deriveFocusNow(
         };
   }
 
-  // …and from a break boundary it is work, break, work, break — so once we are
-  // past that first work phase, it counted too.
+  // From a break boundary the next phase is work, so once we are past it that
+  // one counted too — hence the `+ 1` in the second branch.
   return rest < workMs
     ? {
         phase: "work",

@@ -9,15 +9,13 @@ import { UsersService } from '../users/users.service';
 
 export interface ResolveBody {
   note?: string;
-  /** Delete the reported message (message reports only). */
+  /** Message reports only; ignored on a user report. */
   deleteMessage?: boolean;
-  /** Suspend the offender (reported user, or a message's sender). */
+  /** The OFFENDER, which for a message report is its sender. */
   banUser?: boolean;
 }
 
-/** The moderation reports queue: list, resolve (with optional one-click delete
- *  message / suspend offender), and dismiss. Reuses the shared report repo over
- *  the admin's own connection. */
+/** Reuses the shared report repository over the admin's own connection. */
 @Injectable()
 export class ModerationService {
   private readonly reports: ContentReportRepository;
@@ -31,7 +29,6 @@ export class ModerationService {
     this.reports = new ContentReportRepository(this.db);
   }
 
-  /** Paginated queue, optionally filtered by status, enriched for the table. */
   async list(query: {
     status?: string;
     page?: string;
@@ -55,8 +52,8 @@ export class ModerationService {
       query.q?.trim() || undefined,
     );
 
-    // Offender = the user a moderator would act on: a reported user directly,
-    // or the sender of a reported message. Resolve message text + senders.
+    // The offender is who a moderator would act on: a reported user directly,
+    // or a reported message's sender.
     const messageIds = rows
       .filter((r) => r.kind === 'message')
       .map((r) => r.targetId);
@@ -125,7 +122,6 @@ export class ModerationService {
         note: body.note ?? null,
       },
     });
-    // Refresh the Moderation view in other open dashboards.
     this.events.emitToAdmins({ type: 'moderation.changed' });
     return { ok: true };
   }
@@ -150,9 +146,6 @@ export class ModerationService {
     return { ok: true };
   }
 
-  // ── helpers ────────────────────────────────────────────────────────────────
-
-  /** The user to suspend for a report: a reported user, or a message's sender. */
   private async offenderOf(report: {
     kind: string;
     targetId: string;

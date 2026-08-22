@@ -36,35 +36,24 @@
 	import SystemBioSection from '$lib/components/goals/system-bio-section.svelte';
 	import PendiChat from '$lib/components/chat/pendi-chat.svelte';
 
-	// The Life hub — three tabs, kept few so a portrait phone never crowds. Second
-	// person throughout ("You", "Your …"), matching the widgets (Your day, Your plate):
-	//   • Pendi   — the AI chat, the primary control surface over every anchor
-	//               below (the forms stay the manual door).
-	//   • You     — everything about the user in one grouped accordion: your world
-	//               (commitments/amenities/rhythms/library), what you're cultivating
-	//               (pursuits/hobbies), and your profile (about-you, focus, essentials,
-	//               and Pendi's read on you). My life + Cultivate + You merged here.
-	//   • Reflect — how the cycles landed (quotas + balance), the sole metrics lens.
+	// The Life hub. Pendi is the AI chat over every anchor below; the forms stay
+	// the manual door.
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 	let profile = $state<OnboardingProfile | null>(null);
-	// AI availability gates only the system-bio auto-generation affordance; the
-	// manual forms render for everyone. Fetched once on mount (no capability store).
+	// Gates only the system-bio auto-generation affordance; the manual forms
+	// render for everyone.
 	let aiAvailable = $state(false);
 
 	const tab = useSyncedTab(['pendi', 'you', 'reflect'] as const, 'pendi');
 
-	// Back-compat: the old 'mylife'/'tending' sub-tabs (and the interim 'me') merged
-	// into 'you', so an external deep link to any lands on You (then rewrites the query).
+	// Deep links in the wild still name the sub-tabs that merged into 'you'.
 	$effect(() => {
 		const raw = page.url.searchParams.get('tab');
 		if (raw === 'mylife' || raw === 'tending' || raw === 'me') tab.value = 'you';
 	});
 
-	// One profile form shared by the You-tab sections that edit it (Your world:
-	// commitments + amenities; Cultivate: recurring practices; Your profile:
-	// about-you + essentials). A single source of truth so saving from any
-	// section persists the whole profile without clobbering the
-	// other's edits. Seeded once the profile loads.
+	// ONE form shared by every You-tab section that edits the profile, so saving
+	// from any of them cannot clobber another's edits.
 	const form = superForm(defaults(zod4(OnboardingProfile)), {
 		SPA: true,
 		resetForm: false,
@@ -73,22 +62,10 @@
 	});
 	const { form: formData } = form;
 
-	// The Life tab autosaves. Every profile editor (commitments, amenities,
-	// practices) writes into this one shared form; a debounced quiet save then
-	// persists the whole profile after each change, so an add/edit just sticks with
-	// no "Save" button to hunt for.
-	//
-	// The profile saves as ONE row, so a single invalid value anywhere holds the
-	// whole tab — and that is exactly why it can never be swallowed. An invalid
-	// form paints its errors (so the offending field says so where it happened)
-	// and raises `blockedNotice`, which names the section and stays up until the
-	// value is fixed. Saving a trimmed-down "valid part" instead would be the
-	// same data loss with a reassuring label on it.
-	//
-	// The timeline itself — debounce, the three-way decision, the one save on the
-	// wire, and the pass that must follow it when the form moved while it was out —
-	// lives in `createProfileAutosave`, where it can be driven tick by tick under
-	// test. This page only supplies the form and paints what it is told.
+	// The tab autosaves (`createProfileAutosave` owns the timeline). The profile
+	// saves as ONE row, so a single invalid value anywhere holds the whole tab —
+	// which is why it can never be swallowed, and why saving a trimmed-down "valid
+	// part" would be the same data loss with a reassuring label on it.
 	let autoState = $state<'idle' | 'saving' | 'saved'>('idle');
 	/** Non-null while the profile will not validate — the whole tab is unsaved,
 	 *  and this says so and says where. Outranks the Saving…/Saved flash. */
@@ -102,8 +79,8 @@
 		},
 		// `update: false` on the deciding pass: on the happy path superforms writes
 		// the parsed result back into $formData, and that write reads as a fresh
-		// edit. The painting pass runs only once we know it is invalid, with
-		// `focusOnError` off — it happens mid-typing, not on a submit.
+		// edit. The painting pass runs only once it is known to be invalid, and
+		// with `focusOnError` off, because it happens mid-typing, not on a submit.
 		validate: (paint) =>
 			paint
 				? form.validateForm({ update: true, focusOnError: false })
@@ -111,8 +88,8 @@
 		save: saveProfile,
 		onSaved: (data) => (profile = { ...data }),
 		onStatus: (s) => {
-			// One flash timer, cleared on every transition, so a "Saved" from the
-			// last save can never land on top of the next one.
+			// One timer, cleared on every transition, so a "Saved" from the last save
+			// can never land on top of the next one.
 			clearTimeout(savedFlashTimer);
 			autoState = s;
 			if (s === 'saved') savedFlashTimer = setTimeout(() => (autoState = 'idle'), 2000);
@@ -121,8 +98,6 @@
 		onError: (e) => toast.error(errorMessage(e, "Couldn't save just now. We'll keep trying."))
 	});
 
-	// Hand every shape the shared form takes to the autosave. It decides whether
-	// that shape is worth a pass and when; nothing here schedules anything.
 	$effect(() => {
 		autosave.notify(JSON.stringify($state.snapshot($formData)));
 	});
@@ -131,10 +106,8 @@
 		clearTimeout(savedFlashTimer);
 	});
 
-	// A chat card's "Edit in form" files a life-intent: flip to the owning
-	// sub-tab here; the owning section consumes the intent once it's mounted
-	// and opens its editor prefilled. Todos/reminders have no Life section —
-	// their edit lands on the Todos page.
+	// Only the sub-tab flip happens here; the section itself consumes the intent
+	// once mounted. Todos and reminders have no Life section at all.
 	const INTENT_TAB: Partial<Record<string, 'you' | 'reflect'>> = {
 		commitment: 'you',
 		amenity: 'you',
@@ -157,8 +130,8 @@
 		if (consumeLifeIntent(['todo', 'reminder'])) void goto(resolve('/todos'));
 	});
 
-	// AI mutations reach the manual surfaces without a reload: the chat bumps
-	// the life-signal once per turn naming the anchors it touched.
+	// The chat bumps the life-signal once per turn, naming the anchors it touched,
+	// so an AI mutation reaches the manual surfaces without a reload.
 	let seenSignal = lifeSignal.version;
 	$effect(() => {
 		const v = lifeSignal.version;
@@ -187,9 +160,8 @@
 		}
 	}
 
-	// Reseed the shared profile form from the server ONLY when it's safe: never
-	// over unsaved manual edits (snapshot ≠ the last-saved shape) and never
-	// mid-save. Re-seeding after the reset settles keeps the autosave from
+	// Never over unsaved manual edits (snapshot ≠ the last-saved shape) and never
+	// mid-save; re-seeding after the reset settles keeps the autosave from
 	// treating the reseed as a user edit.
 	async function reseedProfile() {
 		try {
@@ -206,10 +178,9 @@
 		}
 	}
 
-	// Pursuits live here so Lists can show the "pursuit" tag and promote into it.
+	// Held here, not in PursuitsSection, so Lists can promote into it.
 	let pursuits = $state<Pursuit[]>([]);
 	let pursuitsLoaded = $state(false);
-	// The Continue rail's "+N more" overflow card opens the Playlist below.
 	let playlistOpen = $state(false);
 	let playlistEl = $state<HTMLDivElement | null>(null);
 	const pursuitMediaIds = $derived(
@@ -237,17 +208,14 @@
 
 	onMount(async () => {
 		await auth.restore();
-		// On-device has no session, but the Life tab (profile/world, pursuits,
-		// rhythms) is fully local; server-bound sub-sections (watchlist, exam prep)
-		// degrade on their own. So a local profile is "in", never a guest.
+		// On-device has no session, but this tab is fully local and the server-bound
+		// sub-sections degrade on their own, so a local profile is "in".
 		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}
 		view = 'ready';
-		// A re-subscription just unlocked Pendi AI and routed here → land on the
-		// Pendi sub-tab and celebrate what they turned on. One-shot flag set by the
-		// checkout return page.
+		// A one-shot flag the checkout return page sets.
 		try {
 			if (
 				typeof sessionStorage !== 'undefined' &&
@@ -261,8 +229,7 @@
 		} catch {
 			/* storage blocked — skip the celebration, never trap the tab */
 		}
-		// System-bio auto-generation is AI-only; degrade to the explainer on any
-		// failure, never trap the tab.
+		// Degrade to the explainer on any failure; never trap the tab.
 		try {
 			aiAvailable = (await api.getChatCapabilities()).available;
 		} catch {
@@ -271,10 +238,8 @@
 		try {
 			const loaded = await loadProfile();
 			profile = loaded;
-			// Seed the shared edit form with the real profile (the You-tab
-			// editors are gated on `profile` so they never
-			// render the empty schema defaults). Snapshot the seeded shape after the
-			// reset settles so autosave treats it as the baseline, not a change.
+			// Snapshot only after the reset settles, so autosave takes the seed as
+			// the baseline rather than as a change.
 			if (loaded) {
 				form.reset({ data: loaded });
 				await tick();
@@ -286,13 +251,8 @@
 	});
 </script>
 
-<!-- Chat sub-tab active → fixed-height flex pane (the chat owns its scroll and
-     its composer clears the bottom chrome), with the page header collapsed to a
-     compact row so the conversation keeps the height; form sub-tabs keep the
-     page flow and the full header. The height also subtracts --app-chrome-top,
-     the height of whatever the shell renders in flow above the page (the verify
-     banner), so the pane stays exactly one viewport tall and the composer keeps
-     clearing the nav pill. It is 0 or unset when no chrome shows. -->
+<!-- Chat sub-tab active → fixed-height flex pane, page header collapsed to a
+     compact row, so the conversation keeps the height. -->
 {#snippet tabTriggers()}
 	<Tabs.Trigger value="pendi" class="gap-1.5">
 		<Sparkles class="size-3.5" /> Pendi
@@ -348,23 +308,11 @@
 				</Tabs.List>
 			{/if}
 
-			<!-- Quiet autosave feedback — the calm replacement for a Save button.
-
-			     The Saving…/Saved flash belongs to You, where the editing happens,
-			     and its reserved row disappears on the chat tab (that height belongs
-			     to the conversation).
-
-			     The blocked notice does NOT: when a value won't validate the profile
-			     saves as one row, so NOTHING on the tab is saved, and that is true on
-			     whichever sub-tab the person happens to be standing on. The one who
-			     most needs telling is exactly the one who typed it and wandered off
-			     into the chat, so the chip follows them onto every sub-tab — it costs
-			     the conversation a line only in the state that is already wrong. It
-			     outranks the flash and turns sticky, because the section it names may
-			     be scrolled far away and the tab must never look saved while it
-			     isn't, sticking under whatever in-flow chrome the shell renders above
-			     the page (the same offset every viewport-anchored surface
-			     subtracts). -->
+			<!-- The flash belongs to You, where the editing happens; the blocked
+			     notice does NOT, because the profile saves as ONE row and an invalid
+			     value leaves nothing on the tab saved whichever sub-tab the person is
+			     standing on. It turns sticky, because the section it names may be
+			     scrolled far away. -->
 			{#if tab.value !== 'pendi'}
 				<div
 					class="mt-2 flex min-h-4 items-center justify-end {blockedNotice
@@ -385,9 +333,9 @@
 					{/if}
 				</div>
 			{:else}
-				<!-- Always present so it can announce (a live region inserted WITH its
-				     text is a live region nothing hears), and zero-height until it has
-				     something to say, so the conversation keeps every pixel it had. -->
+				<!-- Always present so it can announce — a live region inserted WITH its
+				     text is a live region nothing hears — and zero-height until it has
+				     something to say. -->
 				<div
 					class="flex shrink-0 items-center justify-end {blockedNotice ? 'mt-2' : ''}"
 					aria-live="polite"
@@ -398,23 +346,16 @@
 				</div>
 			{/if}
 
-			<!-- Pendi: the conversational control surface over every anchor below.
-			     Never gated on the profile load — the chat has its own states. -->
+			<!-- Never gated on the profile load — the chat has its own states. -->
 			<Tabs.Content value="pendi" class="flex min-h-0 flex-1 flex-col pt-4">
 				<PendiChat active={tab.value === 'pendi'} />
 			</Tabs.Content>
 
-			<!-- You: everything about the user in one grouped accordion — your world,
-			     what you're cultivating, and your profile (plus Pendi's read on you).
-			     Light group labels chunk the sections; each stays collapsed. -->
 			<Tabs.Content value="you" class="pt-4">
 				{#if profile}
 					<div class="space-y-2">
-						<!-- Every open thread, one small card each: each due rhythm, every
-						     pursuit underway (games and books included), the next episode
-						     of each series, with an overflow card into the Playlist below.
-						     Pinned above the accordion so nothing open hides in a collapsed
-						     section; renders nothing when there's nothing to pick up. -->
+						<!-- Above the accordion, so nothing already underway hides in a
+						     collapsed section. -->
 						<ContinueRail
 							onMoreMedia={() => {
 								playlistOpen = true;
@@ -483,7 +424,7 @@
 				{/if}
 			</Tabs.Content>
 
-			<!-- Reflect: how the cycles landed — observation, never a verdict. -->
+			<!-- How the cycles landed — observation, never a verdict. -->
 			<Tabs.Content value="reflect" class="pt-4">
 				{#if profile}
 					<BalanceSection {profile} onProfileSaved={(p) => (profile = p)} />

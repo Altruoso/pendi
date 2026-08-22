@@ -1,19 +1,13 @@
 import type { Component } from 'svelte';
 import type { TimeKind } from '@pendi/types';
 
-// Contract shared by every illustration kit.
+// Contract shared by every illustration kit: a swappable set of spot
+// illustrations covering the six kinds a day is made of, plus a backing shape.
+// Two kits exist so the brand direction stays an open question a prop can answer
+// rather than a rewrite — docs/brand/Pendi_Logo_Design_Brief.md is the doc of
+// record and recommends `retro-warm` (Mark B).
 //
-// A kit is a swappable set of spot illustrations covering the six kinds a day is
-// made of, plus a backing shape. Two kits exist so the brand direction stays an
-// open question a prop can answer, rather than a rewrite:
-//
-//   retro-warm  — the direction docs/brand/Pendi_Logo_Design_Brief.md recommends
-//                 (Mark B): concentric loops, low-chroma retro palette, composed
-//                 rounded forms, value contrast doing the separating, no outline.
-//   pendulum    — an extension of Mark A, the icon shipping today: inked cartoon,
-//                 espresso outlines, offset double-outline fills.
-//
-// Every piece is a self-contained inline SVG on a "0 0 100 100" viewBox so they
+// Every piece is a self-contained inline SVG on a "0 0 100 100" viewBox, so they
 // compose on one canvas at any scale.
 
 export type KitName = 'retro-warm' | 'pendulum';
@@ -58,19 +52,13 @@ export function daypartForHour(hour: number): Daypart {
 export const SPOT_KEYS: SpotKey[] = ['work', 'rest', 'movement', 'break', 'connection', 'personal'];
 
 /**
- * Where each kind sits on the rosette, in degrees.
+ * Where each kind sits on the rosette, in degrees. ONE source, because two
+ * surfaces draw this ring — the welcome splash and the loader, which is the
+ * splash's first act held still — and a ring looks right in isolation while
+ * putting every kind's colour somewhere different from its twin.
  *
- * ONE source, because two surfaces draw this ring: the welcome splash, whose
- * dots gather inward and then bloom back out along the radius they arrived on,
- * and the app's loader, which is that same first act held still. They were two
- * hand-written copies for exactly one commit, and the copies had already
- * drifted 30 degrees apart — the ring looked right in isolation and put every
- * kind's colour somewhere different.
- *
- * The splash keeps its own radius and scale per kind: those vary on purpose
- * (six identical objects evenly spaced is the sparsest arrangement possible,
- * and it is why the first cut read as empty), and they belong to the bloom,
- * not to the ring.
+ * Radius and scale are NOT here: they vary per kind on purpose and belong to the
+ * splash's bloom, not to the ring.
  */
 export const SPOT_ANGLES: Record<SpotKey, number> = {
 	work: 210,

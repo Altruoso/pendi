@@ -38,40 +38,26 @@ import { RealtimeService } from '../realtime/realtime.service';
 const CODE_TTL_MS = 10 * 60 * 1000;
 
 /**
- * How long a minted session lives.
- *
- * Fifteen minutes, so a bot re-mints per burst of work instead of holding a
- * credential — which makes a stolen token a fifteen-minute problem rather than
- * a standing one. The session-create hook in `better-auth.ts` is guarded so it
- * cannot stretch this back out; the two numbers are one decision, and moving
- * this one without reading that guard would quietly undo it.
+ * How long a minted session lives — short enough that a stolen token is a
+ * fifteen-minute problem rather than a standing one. The session-create hook
+ * in `better-auth.ts` is guarded so it cannot stretch this back out; the two
+ * numbers are one decision (docs/BOT.md § "Minting a session").
  */
 const SESSION_TTL_MS = 15 * 60 * 1000;
 
-/** How the code is stored: never itself, only this. */
+/** Link codes are stored only as this hash, never in the clear. */
 const hashCode = (code: string): string =>
   createHash('sha256').update(code).digest('hex');
 
-/**
- * Human names for the platforms, keyed BY the enum rather than branched on.
- *
- * A registry keyed by the provider enum is the sanctioned place for a brand
- * name (AI.md, "Provider-agnostic data shapes"): adding Slack is a row here, and
- * nothing above this line learns a vendor exists.
- */
 const PLATFORM_LABELS: Record<ChatPlatformKind, string> = {
   discord: 'Discord',
 };
 
 /**
  * Linking chat-platform accounts to Pendi accounts, and minting the short-lived
- * sessions a bot exchanges a link for. The reasoning is docs/BOT.md; this is the
- * enforcement.
- *
- * The shape of the whole thing, in one line: **the bot never makes the claim,
- * the person does.** A bot can start a link and ask whether one exists; only
- * somebody signed in as themselves, in their own browser, can turn that into
- * access — and only they can take it away again.
+ * sessions a bot exchanges a link for (docs/BOT.md). A bot may start a link and
+ * ask whether one exists; only the person, signed in as themselves, can turn
+ * that into access — or take it away again.
  */
 @Injectable()
 export class IntegrationsService {
@@ -87,8 +73,6 @@ export class IntegrationsService {
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
-  /** The web app's origin, the way every other user-facing link in this API
-   *  builds one (`CirclesService.sendInviteEmail`, the verification mail). */
   private webOrigin(): string {
     return (
       this.config.get<string>('PUBLIC_URL') ?? 'http://localhost:5173'
@@ -99,16 +83,12 @@ export class IntegrationsService {
     this.realtime?.emitToUser(userId, { type: 'integrations.changed' });
   }
 
-  // ── The service surface (secret-authed) ───────────────────────────────────
-
   /**
-   * Start a link: mint a one-time code, store only its HASH, and hand back the
-   * URL the bot gives its user.
+   * Start a link: mint a one-time code and store only its hash.
    *
-   * Nothing is linked here and nothing is decided — the row this writes names
-   * no Pendi account, because none exists until a person approves it while
-   * signed in as themselves. That is the property that makes it safe for a
-   * caller holding nothing but a platform id to ask.
+   * The row names no Pendi account — nothing is linked until a person approves
+   * it while signed in as themselves, which is what makes this safe for a
+   * caller holding nothing but a platform id.
    */
   async startLink(
     req: StartIntegrationLinkRequest,
@@ -129,13 +109,9 @@ export class IntegrationsService {
   }
 
   /**
-   * Has this identity been approved yet — the bot's poll.
-   *
-   * Answers two fields and no more: whether a link exists, and the label the
-   * BOT itself supplied coming back. Never a user id, never a name, never
-   * whether some other identity belongs to the same person. A service caller
-   * learns the state of the link it asked about, and nothing about the human
-   * on the other end of it.
+   * Has this identity been approved yet — the bot's poll. Answers whether a
+   * link exists and echoes back the label the BOT supplied; never a user id, a
+   * name, or whether some other identity belongs to the same person.
    */
   async linkStatus(
     platform: ChatPlatformKind,
@@ -149,15 +125,14 @@ export class IntegrationsService {
   /**
    * Mint a short-lived session for an identity that has ALREADY approved one.
    *
-   * No link, no token — there is no path from a platform id to an account that
-   * has not personally said yes, which is what keeps a leaked service secret
-   * bounded by the link table rather than by the user table.
+   * **No link, no token.** There is no path from a platform id to an account
+   * that has not personally said yes, which is what bounds a leaked service
+   * secret by the link table rather than by the user table.
    *
-   * `overrideAll` is load-bearing, not defensive: Better Auth applies its own
-   * `expiresAt` AFTER spreading the override, so without it the 15-minute TTL
-   * is silently replaced by the 30-day default and every mint becomes a
-   * standing credential. The mint is logged because a thing that acts in
-   * somebody's name while they are elsewhere owes them an audit line.
+   * `overrideAll` (the trailing `true`) is load-bearing: Better Auth applies its
+   * own `expiresAt` AFTER spreading the override, so without it the 15-minute
+   * TTL is replaced by the 30-day default and every mint becomes a standing
+   * credential.
    */
   async mintSession(
     req: MintIntegrationSessionRequest,
@@ -187,24 +162,17 @@ export class IntegrationsService {
     };
   }
 
-  // ── The user surface (session-authed) ─────────────────────────────────────
-
-  /** Every platform account this person has connected — the Settings list. */
   list(userId: string): Promise<IntegrationLink[]> {
     return this.links.listForUser(userId);
   }
 
   /**
-   * What a pending code is asking for, so the approval page can name it.
+   * What a pending code is asking for, so the approval page can name it — a
+   * peek that never spends the code.
    *
-   * Reading is not approving, so this peeks without spending — otherwise the
-   * page would burn the code while drawing it, and the button the person then
-   * pressed would 404 the link they were reading.
-   *
-   * **Expired, already-consumed and never-existed are the SAME plain 404.** The
-   * expiry comparison lives here rather than in the query for exactly that
-   * reason: one refusal, no detail, nothing that would let somebody guessing
-   * codes learn they had guessed a real one.
+   * Expired, already-consumed and never-existed are the SAME plain 404, which
+   * is why the expiry comparison lives here rather than in the query: nothing
+   * lets somebody guessing codes learn they guessed a real one.
    */
   async requestInfo(code: string): Promise<IntegrationLinkRequestInfo> {
     const row = await this.links.findRequestByCodeHash(hashCode(code));
@@ -218,18 +186,12 @@ export class IntegrationsService {
   }
 
   /**
-   * Approve a pending link, as the signed-in user. This is the only place a
-   * platform identity is ever bound to an account.
+   * Approve a pending link, as the signed-in user — the only place a platform
+   * identity is ever bound to an account.
    *
-   * **The code is spent by the attempt, expired or not.** The consume runs
-   * BEFORE the expiry check on purpose: that is what single-use means, and
-   * filtering expired rows out of the consume would leave a burnt code sitting
-   * in the table looking valid until the sweep. So an expired code returns 404
-   * having also been destroyed — the person asks the bot for a fresh one, which
-   * is the same answer either way.
-   *
-   * If the identity belonged to somebody else, they have just lost a door into
-   * their own account without touching anything, so they are TOLD.
+   * The consume runs BEFORE the expiry check on purpose: the attempt spends the
+   * code whether or not it was still valid (docs/BOT.md § "Linking an
+   * account").
    */
   async approve(
     userId: string,
@@ -253,25 +215,12 @@ export class IntegrationsService {
   }
 
   /**
-   * Record a yes the approval page asked for: Pendi may speak first in the
-   * place this person is connecting.
+   * Record the approval page's "Pendi may speak first here" answer.
    *
-   * The question itself is the approval card's, in `@pendi/app-core` — this
-   * only writes down an answer it was handed. Nothing here can tell whether
-   * that card renders a checkbox yet, so a build where it does not simply never
-   * calls this; see `ApproveIntegrationLinkRequest.chatNudges` for the pair of
-   * surfaces the field depends on.
-   *
-   * MERGED, never blind-replaced. The stored blob is content-replaced
-   * downstream, so writing `{ chatNudges: true }` alone would silence every
-   * category the person had ever muted — and `resolveNotificationPrefs` is what
-   * carries a pre-split `messages: false` across to circle messages while we
-   * are here, exactly as `NotificationsService.setPrefs` does. The two paths
-   * write the same blob or they corrupt each other.
-   *
-   * Best-effort on purpose. The link is already written and this is a
-   * preference, so a failed prefs write costs a switch the person can set in
-   * Settings — never the connection they came here to make.
+   * MERGED, never blind-replaced: the stored blob is content-replaced
+   * downstream, so writing `{ chatNudges: true }` alone would un-mute every
+   * category this person had ever silenced. `NotificationsService.setPrefs`
+   * writes the same blob the same way, or the two corrupt each other.
    */
   private async enableChatNudges(userId: string): Promise<void> {
     try {
@@ -288,26 +237,19 @@ export class IntegrationsService {
   }
 
   /**
-   * Somebody's platform account now speaks for a different Pendi account, and
-   * they did nothing to cause it.
-   *
-   * The notice names the PLATFORM and never the person who took it: the new
-   * owner's identity is not this reader's business, and printing it would turn
-   * a courtesy into a way of learning who else uses the same handle. Warm and
-   * factual, with the way back — no alarm vocabulary for something that is
-   * usually just a person re-linking their own second account.
+   * Tell someone their platform account now speaks for a different Pendi
+   * account. Names the PLATFORM and never the new owner: printing that would
+   * turn a courtesy into a way of learning who else uses the same handle.
    */
   private async tellDisplaced(
     userId: string,
     platform: ChatPlatformKind,
   ): Promise<void> {
-    // Telling them is not enough on its own. Their link row is gone, so no
-    // FURTHER session can be minted for them — but any session minted in the
-    // last fifteen minutes is still live, and the bot's cache is keyed by
-    // PLATFORM IDENTITY rather than by user (`linkStatus` never returns a user
-    // id, so the bot has none to invalidate against). A cached token would
-    // therefore write the new owner's commands into this account. Same
-    // revocation as an explicit disconnect, for the same reason.
+    // Their link row is gone, so no FURTHER session can be minted — but one
+    // minted in the last fifteen minutes is still live, and the bot's cache is
+    // keyed by platform identity (`linkStatus` returns no user id), so it has
+    // nothing to invalidate against. A cached token would otherwise write the
+    // new owner's commands into this account.
     await this.revokePlatformSessions(userId, platform);
     const label = PLATFORM_LABELS[platform];
     try {
@@ -315,9 +257,9 @@ export class IntegrationsService {
         user: userId,
         type: 'integrationDisplaced',
         title: `Your ${label} connection moved`,
-        // Points at the door that can actually start a link. Settings approves
-        // and disconnects; a link BEGINS in the chat platform, so "reconnect
-        // from Settings" would send them somewhere with no button to press.
+        // A link BEGINS on the chat platform; Settings can only approve or
+        // disconnect, so "reconnect from Settings" would send them to a page
+        // with no button to press.
         body: `That ${label} account is now connected to a different Pendi account, so it can't act here any more. If that wasn't you, ask the bot on ${label} to connect it again.`,
         createdAt: new Date().toISOString(),
       });
@@ -328,15 +270,9 @@ export class IntegrationsService {
   }
 
   /**
-   * Drop every live session a given platform minted for this user.
-   *
-   * Shared by the two ways a link can stop being theirs — disconnecting it
-   * themselves, and having it taken by somebody re-approving the same platform
-   * account. Both leave the row gone and a token possibly still warm, and only
-   * one of them used to clean up.
-   *
-   * Scoped to the platform on purpose: a person's own browser session carries no
-   * marker and must survive, and another platform's link is untouched.
+   * Drop every live session a given platform minted for this user. Scoped to
+   * the platform on purpose: the person's own browser session carries no marker
+   * and must survive, and another platform's link is untouched.
    */
   private async revokePlatformSessions(
     userId: string,
@@ -355,18 +291,9 @@ export class IntegrationsService {
   }
 
   /**
-   * Disconnect a link, and take the sessions it minted with it.
-   *
-   * Deleting the row alone would stop the NEXT mint while leaving up to fifteen
-   * minutes of already-minted token working — so "revoke" would have meant
-   * "revoke shortly", which is not what a person pressing Disconnect is asking
-   * for. The marker on each session is what makes the second half possible;
-   * only sessions from THIS platform go, so revoking a link never signs the
-   * person out of their own browser.
-   *
-   * The link is read before it is deleted because its platform is needed after
-   * it is gone; an id that names nothing this user owns falls through and
-   * revokes nothing, rather than sweeping sessions on a bad guess.
+   * Disconnect a link, and take the sessions it minted with it — deleting the
+   * row alone would leave up to fifteen minutes of already-minted token still
+   * working, so "revoke" would have meant "revoke shortly".
    */
   async remove(userId: string, id: string): Promise<void> {
     const link = (await this.links.listForUser(userId)).find(
@@ -379,19 +306,13 @@ export class IntegrationsService {
   }
 
   /**
-   * Who a platform id belongs to — "the person I just tagged, is that someone I
-   * can plan with?".
-   *
-   * Two gates, and the second is the one that matters: the target must be
-   * linked AND already an accepted friend of the caller. What this route
-   * actually does is map a third-party handle to somebody's real name, so
-   * ungated it would be a people-search primitive built out of Discord handles.
-   * Gated, it is the app telling you the name of a person you already know.
+   * Who a platform id belongs to. Gated on the target being linked AND already
+   * an accepted friend of the caller: ungated, this is a people-search
+   * primitive that maps third-party handles to real names.
    *
    * Every miss is the same 404 — not linked, not friends, and no such account
-   * are indistinguishable, so a caller cannot use the difference to learn that
-   * an account exists. Looking yourself up misses too, for free: nobody has an
-   * accepted friendship with themselves.
+   * are indistinguishable, so the difference cannot be used to learn that an
+   * account exists.
    */
   async lookup(
     userId: string,

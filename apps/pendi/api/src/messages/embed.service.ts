@@ -7,27 +7,24 @@ import * as https from 'node:https';
 import { URL_RE, resolveVideoEmbed, type MessageEmbed } from '@pendi/types';
 import { CacheService } from '../cache/cache.service';
 
-// The provider regex table + `resolveVideoEmbed` now live in @pendi/types so the
-// server (DM/circle unfurl) and the client chat renderers (AI-chat unfurl) share
-// ONE allowlist and can't drift. Re-exported here so the existing spec — and any
-// other server importer — keeps resolving it from this module.
+// Re-exported so server importers keep resolving it here; the allowlist itself
+// lives in `@pendi/types`, shared with the client renderers so the two cannot
+// drift apart.
 export { resolveVideoEmbed } from '@pendi/types';
 
 /**
- * Turns URLs in a message into link previews — OG cards (title/description/
- * image) plus an `embedUrl` (iframe src) for known video platforms. Ported from
- * syren's embed.service: a per-provider regex table, a keyless OG fetch bounded
- * by a timeout, and a Valkey TTL cache so we don't re-fetch the same URL.
+ * URLs in a message become link previews: an OG card plus an `embedUrl` for
+ * known video platforms, cached in Valkey with a TTL.
  *
- * SSRF: the OG fetch uses node:http/https with a custom DNS `lookup` hook that
- * validates the ACTUAL IP each socket connects to (rejecting private/loopback/
- * link-local/metadata/IPv4-mapped IPv6). Because validation happens at the
- * socket layer, it is immune to DNS-rebinding (no check-then-resolve gap) and is
- * re-applied on every redirect hop (which we follow manually, bounded).
+ * The OG fetch is aimed by whoever wrote the message, so it goes through
+ * node:http/https with a DNS `lookup` hook that validates the ACTUAL IP each
+ * socket connects to. Validating at the SOCKET layer leaves no
+ * check-then-resolve gap for DNS rebinding, and it re-applies on every redirect
+ * hop — which is why redirects are followed by hand, and bounded.
  */
 
-/** oEmbed endpoints (fixed, trusted hosts) for providers whose OG scrape is
- *  unreliable (consent walls / JS) — gives title/author/thumbnail directly. */
+/** Fixed, trusted hosts — for providers whose OG scrape is unreliable behind a
+ *  consent wall or JS. */
 const OEMBED_ENDPOINTS: { match: RegExp; endpoint: (u: string) => string }[] = [
   {
     match: /(?:youtube\.com|youtu\.be)\//,
@@ -79,7 +76,6 @@ export class EmbedService {
     this.publicHost = host;
   }
 
-  /** Resolve up to 3 URLs found in a message body into previews. */
   async resolveFromContent(text: string): Promise<MessageEmbed[]> {
     if (!this.enabled || !text) return [];
     const urls = text.match(URL_RE);
@@ -93,7 +89,7 @@ export class EmbedService {
     );
   }
 
-  /** Resolve one URL. Cached (incl. a negative cache) for 1h. */
+  /** Cached for an hour, misses included — `''` is the stored "no preview". */
   async resolve(url: string): Promise<MessageEmbed | null> {
     const key = `embed:${url}`;
     try {
@@ -113,14 +109,9 @@ export class EmbedService {
     let embed: MessageEmbed | null = null;
     const embedUrl = resolveVideoEmbed(url, this.publicHost);
     if (embedUrl) {
-      // Known video provider: take title/author/thumbnail from its oEmbed (fixed
-      // trusted host — scraping these is unreliable behind consent/JS walls).
       const meta = await this.fetchOEmbed(url);
       embed = { url, embedUrl, ...(meta ?? {}) };
     } else if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      // Generic link: scrape OG. The SSRF guard lives in the socket lookup hook
-      // (see safeFetchHtml), so a private/rebinding/redirected target is rejected
-      // at connect time.
       const html = await this.safeFetchHtml(url);
       if (html) embed = this.parseOg(html, url);
     }
@@ -133,10 +124,8 @@ export class EmbedService {
     return embed;
   }
 
-  // ── SSRF-safe HTML fetch (node:http/https + validating lookup + manual redirects) ──
-
-  /** Fetch a provider's oEmbed (fixed trusted host) for title/author/thumbnail.
-   *  Safe to use plain fetch: the host is one of ours, not user-controlled. */
+  /** Plain `fetch` is safe here and nowhere else in this file: the host comes
+   *  from the table above, never from the message. */
   private async fetchOEmbed(
     url: string,
   ): Promise<Partial<MessageEmbed> | null> {
@@ -220,7 +209,6 @@ export class EmbedService {
             } catch {
               return done(null);
             }
-            // The next hop re-validates its own resolved IP via safeLookup.
             this.fetchHop(next, redirectsLeft - 1).then(done, () => done(null));
             return;
           }
@@ -251,7 +239,7 @@ export class EmbedService {
         done(null);
       });
       req.on('error', (err) => {
-        // A blocked address (safeLookup rejected) lands here.
+        // An address `safeLookup` refused lands here.
         this.logger.debug?.(
           `embed fetch blocked/failed for ${rawUrl}: ${err.message}`,
         );
@@ -303,9 +291,8 @@ export class EmbedService {
 }
 
 /**
- * DNS lookup hook for node:http/https. Resolves the host and rejects the
- * connection if ANY candidate address is non-public — so the socket only ever
- * connects to a validated public IP (no check-then-resolve rebinding gap).
+ * Rejects the connection if ANY candidate address is non-public, so a socket
+ * only ever reaches an address that was validated as it was being dialled.
  */
 const safeLookup: LookupFunction = (hostname, options, callback) => {
   // Normalize the (options, callback) / (callback) overloads.
@@ -340,21 +327,22 @@ const safeLookup: LookupFunction = (hostname, options, callback) => {
   );
 };
 
-/** Exported for tests: is this resolved IP safe to fetch (not private/internal)? */
+/** Exported so a test can attack it directly. */
 export function isPublicIp(ip: string): boolean {
   let addr = ip.toLowerCase().trim();
   const pct = addr.indexOf('%'); // strip IPv6 zone id
   if (pct >= 0) addr = addr.slice(0, pct);
 
   if (addr.includes(':')) {
-    // IPv4-mapped / -compatible IPv6 → validate the embedded IPv4.
+    // IPv4-mapped and -compatible forms tunnel into v4 space, so the embedded
+    // address is what has to be judged.
     const v4 =
       /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(addr) ??
       /^::(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(addr);
     if (v4) return isPublicIp(v4[1]);
     const hexMapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(addr);
     if (hexMapped) return isPublicIp(hexToV4(hexMapped[1], hexMapped[2]));
-    // 6to4 (2002:V4V4::) and NAT64 (64:ff9b::V4) embed an IPv4 — decode + check.
+    // 6to4 (2002:V4V4::) and NAT64 (64:ff9b::V4) embed one too.
     const sixToFour = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})/.exec(addr);
     if (sixToFour) return isPublicIp(hexToV4(sixToFour[1], sixToFour[2]));
     if (addr.startsWith('64:ff9b:')) {

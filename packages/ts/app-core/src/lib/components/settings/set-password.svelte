@@ -1,7 +1,6 @@
 <script lang="ts">
-	// For accounts without a password (e.g. signed up with Discord or Google): set
-	// one so you can also sign in with email + password. Only rendered when there's
-	// no `credential` account yet.
+	// For an account with no password (an OAuth signup), so email + password becomes
+	// a second way in. Renders only when there is no `credential` account yet.
 	import { onMount } from 'svelte';
 	import { z } from 'zod';
 	import { superForm, defaults } from 'sveltekit-superforms';
@@ -14,7 +13,7 @@
 	import { ACCOUNT_ERROR } from '$lib/account-copy.js';
 
 	let loading = $state(true);
-	// Assume true until checked so the form never flashes for password users.
+	// Assumed true until checked, so the form never flashes for password users.
 	let hasPassword = $state(true);
 
 	const SetPasswordForm = z
@@ -50,7 +49,8 @@
 			const accounts = await auth.listLinkedAccounts();
 			hasPassword = accounts.some((a) => a.providerId === 'credential');
 		} catch {
-			// On error, don't surface the form (avoid a misleading prompt).
+			// Never surface the form on an error: it would prompt for something that
+			// may already exist.
 			hasPassword = true;
 		} finally {
 			loading = false;

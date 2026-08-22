@@ -7,7 +7,7 @@ import { CacheService } from '../cache/cache.service';
 import { ModelHubService } from '../llm/model-hub.service';
 import { jsonSchemaBody } from '../llm/llm-provider';
 
-/** What the model returns for a game — we set aiAvailable / hltb ourselves. */
+/** `aiAvailable` and `hltb` are set here, never by the model. */
 const GameClassifyLlmOutput = ClassifyGameResponse.pick({
   disposition: true,
   reason: true,
@@ -18,13 +18,10 @@ const GAME_CLASSIFY_SCHEMA = jsonSchemaBody(
 );
 
 /**
- * Is a game an open-ended setup (amenity) or a finishable story (pursuit)?
- * The serious-leisure criterion (docs/GOALS.md): an amenity is a repeatable
- * need-satisfaction engine without a terminal state — Gran Turismo on a sim
- * rig, Beat Saber on a headset; Silksong is a story with an ending. Keyword
- * heuristic floor works keyless; the configured provider (Sarvam by default,
- * Claude as fallback) refines via the model hub. Answers cache by title —
- * "Gran Turismo 7" is the same answer for everyone.
+ * Is a game an open-ended setup (amenity) or a finishable story (pursuit)? The
+ * serious-leisure criterion is argued in docs/GOALS.md. The keyword heuristic is
+ * the keyless floor and the model only refines it, so the answer is never gated.
+ * Cached BY TITLE — "Gran Turismo 7" is the same answer for everyone.
  */
 @Injectable()
 export class GameClassifierService {
@@ -40,9 +37,7 @@ export class GameClassifierService {
     return this.hub.isAvailable('game-classify');
   }
 
-  /** Whether the paid AI refinement may run: entitled AND within budget. The
-   *  heuristic classification is always returned regardless (AI.md); a 429
-   *  degrades to it. Open-access / no entitlement layer → allowed. */
+  /** Entitled AND within budget. With no entitlement layer at all, allowed. */
   private async aiAllowed(userId?: string): Promise<boolean> {
     if (!this.ent || !userId) return true;
     if (!(await this.ent.isAiEntitled(userId))) return false;
@@ -70,9 +65,8 @@ export class GameClassifierService {
       tags: h.tags,
     };
     if (!aiAvailable) return heuristic;
-    // Heuristic disposition is the open floor; AI refinement is the paid layer, so
-    // an unentitled / over-budget user keeps the heuristic (aiAvailable:false)
-    // instead of a 402 that would kill open-ended marking + the amenity chip.
+    // An unentitled or over-budget user keeps the heuristic rather than meeting a
+    // 402, which would take open-ended marking and the amenity chip with it.
     if (!(await this.aiAllowed(userId)))
       return { ...heuristic, aiAvailable: false };
     const cacheKey = `game:classify:v1:${title.trim().toLowerCase()}`;

@@ -4,8 +4,6 @@
 import { z } from "zod";
 import { ClockTime } from "./core.js";
 
-// ── Media releases (episodes/chapters/patches the user tracks) ───────────────
-
 export const MediaKind = z.enum([
   "anime",
   "manga",
@@ -56,8 +54,6 @@ export const DayCutoff = z.object({
   note: z.string(),
 });
 export type DayCutoff = z.infer<typeof DayCutoff>;
-
-// ── Media search (IGDB / AniList / TMDB / Open Library …) ────────────────────
 
 /** Providers sometimes answer with explicit nulls — treat them as absent. */
 const nullish = <T extends z.ZodType>(schema: T) =>

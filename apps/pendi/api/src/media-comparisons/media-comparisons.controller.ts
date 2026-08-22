@@ -24,16 +24,9 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { MediaComparisonsService } from './media-comparisons.service';
 
 /**
- * The manual door onto watching something together — the only door, and the
- * whole capability: finding out a friend is watching the same thing, starting a
- * comparison, answering an invitation, pointing it at your own copy, and reading
- * where everybody has got to. No chat tool sits above it (AI.md requires a
- * manual path for every capability and never requires a tool on top; agreeing to
- * show somebody how far through a story you are should stay deliberate).
- *
- * Bodies are parsed here with the shared Zod request schemas rather than by a
- * local DTO class, so the form, the client and the server can only ever hold one
- * definition of each field.
+ * Watching something together (docs/WATCHING-TOGETHER.md). Deliberately the ONLY
+ * door: no chat tool sits above it, because agreeing to show somebody how far
+ * through a story you are should stay a deliberate act.
  */
 @Controller('media-comparisons')
 @UseGuards(AuthGuard)
@@ -56,16 +49,12 @@ export class MediaComparisonsController {
   }
 
   /**
-   * Who among your friends also has this title and is open to company on it.
+   * **Must stay declared before `GET :id`.** Nest matches in declaration order,
+   * so a `:id` above this would swallow `companions` as a comparison id and 404
+   * the whole discovery surface.
    *
-   * **Declared before `GET :id`, and it has to stay there.** Nest matches routes
-   * in declaration order, so a `:id` above this one would swallow `companions`
-   * as a comparison id and answer 404 for the whole discovery surface.
-   *
-   * An empty list is the ordinary answer — nobody is watching this, or nobody
-   * has opted in — and never an error. Missing parameters answer the same empty
-   * way rather than 400: this is a background lookup a title view fires, and a
-   * thrown error there is noise about a question nobody typed.
+   * Missing parameters answer EMPTY rather than 400: a title view fires this in
+   * the background, and an error there is noise about a question nobody typed.
    */
   @Get('companions')
   companions(
@@ -81,18 +70,13 @@ export class MediaComparisonsController {
   }
 
   /**
-   * Where each participant has got to, plus who is in it. No window and no
-   * `tz`: a position is not a series.
-   *
-   * **Two rules travel with this response that its shape cannot enforce, and a
-   * consumer owes both.** The array is ordered by `joinedAt` and NEVER by
-   * position — re-sorting it by `furthest` or `watched` builds the leaderboard
-   * the server declined. And a member's position PAST THE VIEWER'S OWN is
-   * revealed on ask, not at rest: the honest numbers are sent to everyone who
-   * consented, and the client decides when to say them out loud. `completedAt`'s
-   * mere presence discloses that the story HAS an ending, and `total` can
-   * publish a run length the viewer's own row never carried. See
-   * `MediaComparisonsService.progress` and docs/WATCHING-TOGETHER.md.
+   * **Two rules travel with this response that its shape cannot enforce.** The
+   * array is ordered by `joinedAt` and NEVER by position — re-sorting on
+   * `furthest` or `watched` builds the leaderboard the server declined. And a
+   * member's position PAST THE VIEWER'S OWN is revealed on ask, not at rest:
+   * `completedAt`'s mere presence discloses that the story HAS an ending, and
+   * `total` can publish a run length the viewer's own row never carried.
+   * docs/WATCHING-TOGETHER.md.
    */
   @Get(':id/progress')
   progress(
@@ -103,14 +87,10 @@ export class MediaComparisonsController {
   }
 
   /**
-   * Answer an invitation. `mediaId` is OPTIONAL in the body, which is what lets
-   * a WATCHER through a door that would otherwise demand the one thing they do
-   * not have.
-   *
-   * The schema being permissive does not make the rule permissive: whether an
-   * absent `mediaId` is allowed depends on what THIS caller was invited as,
-   * which is state, not shape. `MediaComparisonsService.accept` holds that table
-   * and refuses a participant who sends nothing.
+   * `mediaId` is OPTIONAL in the body so a WATCHER can get through, but the
+   * schema being permissive does not make the RULE permissive: whether an absent
+   * `mediaId` is allowed depends on what this caller was invited as, which is
+   * state rather than shape, and `MediaComparisonsService.accept` holds it.
    */
   @Post(':id/accept')
   accept(
@@ -139,9 +119,8 @@ export class MediaComparisonsController {
     return this.comparisons.leave(userId, id);
   }
 
-  /** Point this at your own copy of the title — a confirmation rather than a
-   *  choice (each person has at most one row per title), and the repair when
-   *  untracking and re-adding minted a new row id. */
+  /** A confirmation rather than a choice — each person has at most one row per
+   *  title — and the repair when untracking and re-adding minted a new id. */
   @Patch(':id/media')
   bind(
     @Body() body: unknown,

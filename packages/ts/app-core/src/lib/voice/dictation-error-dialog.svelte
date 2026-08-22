@@ -1,7 +1,6 @@
 <script lang="ts">
-	// Explains why speak-to-dictate couldn't run, with a fix tailored to the cause
-	// (blocked permission, a browser with no speech service, no network, no mic).
-	// Typing is always available, so this never blocks the user — it just guides.
+	// Why speak-to-dictate couldn't run, with a fix tailored to the cause. Typing
+	// is always available, so this guides and never blocks.
 	import { MicOff } from '@lucide/svelte';
 	import * as Dialog from '@pendi/ui/dialog';
 	import { Button } from '@pendi/ui/button';
@@ -78,7 +77,6 @@
 	const c = $derived.by<Content>(() => {
 		const base = CONTENT[code] ?? FALLBACK;
 		if (!native) return base;
-		// Native: point at the OS Settings app and drop the browser framing/tip.
 		if (code === 'not-allowed') {
 			return { ...base, steps: NATIVE_PERMISSION_STEPS, recommendBrowser: false };
 		}

@@ -9,36 +9,26 @@ import type {
 } from '@pendi/types';
 
 /**
- * Klipy GIF/sticker/clip/meme provider. Klipy's API key is a PATH SEGMENT
- * (`/api/v1/{KEY}/...`), so it is strictly server-only — this provider is the
- * single place it is ever used, and only resolved (CDN) URLs ever leave the
- * server. Mirrors the `media/providers/*` key-gated provider shape: read the key
- * once via ConfigService, expose `available`, bound every fetch with a timeout,
- * and warn-and-degrade (return null) rather than throwing to the caller.
+ * Klipy's API key is a PATH SEGMENT (`/api/v1/{KEY}/...`), so it is strictly
+ * server-only: this provider is the single place it is ever used, and only
+ * resolved CDN URLs leave the server.
  *
- * Contract was validated against live responses + Klipy's official demo apps:
- *  - resource prefixes: gif→gifs, sticker→stickers, clip→clips, meme→static-memes
- *  - envelope: { result, data: { data[], has_next, meta:{ item_min_width,
- *    ad_max_resize_percent } } } — no total; page forward while has_next
- *  - ads are INLINE items with type:"ad" → { content:<iframe url>, width, height }
- *    (≈2 per page at fixed slots); detected purely by type, carry no slug
- *  - ads only fill when the FULL ad-* device-targeting set is sent
- *  - tracking: POST {prefix}/{view|share|report}/{slug} with { customer_id[,reason] }
+ * Three things about their wire that nothing here can show: the envelope carries
+ * NO total, so paging goes forward while `has_next`; ads arrive as INLINE feed
+ * items typed `"ad"`, carrying no slug; and they only fill when the FULL `ad-*`
+ * device-targeting set is sent.
  */
 
 const DEFAULT_BASE = 'https://api.klipy.com/api/v1';
 
 /**
- * Fallback User-Agent for Klipy requests. Klipy's ad exchange only fills its
- * inline ad slots for a realistic browser UA (a generic agent like "Pendi/1.0"
- * returns zero ads) — verified against the live API. Feed requests forward the
- * real browser UA; this is the fallback for any request without one so ads still
- * fill. The user genuinely is on a browser, so this is faithful, not spoofing.
+ * Klipy's ad exchange fills nothing for a generic agent like "Pendi/1.0", so
+ * requests that carry no forwarded browser UA fall back to this one. The user
+ * genuinely is on a browser, so it is faithful rather than spoofing.
  */
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
-/** ClipKind → Klipy resource prefix. */
 const PREFIX: Record<ClipKind, string> = {
   gif: 'gifs',
   sticker: 'stickers',
@@ -46,7 +36,7 @@ const PREFIX: Record<ClipKind, string> = {
   meme: 'static-memes',
 };
 
-/** Klipy item `type` → our ClipKind (authoritative over the requested kind). */
+/** Authoritative over the kind that was REQUESTED. */
 const TYPE_TO_KIND: Record<string, ClipKind> = {
   gif: 'gif',
   sticker: 'sticker',
@@ -54,10 +44,10 @@ const TYPE_TO_KIND: Record<string, ClipKind> = {
   'static-meme': 'meme',
 };
 
-/** Ad targeting + identity profile. Ads only fill when this is reasonably
- *  complete, so missing fields fall back to a plausible mobile-web profile. */
+/** An absent field falls back to a plausible mobile-web profile, because ads only
+ *  fill when this is reasonably complete. */
 export interface AdProfile {
-  /** Container width → ad-max-width (so creatives fit the picker grid). */
+  /** The container's width, which caps the creative so it fits the grid. */
   maxWidth?: number;
   deviceW?: number;
   deviceH?: number;
@@ -66,11 +56,9 @@ export interface AdProfile {
   osv?: string;
   make?: string;
   model?: string;
-  /** locale + ad-language. */
   language?: string;
-  /** Stable per-user advertising id (we derive it from the userId). */
+  /** Stable per-user advertising id, derived from the userId. */
   ifa?: string;
-  /** Forwarded User-Agent header. */
   ua?: string;
 }
 
@@ -86,12 +74,12 @@ interface RawItem {
   slug?: string;
   title?: string;
   blur_preview?: string;
-  // content gif/sticker/meme: tiered file (hd/md/sm/xs → format → {url,w,h})
+  // Tiered (hd/md/sm/xs → format → {url,w,h}) for gif/sticker/meme; flat url
+  // strings for a clip.
   file?: Record<string, RawTier> | Record<string, string>;
   file_meta?: Record<string, { width?: number; height?: number }>;
-  // clip: a top-level url too
   url?: string;
-  // ad
+  // An ad carries these three and nothing else.
   content?: string;
   width?: number;
   height?: number;
@@ -113,10 +101,9 @@ export class KlipyProvider {
   private health: { at: number; kinds: ClipKind[] } | null = null;
 
   constructor(config: ConfigService) {
-    // The key is a URL PATH SEGMENT, so any stray whitespace/newline or wrapping
-    // quotes from a pasted prod secret would silently 404 every request (the
-    // picker shows empty tabs, not "not configured", since the key is still
-    // truthy). Normalize defensively. Empty after trim → treated as unset.
+    // The key is a URL PATH SEGMENT, so stray whitespace or wrapping quotes from
+    // a pasted secret 404 every request SILENTLY — the key is still truthy, so
+    // the picker shows empty tabs rather than "not configured".
     this.key =
       config
         .get<string>('KLIPY_WEB')
@@ -127,12 +114,9 @@ export class KlipyProvider {
       .replace(/^["']|["']$/g, '');
   }
 
-  /** True when a Klipy key is configured (else the picker shows a teach panel). */
   get available(): boolean {
     return !!this.key;
   }
-
-  // ── Feed (trending / search / recent), with inline ads ─────────────────────
 
   async feed(opts: {
     kind: ClipKind;
@@ -181,8 +165,6 @@ export class KlipyProvider {
     };
   }
 
-  // ── Categories (no ads, no pagination) ─────────────────────────────────────
-
   async categories(
     kind: ClipKind,
     customerId: string,
@@ -193,8 +175,8 @@ export class KlipyProvider {
     );
     if (!raw) return null;
     const data = raw.data;
-    // Live API returns { categories: [{category, query, preview_url}] }; the
-    // older demo DTO returns a bare string[]. Handle both.
+    // The live API answers with objects; older deployments answer a bare
+    // string[].
     const list: ClipCategory[] = [];
     const rows = Array.isArray(data)
       ? data
@@ -219,8 +201,6 @@ export class KlipyProvider {
     }
     return list;
   }
-
-  // ── Tracking (best-effort; never throws to the caller) ─────────────────────
 
   async track(
     kind: ClipKind,
@@ -250,7 +230,7 @@ export class KlipyProvider {
     );
   }
 
-  /** Which kinds Klipy reports healthy (cached 5 min). Empty array on failure. */
+  /** Cached 5 min. */
   async aliveKinds(customerId: string): Promise<ClipKind[]> {
     if (!this.key) return [];
     const now = Date.now();
@@ -271,16 +251,14 @@ export class KlipyProvider {
     check('stickers', 'sticker');
     check('clips', 'clip');
     check('static-memes', 'meme');
-    // If health-check is unreachable, don't hide the picker entirely — assume the
-    // four kinds are usable and let individual requests degrade on their own.
+    // An unreachable health-check must not hide the picker entirely; individual
+    // requests degrade on their own.
     const result = kinds.length
       ? kinds
       : (['gif', 'sticker', 'clip', 'meme'] as ClipKind[]);
     this.health = { at: now, kinds: result };
     return result;
   }
-
-  // ── Normalization ──────────────────────────────────────────────────────────
 
   private normalize(it: RawItem, requested: ClipKind): ClipFeedEntry | null {
     if (it.type === 'ad') {
@@ -300,7 +278,6 @@ export class KlipyProvider {
     return { type: 'content', item };
   }
 
-  /** gif / sticker / meme: tiered `file` (hd/md/sm/xs → format → {url,w,h}). */
   private normalizeTiered(it: RawItem, kind: ClipKind): ClipItem | null {
     const file = it.file as Record<string, RawTier> | undefined;
     if (!file) return null;
@@ -324,7 +301,6 @@ export class KlipyProvider {
     };
   }
 
-  /** clip: single-file `file:{gif,mp4,webp}` (url strings) + `file_meta`. */
   private normalizeClip(it: RawItem, kind: ClipKind): ClipItem | null {
     const file = it.file as Record<string, string> | undefined;
     const mp4 = file?.mp4 ?? it.url;
@@ -361,11 +337,6 @@ export class KlipyProvider {
     return null;
   }
 
-  // ── HTTP ───────────────────────────────────────────────────────────────────
-
-  /** Build the shared ad/customer query, mirroring Klipy's official ad
-   *  interceptor. Ads only fill with a complete-enough device profile, so we
-   *  default the device fields to a plausible mobile-web profile. */
   private adQuery(customerId: string, ad: AdProfile): URLSearchParams {
     const lang = ad.language || 'en';
     const clamp = (

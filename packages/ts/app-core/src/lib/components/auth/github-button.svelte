@@ -1,8 +1,7 @@
 <script lang="ts">
-	// "Continue with GitHub" — rendered on the design system's own surface tokens
-	// (so it stays legible in dawn/dusk/light/dark) with the official Invertocat
-	// mark in currentColor. Sizing, radius, and focus ring mirror the shadcn
-	// Button so it sits naturally beside Discord/Google and the email form.
+	// On the design system's own surface tokens, so it stays legible in every
+	// theme, with the official Invertocat mark in currentColor. Sizing, radius and
+	// focus ring mirror the shadcn Button.
 	import GithubMark from './github-mark.svelte';
 
 	let {
@@ -15,7 +14,7 @@
 		label?: string;
 		loading?: boolean;
 		disabled?: boolean;
-		/** Below `sm`, render as a round logo-only button (login pages); full label from `sm` up. */
+		/** Below `sm`, a round logo-only button; the full label from `sm` up. */
 		iconOnMobile?: boolean;
 		onclick: () => void;
 	} = $props();

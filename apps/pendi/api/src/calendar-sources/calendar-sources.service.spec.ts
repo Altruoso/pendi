@@ -9,8 +9,8 @@ import type { CalendarSource } from '@pendi/types';
 import { CalendarSourcesService } from './calendar-sources.service';
 import { fetchIcsText } from './ics-fetch';
 
-// Real SSRF/validation helpers, mocked network — the fetch itself is exercised
-// live in ics-fetch.spec.ts; here we only need to feed the sync path a body.
+// Real SSRF and validation helpers, mocked network: the fetch itself is
+// exercised live in ics-fetch.spec.ts.
 jest.mock('./ics-fetch', () => ({
   ...jest.requireActual('./ics-fetch'),
   fetchIcsText: jest.fn(),
@@ -18,19 +18,14 @@ jest.mock('./ics-fetch', () => ({
 const mockFetch = fetchIcsText as jest.MockedFunction<typeof fetchIcsText>;
 
 /**
- * The ingest path had no coverage at all: the SSRF work is pinned by
- * `ics-fetch.spec.ts`, but nothing asserted what the settings row ends up
- * CLAIMING after a sync — which is the half a user actually reads. These tests
- * exist mainly to hold the honesty invariant: the stored status must never
- * describe a state the database is not in.
+ * What the settings row ends up CLAIMING after a sync, which is the half a user
+ * reads. The invariant throughout: the stored status must never describe a state
+ * the database is not in.
  */
 
-/** Every fixture below sits on 2026-07-20, and expansion only keeps what falls
- *  inside `WINDOW_PAST_DAYS`/`WINDOW_FUTURE_DAYS` of the wall clock. Left to the
- *  real clock these tests parse zero events from 2026-08-20 onward — thirty days
- *  after the fixture — and fail for reasons that have nothing to do with the
- *  ingest path they exist to pin. So the clock is pinned two days after the
- *  fixture, which is a lookback the window will always contain. */
+/** Pinned two days after the fixture date. Left on the real clock, expansion
+ *  drops every fixture event once the wall clock leaves the source window, and
+ *  these fail for reasons that have nothing to do with ingest. */
 const NOW = new Date('2026-07-22T00:00:00.000Z');
 
 const ICS = [
@@ -58,16 +53,14 @@ const SOURCE: CalendarSource = {
 const make = () => {
   const sources = {
     get: jest.fn().mockResolvedValue(SOURCE),
-    // Echo the create input (with a generated id) like the real repo, so a
-    // timeZone the caller supplied actually reaches ingest via the source.
+    // Echoed like the real repo, so a caller-supplied timeZone actually reaches
+    // ingest through the source row.
     createFor: jest
       .fn()
       .mockImplementation(async (_u, data) => ({ id: 'src-new', ...data })),
     patch: jest
       .fn()
       .mockImplementation(async (_u, _id, p) => ({ ...SOURCE, ...p })),
-    // Echo the patch back the way the real repo does, so assertions can read
-    // what the row would actually claim afterwards.
     stampSync: jest
       .fn()
       .mockImplementation(async (_u, _id, patch) => ({ ...SOURCE, ...patch })),
@@ -98,9 +91,8 @@ describe('CalendarSourcesService ingest', () => {
 
     await svc.importText('u1', { sourceId: 'src1', ics: ICS });
 
-    // The atomicity guarantee lives in the repository, so the service's job is
-    // simply never to reintroduce a delete-then-write pair. Asserting the
-    // single call is what stops that regression.
+    // Atomicity itself belongs to the repository; the service's only job is
+    // never to reintroduce a delete-then-write pair.
     expect(events.replaceForSource).toHaveBeenCalledTimes(1);
     expect(
       (events as unknown as { deleteBySource?: unknown }).deleteBySource,
@@ -117,8 +109,8 @@ describe('CalendarSourcesService ingest', () => {
     const patch = sources.stampSync.mock.calls[0][2];
     expect(patch.lastSyncStatus).toBe('ok');
     expect(patch.eventCount).toBe(1);
-    // Empty string, not undefined: SurrealDB MERGE cannot remove a key, so a
-    // healed row must actively overwrite the previous failure text.
+    // Empty string, not undefined: a MERGE cannot remove a key, so a healed row
+    // must actively overwrite the previous failure text.
     expect(patch.lastSyncError).toBe('');
   });
 
@@ -132,8 +124,7 @@ describe('CalendarSourcesService ingest', () => {
 
     expect(res.status).toBe('error');
     // The transaction rolled back, so the 7 previous occurrences are still
-    // there. Reporting 0 would be a fresh lie in the opposite direction from
-    // the one the honesty comment was written to prevent.
+    // there and reporting 0 would be a lie in the other direction.
     expect(res.eventCount).toBe(7);
     const patch = sources.stampSync.mock.calls[0][2];
     expect(patch.lastSyncStatus).toBe('error');
@@ -159,10 +150,9 @@ describe('CalendarSourcesService ingest', () => {
     );
   });
 
-  // The self-heal: a URL source connected before we captured a zone (timeZone
-  // null) must correct itself when the user hits refresh from a zone-aware
-  // client — the zone is persisted on the row AND applied to this re-expansion,
-  // so it is not a delete-and-re-add.
+  // The self-heal for a source connected before any zone was captured. The zone
+  // is persisted AND applied to this re-expansion, so correcting it never costs
+  // a delete-and-re-add.
   it('persists and applies the client zone on a manual refresh', async () => {
     const { svc, sources, events } = make();
     const urlSource: CalendarSource = {
@@ -190,19 +180,17 @@ describe('CalendarSourcesService ingest', () => {
     const res = await svc.sync('u1', 'src1', 'Asia/Kolkata');
 
     expect(res?.status).toBe('ok');
-    // Persisted, so the background poller (no client) reuses it next round.
+    // Persisted, so the background poller — which has no client — reuses it.
     expect(sources.patch).toHaveBeenCalledWith('u1', 'src1', {
       timeZone: 'Asia/Kolkata',
     });
-    // Applied to THIS re-expansion: 16:30Z → 22:00 IST, not the UTC wall clock.
+    // 16:30Z → 22:00 IST, not the UTC wall clock.
     const written = events.replaceForSource.mock.calls[0][2];
     expect(written[0].start).toBe('2026-07-20T22:00:00');
   });
 
-  // The bug this pins: with no client zone, a web user (no device row, an
-  // un-geocoded profile city) resolves against the host's UTC, so a 22:00 IST
-  // event stores as 16:30 and shows 5.5h early. The client's captured zone must
-  // win and reach parseIcs.
+  // With no client zone a web user has nothing to resolve against but the
+  // host's UTC, so a 22:00 IST event stores as 16:30 and shows 5.5h early.
   it('resolves ICS times against the client-supplied timezone', async () => {
     const { svc, events } = make();
     const utcEvent = [

@@ -14,24 +14,17 @@ interface OpenRouterChatResponse {
 }
 
 /**
- * OpenRouter provider — one adapter, many models: any OpenRouter model id
- * (`openai/gpt-oss-120b`, `google/gemini-2.5-flash-lite`, …) is just a model
- * string on this one provider, so the admin switch UI can trial models per
- * feature with no further code.
+ * One adapter, many models: every OpenRouter model id is just a model string on
+ * this provider, so the admin switch UI can trial models per feature with no
+ * further code.
  *
- * Single-shot completions use OpenRouter's OpenAI-compatible
- * `/chat/completions`. Structured output uses `response_format: json_schema`
- * plus `provider.require_parameters` so OpenRouter only routes to backend
- * hosts that actually honor the schema (it multiplexes each model across many
- * hosts, not all of which support structured output).
+ * Completions go through the OpenAI-compatible `/chat/completions`, while the
+ * chat agent loop goes through {@link agentClient} — OpenRouter also serves an
+ * Anthropic-Messages-compatible `/messages`, so the Anthropic SDK drives it on a
+ * baseURL swap and `@pendi/agent` stays untouched.
  *
- * The chat agent loop runs through {@link agentClient}: OpenRouter also
- * exposes an Anthropic-Messages-compatible `/messages` endpoint (streaming,
- * tools, thinking — verified), so the official Anthropic SDK drives it with
- * just a baseURL + key swap and `@pendi/agent` stays untouched.
- *
- * Configured from `OPEN_ROUTER_API_KEY` (or `OPENROUTER_API_KEY`); dormant +
- * hidden when unset.
+ * Dormant and hidden unless `OPEN_ROUTER_API_KEY` (or `OPENROUTER_API_KEY`) is
+ * set.
  */
 @Injectable()
 export class OpenRouterProvider implements LlmProvider {
@@ -42,7 +35,7 @@ export class OpenRouterProvider implements LlmProvider {
   private agent: Anthropic | null = null;
 
   constructor(config: ConfigService) {
-    // Empty-string-safe (prod forwards optional vars as `${VAR:-}`).
+    // Empty-string-safe: prod forwards optional vars as `${VAR:-}`.
     this.apiKey =
       config.get<string>('OPEN_ROUTER_API_KEY')?.trim() ||
       config.get<string>('OPENROUTER_API_KEY')?.trim() ||
@@ -57,10 +50,8 @@ export class OpenRouterProvider implements LlmProvider {
     return !!this.apiKey;
   }
 
-  /** Anthropic-SDK client pointed at OpenRouter's `/messages` compat endpoint,
-   *  for the streaming tool-use chat loop. Null when no key is set.
-   *  The SDK itself appends `/v1/messages`, so its baseURL is the REST base
-   *  minus the trailing `/v1` (https://openrouter.ai/api). */
+  /** Null when no key is set. The SDK appends `/v1/messages` itself, so its
+   *  baseURL is the REST base MINUS the trailing `/v1`. */
   agentClient(): Anthropic | null {
     if (!this.apiKey) return null;
     this.agent ??= new Anthropic({
@@ -73,10 +64,9 @@ export class OpenRouterProvider implements LlmProvider {
   async complete(req: LlmRequest): Promise<LlmResponse> {
     if (!this.apiKey) throw new Error('OpenRouter provider is not configured');
 
-    // Belt and braces for structured output (mirrors the Anthropic adapter):
-    // the schema ALSO rides in the system prompt, because a routed host can
-    // ignore `response_format` and reply in prose. parseJsonLoose + the
-    // caller's Zod check remain the real gate.
+    // The schema ALSO rides in the system prompt, because a routed host can
+    // ignore `response_format` and answer in prose. `parseJsonLoose` and the
+    // caller's Zod check are still the real gate.
     const system = req.json
       ? `${req.system ?? ''}\n\nReturn ONLY a JSON object conforming to this JSON Schema — no prose, no markdown fences:\n${JSON.stringify(req.json.schema)}`.trim()
       : req.system;
@@ -101,13 +91,12 @@ export class OpenRouterProvider implements LlmProvider {
           schema: req.json.schema,
         },
       };
-      // OpenRouter fans a model out across many backend hosts; only route to
-      // ones that support every requested parameter (i.e. the schema).
+      // One model fans out across many backend hosts, not all of which honour a
+      // schema; this routes only to those that support every parameter sent.
       body.provider = { require_parameters: true };
-      // Reasoning models burn max_tokens on thought before the JSON — a
-      // classification-sized cap then truncates to EMPTY content
-      // (finish_reason: length). Keep reasoning minimal on schema'd calls;
-      // `enabled:false` is rejected by models that can't switch it off.
+      // A reasoning model spends `max_tokens` on thought before the JSON, so a
+      // classification-sized cap truncates the content to EMPTY. `enabled:false`
+      // is rejected by models that cannot switch reasoning off, hence low.
       body.reasoning = { effort: 'low' };
     }
 
@@ -127,8 +116,8 @@ export class OpenRouterProvider implements LlmProvider {
     }
     let data: OpenRouterChatResponse;
     try {
-      // OpenRouter pads slow responses with leading whitespace keep-alives;
-      // JSON.parse tolerates it.
+      // Slow responses arrive padded with whitespace keep-alives, which
+      // `JSON.parse` tolerates.
       data = JSON.parse(raw) as OpenRouterChatResponse;
     } catch {
       throw new Error('OpenRouter: response body was not valid JSON');

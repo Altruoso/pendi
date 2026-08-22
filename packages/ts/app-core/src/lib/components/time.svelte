@@ -1,10 +1,8 @@
 <script lang="ts">
-	// The one way to render a wall-clock time in the app. Reads the user's 12h/24h
-	// preference reactively (via formatClock → prefs.current.clock), so flipping
-	// the clock format in settings updates EVERY rendered time at once — no need
-	// for each call site to thread the preference through. @pendi/ui components
-	// can't import prefs, so they still take an `hour12` prop; everything in
-	// app-core should render times through this component instead.
+	// The one way to render a wall-clock time in app-core: it reads the 12h/24h
+	// preference itself, so flipping the format in settings updates every rendered
+	// time at once. `@pendi/ui` components cannot import prefs and still take an
+	// `hour12` prop.
 	import { formatClock, isHour12 } from '$lib/time-format.js';
 
 	let {

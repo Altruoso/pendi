@@ -41,11 +41,8 @@ const vevents = (ics: string): string[] =>
     .slice(1)
     .map((chunk) => chunk.split('END:VEVENT')[0] ?? '');
 
-/**
- * RFC 5545 §3.1 folds lines longer than 75 octets onto a continuation starting
- * with a space. Unfold before parsing property names, or a folded property reads
- * as a nameless fragment and slips past an allow-list check.
- */
+/** RFC 5545 §3.1 folds past 75 octets, and a folded property reads as a
+ *  nameless fragment that slips past an allow-list check. */
 const unfold = (ics: string): string => ics.replace(/\r?\n[ \t]/g, '');
 
 const contentLines = (body: string): string[] =>
@@ -54,13 +51,12 @@ const contentLines = (body: string): string[] =>
     .map((l) => l.trim())
     .filter(Boolean);
 
-/** The property name of a content line, lowercased (`DTSTART;VALUE=…:` → `dtstart`). */
+/** `DTSTART;VALUE=…:` → `dtstart`. */
 const propName = (line: string): string =>
   (line.split(/[;:]/)[0] ?? '').toLowerCase();
 
 const propNames = (body: string): string[] => contentLines(body).map(propName);
 
-/** Every whole content line for one property, in document order. */
 const valuesOf = (body: string, name: string): string[] =>
   contentLines(body).filter((l) => propName(l) === name);
 
@@ -133,11 +129,10 @@ describe('scheduleToICS', () => {
     expect(ics).toContain('Deep work');
   });
 
-  // RFC 5545 §3.8.5.3: DTSTART is itself the first instance of the recurrence
-  // set — clients do NOT filter it against BYDAY. Anchoring on validFrom (the
-  // day the base schedule happened to be built) therefore publishes a phantom
-  // occurrence whenever that day isn't one the rule admits, and no EXDATE can
-  // suppress it because Pendi never generates that instance to override.
+  // RFC 5545 §3.8.5.3: DTSTART is itself the first instance, and clients do NOT
+  // filter it against BYDAY. Anchoring on validFrom therefore publishes a
+  // phantom occurrence no EXDATE can suppress, because Pendi never generates
+  // that instance to override.
   describe('DTSTART anchoring', () => {
     const on = (validFrom: string, blocks: RecurringBlock[]): ScheduleVersion =>
       ScheduleVersion.parse({
@@ -155,7 +150,7 @@ describe('scheduleToICS', () => {
     });
 
     it('leaves validFrom alone when the rule already admits it', () => {
-      // 2026-07-20 is a Monday — already a valid instance, so it must not move.
+      // 2026-07-20 is a Monday.
       const ics = scheduleToICS(on('2026-07-20', [block()]));
       expect(ics).toContain('DTSTART:20260720T090000');
     });
@@ -186,14 +181,10 @@ describe('scheduleToICS', () => {
 });
 
 describe('scheduleToICS — busy mode', () => {
-  /**
-   * The allow-list, RESTATED here rather than imported from `ics.ts`.
-   *
-   * A test that imports the list it is checking asserts nothing: widen the list
-   * in the source and the test widens with it, silently. Written out here, the
-   * two have to be changed together, which is exactly the moment somebody has to
-   * decide whether a new property belongs in a public feed.
-   */
+  /** RESTATED, never imported from `ics.ts`: a test that imports the list it
+   *  checks widens silently with it. Written out, the two must be changed
+   *  together — the moment somebody decides a property belongs in a public
+   *  feed. */
   const ALLOWED = new Set([
     'uid',
     'dtstamp',
@@ -255,9 +246,9 @@ describe('scheduleToICS — busy mode', () => {
   ];
 
   it('emits NOTHING outside the allow-list, on any shape of event', () => {
-    // The load-bearing test of the whole feature. It fails the moment somebody
-    // adds a property to the full renderer without deciding whether a
-    // world-readable feed may carry it — which is the only way this leaks.
+    // Fails the moment a property is added to the full renderer without
+    // somebody deciding whether a world-readable feed may carry it, which is
+    // the only way this feature leaks.
     const ics = unfold(
       scheduleToICS(richSchedule(), richOverrides(), {
         ...busy,
@@ -272,8 +263,8 @@ describe('scheduleToICS — busy mode', () => {
 
   it('does not assert a STATUS it has no business asserting', () => {
     // Free/busy keys off TRANSP. CONFIRMED would claim a commitment level a
-    // Pendi block does not have; TENTATIVE invites clients to render the block
-    // as not-really-busy, which defeats the point of a busy feed.
+    // Pendi block does not have, and TENTATIVE invites clients to render it as
+    // not-really-busy.
     const ics = scheduleToICS(richSchedule(), richOverrides(), busy);
     expect(ics).not.toContain('STATUS');
     for (const ev of vevents(unfold(ics)))
@@ -281,8 +272,8 @@ describe('scheduleToICS — busy mode', () => {
   });
 
   it('is the SAME calendar as the full render, times and recurrence intact', () => {
-    // One renderer, two detail levels: busy is a post-pass over the identical
-    // document, so the hard-won recurrence machinery cannot drift between them.
+    // Busy is a post-pass over the identical document, so the recurrence
+    // machinery cannot drift between the two detail levels.
     const s = richSchedule();
     const o = richOverrides();
     const full = vevents(unfold(scheduleToICS(s, o)));
@@ -290,9 +281,9 @@ describe('scheduleToICS — busy mode', () => {
 
     expect(redacted).toHaveLength(full.length);
     const timing = ['dtstart', 'duration', 'rrule', 'exdate', 'recurrence-id'];
-    // Guard against a vacuous pass: the fixture must really produce each of
-    // these. DTEND is compared below without a presence guard because
-    // `scheduleToICS` always states length as DURATION.
+    // Against a vacuous pass: the fixture must really produce each of these.
+    // DTEND is compared below without one, because the renderer always states
+    // length as DURATION.
     for (const name of timing)
       expect(full.flatMap((ev) => valuesOf(ev, name))).not.toHaveLength(0);
     for (const name of [...timing, 'dtend'])
@@ -308,7 +299,7 @@ describe('scheduleToICS — busy mode', () => {
     expect(ics).not.toContain('CATEGORIES');
     for (const ev of vevents(unfold(ics)))
       expect(valuesOf(ev, 'summary')).toEqual(['SUMMARY:Busy']);
-    // An `add` override is the one event built from override data alone — its
+    // An `add` override is the one event built from override data alone, so its
     // title, note and kind must be as absent as a block's.
     for (const leak of [
       'Deep work',
@@ -333,9 +324,9 @@ describe('scheduleToICS — busy mode', () => {
   });
 
   it('still excludes imported blocks, and so under-reports busy time', () => {
-    // Deliberate, and the settings copy has to say so: republishing a third
-    // party's meeting times to a world-readable URL is a disclosure Pendi has no
-    // consent for, and dropping the filter reopens the import/export echo loop.
+    // Deliberate, and the settings copy says so: republishing a third party's
+    // meeting times to a world-readable URL is a disclosure Pendi has no consent
+    // for, and dropping the filter reopens the import/export echo loop.
     const s = schedule([
       block(),
       block({
@@ -360,9 +351,8 @@ describe('scheduleToICS — busy mode', () => {
   });
 
   describe('opaque uids', () => {
-    // Block uids encode user labels — the engine builds `goal-<slug(label)>`
-    // and `commit-<slug(label)>` — so a raw uid on a public feed publishes the
-    // label and defeats the entire feature.
+    // Block uids encode user labels (`goal-<slug(label)>`), so a raw uid on a
+    // public feed publishes the label and defeats the whole feature.
     const labelled = () =>
       schedule([
         block({
@@ -400,9 +390,9 @@ describe('scheduleToICS — busy mode', () => {
     });
 
     it('keeps a RECURRENCE-ID override on its master uid', () => {
-      // Hashing the rendered uid, which master and override share by
-      // construction, is what keeps the two linked as one series — hash them
-      // apart and the override renders as an unrelated stray event.
+      // Master and override share the rendered uid by construction, so hashing
+      // THAT keeps them one series; hash them apart and the override renders as
+      // an unrelated stray event.
       const ics = unfold(
         scheduleToICS(
           labelled(),
@@ -435,9 +425,8 @@ describe('scheduleToICS — revision stamping', () => {
     });
 
   it('renders byte-identically twice at the same revision', () => {
-    // The whole reason the option exists: an ETag over the body can only match
-    // if the body is stable, and `new Date()` per render makes a conditional GET
-    // impossible in principle.
+    // Why the option exists at all: an ETag can only match a stable body, and
+    // `new Date()` per render makes a conditional GET impossible in principle.
     expect(withRev()).toBe(withRev());
   });
 
@@ -460,8 +449,8 @@ describe('scheduleToICS — revision stamping', () => {
   });
 
   it('clamps SEQUENCE into the RFC 5545 INTEGER range', () => {
-    // §3.8.7.4 types it INTEGER; a value outside signed 32-bit is a parse error
-    // for strict clients, and a negative one is nonsense for a counter.
+    // RFC 5545 §3.8.7.4 types it INTEGER: outside signed 32-bit is a parse
+    // error for strict clients, and negative is nonsense for a counter.
     const seqOf = (n: number) =>
       valuesOf(vevents(unfold(withRev(n)))[0] ?? '', 'sequence');
     expect(seqOf(-5)).toEqual(['SEQUENCE:0']);
@@ -549,11 +538,10 @@ describe('icsRevisionFor', () => {
   });
 
   it('throws on a renderDate that is not YYYY-MM-DD', () => {
-    // Silently falling back would drop the ~20,000 day term, i.e. SEQUENCE goes
-    // BACKWARDS — the exact failure this function exists to prevent — and would
-    // return a raw, possibly non-ISO `at` for a REQUIRED property. The most
-    // plausible caller mistake is passing a full ISO datetime, since the
-    // implementation appends its own `T00:00:00Z`.
+    // Falling back silently would drop the ~20,000 day term, so SEQUENCE goes
+    // BACKWARDS — the exact failure this function exists to prevent. A full ISO
+    // datetime is the likeliest caller mistake, since the implementation
+    // appends its own `T00:00:00Z`.
     for (const bad of [
       '',
       'not-a-date',
@@ -576,8 +564,8 @@ describe('icsRevisionFor', () => {
   });
 
   it('stays inside RFC 5545 INTEGER range at the far end of its domain', () => {
-    // A vacuous assertion on today's date proves nothing; push the day term to
-    // the edge of what a date can express and confirm the sum still fits.
+    // Today's date proves nothing: push the day term to the edge of what a date
+    // can express and confirm the sum still fits.
     const r = icsRevisionFor(
       { revision: 1_000_000, revisedAt: feed.revisedAt },
       '9999-12-31',

@@ -44,7 +44,7 @@ export class ProjectsController {
     return this.projects.list(userId);
   }
 
-  /** Drag-to-reorder: positions in `ids` become each project's sortOrder. */
+  /** A project's position in `ids` becomes its sortOrder. */
   @Post('reorder')
   async reorder(
     @Body() body: unknown,
@@ -66,13 +66,12 @@ export class ProjectsController {
     return this.projects.create(userId, parsed.data);
   }
 
-  /** Pending invites for me — answer with accept or decline below. */
   @Get('invites')
   async invites(@CurrentUserId() userId: string): Promise<ProjectInvite[]> {
     return this.projects.listInvites(userId);
   }
 
-  /** Steps handed to me awaiting my yes — consent before workload. */
+  /** Steps awaiting my yes: consent comes before workload. */
   @Get('handoffs')
   async handoffs(@CurrentUserId() userId: string): Promise<ProjectHandoff[]> {
     return this.projects.listHandoffs(userId);
@@ -144,7 +143,7 @@ export class ProjectsController {
     return { ok: true };
   }
 
-  /** Drag-to-reorder one project's steps (topology still wins at schedule time). */
+  /** Presentation order only — topology still wins at schedule time. */
   @Post(':id/steps/reorder')
   async reorderSteps(
     @Param('id') id: string,
@@ -190,8 +189,6 @@ export class ProjectsController {
     return { ok: true };
   }
 
-  /** Log minutes and/or mark a step done — returns the fresh detail (the
-   *  schedule and health recompute on every read). */
   @Post(':id/steps/:sid/log')
   async logStep(
     @Param('id') id: string,
@@ -204,9 +201,8 @@ export class ProjectsController {
     return this.projects.logStep(userId, id, sid, parsed.data);
   }
 
-  // ── Cadences (recurring work — a standing charge on capacity, not a step) ──
-
-  /** The project's standing work. Members may look; only the owner may change. */
+  /** Recurring work: a standing charge on capacity, not a step. Members may
+   *  look; only the owner may change. */
   @Get(':id/cadences')
   async cadences(
     @Param('id') id: string,
@@ -248,10 +244,8 @@ export class ProjectsController {
     return { ok: true };
   }
 
-  // ── Group members (hosted layer — the division is engine math, never AI) ──
-
-  /** Roster (owner first) + the deterministic division proposal, when it
-   *  applies. Members may look. */
+  /** Roster, owner first, plus the division proposal where one applies — engine
+   *  math, never AI. Members may look. */
   @Get(':id/members')
   async members(
     @Param('id') id: string,
@@ -260,7 +254,7 @@ export class ProjectsController {
     return this.projects.membersDetail(userId, id);
   }
 
-  /** Add accepted friends as members (owner only) — returns the fresh roster. */
+  /** Owner only, and only ACCEPTED friends. */
   @Post(':id/members')
   async addMembers(
     @Param('id') id: string,
@@ -272,7 +266,7 @@ export class ProjectsController {
     return this.projects.addMembers(userId, id, parsed.data);
   }
 
-  /** Tune a member's capacity/working days/time off/skills (self or owner). */
+  /** Self or owner. */
   @Patch(':id/members/:userId')
   async updateMember(
     @Param('id') id: string,
@@ -296,8 +290,7 @@ export class ProjectsController {
     return { ok: true };
   }
 
-  /** Assign or clear a step (owner or member) — the manual pick always wins
-   *  over the computed division; returns the recomputed detail. */
+  /** Owner or member, and the manual pick always beats the computed division. */
   @Post(':id/steps/:sid/assign')
   async assignStep(
     @Param('id') id: string,

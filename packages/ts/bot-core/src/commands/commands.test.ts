@@ -17,7 +17,6 @@ import {
   resolveLeaf,
 } from "./index";
 
-/** Run a leaf's schema the way `dispatchCommand` does. */
 function parse(command: string, sub: string | undefined, raw: unknown) {
   const found = resolveLeaf(command, sub);
   if (!found?.leaf.args) throw new Error(`no leaf for ${command} ${sub}`);
@@ -26,22 +25,14 @@ function parse(command: string, sub: string | undefined, raw: unknown) {
 
 describe("the registry", () => {
   it("registers the sixteen commands, in reading order", () => {
-    // **Not "documented": docs/BOT.md's command table lists nine.** It was
-    // already four short of the registry before this branch (`/releases`,
-    // `/project`, `/hangout` and `/remind` are all shipped and absent from it)
-    // and is seven short now. That table is outside this package and its repair
-    // is bigger than these three commands, so it is tracked in
-    // https://github.com/Altruoso/pendi/issues/222 rather than asserted here
-    // against a document that would fail. This test is about the REGISTRY.
+    // **Not "documented": docs/BOT.md's command table is seven short of the
+    // registry**, and repairing it is bigger than this branch, so it is tracked
+    // in https://github.com/Altruoso/pendi/issues/222 rather than asserted here
+    // against a document that would fail. This is about the REGISTRY.
     //
-    // The ORDER is asserted, not just the set: docs/BOT.md and the registry's
-    // own comment both say a help listing is read top to bottom by somebody who
-    // does not yet know what any of it does, and that neighbours are the
-    // cheapest explanation there is. `/compare` sits between the two things it
-    // spans — tracking together is a tracker and watching together is a
-    // playlist row — `/balance` beside `/day` because both are about how a
-    // cycle's hours are shaped, and `/allowance` immediately before `/pendi`
-    // because it is the meter for exactly that command.
+    // The ORDER is asserted, not just the set: a help listing is read top to
+    // bottom by somebody who does not yet know what any of it does, and
+    // neighbours are the cheapest explanation there is.
     expect(BOT_COMMANDS.map((c) => c.name)).toEqual([
       "link",
       "todo",
@@ -63,11 +54,9 @@ describe("the registry", () => {
   });
 
   it("names every ungated command in the entitlement line", () => {
-    // copy.ai.entitlement() claims to list ALL of them, and its own comment
-    // says why: somebody who reads a partial list and doesn't see the command
-    // they use concludes that one went behind the paywall too. That claim is
-    // exactly the kind that rots silently when a command is added, so it is
-    // asserted against the registry rather than trusted.
+    // `copy.ai.entitlement()` claims to list ALL of them — a claim that rots
+    // silently when a command is added, so it is asserted against the registry
+    // rather than trusted.
     const line = copy.ai.entitlement();
     for (const c of BOT_COMMANDS) {
       if (c.name === "pendi") continue; // the one command the 402 is about
@@ -266,7 +255,6 @@ describe("argument schemas against adapter-shaped input", () => {
     expect(parse("focus", "start", { work: 4 }).success).toBe(false);
     expect(parse("focus", "start", { work: 121 }).success).toBe(false);
     expect(parse("focus", "start", { break: 61 }).success).toBe(false);
-    // A zero-length break is legal — some people just don't take one.
     expect(parse("focus", "start", { break: 0 }).success).toBe(true);
   });
 
@@ -297,7 +285,6 @@ describe("dispatchCommand", () => {
     });
     expect(reply.text).toContain("Not quite");
     expect(reply.text).toContain("title");
-    // Zod's own wording never reaches a person.
     expect(reply.text).not.toContain("ZodError");
     expect(reply.text).not.toContain("invalid_type");
   });
@@ -334,12 +321,9 @@ describe("dispatchCommand", () => {
   });
 
   it("keeps every default branch reachable as a NAMED subcommand too", () => {
-    // `defaultSubcommand` is a bare-invocation convenience, never the only door.
     // Discord will not let anybody type a group without picking a branch, so a
-    // default that existed ONLY as the default would be unreachable there — a
-    // command that works on IRC and silently does not exist on Discord.
-    // Requiring it to also be a named branch is what makes registration from
-    // BOT_COMMAND_DESCRIPTORS surface it everywhere, with no adapter guesswork.
+    // default existing ONLY as the default is unreachable there — a command
+    // that works on IRC and silently does not exist on Discord.
     for (const spec of BOT_COMMANDS) {
       if (!spec.subcommands || !spec.defaultSubcommand) continue;
       expect(
@@ -350,16 +334,9 @@ describe("dispatchCommand", () => {
   });
 
   it("only defaults to a branch a bare invocation can actually run", () => {
-    // A `defaultSubcommand` exists so `/link` and `/project` still mean
-    // something typed bare. That only works where the branch needs no
-    // arguments: point it at one with a required field and the bare form
-    // resolves a leaf, fails its parse, and answers with `usageLine` — zod's
-    // vocabulary ("what should be a string, and when should be a string"),
-    // which copy.ts's header rules out of the bot's mouth entirely.
-    //
-    // `/remind` did exactly that, defaulting to `set`. Without the default it
-    // reaches `unknownCommandReply` and names its three branches, which is what
-    // that function is for.
+    // A default only works where the branch needs NO arguments: point it at one
+    // with a required field and the bare form resolves a leaf, fails its parse,
+    // and answers with zod's vocabulary on screen.
     for (const spec of BOT_COMMANDS) {
       if (!spec.subcommands || !spec.defaultSubcommand) continue;
       const leaf = spec.subcommands.find(
@@ -393,19 +370,13 @@ describe("dispatchCommand", () => {
   });
 });
 
-// ── Every affordance has a typed door behind it ─────────────────────────────
-//
-// A text-only surface has no buttons and no select menus, so an action
-// reachable ONLY by tapping is a feature that silently does not exist there.
-// `textFallback` is the promise that it does; this block is what makes the
-// promise checkable rather than aspirational.
-//
-// The guard is driven by a TABLE, not by two hand-picked replies. Every leaf
-// that can draw a button or a select appears below with a fixture that makes it
-// do so, and the assertion runs over the union of every fallback in the whole
-// reply tree — follow-ups included, since overflow rows carry buttons too.
+// **Every affordance has a typed door behind it.** An action reachable ONLY by
+// tapping is a feature that silently does not exist on a text-only surface, and
+// `textFallback` is the promise that it does. Driven by a TABLE rather than two
+// hand-picked replies: every leaf that can draw a button or a select appears
+// below with a fixture that makes it, and the assertion runs over the union of
+// every fallback in the whole reply tree, follow-ups included.
 
-/** One fixture: an invocation, and the stubs that make it draw something. */
 interface DoorCase {
   name: string;
   command: string;
@@ -413,7 +384,6 @@ interface DoorCase {
   args?: Record<string, unknown>;
   api?: Record<string, unknown>;
   ctx?: Partial<BotCtx>;
-  /** Fixtures that legitimately draw only URL buttons (a link, the app). */
   urlOnly?: boolean;
 }
 
@@ -460,9 +430,9 @@ const MEDIA_PURSUIT = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-/** A platform that draws cards — what a list's page size is derived from. The
- *  default fixture caps supply no `limits`, so they report the conservative
- *  `cards: 1` and would page every list one row at a time. */
+/** A platform that draws cards. The default fixture caps supply no `limits`, so
+ *  they report the conservative `cards: 1` and page every list one row at a
+ *  time. */
 const CARD_CAPS: ReplyCapabilities = { ...RICH_CAPS, limits: DISCORD_LIMITS };
 
 const REMINDER = (over: Record<string, unknown> = {}) => ({
@@ -615,13 +585,9 @@ const LIVE_FOCUS = {
   updatedAt: "2026-08-11T09:00:00.000Z",
 };
 
-/**
- * Every leaf that can draw an affordance, with a fixture that makes it.
- *
- * Both branches of each "few → buttons, many → select" fork are covered, since
- * they build their fallbacks in different functions and only one of them was
- * ever exercised before.
- */
+/** Every leaf that can draw an affordance, with a fixture that makes it. BOTH
+ *  branches of each "few → buttons, many → select" fork are covered, since they
+ *  build their fallbacks in different functions. */
 const DOOR_CASES: DoorCase[] = [
   {
     name: "/todo add — the Done button on a fresh to-do",
@@ -687,8 +653,6 @@ const DOOR_CASES: DoorCase[] = [
     name: "/track list — a handful, one named +1 each",
     command: "track",
     subcommand: "list",
-    // More than one, so the fixture exercises the labelled-button path rather
-    // than the single button that can't be confused with anything.
     api: {
       listTrackers: async () => [
         TRACKER({ id: "tracker:1", name: "Water" }),

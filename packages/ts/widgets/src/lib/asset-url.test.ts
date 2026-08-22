@@ -9,9 +9,8 @@ const ORIGIN = 'https://pendi.io';
 
 describe('stampAsset', () => {
 	it('leaves the url alone when no epoch has ever been set', () => {
-		// The load-bearing case: a deployment that never needed a bust must serve
-		// the EXACT urls nginx and the CDN already hold. `?v=undefined` would be a
-		// new cache key for every asset, i.e. a bust nobody asked for.
+		// A deployment that never needed a bust must serve the EXACT urls nginx and
+		// the CDN already hold: `?v=undefined` is a new cache key for every asset.
 		expect(stampAsset(TEX, undefined)).toBe(TEX);
 	});
 
@@ -32,10 +31,8 @@ describe('stampAsset', () => {
 	});
 
 	it('stamps ahead of a fragment, so the bust reaches the wire', () => {
-		// A fragment never leaves the browser, so `…png#frag?v=3` requests exactly
-		// what `…png#frag` requests: a stamp that reads as a bust in the diff and is
-		// a no-op on the network. Same class of silent failure as the directory bug,
-		// different spelling — the stamp has to be the last thing in the QUERY, not
+		// A fragment never leaves the browser, so `…png#frag?v=3` requests exactly what
+		// `…png#frag` requests: the stamp has to be the last thing in the QUERY, not
 		// the last thing in the string.
 		const url = stampAsset(`${TEX}#frag`, 3);
 		expect(url).toBe(`${TEX}?v=3#frag`);
@@ -43,8 +40,8 @@ describe('stampAsset', () => {
 		expect(parsed.pathname).toBe(TEX);
 		expect(parsed.searchParams.get('v')).toBe('3');
 		expect(parsed.hash).toBe('#frag');
-		// The assertion that matters: strip what the browser strips, and the
-		// stamped url must differ from the unstamped one.
+		// The assertion that matters: strip what the browser strips, and the stamped
+		// url still has to differ from the unstamped one.
 		const requested = (u: string) => u.split('#')[0];
 		expect(requested(url)).not.toBe(requested(`${TEX}#frag`));
 	});
@@ -59,13 +56,10 @@ describe('stampAsset', () => {
 	});
 
 	it('is a FILE-url helper: a stamped DIRECTORY cannot be concatenated onto', () => {
-		// The defect that shipped, written out. Every assertion in the tests above
-		// passes on a directory too — `stampAsset` is correct in isolation — but the
-		// only real call site knew a directory and a filename, and the epoch put a
-		// `?` between them, which ENDS THE PATH. The request is for the bare
-		// directory; production answers 403 and the tree loses its bark.
-		// (Written the way the scene wrote it: normalise the base to a trailing
-		// slash, then append the file name.)
+		// Every assertion above passes on a directory too — `stampAsset` is correct in
+		// isolation — but a call site holding a directory and a filename puts the
+		// epoch's `?` between them, which ENDS THE PATH. The request goes out for the
+		// bare directory and production answers 403.
 		const shipped = stampAsset(DIR, 3).replace(/\/?$/, '/') + FILE;
 		expect(shipped).toBe('/florasynth/textures/?v=3/oak_foliage_color.png');
 		expect(new URL(shipped, ORIGIN).pathname).toBe(DIR);
@@ -79,8 +73,8 @@ describe('assetFileUrl', () => {
 		const url = assetFileUrl(DIR, FILE, 3);
 		expect(url).toBe(`${TEX}?v=3`);
 		const parsed = new URL(url, ORIGIN);
-		// Both halves stated separately, because the bug was that they disagreed:
-		// the file must be on the path, and the epoch must be in the query.
+		// Both halves stated separately, because they are what disagreed: the file
+		// must be on the path, and the epoch in the query.
 		expect(parsed.pathname).toBe(TEX);
 		expect(parsed.searchParams.get('v')).toBe('3');
 	});
@@ -101,8 +95,7 @@ describe('assetFileUrl', () => {
 	});
 
 	it('keeps the file on the path even when the base already carries a query', () => {
-		// The composition that broke production, now handled rather than repeated:
-		// whatever the base carries, the file goes on the PATH and the epoch last.
+		// Whatever the base carries, the file goes on the PATH and the epoch last.
 		const url = assetFileUrl(`${DIR}?w=512`, FILE, 3);
 		const parsed = new URL(url, ORIGIN);
 		expect(parsed.pathname).toBe(TEX);
@@ -111,21 +104,18 @@ describe('assetFileUrl', () => {
 	});
 
 	it('keeps the epoch in the query when the base carries a fragment', () => {
-		// A fragment never leaves the browser, so an epoch appended after one is a
-		// stamp that busts nothing — the same silent no-op as the directory bug in a
-		// different spelling. `assetFileUrl` cuts `?` and `#` separately (not `[?#]`)
-		// because it has two different jobs to do with them: splice the file ahead of
-		// the query, and leave the fragment at the end where `stampAsset` knows to
-		// write the epoch in front of it.
+		// `assetFileUrl` cuts `?` and `#` separately, not as `[?#]`, because it has two
+		// different jobs: splice the file ahead of the query, and leave the fragment
+		// at the end where `stampAsset` writes the epoch in front of it.
 		const url = assetFileUrl(`${DIR}#frag`, FILE, 3);
 		expect(url).toBe(`${TEX}?v=3#frag`);
 		const parsed = new URL(url, ORIGIN);
 		expect(parsed.pathname).toBe(TEX);
 		expect(parsed.searchParams.get('v')).toBe('3');
 		expect(parsed.hash).toBe('#frag');
-		// The assertion that actually matters: what the browser requests and keys on
-		// is the url with the fragment stripped, and THAT has to differ from the
-		// unstamped one. `#frag?v=3` would pass every check above it.
+		// What the browser requests and keys on is the url with the fragment
+		// stripped, and THAT has to differ from the unstamped one — `#frag?v=3`
+		// passes every check above.
 		const requested = (u: string) => u.split('#')[0];
 		expect(requested(url)).not.toBe(requested(assetFileUrl(`${DIR}#frag`, FILE)));
 	});
@@ -141,8 +131,8 @@ describe('assetFileUrl', () => {
 	});
 
 	it('gives every epoch its own url, and no epoch the unstamped one', () => {
-		// The bust is exactly this injectivity: same file, one url per epoch, none
-		// of them colliding with the url the browser is already holding.
+		// The bust IS this injectivity: one url per epoch, none of them colliding
+		// with the url the browser is already holding.
 		const urls = [undefined, 0, 1, 2, 3].map((v) => assetFileUrl(DIR, FILE, v));
 		expect(new Set(urls).size).toBe(urls.length);
 	});

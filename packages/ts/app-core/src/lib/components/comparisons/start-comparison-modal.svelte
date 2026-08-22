@@ -1,27 +1,11 @@
 <script lang="ts">
-	// "Track something together" — the one create surface, reached from a friend's
-	// page, a circle's page, or straight off a tracker you already keep. The
-	// audience is fixed when you arrive from a relationship and picked here when
-	// you arrive from a tracker; everything else is the same form, filling
-	// CreateComparisonRequest field for field so the manual path and any future
-	// assistant path cannot drift.
-	//
-	// It VALIDATES against that request too, not merely against a copy of its
-	// field names: `StartComparisonForm` is `CreateComparisonRequest` itself with
-	// four fields extended and nothing restated. That composition lives in
-	// `comparison-forms.ts`, out of this file, so the rules a person meets here
-	// can be tested without a rune compiler in the way — and so the create form
-	// and the steward's edit form are provably the same fields twice.
-	//
-	// Picking a tracker PREFILLS the shared metric's name, unit and emoji — a
-	// convenience, never a commitment: every prefilled field stays editable, and
-	// once you have touched one it is yours and nothing overwrites it.
-	//
-	// Sharing is not a trade. "Who puts a tracker in" decides what the people
-	// being invited join AS: participants who put one in too, or watchers who see
-	// how yours is going and put nothing in. The creator is always a participant
-	// either way — `trackerId` below stays required — so one of these can never
-	// exist with nobody having agreed to be seen.
+	// "Track something together" — the one create surface. It VALIDATES against
+	// `CreateComparisonRequest` rather than a copy of its field names:
+	// `StartComparisonForm` is that request with four fields extended and nothing
+	// restated (`comparison-forms.ts`). "Who puts a tracker in" decides what the
+	// invitees join AS, and the creator is a participant either way — `trackerId`
+	// stays required — so one of these can never exist with nobody agreeing to be
+	// seen.
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -68,34 +52,23 @@
 
 	const audienceFixed = $derived(!!scope && !!audienceId);
 
-	/**
-	 * The chosen tracker, as the picker's own state rather than as a read of
-	 * `$formData`. That is not a stylistic preference: the prefill effect below
-	 * has to WAKE on this value and then WRITE three other form fields, and an
-	 * effect that reads the form store and writes it is an effect that re-runs on
-	 * its own output. `picked` is the tracked source; the request field is
-	 * written from it, the way `choice` writes `scope`/`audienceId`.
-	 */
+	/** The chosen tracker, as the picker's own state rather than a read of
+	 *  `$formData`: the prefill effect below WAKES on this and WRITES three other
+	 *  form fields, and an effect that reads the form store and writes it re-runs
+	 *  on its own output. */
 	let picked = $state<string | undefined>(undefined);
 
-	/** What the invitees join as. Together is the default because it is what most
-	 *  people mean by this, not because one-way is a lesser arrangement. */
+	/** What the invitees join as. */
 	let sharing = $state('both');
 	const inviteAs = $derived<ComparisonMemberKind>(sharing === 'mine' ? 'watcher' : 'participant');
-	// Once a field has been edited by hand it belongs to the user; a later
-	// tracker change stops writing over it.
-	//
-	// These are NOT superforms' `$tainted`, and cannot be. Tainted is set by any
-	// write to `$formData`, the prefill's own writes included — so the moment a
-	// first tracker pick fills the name, tainted can no longer tell "we wrote
-	// this" from "they typed this", and every later pick would leave the name
-	// frozen at the first tracker's.
+	// Once a field has been edited by hand it belongs to the user; a later tracker
+	// change stops writing over it. NOT superforms' `$tainted`, which cannot do
+	// this: tainted is set by any write to `$formData`, the prefill's own included,
+	// so a first pick would freeze the name at the first tracker's.
 	let touched = $state({ name: false, unit: false, emoji: false });
 
-	// The audience picker's own state, used only when no audience was handed in.
 	// Encoded `friend:<userId>` / `circle:<circleId>` so one Select covers both
-	// kinds without a second control — the same one-field-keyed-by-scope shape
-	// the request itself uses.
+	// kinds without a second control.
 	let choice = $state('');
 	let options = $state<Array<{ value: string; label: string }> | undefined>(undefined);
 
@@ -116,13 +89,10 @@
 		];
 	}
 
-	/**
-	 * A fresh form. `scope` has no "nobody picked yet" value — both of its values
-	 * name a real audience — so an unpicked form sits on the incoming one (or
-	 * `friend`) and it is `audienceId` that carries the emptiness. That is the
-	 * right field for it: "who is this with" was asked once, by the Select, and
-	 * that is where its answer's error belongs.
-	 */
+	/** A fresh form. `scope` has no "nobody picked yet" value — both of its values
+	 *  name a real audience — so an unpicked form sits on the incoming one and it
+	 *  is `audienceId` that carries the emptiness, which is also where the Select's
+	 *  error belongs. */
 	function seed() {
 		return {
 			scope: scope ?? ('friend' as ComparisonScope),
@@ -152,13 +122,12 @@
 					unit: f.data.unit?.trim() || undefined,
 					emoji: f.data.emoji || undefined,
 					// Absent means the group is simply tracking, with nothing to fall
-					// short of. A typed 0 is a goal of zero and is kept as one; a typed
-					// negative is refused by the field, never rounded up into one.
+					// short of. A typed 0 is a goal OF zero and is kept as one.
 					target: f.data.target,
 					trackerId: f.data.trackerId,
-					// Sent explicitly, both ways: the user answered this question on the
-					// form, so the wire says what they said rather than leaning on the
-					// absent case meaning the same thing.
+					// Sent explicitly both ways: the user answered this on the form, so
+					// the wire says what they said rather than leaning on the absent case
+					// meaning the same thing.
 					inviteAs: f.data.inviteAs
 				});
 				toast.success(chosenLabel ? `Offer sent to ${chosenLabel}.` : 'Offer sent.');
@@ -171,23 +140,10 @@
 	});
 	const { form: formData, enhance, submitting, reset, validate } = form;
 
-	/**
-	 * Fill the shared metric from a tracker, leaving alone anything the user has
-	 * made their own.
-	 *
-	 * A named function and not only an effect, because it is wanted at two
-	 * moments that look different to Svelte and identical to a person. The effect
-	 * below covers CHANGE — a different tracker picked, or the chosen tracker's
-	 * own row arriving after the form did. Re-opening the modal on the same
-	 * tracker changes nothing at all: the re-seed's `picked = trackerId` writes
-	 * the value that was already there, which invalidates nothing, so no effect
-	 * can wake — and yet the form has just been emptied and needs filling exactly
-	 * as if it had. So the re-seed does it itself, in the same breath.
-	 *
-	 * That is why it is not left to the effect to notice: an effect that fires
-	 * only when something CHANGED is the wrong instrument for a form that was
-	 * reset to a state it had held before.
-	 */
+	/** A named function and not only an effect: re-opening the modal on the SAME
+	 *  tracker writes a value that was already there, so nothing invalidates and no
+	 *  effect wakes — and yet the form has just been emptied and needs filling. The
+	 *  re-seed calls this itself for that case. */
 	function prefillFrom(id: string | undefined) {
 		if (!id) return;
 		const t = trackerState.resolve(id);
@@ -198,14 +154,10 @@
 	}
 
 	// Re-seed on every opening: a form that remembers an abandoned draft offers it
-	// back as if it were a decision.
-	//
-	// `untrack` is load-bearing, not tidiness. `loadAudiences` READS `options`
-	// before its first await, and `prefillFrom` reads the tracker cache, so
-	// without it this effect would depend on the very state its own fetches
-	// assign — either landing would re-run the reset and wipe whatever the user
-	// had already typed or picked. The only thing that may re-seed this form is
-	// `open` going true.
+	// back as if it were a decision. `untrack` is load-bearing — `loadAudiences`
+	// READS `options` before its first await and `prefillFrom` reads the tracker
+	// cache, so without it either fetch landing would re-run the reset and wipe
+	// what the user had typed. Only `open` going true may re-seed this form.
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
@@ -214,9 +166,8 @@
 			sharing = 'both';
 			choice = '';
 			touched = { name: false, unit: false, emoji: false };
-			// After the flags above, not before: a fresh form asked the same
-			// question again, so it must not inherit the last session's idea of
-			// which fields the user had claimed.
+			// After the flags above, not before: a fresh form must not inherit the
+			// last session's idea of which fields the user had claimed.
 			prefillFrom(trackerId);
 			void loadAudiences();
 		});
@@ -232,16 +183,11 @@
 		audienceFixed ? (audienceLabel ?? '') : (options?.find((o) => o.value === choice)?.label ?? '')
 	);
 
-	// The controls that are UI state rather than fields — the tracker pick, the
-	// encoded audience choice, the sharing arrangement — writing their answers
-	// into the request. Tracked on those values only, with every write untracked,
-	// so this can never turn into a form that re-runs on its own output.
-	//
-	// Answering also clears the question. Neither a Select nor a group of buttons
-	// fires an `input` event, so superforms' own per-field revalidation never runs
-	// for these two, and "Pick who this is with." would otherwise sit under a
-	// control that has just been answered until the next press of Send. Errors
-	// only — the values are already written, right above.
+	// The controls that are UI state rather than fields, writing their answers into
+	// the request. Answering also clears the question: neither a Select nor a group
+	// of buttons fires an `input` event, so superforms' per-field revalidation
+	// never runs for these two and "Pick who this is with." would sit under a
+	// control that has just been answered until the next press of Send.
 	$effect(() => {
 		const s = resolvedScope;
 		const a = resolvedAudienceId;
@@ -260,10 +206,6 @@
 	// The prefill, for the two ways the answer can change while the form is up: a
 	// different tracker picked, and the chosen tracker's row landing late (the
 	// cache read below is what wakes this when the fetch returns).
-	//
-	// Tracked on those two and nothing else — the writes are untracked because
-	// assigning `$formData.x` READS the store in order to mutate it, and an
-	// effect that reads what it writes re-runs on its own output for ever.
 	$effect(() => {
 		const id = picked;
 		if (!id) return;
@@ -271,17 +213,10 @@
 		untrack(() => prefillFrom(id));
 	});
 
-	/**
-	 * "Both of us" reads wrong for a circle and "Everyone" reads wrong for one
-	 * friend, so the label follows the audience. The MEANING is identical.
-	 *
-	 * The same rule governs `sharingNote` below, and it is grammar and not
-	 * decoration: a circle label is a group, so it takes a plural verb and plural
-	 * company. "Book Club sees how yours is going … someone to keep you honest"
-	 * is the sentence a group audience turns into nonsense, and it introduces the
-	 * least familiar arrangement in the feature, which is the worst place for a
-	 * reader to trip.
-	 */
+	/** "Both of us" reads wrong for a circle and "Everyone" reads wrong for one
+	 *  friend, so the label follows the audience; the MEANING is identical. Same
+	 *  rule for `sharingNote` below, where it is grammar: a circle label is a
+	 *  group and takes a plural verb and plural company. */
 	const togetherLabel = $derived(resolvedScope === 'circle' ? 'Everyone' : 'Both of us');
 	const isCircle = $derived(resolvedScope === 'circle');
 	const sharingNote = $derived(
@@ -347,10 +282,9 @@
 		<Form.Field {form} name="trackerId" class="space-y-1.5">
 			<p id="cmp-tracker-label" class="text-xs font-medium">Your tracker</p>
 			<TrackerPickList bind:value={picked} labelledBy="cmp-tracker-label" />
-			<!-- What picking one SHARES is said by the list itself, once, for every
-			     door into contributing — see tracker-pick-list.svelte. This is the
-			     other half of that sentence and the half only a create form owes:
-			     naming one tracker does not put the rest of them in the room. -->
+			<!-- What picking one SHARES is said once by tracker-pick-list.svelte. This
+			     is the half only a create form owes: naming one tracker does not put
+			     the rest of them in the room. -->
 			<p class="text-xs text-muted-foreground">The rest of your trackers stay yours.</p>
 			<Form.FieldErrors />
 		</Form.Field>
@@ -360,9 +294,9 @@
 			<SegmentedControl
 				bind:value={sharing}
 				onValueChange={(v) => {
-					// The control allows deselecting; there is no third arrangement, so
-					// an empty value falls back to the default rather than leaving the
-					// row with nothing lit and the form silently meaning "together".
+					// The control allows deselecting and there is no third arrangement,
+					// so an empty value falls back rather than leaving the row with
+					// nothing lit and the form silently meaning "together".
 					if (!v) sharing = 'both';
 				}}
 				items={[
@@ -379,9 +313,8 @@
 			<Form.Control>
 				{#snippet children({ props })}
 					<!-- "Tracking" for the thing, "watching" only for the person who puts
-					     nothing in. This label names the metric, so it tracks. Mirrored
-					     field-for-field by the edit form in `pages/comparison.svelte` — the
-					     two are the same fields twice and have to read as one form. -->
+					     nothing in; this label names the metric. Mirrored field for field
+					     by the edit form in `pages/comparison.svelte`. -->
 					<Form.Label class="text-xs">What you're tracking</Form.Label>
 					<div class="flex gap-2">
 						<EmojiPicker
@@ -431,12 +364,10 @@
 				<Form.Control>
 					{#snippet children({ props })}
 						<Form.Label class="text-xs">Shared daily goal</Form.Label>
-						<!-- An emptied number input hands back `null`, which is neither a
-						     goal nor the absence of one; `undefined` is how this field
-						     spells "no shared default". Nothing else is normalised here —
-						     a typed negative reaches the validator and comes back as a
-						     field error, because clamping it to 0 would silently swap it
-						     for a goal OF zero, which is a real and different statement. -->
+						<!-- An emptied number input hands back `null`, which is neither a goal
+					     nor the absence of one. A typed NEGATIVE is deliberately left alone
+					     to reach the validator: clamping it to 0 would silently swap it for
+					     a goal OF zero, which is a real and different statement. -->
 						<Input
 							{...props}
 							type="number"
@@ -453,10 +384,9 @@
 				<Form.FieldErrors />
 			</Form.Field>
 		</div>
-		<!-- A DEFAULT, not one line across everybody. Anyone measured against a goal
-		     on their own tracker is measured against that one, in their own unit —
-		     "8 of 12 cups" and "3 of 8 litres" are both real days and neither is the
-		     other. Mirrored word for word by the edit form in `pages/comparison.svelte`. -->
+		<!-- A DEFAULT, not one line across everybody: anyone measured against a goal
+		     on their own tracker is measured against that one, in their own unit.
+		     Mirrored word for word by the edit form in `pages/comparison.svelte`. -->
 		<p class="text-xs text-muted-foreground">
 			A default for anyone whose own tracker sets no goal — where somebody has one, theirs counts.
 			Leave it empty to just track.

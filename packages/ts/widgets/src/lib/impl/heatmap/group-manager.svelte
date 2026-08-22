@@ -1,15 +1,13 @@
 <script lang="ts">
 	// Manage reusable tracker GROUPS ("Family" = people, "Anime" = shows). A group
-	// is the WHO/WHAT (a named set of member refs of one refKind); trackers fold
-	// over it with their own metric. Define once, reuse everywhere — editing the
-	// group updates every tracker that references it. All I/O via app-injected ctx
-	// ports; with no host support it degrades to a teach note.
+	// is the WHO/WHAT — a named set of member refs of one refKind — and trackers
+	// fold over it with their own metric, so editing the group updates every
+	// tracker that references it. All I/O goes through app-injected ctx ports; with
+	// no host support this degrades to a teach note.
 	//
 	// The editor validates against the same DTO the ports take, so a name past the
-	// 80 the server enforces is refused on the field instead of dying in a promise
-	// nobody was listening to: `save()` used to be `try`/`finally` with no `catch`,
-	// which meant a rejected write stopped the spinner, left the editor open, and
-	// told the person nothing at all.
+	// 80 the server enforces is refused on the field rather than dying in a promise
+	// nobody is listening to.
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import { z } from 'zod';
@@ -112,8 +110,8 @@
 				if (editing) {
 					await ctx.updateTrackerGroup?.(editing.id, payload);
 				} else if (ctx.createTrackerGroup) {
-					// Null is this port's "it didn't happen"; before, nothing read it and
-					// the editor closed on a group that was never made.
+					// Null is this port's "it didn't happen" — unread, the editor closes on
+					// a group that was never made.
 					if (!(await ctx.createTrackerGroup(payload))) {
 						saveError = "That didn't save. Give it another go in a moment.";
 						return;
@@ -131,7 +129,6 @@
 	const groups = $derived(ctx.listTrackerGroups?.() ?? undefined);
 	const members = $derived($formData.members ?? []);
 
-	// ── editor state (create OR edit one group) ──
 	let editing = $state<TrackerGroup | null>(null);
 	let creating = $state(false);
 	let saveError = $state('');
@@ -205,7 +202,6 @@
 				Groups need a Pendi account.
 			</p>
 		{:else if creating || editing}
-			<!-- Editor -->
 			<form method="POST" use:enhance class="space-y-3">
 				<Form.Field {form} name="name">
 					<Form.Control>
@@ -317,7 +313,6 @@
 				</div>
 			</form>
 		{:else}
-			<!-- List -->
 			{#if groups === undefined}
 				<p class="text-sm text-muted-foreground">Loading…</p>
 			{:else if groups.length === 0}

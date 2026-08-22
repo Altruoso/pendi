@@ -27,8 +27,7 @@ const profile: OnboardingProfile = {
   wake: "07:00",
   sleep: "23:00",
   amenities: [],
-  // No commitments: the day is wide open, so any collision the test sees is
-  // caused by the imported event and nothing else.
+  // No commitments: any collision a test sees is caused by the import alone.
   commitments: [],
   goals: [],
   location: { label: "Berlin" },
@@ -67,10 +66,10 @@ describe("externalEventOverrides", () => {
     expect(o.date).toBe(DATE);
     expect(o.patch?.startLocal).toBe("14:00");
     expect(o.patch?.durationMin).toBe(60);
-    // Non-recurring (which every `add` is) is what makes it immovable via
-    // resolve-day.ts's `isFixedBlock`. It is deliberately NOT stamped
-    // `kind: "work"`: that adds nothing to fixedness and would bill an
-    // imported personal calendar to the balance's obligated share.
+    // Non-recurring is what makes it immovable to resolve-day.ts's
+    // `isFixedBlock`. `kind: "work"` is deliberately NOT stamped: it adds
+    // nothing to fixedness and would bill an imported personal calendar to the
+    // balance's obligated share.
     expect(o.patch?.kind).not.toBe("work");
     expect(o.patch?.natures).toEqual(["obligation"]);
     expect(o.patch?.title).toBe("Dentist");
@@ -88,16 +87,14 @@ describe("externalEventOverrides", () => {
     expect(only[0]?.uid).toBe(
       externalEventUid({ sourceId: "src-2", uid: "e2" }),
     );
-    // Every source off = a day free of imported anchors, which is the whole
-    // promise of the toggle.
     expect(
       externalEventOverrides(events, { enabledSourceIds: new Set<string>() }),
     ).toEqual([]);
   });
 
   it("skips all-day events — they own no clock time", () => {
-    // A 24-hour fixed block would wipe the entire day's plan, which is the
-    // opposite of what "Bob's birthday" means.
+    // A 24-hour fixed block would wipe the day's plan, which is not what
+    // "Bob's birthday" means.
     expect(
       externalEventOverrides([
         event({ allDay: true, start: `${DATE}T00:00`, end: `${DATE}T23:59` }),
@@ -148,17 +145,15 @@ describe("externalEventOverrides", () => {
     expect(notes[0]).toContain("12 events");
     expect(notes[0]).toContain("first 5");
     expect(notes[0]).toContain("7 later");
-    // A day inside the ceiling says nothing at all.
     expect(externalEventAnchors(many, { max: 50 }).notes).toEqual([]);
   });
 });
 
 describe("sha256Hex", () => {
   it("matches the reference digests", () => {
-    // The uid scheme is only stable across releases if this is really SHA-256:
-    // a hand-rolled hash that drifts renames every imported block on a day, and
-    // every persisted dismissal with it. Vectors from FIPS 180-4 and from
-    // node's `createHash('sha256')`.
+    // A hash that drifts renames every imported block on a day, and every
+    // persisted dismissal with it. Vectors from FIPS 180-4 and from node's
+    // `createHash('sha256')`.
     expect(sha256Hex("")).toBe(
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     );
@@ -186,16 +181,14 @@ describe("sha256Hex", () => {
 describe("one meeting is one block, whichever calendars it arrived on", () => {
   it("keys the uid on the foreign UID alone, hashed", () => {
     // RFC 5545 makes UID globally unique per event, so the SAME meeting on two
-    // connected calendars must resolve to the same block uid — that is the whole
-    // reconciliation key.
+    // connected calendars must resolve to the same block uid.
     expect(externalEventUid({ sourceId: "src-1", uid: "e1" })).toBe(
       externalEventUid({ sourceId: "src-2", uid: "e1" }),
     );
     expect(externalEventUid({ uid: "e1" })).toBe(
       `extcal-${sha256Hex("e1").slice(0, 20)}`,
     );
-    // ...and different meetings never share one, including the pairs the old
-    // sanitizer collapsed into a single uid and then silently deduplicated.
+    // Pairs a sanitizer would collapse must still land on different uids.
     expect(externalEventUid({ uid: "a b" })).not.toBe(
       externalEventUid({ uid: "a/b" }),
     );
@@ -236,8 +229,8 @@ describe("one meeting is one block, whichever calendars it arrived on", () => {
   });
 
   it("carries provenance all the way to the plan block", () => {
-    // `origin` is optional at every hop, so nothing but a test can prove the
-    // chain (anchor patch → RecurringBlock → PlanBlock) is unbroken.
+    // `origin` is optional at every hop of anchor patch → RecurringBlock →
+    // PlanBlock, so only a test can prove the chain is unbroken.
     const plan = expandSchedule(
       buildBaseSchedule(profile),
       profile,
@@ -297,10 +290,9 @@ describe("one meeting is one block, whichever calendars it arrived on", () => {
   });
 
   it("needs every contributing calendar dismissed before it hides a merged meeting", () => {
-    // Under the old scheme two sources meant two visible blocks, and hiding one
-    // of a pair is most often somebody deduplicating by hand. Reading that as
-    // "hide the meeting" would let the merge silently delete a real commitment —
-    // a worse failure than a dismissed event asking to be dismissed once more.
+    // Hiding one of a visible pair is most often somebody deduplicating by
+    // hand. Reading that as "hide the meeting" would let the merge delete a real
+    // commitment — worse than asking to dismiss it once more.
     const both = [
       event({ id: "src-1:e1", sourceId: "src-1", uid: "e1" }),
       event({ id: "src-2:e1", sourceId: "src-2", uid: "e1" }),
@@ -330,7 +322,6 @@ describe("imported events are the day's fixed anchors", () => {
   const withGoals: OnboardingProfile = { ...profile, goals };
   const schedule = buildBaseSchedule(withGoals);
 
-  /** Where the goal lands with nothing in the way. */
   const baseGoalBlock = expandSchedule(
     schedule,
     withGoals,
@@ -365,21 +356,15 @@ describe("imported events are the day's fixed anchors", () => {
     expect(spanOf(imported!)).toEqual([s, e]);
     expect(imported!.recurring).toBe(false);
 
+    // Relocated or skipped for the day, but never on top of the real event.
     const moved = plan.blocks.find((b) => b.uid === "goal-piano");
-    // Either relocated to a free slot or honestly skipped for the day — never
-    // sitting on top of the user's real commitment.
     if (moved) expect(overlaps(spanOf(moved), [s, e])).toBe(false);
   });
 
-  // ── The non-negotiable, extended to cover the conflict pass ───────────────
-  //
-  // A conflict is DETECTED and REPORTED, never repaired. Every case below sets
-  // up a day the pass has something to say about, and then asserts the imported
-  // block came out byte-identical to what the calendar sent. Pendi does not
-  // move, shrink or drop what it does not own — and the pass that names a clash
-  // is the most tempting place in the codebase to start.
+  // A conflict is DETECTED and REPORTED, never repaired: every case below
+  // asserts the imported block came out byte-identical to what the calendar
+  // sent, because Pendi does not move, shrink or drop what it does not own.
 
-  /** A profile whose workday is a real, immovable obligation. */
   const commitment: Commitment = {
     id: "c1",
     type: "work",
@@ -426,8 +411,8 @@ describe("imported events are the day's fixed anchors", () => {
   });
 
   it("reports a suspected duplicate and keeps BOTH events exactly as sent", () => {
-    // Different foreign uids, so `externalEventAnchors` has no authority to
-    // merge them; two calendars, similar titles, same hour. Pendi asks.
+    // Two calendars, similar titles, same hour — but different foreign uids, so
+    // `externalEventAnchors` has no authority to merge them. Pendi asks.
     const events = [
       event({
         id: "src-1:a",
@@ -460,7 +445,6 @@ describe("imported events are the day's fixed anchors", () => {
     );
 
     const importedBlocks = plan.blocks.filter((b) => isExternalEventUid(b.uid));
-    // TWO blocks: Pendi never merges on a guess, so nothing was dropped.
     expect(importedBlocks).toHaveLength(2);
     for (const b of importedBlocks) {
       expect(spanOf(b)).toEqual([14 * 60, 15 * 60]);
@@ -478,9 +462,6 @@ describe("imported events are the day's fixed anchors", () => {
   });
 
   it("keeps an event that runs to midnight a full hour long", () => {
-    // The end used to be clamped to 23:59, which shaved a minute off the user's
-    // real calendar — small, silent, and exactly the thing Pendi promises never
-    // to do to a block it does not own.
     const plan = expandSchedule(
       schedule,
       withGoals,
@@ -502,9 +483,9 @@ describe("imported events are the day's fixed anchors", () => {
 
   it("holds a midnight-ending event's whole hour, even for a 00:00 riser", () => {
     // `unfold` only lifts an end of "00:00" into tomorrow when the person wakes
-    // AFTER midnight. A wake of exactly 00:00 makes it the identity, and the
-    // span used to collapse to the 5-minute floor — handing the last 55 minutes
-    // of somebody's real meeting back to the placer as free time.
+    // AFTER midnight; a wake of exactly 00:00 makes it the identity, and a span
+    // that then collapses to the 5-minute floor hands the last 55 minutes of a
+    // real meeting back to the placer as free time.
     const nightOwl: OnboardingProfile = {
       ...profile,
       wake: "00:00",
@@ -541,12 +522,11 @@ describe("imported events are the day's fixed anchors", () => {
       new Array(48).fill(0.5),
     );
     const piano = resolved.blocks.find((b) => b.uid === "goal-piano");
-    // Either moved clear of the call or dropped for the day — never left
-    // sitting inside minutes the calendar already owns.
+    // Moved clear or dropped for the day, but never inside minutes the
+    // calendar already owns.
     if (piano) {
       expect(overlaps(spanOf(piano), [23 * 60, 24 * 60])).toBe(false);
     }
-    // ...and the imported block itself is untouched, as always.
     const call = resolved.blocks.find((b) => b.uid === "extcal-x");
     expect(call?.start).toBe(imported.start);
     expect(call?.end).toBe(imported.end);
@@ -554,8 +534,7 @@ describe("imported events are the day's fixed anchors", () => {
 
   it("reports nothing on a day with nothing to report", () => {
     const plan = expandSchedule(schedule, withGoals, DATE, undefined, []);
-    // Empty, not absent: the pass ran and found nothing, which is a different
-    // statement from a plan built before the pass existed.
+    // Empty, not absent: the pass ran and found nothing.
     expect(plan.conflicts).toEqual([]);
   });
 
@@ -566,9 +545,9 @@ describe("imported events are the day's fixed anchors", () => {
 
   it("keeps a user edit to an imported anchor (move, resize, outcome)", () => {
     // An imported anchor's `add` is in-memory only, so there is no stored add
-    // row for the edit to fold into — the user's drag lands as its OWN
-    // `modify` row on the same uid. If the add loop ignored it, every edit to
-    // an imported block would be silently discarded on the next fetch.
+    // row for the edit to fold into: the user's drag lands as its OWN `modify`
+    // row on the same uid, and an add loop that ignored it would discard every
+    // edit to an imported block on the next fetch.
     const injected = externalEventOverrides([event({ title: "Team sync" })]);
     const uid = injected[0].uid;
     const plan = expandSchedule(schedule, withGoals, DATE, undefined, [
@@ -611,9 +590,8 @@ describe("imported events are the day's fixed anchors", () => {
 
 describe("merged pairs fold into one anchor", () => {
   // The user answered "these are the same event". Suppressing the question
-  // without folding leaves the day showing two blocks after they said there was
-  // one — the answer would change nothing they can see, which is the opposite
-  // of what they were told would happen.
+  // without folding leaves the day showing two blocks after they said one, so
+  // their answer would change nothing they can see.
   const twoBridges = (): ExternalEvent[] => [
     {
       id: "a",
@@ -668,8 +646,7 @@ describe("merged pairs fold into one anchor", () => {
     expect(overrides[0]?.uid).toBe(uids[0]);
   });
 
-  /** Two occurrences that genuinely differ in time — the case the old guard
-   *  could not see, because both its events were 14:00–15:00. */
+  /** Two occurrences that genuinely differ in time. */
   const disagreeing = (): ExternalEvent[] => [
     {
       id: "a",
@@ -701,9 +678,8 @@ describe("merged pairs fold into one anchor", () => {
       mergedPairs: new Set([planConflictId("suspected_duplicate", uids)]),
     });
     expect(overrides).toHaveLength(1);
-    // 10:00 → 11:30, not 10:00 → 11:00. Taking the first member's span would
-    // show, and notify, a meeting the other calendar says runs half an hour
-    // longer — Pendi shrinking an imported event.
+    // 10:00 → 11:30, not 10:00 → 11:00: taking the first member's span would
+    // show a meeting the other calendar says runs half an hour longer.
     expect(overrides[0]?.patch?.startLocal).toBe("10:00");
     expect(overrides[0]?.patch?.durationMin).toBe(90);
   });
@@ -759,9 +735,9 @@ describe("merged pairs fold into one anchor", () => {
 
 describe("a full-day import is not zero minutes", () => {
   // `isoAt` folds 1440 to "00:00", so a block starting at midnight and running
-  // the whole day would render start === end and `durationMin` would read the
-  // wrap as ZERO — the balance counts nothing, the conflict pass skips it, the
-  // busy map is empty, and the placer treats a completely booked day as free.
+  // the whole day renders start === end and `durationMin` reads the wrap as
+  // ZERO — which makes a completely booked day look free to everything
+  // downstream.
   it("keeps a 00:00 full-day block measurable", () => {
     const { overrides } = externalEventAnchors([
       {

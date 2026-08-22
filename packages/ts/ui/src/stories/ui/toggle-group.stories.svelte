@@ -4,11 +4,10 @@
 	import type { ComponentProps } from 'svelte';
 	import * as ToggleGroup from '$lib/components/ui/toggle-group/index.js';
 
-	/** What these stories actually drive, taken FROM the components rather than
-	 *  restated: `class` off Root, `variant` and `size` off Item. Storybook cannot
-	 *  infer it — `defineMeta` knows only `component: ToggleGroup.Root` — so the
-	 *  snippet has to say. It used to say `Record<string, unknown>`, which types
-	 *  every `args.x` as `unknown` and fails on the way into a real prop. */
+	/** Taken FROM the components rather than restated. Storybook cannot infer it —
+	 *  `defineMeta` knows only `component: ToggleGroup.Root` — and a
+	 *  `Record<string, unknown>` here types every `args.x` as `unknown`, which
+	 *  fails on the way into a real prop. */
 	type ToggleGroupStoryArgs = Pick<ComponentProps<typeof ToggleGroup.Root>, 'class'> &
 		Pick<ComponentProps<typeof ToggleGroup.Item>, 'variant' | 'size'>;
 

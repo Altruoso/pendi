@@ -2,14 +2,13 @@
 // rule 6, and it is the one property the widget harness CANNOT check.
 //
 // The gallery's underfill probe measures the bounding box of a tile's content and
-// flags it under 55% of the cell. That box is stretched to the full width by the
-// header and the hero, so a grid centred inside its region with a 268px band of
-// nothing above it scans perfectly clean — which is exactly what shipped: seven
-// boxes at 0 violations and, measured off the PNGs, 13–27% ink. An interior gap is
-// invisible to a bounding box, so it has to be proved here instead.
+// flags it under 55% of the cell. The header and the hero stretch that box to the
+// full width, so a grid centred in its region with a 268 px band of nothing above
+// it scans clean — seven boxes at 0 violations and, measured off the PNGs, 13–27%
+// ink. An interior gap is invisible to a bounding box.
 //
-// Hence a coverage test rather than an overflow test: for every arrangement it
-// returns, the painted grid must both FIT inside its region (rule 1) and FILL it
+// Hence a COVERAGE test rather than an overflow one: for every arrangement it
+// returns, the painted grid must both FIT its region (rule 1) and FILL it
 // (rule 6).
 import { describe, expect, it } from 'vitest';
 import {
@@ -57,12 +56,11 @@ const REGIONS: [name: string, w: number, h: number, labels: boolean][] = [
 /** How much of its region an arrangement paints, as a fraction of the area. */
 const cover = (fit: { w: number; h: number }, w: number, h: number) => (fit.w / w) * (fit.h / h);
 
-// Both sweeps below walk ~24k arrangements. They find the FIRST violation and
-// assert once, rather than calling `expect` per arrangement: the geometry is
-// cheap and the assertions were the whole cost — eight per iteration timed the
-// legibility sweep out at 5s on a CI runner while passing on a faster laptop.
-// The cases swept are identical either way; only the assertion count changes,
-// and the message still carries the arrangement that broke.
+// Both sweeps below walk ~24k arrangements and assert ONCE, on the first
+// violation found: the geometry is cheap and the assertions are the whole cost —
+// eight per iteration times the legibility sweep out at 5s on a CI runner while
+// passing on a faster laptop. The cases swept are identical either way, and the
+// message still carries the arrangement that broke.
 describe('gridFit — fits the box', () => {
 	it('never paints outside the region it was given', () => {
 		let bad: string | null = null;
@@ -151,9 +149,9 @@ describe('gridFit — fills the box', () => {
 
 describe('gridFit — spends the room on history when there is history to spend it on', () => {
 	it('folds a year into bands rather than smearing it across one', () => {
-		// The reported defect: `span: 'year'` in a 334 × 334 tile drew a 7px strip
-		// about 60px tall floating in the middle of the box — 8% ink, and 0 audit
-		// violations, because the probe cannot see the void around it.
+		// Unbanded, `span: 'year'` in a 334 × 334 tile is a 7 px strip about 60 px
+		// tall floating in the middle — 8% ink, and 0 audit violations, because the
+		// probe cannot see the void around it.
 		const fit = gridFit(308, 200, WINDOWS.year, false);
 		expect(fit).not.toBeNull();
 		expect(fit!.bands).toBeGreaterThan(1);

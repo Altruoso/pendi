@@ -48,12 +48,9 @@ export class TodosController {
     private readonly exams: ExamsService,
   ) {}
 
-  // ── Todos ────────────────────────────────────────────────────────────────
-
   @Get('todos')
   async todos(@CurrentUserId() userId: string): Promise<Todo[]> {
     const list = await this.todosRepo.listByUser(userId);
-    // Open first; then nearest deadline; done items sink, newest first.
     return list.sort((a, b) => {
       if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
       if (a.status === 'open') {
@@ -73,16 +70,16 @@ export class TodosController {
     const { emailReminder, subtasks, ...fields } = parsed.data;
     const todo = await this.todosRepo.createFor(userId, {
       ...fields,
-      // Subtask rows need stable ids (the entity requires them); mint any the
-      // client didn't send so reads stay schema-valid.
+      // The entity requires an id on every subtask, so a read of a row missing
+      // one would not parse.
       subtasks: subtasks?.map((s) => ({ ...s, id: s.id ?? randomUUID() })),
       status: 'open',
       createdAt: new Date().toISOString(),
     });
     if (fields.remindAt) {
-      // A reminder speaks the full if-then sentence when one exists: the
-      // mechanism is cue detection, and a bare goal nudge does roughly
-      // nothing for the users this scaffold serves (docs/ATTENTION_STYLE.md).
+      // The if-then sentence wins when there is one: the mechanism is cue
+      // detection, and a bare goal nudge does roughly nothing for the people
+      // this scaffold serves (docs/ATTENTION_STYLE.md).
       await this.remindersRepo.createFor(userId, {
         message:
           fields.ifThen ??
@@ -119,23 +116,17 @@ export class TodosController {
         id: s.id ?? randomUUID(),
       }));
     }
-    // Status only. The completion instant is the repository's, not this
-    // door's: stamping it here is what made "Pendi, I did that one" produce a
-    // done to-do with no `completedAt` at all, because the chat tool and the
-    // on-device path write straight through the repository and never saw this
-    // line. It also could not UNSTAMP — `completedAt: undefined` never leaves a
-    // MERGE, so re-opening left the old instant sitting on an open to-do.
+    // Status only: the completion instant belongs to the repository, which the
+    // chat tool and the on-device path also write through. It could not UNSTAMP
+    // from here anyway — `completedAt: undefined` never leaves a MERGE.
     if (status) patch.status = status;
-    // `emailReminder` carries a schema default, so it is ALWAYS present after
-    // parsing — `?? existing` would never fire. Only a key the caller actually
-    // sent counts as a decision about how the reminder reaches them.
+    // `emailReminder` carries a schema default and is therefore ALWAYS present
+    // after parsing, so only a key the caller actually SENT counts as a decision
+    // about how the reminder reaches them.
     const emailChoice =
       body && typeof body === 'object' && 'emailReminder' in body
         ? emailReminder
         : undefined;
-    // The linked reminder's lifecycle (complete/clear/move the cue) lives in
-    // the repository, so the AI chat tools that write straight through it get
-    // the same behaviour as this form.
     const updated = await this.todosRepo.patch(userId, id, patch, {
       emailReminder: emailChoice,
     });
@@ -148,12 +139,9 @@ export class TodosController {
     @Param('id') id: string,
     @CurrentUserId() userId: string,
   ): Promise<{ ok: true }> {
-    // Drops the linked reminder too (repository-owned lifecycle).
     await this.todosRepo.remove(userId, id);
     return { ok: true };
   }
-
-  // ── Reminders (the bell) ─────────────────────────────────────────────────
 
   @Get('reminders')
   async reminders(@CurrentUserId() userId: string): Promise<Reminder[]> {
@@ -185,8 +173,6 @@ export class TodosController {
     return { ok: true };
   }
 
-  // ── Focus sessions (Pomodoro) ────────────────────────────────────────────
-
   @Post('focus')
   async recordFocus(
     @Body() body: unknown,
@@ -206,8 +192,6 @@ export class TodosController {
     return this.focus.forDay(userId, d);
   }
 
-  // ── Exam plans ───────────────────────────────────────────────────────────
-
   @Get('exams/plans')
   examPlans(@CurrentUserId() userId: string): Promise<ExamPlan[]> {
     return this.examPlansRepo.listByUser(userId);
@@ -223,7 +207,7 @@ export class TodosController {
     return this.exams.create(userId, parsed.data);
   }
 
-  /** Everything stays editable after creation (presets only seed). */
+  /** A preset only SEEDS: everything stays editable after creation. */
   @Patch('exams/plans/:id')
   async updateExamPlan(
     @Param('id') id: string,
@@ -246,8 +230,8 @@ export class TodosController {
     return this.exams.confirm(userId, id, parsed.data);
   }
 
-  /** Remove an exam plan and everything it created (pursuit, standing
-   *  practice/coaching blocks, reminders). */
+  /** Takes everything the plan created with it — the pursuit, the standing
+   *  practice and coaching blocks, the reminders. */
   @Delete('exams/plans/:id')
   async deleteExamPlan(
     @Param('id') id: string,

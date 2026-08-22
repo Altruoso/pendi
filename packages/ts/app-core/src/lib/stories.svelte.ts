@@ -15,10 +15,10 @@ export interface StoryUploadMeta {
 }
 
 /**
- * Story rings + my-story state. Server-backed only: on standalone the feed/mine
- * calls return empty and `connectLive()` is a no-op, so the rings never render.
- * A long-lived singleton (like `conversations`) — `start()` is idempotent and
- * keeps its live subscriptions for the app's lifetime.
+ * Story rings + my-story state. Server-backed only: on standalone the calls return
+ * empty and `connectLive()` is a no-op, so the rings never render. A long-lived
+ * singleton — `start()` is idempotent and holds its live subscriptions for the
+ * app's lifetime.
  */
 class Stories {
 	/** Connections' active stories the viewer can see, grouped by author. */
@@ -88,7 +88,6 @@ class Stories {
 		void api.markStorySeen(storyId).catch(() => {});
 	}
 
-	/** Delete one of my own stories, then refresh. */
 	async deleteMine(storyId: string): Promise<void> {
 		await api.deleteStory(storyId);
 		await this.refresh();
@@ -97,11 +96,8 @@ class Stories {
 
 export const stories = new Stories();
 
-/**
- * Post a story: presign → direct PUT to S3 (with upload progress) → publish.
- * The PUT is a raw XHR (not the API client) so we can drive a progress bar —
- * `fetch` exposes no upload-progress events. Resolves once the story is live.
- */
+/** Presign → direct PUT to S3 → publish. The PUT is a raw XHR rather than the API
+ *  client because `fetch` exposes no upload-progress events. */
 export async function postStory(
 	file: File,
 	meta: StoryUploadMeta,

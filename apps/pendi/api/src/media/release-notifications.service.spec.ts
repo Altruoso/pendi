@@ -26,8 +26,6 @@ const rel = (over: Partial<MediaRelease> = {}): MediaRelease => ({
   ...over,
 });
 
-// ── Release identity ─────────────────────────────────────────────────────────
-
 describe('releasedEpisodeNumber', () => {
   it('parses absolute episode/chapter labels', () => {
     expect(releasedEpisodeNumber('Ep 5')).toBe(5);
@@ -36,7 +34,6 @@ describe('releasedEpisodeNumber', () => {
   });
 
   it('parses the season/episode form TMDB and TVmaze emit', () => {
-    // Previously inert for the primary TV providers, so bingers got re-notified.
     expect(releasedEpisodeNumber('S1E5')).toBe(5);
     expect(releasedEpisodeNumber('S2E1')).toBe(1);
     expect(releasedEpisodeNumber('S10E24')).toBe(24);
@@ -75,8 +72,6 @@ describe('isImpreciseReleaseDate', () => {
   });
 });
 
-// ── Time resolution ──────────────────────────────────────────────────────────
-
 describe('resolveZone', () => {
   const profile = (over: Record<string, unknown>): OnboardingProfile =>
     over as unknown as OnboardingProfile;
@@ -90,8 +85,7 @@ describe('resolveZone', () => {
   });
 
   it('falls back to the DEVICE zone when the profile has none', () => {
-    // The real production case: Google Places omits timezone, so without this
-    // the guard was dead code and every send flew blind.
+    // Google Places omits timezone, so this is the real production path.
     const p = profile({ location: { label: 'x', lat: 40, lon: -74 } });
     expect(resolveZone(p, 'America/New_York')).toEqual({
       kind: 'iana',
@@ -167,9 +161,8 @@ describe('isSendableNow', () => {
   });
 
   it('FAILS CLOSED with no zone: holds at EVERY hour, never guesses a band', () => {
-    // There is no UTC window that is daytime everywhere, so any "safe band" is
-    // somebody's small hours (13:00-17:00 UTC is 01:00-05:00 in New Zealand).
-    // The queue is durable, so holding costs a delay; guessing costs a 3am push.
+    // No UTC window is daytime everywhere (13:00-17:00 UTC is 01:00-05:00 in New
+    // Zealand), and the queue is durable, so holding costs only a delay.
     for (let h = 0; h < 24; h++) {
       expect(
         isSendableNow({ known: false, date: 'd', minutes: h * 60 }, awake),
@@ -186,8 +179,6 @@ describe('isSendableNow', () => {
     ).toBe(true);
   });
 });
-
-// ── Copy ─────────────────────────────────────────────────────────────────────
 
 describe('buildReleasePush', () => {
   it('names a single episode, availability-framed', () => {
@@ -248,8 +239,6 @@ describe('sweepWindow', () => {
   });
 });
 
-// ── Sweep orchestration (durable queue) ──────────────────────────────────────
-
 interface Harness {
   releases?: MediaRelease[];
   trackers?: Map<string, unknown[]>;
@@ -291,13 +280,11 @@ const keyOf = (r: {
 }) => `${r.user}|${r.provider}|${r.externalId}|${r.releaseKey}`;
 
 /**
- * A STATEFUL in-memory stand-in for ReleaseNoticeRepository. An earlier fake
- * returned static arrays and only recorded the ids handed to markSent, so the
- * suite stayed green while the real markSent matched zero rows and the same
- * roll-up re-sent every sweep. This one actually flips status, and listPending /
- * lastSentAtForUsers read back from that same state, so "marked sent" has to be
- * true for the cap and the dedupe to hold. Rows are addressed by their identity
- * columns, mirroring the reconstructed-RecordId contract.
+ * A STATEFUL in-memory stand-in for ReleaseNoticeRepository: `markSent` really
+ * flips status and `listPending`/`lastSentAtForUsers` read back from it, so the
+ * cap and the dedupe hold only if a row genuinely left `pending`. Rows are
+ * addressed by their identity columns, mirroring the reconstructed-RecordId
+ * contract.
  */
 function makeQueue(seed: ReleaseNoticeRow[]) {
   const rows = new Map(seed.map((r) => [keyOf(r), { ...r }]));
@@ -380,8 +367,8 @@ function build(opts: Harness) {
   ) as ReleaseNoticeRow[];
   const notices = makeQueue([
     ...seed,
-    // A prior delivery for this user, when the case needs one — stored as a
-    // real `sent` row so the cap reads it the way production does.
+    // A prior delivery, stored as a real `sent` row so the cap reads it the way
+    // production does.
     ...(opts.lastSentAt
       ? [
           notice({
@@ -418,8 +405,8 @@ function build(opts: Harness) {
       },
     ),
   };
-  // A cache that behaves like the REAL one under an outage: every read misses
-  // and every write silently no-ops. Nothing load-bearing may depend on it.
+  // Behaves like the real cache under an outage: reads miss, writes no-op —
+  // nothing load-bearing may depend on it.
   const cache = {
     setNx: jest.fn(async () => opts.tickWon ?? true),
     get: jest.fn(async (k: string) => {
@@ -445,10 +432,8 @@ function build(opts: Harness) {
   return { svc, notices, notifies, cacheOps, releases };
 }
 
-/** Rows the fake queue has actually flipped to `sent`. */
 const sentRows = (q: ReturnType<typeof makeQueue>) =>
   [...q.rows.values()].filter((r) => r.status === 'sent');
-/** Rows still owed. */
 const pendingRows = (q: ReturnType<typeof makeQueue>) =>
   [...q.rows.values()].filter((r) => r.status === 'pending');
 
@@ -573,15 +558,13 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     const h = build({ pending: [notice()], profileFor: () => AWAKE });
     await h.svc.sweep(night);
     expect(h.notifies).toHaveLength(0);
-    // Nothing sent: the queue row survives, so an overnight hold can never
-    // drop a release the way a lookback re-scan did.
     expect(sentRows(h.notices)).toHaveLength(0);
     expect(pendingRows(h.notices)).toHaveLength(1);
   });
 
   it('holds a zone-less user indefinitely, keeping the rows pending', async () => {
-    // No device zone, no profile: we cannot place them in time, so we never
-    // send. The rows wait for a zone (the app re-registers one every launch).
+    // Unplaceable in time, so the rows wait for a zone — which the app
+    // re-registers on every launch.
     for (const hour of ['03:00', '09:00', '15:00', '21:00']) {
       const h = build({ pending: [notice()], profileFor: () => null });
       await h.svc.sweep(Date.parse(`2026-07-20T${hour}:00Z`));
@@ -592,11 +575,8 @@ describe('ReleaseNotificationsService: delivery pass', () => {
   });
 
   it('resolves the clock from the DEVICE zone when the profile has none', async () => {
-    // 12:00 UTC is 21:00 in Tokyo (inside the default waking band, so it sends)
-    // and 08:00 in New York (also inside) — but 02:00 UTC is 22:00 in Tokyo and
-    // 22:00 the previous day in NY, so use a hour that separates them: at
-    // 23:00 UTC Tokyo is 08:00 next day (send) and NY is 19:00 (send). Use
-    // 10:00 UTC: Tokyo 19:00 (send), NY 06:00 (hold, before the 09:00 default).
+    // 10:00 UTC separates the two: Tokyo 19:00 sends, New York 06:00 holds
+    // (before the 09:00 default wake).
     const at = Date.parse('2026-07-20T10:00:00Z');
     const tokyo = build({
       pending: [notice()],
@@ -637,8 +617,8 @@ describe('ReleaseNotificationsService: delivery pass', () => {
   });
 
   it('does NOT mark sent when the push reached zero devices (retries later)', async () => {
-    // notifyUser resolves even when nobody was reachable, so only the outcome
-    // can distinguish this; a try/catch could never fire here.
+    // notifyUser resolves even when nobody was reachable, so only the OUTCOME
+    // distinguishes this; a try/catch could never fire.
     const h = build({
       pending: [notice()],
       profileFor: () => AWAKE,
@@ -651,9 +631,6 @@ describe('ReleaseNotificationsService: delivery pass', () => {
   });
 
   it('delivers a roll-up exactly ONCE across repeated sweeps in the same waking period', async () => {
-    // The headline regression: markSent used to match zero rows against the
-    // composite id, so nothing left `pending`, the cap read nothing back, and
-    // this same roll-up re-sent on EVERY sweep inside the band (~12 a day).
     const h = build({ pending: [notice()], profileFor: () => AWAKE });
     for (const hour of ['08:00', '09:00', '10:00', '11:00', '12:00']) {
       await h.svc.sweep(Date.parse(`2026-07-20T${hour}:00Z`));
@@ -673,21 +650,20 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     } as unknown as OnboardingProfile;
     const h = build({ pending: [notice()], profileFor: () => nightOwl });
     await h.svc.sweep(Date.parse('2026-07-20T23:00:00Z')); // before midnight
-    // A second release lands, then we sweep again AFTER midnight, same night.
+    // A second release lands, then a sweep AFTER midnight, the same night.
     h.notices.rows.set('u1|anilist|2|ep:6', {
       ...notice({ externalId: '2', releaseKey: 'ep:6', title: 'Other' }),
     });
     await h.svc.sweep(Date.parse('2026-07-21T01:00:00Z'));
     expect(h.notifies).toHaveLength(1);
 
-    // The next waking period (the following night) does deliver.
     await h.svc.sweep(Date.parse('2026-07-21T23:00:00Z'));
     expect(h.notifies).toHaveLength(2);
   });
 
   it('parks an undeliverable row with a backoff instead of letting it squat', async () => {
-    // No devices reachable: the row must step out of the work-list's head so it
-    // cannot starve newer users once thousands accumulate.
+    // The row must step out of the work-list's head, or it starves newer users
+    // once thousands accumulate.
     const h = build({
       pending: [notice()],
       profileFor: () => AWAKE,
@@ -697,8 +673,7 @@ describe('ReleaseNotificationsService: delivery pass', () => {
     const [row] = pendingRows(h.notices);
     expect(row.attempts).toBe(1);
     expect(row.nextAttemptAt).toBeDefined();
-    // Parked for the backoff window, then eligible again — so a stuck row is
-    // retried on a widening interval instead of every single sweep.
+    // Parked for the backoff window, then eligible again.
     expect(
       await h.notices.listPending(5000, new Date(NOON_UTC + 30 * 60 * 1000)),
     ).toHaveLength(0);
@@ -749,8 +724,8 @@ describe('ReleaseNotificationsService: delivery pass', () => {
   });
 
   it('keeps no delivery state in the cache: a total cache outage still delivers exactly once', async () => {
-    // The harness cache misses every read and drops every write. If any dedupe
-    // or cap depended on it, this would double-send or silently stop.
+    // The harness cache misses every read and drops every write, so a dedupe or
+    // cap that leant on it would double-send or silently stop.
     const h = build({ pending: [notice()], profileFor: () => AWAKE });
     await h.svc.sweep(NOON_UTC);
     expect(h.notifies).toHaveLength(1);

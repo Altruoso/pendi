@@ -1,9 +1,6 @@
 /**
  * Per-category placement science for goals — the research table behind where a
- * goal lands in the day. Each `GoalCategory` fixes the energy demand, a default
- * time window, an energy *bias* (does it want a high-energy slot, a low one, or
- * is it flexible), how close to sleep it may run, the derived activity type and
- * the warm copy. Grounded in docs/ENERGY_MODEL.md §6.
+ * goal lands in the day, derived in docs/ENERGY_MODEL.md §6.
  */
 import type {
   GoalCategory,
@@ -12,10 +9,9 @@ import type {
   TimeWindow,
 } from "@pendi/types";
 
-/** Coarse time-of-day of the slot a goal actually LANDED in — copy reads it so
- *  a block can never claim a morning (or an evening) it didn't get. Evening
- *  starts at 18:00: a 17:05 block before a 19:00 class is late afternoon, and
- *  "shake the day off" there would claim an end-of-day that hasn't happened. */
+/** Time-of-day of the slot a goal actually LANDED in — copy reads it so a block
+ *  can never claim a morning it didn't get. Evening starts at 18:00 because a
+ *  17:05 block before a 19:00 class is still afternoon. */
 export type Daypart = "morning" | "afternoon" | "evening";
 export function daypartOf(startMin: number): Daypart {
   if (startMin < 12 * 60) return "morning";
@@ -31,30 +27,24 @@ export interface GoalConfig {
   /** Default time-of-day when the user hasn't chosen one. */
   defaultWindow: TimeWindow;
   /**
-   * Demand-matching bias for the slot's predicted energy:
-   *  - `high`     — wants the person's peak (analytic/executive work, strength);
-   *  - `low`      — wants the valleys (rest, pre-sleep reading);
-   *  - `flex`     — doesn't mind, sits near the middle;
-   *  - `creative` — wants the OFF-peak (insight/divergent work is better when
-   *                 inhibitory control is lower — the synchrony effect,
-   *                 Wieth & Zacks 2011), but still awake, not the deep valley.
+   * Demand-matching bias for the slot's predicted energy. `creative` is the
+   * non-obvious one: it wants the OFF-peak (the synchrony effect, Wieth & Zacks
+   * 2011), but still awake — not the deep valley `low` asks for.
    */
   energyBias: "high" | "low" | "flex" | "creative";
   /** Don't schedule within this many minutes before sleep (e.g. exercise → 90). */
   avoidBeforeSleepMin: number;
   /** Block colour kind (icon is category-driven in the UI). */
   kind: TimeKind;
-  /** Warm one-liner for the block — SHORT (it renders inside the event block,
-   *  clamped to two lines) and true for the daypart the block was actually
-   *  placed in. The block's TITLE already carries the goal's label, so copy
-   *  mostly leaves the label out: free-text labels ("Cook something new",
-   *  "Practice an instrument") break any sentence that embeds them. */
+  /** Warm one-liner for the block. Must be SHORT — it renders inside the event
+   *  block, clamped to two lines — and most categories leave `label` out
+   *  entirely, because a free-text label breaks any sentence embedding it. */
   copy: (label: string, daypart: Daypart) => string;
 }
 
 export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
-  // Exercise — morning/afternoon best; vigorous exercise ending within ~1 h of
-  // bed disrupts sleep (Stutz et al. 2019 meta-analysis), so keep a 90-min bar.
+  // The 90-min bar: vigorous exercise ending within ~1 h of bed disrupts sleep
+  // (Stutz et al. 2019 meta-analysis).
   exercise: {
     activityType: "movement",
     energyReq: 0.55,
@@ -69,10 +59,8 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
           ? "Get moving. A session here resets the head."
           : "Get moving. Shake the day off.",
   },
-  // Skill practice/learning — consolidates with afternoon/sleep (§6). The copy
-  // makes no claim about WHICH hours it got: placement decides that, and a
-  // "sharper hours" line on a valley slot reads as the engine contradicting
-  // itself.
+  // The copy claims nothing about WHICH hours it got: placement decides that,
+  // and a "sharper hours" line on a valley slot contradicts the engine.
   practice: {
     activityType: "focus",
     energyReq: 0.8,
@@ -82,9 +70,8 @@ export const GOAL_CONFIG: Record<GoalCategory, GoalConfig> = {
     kind: "personal",
     copy: () => "One focused, unhurried stretch.",
   },
-  // Create — insight problems are solved BETTER at off-peak hours (the
-  // synchrony effect, Wieth & Zacks 2011), and creative work wants loose,
-  // unhurried time — so it defaults to the evening, never the pre-work scramble.
+  // Evening, never the pre-work scramble: insight problems are solved BETTER
+  // off-peak (the synchrony effect, Wieth & Zacks 2011).
   create: {
     activityType: "leisure",
     energyReq: 0.45,

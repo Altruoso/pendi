@@ -33,9 +33,7 @@ import { ProfileRepository } from '../profile/profile.repository';
 import { PlansService } from '../plans/plans.service';
 import { SuggestService } from './suggest.service';
 
-// `profile` lets the client pass the in-progress onboarding form (before any
-// profile row is saved) so "More ideas" works mid-onboarding; the saved profile
-// is the fallback. Prefer the passed one — it's the freshest client state.
+// `profile` carries the in-progress onboarding form, before any row is saved.
 const SuggestRequest = z.object({
   kind: SuggestKind,
   profile: OnboardingProfile.optional(),
@@ -51,7 +49,6 @@ export class SuggestController {
     private readonly plans: PlansService,
   ) {}
 
-  /** Post-edit judge: should we offer an AI re-tune for this day? Cheap. */
   @Post('plans/assess')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async assess(
@@ -64,7 +61,6 @@ export class SuggestController {
     return this.suggest.assessPlan(plan, parsed.data.change);
   }
 
-  /** AI "more ideas" for goals / amenities / feeds, personalized to the profile. */
   @Post('suggest')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async suggestMore(
@@ -73,15 +69,13 @@ export class SuggestController {
   ): Promise<SuggestResponse> {
     const parsed = SuggestRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    // Onboarding sends its in-progress form; an established user relies on the
-    // saved profile. Either is enough — only 404 when we have neither.
+    // Either is enough; only neither is a 404.
     const profile = parsed.data.profile ?? (await this.profiles.get(userId));
     if (!profile) throw new NotFoundException('No profile yet');
     return this.suggest.suggest(parsed.data.kind, profile, userId);
   }
 
-  /** Prefill the exam-prep form from an exam name (the "✨ Autofill" button).
-   *  Optional accelerator — the manual form & presets work without a key. */
+  /** An accelerator only: the manual form and its presets work with no key. */
   @Post('exams/suggest')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async suggestExam(
@@ -95,7 +89,6 @@ export class SuggestController {
     return this.suggest.suggestExam(parsed.data.label, profile);
   }
 
-  /** Tag a free-text amenity with capabilities (heuristics + AI when keyed). */
   @Post('projects/suggest-plan')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async suggestProjectPlan(
@@ -106,8 +99,8 @@ export class SuggestController {
     return this.suggest.suggestProjectPlan(parsed.data);
   }
 
-  /** One warm line for the Motivator widget, sized to the tile (`maxWords`). An
-   *  accelerator only — no key → `text: null` and the widget uses its warm lines. */
+  /** An accelerator only: with no key `text` is null and the widget falls back
+   *  to its own lines. */
   @Post('motivation')
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async motivation(
@@ -121,11 +114,9 @@ export class SuggestController {
 }
 
 /**
- * Amenity enrichment with OPTIONAL auth — build-first onboarding means a GUEST
- * types "PS5" into the amenities act before any account exists, and the keyword
- * heuristic floor (category + capability tags) is every user's right (AI.md).
- * A signed-in session may additionally get the metered AI polish; anonymous
- * traffic is pinned to the heuristic so the model hub never runs unmetered.
+ * OPTIONAL auth: build-first onboarding means a GUEST reaches this before any
+ * account exists, and the heuristic floor is every user's right. Anonymous
+ * traffic is pinned to that floor, so the model hub never runs unmetered.
  */
 @Controller()
 export class AmenityEnrichController {

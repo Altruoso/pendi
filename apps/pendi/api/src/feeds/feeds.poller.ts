@@ -5,7 +5,6 @@ import { FeedsService } from './feeds.service';
 
 const POLL_CRON = process.env.FEED_POLL_CRON || '*/30 * * * *';
 
-/** Polls every feed that has at least one subscriber (FEED_POLL_CRON). */
 @Injectable()
 export class FeedsPoller {
   private readonly logger = new Logger(FeedsPoller.name);

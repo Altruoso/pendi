@@ -1,27 +1,20 @@
 /**
  * Register-aware time granularity: does this block claim a SLOT or a WINDOW?
  *
- * This is a product rule with an evidence base, not a styling preference.
- * Tonietto & Malkoc 2016 (13 studies): giving a leisure activity a specific
- * time makes it feel like work and measurably reduces enjoyment of the real
- * thing, and Study 4 shows **a start time alone is sufficient** to cause it.
- * "We only set the start, not the end" is not a mitigation. Rough scheduling
- * (a window, or just a day) eliminates the penalty entirely.
- * See docs/WELLBEING_EVIDENCE.md §4.2 and §8.1.
+ * A product rule with an evidence base, not a styling preference — a `window`
+ * block must never be shown as a clock time, because a START TIME ALONE is
+ * sufficient to turn a leisure activity into work ("we only set the start" is not
+ * a mitigation). docs/WELLBEING_EVIDENCE.md §4.2 and §8.1.
  *
- * So: a `window` block must never be shown as a clock time. It gets a span and
- * a rough phrase, and the surface holds the person to neither end of it.
+ * `PlanBlock.precision` ABSENT means UNSTATED, not `slot`: `precision ?? 'slot'`
+ * would resolve every break, meal, rest and leisure block to a precise time,
+ * which is the harm rather than the fix. Absent falls back to the declared
+ * register.
  *
- * `PlanBlock.precision` absent means UNSTATED, not `slot`: `precision ?? "slot"`
- * would resolve every break, meal, rest and leisure block in existence to a
- * precise time, which is the harm rather than the fix. Absent falls back to the
- * person's declared register.
- *
- * Two things write the field. The person, overriding — which wins over
- * everything. And `placeProjectBlocks`, on a session nested inside a
- * window-precision container, so a child is never drawn finer than the thing
- * it sits in. The second only ever makes a block ROUGHER, so reading the field
- * as "someone wanted this softer" stays true either way.
+ * Two things write the field — the person overriding, and `placeProjectBlocks`
+ * on a session nested inside a window-precision container. The second only ever
+ * makes a block ROUGHER, so reading the field as "someone wanted this softer"
+ * stays true either way.
  *
  * Pure and framework-free so it can be unit-tested without a DOM.
  */
@@ -43,20 +36,13 @@ export interface PrecisionInput {
 }
 
 /**
- * What a SURFACE should draw. The explicit value if there is one, otherwise the
- * shared rule's answer, otherwise a slot.
+ * What a SURFACE should draw: the explicit value, else `precisionForBlock`
+ * (`@pendi/types`, the single copy the whole repo reads), else a slot.
  *
- * The rule itself is `precisionForBlock` from `@pendi/types` — the single copy
- * the whole repo reads, register first and the break carve-out second, so the
- * same block can never resolve two ways in two surfaces. Nothing about it is
- * reimplemented here; this only adds the last resort a renderer cannot avoid.
- *
- * That fallback is a rendering decision, not a claim: a timeline has to put
- * something on the screen, and inventing a rough band for a block nobody called
- * leisure would be as much of a fabrication as inventing a clock time for one
- * they did. It is deliberately NOT `precision ?? 'slot'` on the data — nothing
- * here writes back, and `precisionForBlock` still returns `undefined`, so a
- * caller that needs the honest three-way answer asks it directly.
+ * The last resort is a RENDERING decision and not a claim — a timeline has to put
+ * something on screen. Nothing here writes back and `precisionForBlock` still
+ * returns `undefined`, so a caller needing the honest three-way answer asks it
+ * directly.
  *
  * Worth flagging rather than absorbing: now that the engine no longer stamps
  * `precision`, this fallback decides every untagged block. Whether an UNSTATED

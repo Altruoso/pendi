@@ -4,9 +4,8 @@ import { WeatherController } from './weather.controller';
 import type { WeatherService } from './weather.service';
 
 // The guard is applied at class-definition time, so importing the controller
-// pulls in `better-auth` — ESM, which the unit project's ts-jest transform does
-// not parse. The guard's behaviour is not what these tests are about; that it is
-// APPLIED is asserted below off the Nest metadata, which the stand-in preserves.
+// pulls in better-auth's ESM, which this jest project cannot parse. The
+// stand-in keeps the Nest metadata, which is the only part asserted on below.
 jest.mock('../auth/auth.guard', () => ({
   AuthGuard: class AuthGuard {
     canActivate() {
@@ -21,8 +20,8 @@ const summary: WeatherSummary = {
   label: 'Clear',
 };
 
-/** The service, reduced to the one call the controller makes, so these tests are
- *  about validation and the location it builds — never about Open-Meteo. */
+/** Reduced to the one call the controller makes, so nothing here is about the
+ *  upstream forecast. */
 function stub() {
   const calls: { location: GeoLocation; date: string }[] = [];
   const service = {
@@ -54,8 +53,8 @@ describe('WeatherController', () => {
   });
 
   it('names a coordinates-only place after its coordinates', async () => {
-    // Not cosmetic: the label is the service's cache key, so an empty one would
-    // make every coordinates-only place share a single cached reading.
+    // The label is the service's CACHE KEY, so an empty one would make every
+    // coordinates-only place share a single reading.
     const { controller, calls } = stub();
     await controller.at('2026-08-14', '38.72', '-9.14');
     expect(calls[0].location).toEqual({

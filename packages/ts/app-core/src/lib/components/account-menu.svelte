@@ -1,12 +1,9 @@
 <script lang="ts">
-	// The rich account menu — ONE adaptive surface shared by every nav chrome:
-	// the bottom NavPill (phones + native fallback), the native UITabBar accessory
-	// (iOS/macOS), and the desktop/tablet sidebar's nav-user button. Whoever is
-	// mounted opens it via `bind:open`; the ResponsiveModal renders it as a native
-	// sheet on iOS/Android, a web bottom sheet on phones, or a centered dialog on
-	// desktop. Keeping the body, the native rows and the handlers here is what
-	// keeps the desktop sidebar at permanent parity with mobile — there is no
-	// second copy to drift from.
+	// The rich account menu — ONE adaptive surface shared by every nav chrome: the
+	// bottom NavPill, the native UITabBar accessory, and the desktop sidebar's
+	// nav-user button, whichever is mounted, all through `bind:open`. Keeping the
+	// body, the native rows and the handlers here is what holds the desktop sidebar
+	// at permanent parity with mobile — there is no second copy to drift from.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -39,11 +36,9 @@
 	import type { NativeSheetRow } from '$lib/native-nav.js';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 
-	// `open` drives the sheet; `avatarUrl` and `reminderCount` are loaded here and
-	// surfaced back so each nav's trigger (pill avatar / sidebar nav-user) shows
-	// the same photo and waiting-reminders badge without re-fetching. `avatarData`
-	// is the native accessory's pre-decoded bitmap, passed in by the NavPill (the
-	// only mount with a native bar) so the native sheet header can show the photo.
+	// `avatarUrl` and `reminderCount` are loaded here and surfaced BACK, so each nav's
+	// trigger shows the same photo and badge without re-fetching. `avatarData` is the
+	// native accessory's pre-decoded bitmap, passed in by the NavPill.
 	let {
 		open = $bindable(false),
 		avatarUrl = $bindable<string | null>(null),
@@ -58,15 +53,12 @@
 
 	let confirmOpen = $state(false);
 	let busy = $state(false);
-	// On-device "logging out" only parks the local profile (resumable from
-	// /welcome) — nothing is deleted — so the row reads "Switch profile" there
-	// instead of a destructive-looking "Log out".
+	// On-device "logging out" only parks the local profile and deletes nothing, so
+	// the row reads "Switch profile" there rather than a destructive "Log out".
 	const onDevice = runtime.mode() === 'on-device';
-	// Whether the user has a saved profile yet. "Recreate schedule" rebuilds the
-	// standing schedule FROM that profile, so before onboarding creates one there
-	// is nothing to rebuild — offering it just yields "Couldn't recreate your
-	// schedule." We gate the row on this (starts false so a destructive action is
-	// never offered until we've confirmed a profile exists).
+	// "Recreate schedule" rebuilds the standing schedule FROM the saved profile, so
+	// before onboarding writes one there is nothing to rebuild. Starts false, so a
+	// destructive action is never offered before a profile is confirmed.
 	let hasProfile = $state(false);
 
 	const initials = $derived(initialsFromName(auth.user?.name));
@@ -79,36 +71,27 @@
 		}
 	}
 	onMount(loadAvatar);
-	// Refresh the photo each time the menu opens, so a new upload shows up here too.
 	$effect(() => {
 		if (open) void loadAvatar();
 	});
-	// When the avatar changes elsewhere (the settings page bumps `avatarSignal`),
-	// pull the fresh photo in right away instead of waiting for the next open.
 	$effect(() => {
 		const v = avatarSignal.version;
 		if (!v) return;
 		void loadAvatar();
 	});
 
-	// Whether a profile exists drives the "Recreate schedule" row's visibility.
-	// A network/error blip leaves the previous answer untouched rather than
-	// hiding a valid action.
 	async function refreshProfilePresence() {
 		try {
 			hasProfile = !!(await loadProfile());
 		} catch {
-			// Keep the last-known answer on a transient failure.
+			// A blip leaves the previous answer alone rather than hiding a valid row.
 		}
 	}
 	onMount(refreshProfilePresence);
-	// Re-check when the menu opens so a freshly-completed onboarding reveals it.
 	$effect(() => {
 		if (open) void refreshProfilePresence();
 	});
 
-	// Unacknowledged ("sent") reminder/nudge count — badges the To-dos row + the
-	// trigger avatar. Refreshed on login + every 90s, reset on logout.
 	async function loadReminderCount() {
 		try {
 			const rs = await api.getReminders();
@@ -118,8 +101,8 @@
 		}
 	}
 	$effect(() => {
-		// On-device reminders live in the embedded db, so the badge should count
-		// them too — only a truly signed-out remote session has nothing to show.
+		// On-device reminders live in the embedded db and count too; only a truly
+		// signed-out remote session has nothing to show.
 		if (!isLoggedInOrLocal()) {
 			reminderCount = 0;
 			return;
@@ -129,9 +112,9 @@
 		return () => clearInterval(id);
 	});
 
-	// The account menu as native sheet rows (iOS/Android), rendered by the shared
-	// ResponsiveModal. Maps 1:1 to the web `accountMenu` body. Reactive so the sheet
-	// re-presents when the avatar, reminder count or health status change.
+	// The same menu as native sheet rows, mapping 1:1 to the web `accountMenu` body
+	// below — the two must stay in step. Reactive, so the sheet re-presents when the
+	// avatar, the reminder count or the health status changes.
 	const accountRows = $derived.by<NativeSheetRow[]>(() => {
 		const rows: NativeSheetRow[] = [
 			{
@@ -170,7 +153,6 @@
 				rows.push({ id: 'health', label: 'Health details', sfSymbol: 'heart' });
 		}
 		rows.push({ id: 'settings', label: 'Settings', sfSymbol: 'gearshape' });
-		// Only when there's a profile to rebuild from (see hasProfile).
 		if (hasProfile)
 			rows.push({ id: 'recreate', label: 'Recreate schedule', sfSymbol: 'arrow.clockwise' });
 		rows.push(
@@ -191,10 +173,8 @@
 		return rows;
 	});
 
-	// A native account-sheet row was tapped. Close the sheet first; secondary
-	// sheets (recreate, the health prompt) can't present while the account sheet
-	// is still dismissing, so defer those a beat. Plain navigations are safe
-	// immediately.
+	// A secondary sheet cannot present while the account sheet is still dismissing, so
+	// those are deferred a beat; plain navigations are safe immediately.
 	function onAccountRow(rowId: string) {
 		open = false;
 		const afterDismiss = (fn: () => void) => setTimeout(fn, 350);
@@ -218,10 +198,10 @@
 				void logout();
 				break;
 			case 'health-connect':
-				// HealthKit's authorization prompt is presented by the SYSTEM, not
-				// through our plugin's sheet sequencing, so it silently no-ops if it
-				// fires while the account sheet is still dismissing. Give it a longer
-				// beat than the other deferrals (which present OUR sheets safely).
+				// HealthKit's authorization prompt is presented by the SYSTEM rather than
+				// through our plugin's sheet sequencing, so it silently no-ops if it fires
+				// while the account sheet is still dismissing — hence the longer beat than
+				// the deferrals above.
 				setTimeout(() => void connectHealth(), 650);
 				break;
 			case 'health-setup':
@@ -231,7 +211,6 @@
 		}
 	}
 
-	// ── Health insights (native mobile only — health.visible gates it) ──────
 	let insightProfile = $state<OnboardingProfile | null>(null);
 	let insights = $state<HealthInsight[]>([]);
 	const insightIcons = {
@@ -243,8 +222,8 @@
 		alarm: AlarmClock
 	} as const;
 
-	// Recompute on every open: the rules are time-gated (morning slow-start,
-	// evening wind-down), so a stale list from hours ago would mislead.
+	// Recomputed on every open: the rules are time-gated, so a list from hours ago
+	// would mislead.
 	$effect(() => {
 		if (!open || health.status !== 'connected') return;
 		void (async () => {
@@ -295,24 +274,19 @@
 	}
 	async function logout() {
 		open = false;
-		// auth.logout() can reject in on-device mode (there's no remote session to
-		// end, so the sign-out request fails) — but its `finally` has already cleared
-		// the local token/session, which on native resets the connection. Navigate
-		// regardless, so logout always lands on the login funnel instead of leaving a
-		// signed-out screen with no nav.
+		// `auth.logout()` rejects in on-device mode — there is no remote session to
+		// end — but its `finally` has already cleared the local token, so navigate
+		// regardless rather than leaving a signed-out screen with no nav.
 		try {
 			await auth.logout();
 		} catch {
 			/* session already cleared in logout()'s finally; fall through to navigate */
 		}
-		// Go straight to the login root, NOT '/'. Clearing the session flips
-		// auth.isLoggedIn, and the Today page reacts to that by navigating to
-		// /login itself; a competing goto('/') here fired second and ABORTED that
-		// redirect, stranding logout on '/' with the today loader (view='auth') and
-		// no re-mount to retry. Targeting /login makes both navigations agree, so
-		// logout always lands on the login screen (native aliases /login → its
-		// /welcome funnel), from any page. replaceState so Back can't return to the
-		// signed-in view.
+		// The login root, NOT '/'. Clearing the session flips `auth.isLoggedIn` and
+		// Today navigates to /login on its own; a competing goto('/') lands second and
+		// ABORTS that redirect, stranding logout on the today loader with no re-mount
+		// to retry. Both navigations have to agree. (Native aliases /login to its
+		// /welcome funnel.)
 		void goto(resolve('/login'), { replaceState: true });
 	}
 
@@ -322,7 +296,7 @@
 			await api.recreateSchedule();
 			confirmOpen = false;
 			toast.success('Schedule recreated from your profile.');
-			// Reload onto Today so the fresh schedule is shown immediately.
+			// A full reload, so every surface reads the new schedule.
 			window.location.href = '/';
 		} catch {
 			toast.error("Couldn't recreate your schedule.");
@@ -332,9 +306,7 @@
 	}
 </script>
 
-<!-- The account-menu body — shared by the web bottom sheet / dialog and (on
-     iOS/Android) ignored in favour of natively-rendered `accountRows`. Reader &
-     Reminders live here now that they're no longer in the bar. -->
+<!-- Ignored on iOS/Android in favour of the native `accountRows` above. -->
 {#snippet accountMenu()}
 	<div class="flex items-center gap-3 px-2 py-1.5">
 		<Avatar.Root class="size-9">
@@ -387,7 +359,6 @@
 
 	{#if health.visible}
 		{#if health.status === 'available'}
-			<!-- One warm invitation; declining leaves no trace. -->
 			<button
 				type="button"
 				onclick={connectHealth}
@@ -417,7 +388,6 @@
 			</button>
 			<div class="my-1 border-t"></div>
 		{:else if health.status === 'connected' && insights.length}
-			<!-- Sleep debt + up to two time-aware nudges, computed on-device. -->
 			<div class="space-y-1.5 px-2 py-1.5">
 				{#each insights as insight, i (insight.id)}
 					{@const Icon = insightIcons[insight.icon]}
@@ -492,10 +462,6 @@
 	{/if}
 {/snippet}
 
-<!-- The account menu — one adaptive surface for every platform: a native
-     liquid-glass / Material sheet on iOS & Android, a web bottom sheet on
-     phones, a dialog on desktop. Always mounted; the nav triggers open it via
-     `bind:open`. -->
 <ResponsiveModal
 	bind:open
 	id="account"
@@ -515,8 +481,6 @@
 	description="This rebuilds your standing schedule from your current commitments, goals and amenities. It clears upcoming day-by-day changes and any custom edits — past days are untouched. There's no undo."
 	class="sm:max-w-md"
 >
-	<!-- AlertDialog semantics: the irreversible action carries the destructive
-	     weight, and Cancel is the safe, plain default. -->
 	<div class="flex justify-end gap-2 px-2 pt-3">
 		<Button type="button" variant="outline" disabled={busy} onclick={() => (confirmOpen = false)}>
 			Cancel

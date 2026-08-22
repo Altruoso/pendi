@@ -77,8 +77,6 @@ export interface BalanceCardSpec {
   note?: string;
 }
 
-// ── Vertical rhythm ─────────────────────────────────────────────────────────
-
 const WIDTH = 400;
 const PAD_X = 20;
 const PAD_Y = 18;

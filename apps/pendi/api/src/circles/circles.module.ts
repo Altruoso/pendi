@@ -5,12 +5,7 @@ import { CirclesService } from './circles.service';
 import { HangoutsPoller } from './hangouts.poller';
 import { NotificationsModule } from '../notifications/notifications.module';
 
-/**
- * Circles, invites (email + accept-later), open-hours sharing, and hangouts.
- * Repositories + MAIL_SENDER come from the global DbModule / MailModule;
- * PlansModule supplies PlansService + the shared AvailabilityService;
- * NotificationsModule pushes circle invites to existing users.
- */
+/** Circles, invites, open-hours sharing and hangouts. */
 @Module({
   imports: [PlansModule, NotificationsModule],
   controllers: [CirclesController],

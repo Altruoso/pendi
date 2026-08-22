@@ -1,7 +1,6 @@
 <script lang="ts">
-	// The Apple logo mark, kept undistorted. Colour comes from `currentColor`
-	// so callers set it via text-* classes (Apple's guidelines allow the mark
-	// in a single colour that contrasts with the button surface).
+	// `currentColor`, so callers set it with text-* classes: Apple's guidelines allow
+	// the mark in a single colour that contrasts with the button surface.
 	let { class: className = 'size-5' }: { class?: string } = $props();
 </script>
 

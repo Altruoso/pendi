@@ -1,9 +1,6 @@
 <script lang="ts">
-	/**
-	 * The project health chip — a comfort cue, never an alarm (docs/PROJECTS.md
-	 * fever zones). Warm labels, calm colors, no reds: "behind" is an honest
-	 * amber nudge toward the three levers, not a failure state.
-	 */
+	/** A comfort cue, never an alarm (docs/PROJECTS.md fever zones) — hence no reds
+	 *  anywhere in the map below. */
 	import type { ProjectHealth } from '@pendi/types';
 
 	let { health }: { health: ProjectHealth } = $props();

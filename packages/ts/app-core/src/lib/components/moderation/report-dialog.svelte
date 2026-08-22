@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Shared "Report" dialog for messages, users, and circles. Submits to the
-	// moderation API, where reports queue for staff review in the admin console.
+	// Shared "Report" dialog for messages, users and circles. Reports queue for
+	// staff review in the admin console.
 	import { toast } from 'svelte-sonner';
 	import { REPORT_REASON_LABELS, ReportReason, type ReportTargetKind } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
@@ -34,8 +34,8 @@
 	let note = $state('');
 	let submitting = $state(false);
 
-	/** Said the moment the note runs long — so a paste that overshoots is
-	 *  answered here, not by a 400 the toast can only call "please try again". */
+	/** Said the moment the note runs long, so a paste that overshoots is answered
+	 *  here rather than by a 400 the toast can only call "please try again". */
 	const noteError = $derived(reportNoteError(note));
 
 	async function submit() {
@@ -61,9 +61,6 @@
 	}
 </script>
 
-<!-- An input surface — a reason and free-text details — so it gets the
-     platform-aware shell (bottom sheet on a phone, centered dialog on a
-     desktop) rather than a bare Dialog, per AI.md. -->
 <ResponsiveModal
 	bind:open
 	{title}
@@ -84,11 +81,10 @@
 		</div>
 		<div class="space-y-1.5">
 			<Label for="report-note">Details (optional)</Label>
-			<!-- No `maxlength`: a hard stop is invisible while typing and on a paste
-			     it is silent truncation — and a report is the last place to quietly
-			     drop the end of what someone wrote. `reportNoteError` keeps the
-			     schema's ceiling instead, and says so while the words are still
-			     editable. -->
+			<!-- No `maxlength`: a hard stop is invisible while typing and silent
+			     truncation on a paste, and a report is the last place to quietly drop
+			     the end of what somebody wrote. `reportNoteError` keeps the schema's
+			     ceiling instead. -->
 			<Textarea
 				id="report-note"
 				bind:value={note}
@@ -102,8 +98,8 @@
 		</div>
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-			<!-- Disabled only with the reason for it on screen directly above — the
-			     ceiling is a fact the person can act on, never a dead control. -->
+			<!-- Disabled only with the reason for it on screen directly above, never a
+			     dead control. -->
 			<Button type="button" disabled={!reason || submitting || !!noteError} onclick={submit}>
 				{submitting ? 'Sending…' : 'Submit report'}
 			</Button>

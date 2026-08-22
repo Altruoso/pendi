@@ -92,8 +92,7 @@
 	} from '$lib/events.js';
 	import { planSignal } from '$lib/plan-signal.svelte.js';
 
-	// 'auth' = checking session (or redirecting a guest to /login); then the
-	// logged-in / on-device states.
+	// 'auth' is the session CHECK, not a signed-in state.
 	type View = 'auth' | 'no-profile' | 'loading' | 'ready' | 'error' | 'offline';
 	let view = $state<View>('auth');
 	let plan = $state<GeneratedDayPlan | null>(null);
@@ -102,20 +101,15 @@
 
 	const tz = getLocalTimeZone();
 	const todayDate = today(tz);
-	// The day whose schedule we're viewing — navigable into the past and future.
 	let selectedDate = $state<CalendarDate>(todayDate);
 	const dateStr = $derived(selectedDate.toString());
 	let offerOpen = $state(false);
-	// The date picker popover behind the centered day label.
 	let calOpen = $state(false);
 	const isToday = $derived(selectedDate.compare(todayDate) === 0);
-	// A live "what's happening" read for the Your-day preview — recomputed each
-	// minute (minuteTick) so now/next stays honest without a plan refresh. Instant
-	// comparison, so it's timezone-safe. Today only; null on past/future days.
 	const clockOf = (iso: string) => formatClock(iso.slice(11, 16));
 	// Blocks carry wall-clock-on-the-day times (the app reads `iso.slice(11,16)`,
-	// not the instant — see EventDetails/DayTimeline), so compare minutes-of-day
-	// against the current wall clock, NOT Date.now() instants.
+	// not the instant), so compare minutes-of-day against the current wall clock,
+	// NEVER Date.now() instants.
 	const blockMin = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
 	const nowMin = $derived.by(() => {
 		void minuteTick;
@@ -130,9 +124,7 @@
 				.sort((a, b) => blockMin(a.start) - blockMin(b.start))[0] ?? null
 		);
 	});
-	// "in 40 min" / "in 2h" — the arithmetic the user would otherwise do at every
-	// glance. Rides nowMin, so the minute tick keeps it honest; null under a
-	// minute out (the absolute clock alone beats "in 0 min").
+	// Null under a minute out: the absolute clock alone beats "in 0 min".
 	const upNextIn = $derived.by(() => {
 		if (!upNextBlock) return null;
 		const d = blockMin(upNextBlock.start) - nowMin;
@@ -143,15 +135,11 @@
 	 * The "Up next" card's copy, RESOLVED BY REGISTER here rather than left for
 	 * each consumer to defend against.
 	 *
-	 * A `window` block wears no clock — and "in 40 min" is a start time in
-	 * relative clothing, so it goes with it: Tonietto & Malkoc's Study 4 found a
-	 * start time ALONE sufficient to cost real enjoyment, and a countdown to one
-	 * is the same claim said twice (docs/WELLBEING_EVIDENCE.md §4.2). It says
-	 * WHERE in the day instead, and how long the thing takes.
-	 *
-	 * Fixed at the source so nothing downstream inherits the leak: `startLabel`
-	 * is typed `string`, so any future consumer that renders it without checking
-	 * the register would have printed a clock time for a leisure block.
+	 * A `window` block wears no clock, and "in 40 min" is a start time in relative
+	 * clothing, so it goes with it — a start time ALONE costs real enjoyment
+	 * (docs/WELLBEING_EVIDENCE.md §4.2). Fixed at the source because `startLabel`
+	 * is typed `string`: a consumer that rendered it without checking the register
+	 * would print a clock time for a leisure block.
 	 */
 	const upNextLabels = $derived.by(() => {
 		const b = upNextBlock;
@@ -161,40 +149,28 @@
 		}
 		const start = blockMin(b.start);
 		// A block unfolded past midnight ends at a SMALLER minute-of-day than it
-		// starts; without this the window would be zero-length and the duration a
-		// lie. The engine's own currency for a late night is unfolded minutes.
+		// starts; without this the window is zero-length and the duration a lie.
 		let end = blockMin(b.end);
 		if (end < start) end += 1440;
 		const nominal = { start, end };
-		// No `bounds`: this is a phrase, not geometry, and a hardcoded 0..1440
-		// ceiling is exactly what would clip an unfolded late-night window.
+		// No `bounds`: this is a phrase, not geometry, and a hardcoded 0..1440 ceiling
+		// is exactly what would clip an unfolded late-night window.
 		return { startLabel: windowLabel(nominal, windowFor(nominal)), inLabel: null };
 	});
 
-	/**
-	 * Simple Today: the day's timeline IS the page, with no widget board behind it.
-	 *
-	 * Read live off prefs (not captured once), so flipping the setting takes effect
-	 * the moment you come back to this tab. The saved board is untouched either way
-	 * — `dashboards` still adopts + syncs below, so switching back finds the exact
-	 * arrangement the user left.
-	 */
+	// Read live off prefs rather than captured once, so flipping the setting takes
+	// effect on return to this tab. The saved board is untouched either way.
 	const simple = $derived(prefs.current.todayView === 'simple');
 
-	// Widgets own their detail PAGE; the app routes to it via a `?w=<type>` query
-	// param so the board↔detail swap is a real navigation (the layout's onNavigate
-	// wraps it in a View Transition — board leaves the DOM, detail takes its place,
-	// the shared `view-transition-name` element morphs). URL-addressable + back-button
-	// friendly. The board's tiles call `onOpen` (wired to openWidgetDetail per type).
+	// A `?w=<type>` query param, so the board↔detail swap is a real navigation:
+	// URL-addressable, back-button friendly, and the layout's onNavigate can wrap
+	// it in a View Transition.
 	const activeDetailType = $derived(page.url.searchParams.get('w'));
 	/**
-	 * `?w=` addresses a WIDGET's detail, so it only means anything where the board
-	 * is. In Simple Today there are no widgets on screen: a stale or shared `?w=`
-	 * (or the projects tab's `?d=…&w=your-day&focus=` deep link) would otherwise
-	 * open a surface the user has no way back from — the board it closes to isn't
-	 * being rendered. It falls through to the timeline instead, which is already
-	 * the page, and `?focus=` still lands on the right block through
-	 * `dayView.focusRequest` below.
+	 * `?w=` addresses a WIDGET's detail, so it means nothing where the board is not.
+	 * In Simple Today a stale or shared one would open a surface with no way back —
+	 * the board it closes to is not being rendered — so it falls through to the
+	 * timeline, which is already the page.
 	 */
 	const ActiveDetail = $derived(
 		!simple && activeDetailType ? (widgetType(activeDetailType)?.detail ?? null) : null
@@ -212,9 +188,8 @@
 		void goto(`${u.pathname}${u.search}`, { keepFocus: true, noScroll: true });
 	}
 
-	// The journal compose surface is another URL-addressable state (`?journal=<date>`),
-	// rendered full-screen over the hidden board exactly like a widget detail — same
-	// View-Transition crossfade, same back-button behaviour, no board re-mount.
+	// Another URL-addressable state, rendered over the hidden board exactly like a
+	// widget detail.
 	const activeJournalDate = $derived(page.url.searchParams.get('journal'));
 	function openJournal(date: string) {
 		const u = new URL(page.url);
@@ -229,28 +204,22 @@
 		void goto(`${u.pathname}${u.search}`, { keepFocus: true, noScroll: true });
 	}
 
-	// A reader item opened from the "This day" widget — shown in the article sheet
-	// (read here, with an "Open original" action) rather than jumping to the publisher.
 	let articleItem = $state<FeedItem | null>(null);
 
-	// A tree grown in THIS browser for the native app (the mobile web handoff):
-	// saved to the library, but its widget belongs on the phone's board — this
-	// item id drives the "Return to Pendi" card that deep-links it back.
+	// A tree grown in THIS browser FOR the native app: saved to the library, but its
+	// widget belongs on the phone's board, so this id drives the return card.
 	let treeReturn = $state<string | null>(null);
 
-	// Cross-surface requests to reveal the timeline focused on a block — the Wellbeing
-	// detail's "Show on timeline", or a freshly planned reach row — bump a monotonic
-	// counter the your-day detail watches (ctx.dayView.focusRequest) AND route to it.
+	// A monotonic counter the your-day detail watches (ctx.dayView.focusRequest).
 	let timelineFocus = $state<{ uid: string; n: number } | null>(null);
 	function focusBlockOnTimeline(uid: string) {
 		timelineFocus = { uid, n: (timelineFocus?.n ?? 0) + 1 };
-		// Simple Today already IS the timeline — routing to `?w=your-day` there
-		// would push a history entry that changes nothing on screen and leaves a
-		// back-button step that appears to do nothing.
+		// Simple Today already IS the timeline, so routing would push a history
+		// entry that changes nothing and leaves a back step that appears to do nothing.
 		if (!simple) openWidgetDetail('your-day');
 	}
-	// Reach rows aren't placed yet: drop a reversible one-time block at a sensible
-	// time, rebuild so it exists in the plan, then transition in focused on it.
+	// Reach rows aren't placed yet: drop a reversible one-time block, rebuild so it
+	// exists in the plan, then transition in focused on it.
 	async function planAndFocus(prefill: {
 		title: string;
 		kind: TimeKind;
@@ -262,10 +231,9 @@
 				title: prefill.title,
 				kind: prefill.kind,
 				activityType: prefill.activityType,
-				// The seeding entity's register has to reach the saved block. A
-				// block placed without natures reads as unstated, and the absent
-				// case resolves to a clock — so planning a leisure-register
-				// project from a recommender row would stamp a start time on it.
+				// The seeding entity's register has to reach the saved block: a block
+				// placed without natures reads as unstated, and the absent case resolves
+				// to a clock — stamping a start time on a leisure-register project.
 				...(prefill.natures?.length ? { natures: prefill.natures } : {}),
 				start: hhmm(defaultAddMin()),
 				durationMin: 60
@@ -277,8 +245,6 @@
 			toast.error("Couldn't add that just now.");
 		}
 	}
-	// The single-cycle donut model for the viewed day — the home widget, the
-	// detail, and the day-open companion all read from it.
 	const dayModel = $derived.by(() => {
 		if (view !== 'ready' || !plan?.balance || !profile) return null;
 		try {
@@ -296,43 +262,31 @@
 		}
 	});
 
-	// The focus-timer dialog the to-dos widget reaches for via ctx (the widgets
-	// package stays pure — the app owns the Pomodoro and the live-timer store it
-	// draws; the server records the finished run).
+	// The widgets package stays pure, so the app owns the Pomodoro and its store.
 	let pomoOpen = $state(false);
 	let pomoTodo = $state<Todo | null>(null);
 
-	// The "Ask Pendi to plan" route the your-day detail links to — the AI is the
-	// optional fast path beside the manual "Add event" door. It lands on the
-	// Life tab, whose default Pendi sub-tab consumes the ?draft= prefill.
+	// The AI is the optional fast path beside the manual "Add event" door. Lands on
+	// the Life tab, whose default Pendi sub-tab consumes the ?draft= prefill.
 	const planDraftHref = $derived(
 		`/life?draft=${encodeURIComponent(
 			`Suggest how to best spend my free time ${isToday ? 'today' : `on ${dateStr}`} — look at my open gaps and what I've been wanting to make time for.`
 		)}`
 	);
 
-	// What the widget board threads into every widget (none refetch the plan).
-	// app-core owns the singletons, so it builds the app-specific slices (clock
-	// preference, measured health, the to-do plate + its actions) here.
+	// app-core owns the singletons, so the app-specific slices are built here. No
+	// widget refetches the plan.
 	/**
 	 * The static-asset cache epoch, read once and handed to every widget.
 	 *
-	 * Widgets that build a url for a MUTABLE static asset (the tree's bark and
-	 * foliage textures) stamp it, so an admin bumping the epoch changes the cache
-	 * KEY and browsers holding a week-old copy fetch again. Without it a texture
-	 * whose bytes change under the same name is invisible to them until
-	 * `max-age=604800` expires, and no redeploy or CDN purge reaches it.
+	 * Widgets stamp it onto urls for MUTABLE static assets, so an admin bumping the
+	 * epoch changes the cache KEY: without it a texture whose bytes change under the
+	 * same name stays invisible until `max-age=604800` expires, and no redeploy or
+	 * CDN purge reaches it.
 	 *
-	 * Best-effort and non-blocking: undefined leaves urls exactly as they are, so
-	 * an unreachable host or a server too old to serve `/config/assets` costs
-	 * nothing but the bust.
-	 *
-	 * Every mode answers this one, on-device included — its adapter returns an
-	 * empty config, because a device loads those textures out of its own app
-	 * bundle rather than from an origin that stamps a week of `max-age` on them,
-	 * so there is nothing there to bust. Hence no mode check: asking is always
-	 * valid, and the one try/catch covers both a rejected promise and a throw on
-	 * the call itself.
+	 * Best-effort: `undefined` leaves urls exactly as they are. Every mode answers
+	 * this one — on-device returns an empty config, since a device loads those
+	 * textures from its own bundle — so there is no mode check to make.
 	 */
 	let assetVersion = $state<number | undefined>(undefined);
 	onMount(async () => {
@@ -343,18 +297,16 @@
 		}
 	});
 
-	/** Whether comparisons are a thing this profile can have at all — the same gate
-	 *  the Life › You trackers listing uses, for the same reason: a standalone
-	 *  profile has nobody to compare with, so the question is never asked rather
-	 *  than asked and answered "none". */
+	/** The same gate the Life › You trackers listing uses: a standalone profile has
+	 *  nobody to compare with, so the question is never asked rather than asked and
+	 *  answered "none". */
 	const canCompare = $derived(runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted');
 
 	const widgetCtx = $derived.by(
 		(): WidgetContext => ({
-			// Never hand widgets a plan for a DIFFERENT day: while a day switch is
-			// in flight the held plan is the PREVIOUS date's, and stale content
-			// rendered as the new day reads as "same schedule" (wrong). Null +
-			// planLoading makes every plan-consuming widget show its own loader.
+			// Never hand widgets a plan for a DIFFERENT day: while a day switch is in
+			// flight the held plan is the PREVIOUS date's, and stale content rendered
+			// as the new day reads as "same schedule". Null + planLoading instead.
 			plan: plan && plan.date === dateStr ? plan : null,
 			profile,
 			date: dateStr,
@@ -385,43 +337,31 @@
 					return projectsData.steps;
 				}
 			},
-			// `config` is replaced per-placement by the board; this is just the
-			// shared default. `resolveMedia` lets the Showcase widget turn its
-			// stored item id into a cacheable url (the package can't reach `api`).
+			// Replaced per-placement by the board; this is the shared default.
 			config: {},
 			resolveMedia: (id) => mediaLibrary.resolve(id),
 			resolveTree: (id) => treeLibrary.resolve(id),
 			resolveTreeState: (id) => treeState.resolve(id),
 			updateTreeState: (id, patch) => treeState.update(id, patch),
-			// Trackers (the heatmap widget's shared data source) — one live series
-			// per tracker id across every placement.
 			resolveTracker: (id) => trackerState.resolve(id),
 			listTrackers: () => trackerState.list(),
 			createTracker: (input) => trackerState.create(input),
 			updateTracker: (id, patch) => trackerState.updateMeta(id, patch),
 			deleteTracker: (id) => trackerState.remove(id),
 			// The tracker widget's config edits the tracker's own goal, and a bound
-			// tracker sends that goal to everyone in the comparison it is bound to.
-			// That editor carries no comparison context of its own, so hand it the
-			// count and it says so beside the field — the same port the Life › You
-			// trackers listing wires to the same reading.
+			// tracker sends that goal to everyone in its comparison — so the editor,
+			// which carries no comparison context, is handed the count to say beside
+			// the field.
 			//
 			// Read INSIDE the call, never beside it: `comparisons.list()` starts the
-			// lazy first fetch, so evaluating it on Today's own setup path — a plain
-			// `const` next to this ctx — would ask every Today load for a list only
-			// the tracker editor ever reads. (A `$derived` would defer it just as
-			// well, being pull-based; the closure is simply the smaller way to say
-			// it, and it keeps the fetch owned by the surface that needs it.)
-			// Behind `canCompare` a standalone profile answers 0 without asking —
-			// that is a fact there and not a guess, since it has no friends, circles
-			// or comparisons for a tracker to be bound into.
+			// lazy first fetch, so a plain `const` here would ask every Today load for
+			// a list only the tracker editor reads. Behind `canCompare` a standalone
+			// profile answers 0 without asking, which is a fact there and not a guess.
 			countTrackerComparisons: (id) =>
 				canCompare ? (boundTrackerCounts(comparisons.list(), auth.user?.id ?? '').get(id) ?? 0) : 0,
 			logTracker: (id, date, delta) => trackerState.bump(id, date, delta),
 			setTrackerCount: (id, date, value) => trackerState.setCount(id, date, value),
 			setTrackerData: (id, data) => trackerState.setData(id, data),
-			// Ambient-signal (derived) trackers: the series is computed on read from
-			// the tracker's signal spec; groups are reusable member collections.
 			getTrackerSeries: (id, from, to) => trackerState.series(id, from, to),
 			listTrackerSignals: () => api.listTrackerSignals(),
 			listSignalRefs: (system) => trackerState.signalRefs(system),
@@ -430,17 +370,15 @@
 			updateTrackerGroup: (id, patch) => trackerState.updateGroup(id, patch),
 			deleteTrackerGroup: (id) => trackerState.removeGroup(id),
 			getBalanceHistory: (from, to) => api.getBalanceHistory(from, to),
-			// The weather tile's extra places. The HOME reading is not fetched here —
-			// it rides in on the plan like it always has — so this only ever fires for
-			// a place someone added, and only for the page they are looking at.
+			// Extra places only. The HOME reading rides in on the plan, so this fires
+			// only for a place someone added, on the page they are looking at.
 			weatherAt: (place, date) => api.weatherAt(place, date),
-			// The same geocoding the settings location field uses, so the config's
-			// picker and the profile's picker cannot disagree about what a place is.
+			// The same geocoding the settings location field uses, so the config's picker
+			// and the profile's picker cannot disagree about what a place is.
 			searchPlaces: async (q) => (await api.placesAutocomplete(q)).candidates,
 			fetchAsset: (url) => runtime.assetBytes(url),
-			// The "server methodology" each widget's OWN config UI calls (the Showcase
-			// + Tree pickers): list/upload/delete + open the studio. Presign/upload and
-			// cache coherence stay here; the picker surface lives with the widget.
+			// Presign/upload and cache coherence stay here; the picker surface lives with
+			// the widget.
 			library: {
 				list: (kinds) => api.listLibraryItems(kinds),
 				uploadMedia: async (file, onProgress) => {
@@ -455,14 +393,10 @@
 				},
 				openTreeStudio: (opts) => void openTreeStudio(opts)
 			},
-			// Wellbeing-detail capabilities: rhythm rows + cross-surface nav/placement
-			// (the page still owns the timeline + the schedule mutation).
 			rhythmNudge: prefs.current.rhythmNudge,
 			getRhythms: () => api.getRhythms(),
 			focusBlock: (uid) => focusBlockOnTimeline(uid),
-			// Deep-link into a project's own surface — the same shape
-			// event-details.svelte and the notification router already use. A named
-			// step lands the timeline ON that step, which is the whole reason the
+			// A named step lands the timeline ON that step, which is the whole reason the
 			// contract carries `stepId`.
 			openProject: (ref) => {
 				const step = ref.stepId ? `&s=${encodeURIComponent(ref.stepId)}` : '';
@@ -476,9 +410,7 @@
 				const b = plan?.blocks.find((x) => x.uid === uid);
 				if (b) commitRemove(b);
 			},
-			// "This day" digest capabilities — app-owned reads (the package can't reach
-			// the API client), plus the journal doorway that routes to the full-screen
-			// compose surface. resolveJournal maps the store entry to a compact summary.
+			// App-owned reads: the widgets package cannot reach the API client.
 			getReminders: () => api.getReminders(),
 			getReleases: (from, to) => api.getReleases(from, to),
 			getFeedItems: (opts) => api.getFeedItems(opts),
@@ -494,19 +426,14 @@
 			},
 			openJournal: (date) => openJournal(date),
 			openFeedItem: (item) => (articleItem = item),
-			// Skip the AI call entirely when the hosted user isn't AI-entitled — the
-			// widget already falls back to its warm lines on a null (AI is a feature,
-			// never a gate). Local/BYOK stays entitled, so it still asks.
+			// Skipped entirely when a hosted user isn't AI-entitled — the widget falls
+			// back to its warm lines on a null (AI is a feature, never a gate).
 			generateMotivation: (opts) =>
 				subscription.aiEntitled ? api.generateMotivation(opts) : Promise.resolve(null),
 			refreshPlan: (opts) => refreshQuiet(false, opts?.force ?? false),
-			// The your-day widget OWNS the full timeline detail; the app keeps the
-			// engine/health derivations (energy curve, bedtime/melatonin/groggy), the
-			// schedule mutations, and the EventEditor/EventDetails/OfferFreeTime modals,
-			// and hands them over as a ready view-model the widget just renders.
-			// Same date guard as ctx.plan above: while a day switch is in flight
-			// the held plan is the PREVIOUS date's, and the your-day detail must
-			// see empty blocks + planLoading, never yesterday rendered as today.
+			// The your-day widget owns the full timeline detail; the app keeps the engine
+			// derivations, the schedule mutations and the modals, and hands over a ready
+			// view-model. Same date guard as ctx.plan above.
 			dayView: (() => {
 				const dayPlan = plan && plan.date === dateStr ? plan : null;
 				return {
@@ -541,17 +468,14 @@
 					wakeOverride: dayPlan?.wakeOverride,
 					standingWake: profile?.wake,
 					focusRequest: timelineFocus ?? undefined,
-					// The day's unanswered clashes travel WITH the blocks so the timeline
-					// can mark the ones involved, and tapping a marker comes back here to
-					// open the resolution sheet on that exact clash. Empty when the plan
-					// carries none AND when the conflict pass never ran: the widget marks
-					// nothing either way, and neither state claims the day is clean.
+					// Empty when the plan carries none AND when the conflict pass never ran:
+					// the widget marks nothing either way, and neither state may claim the
+					// day is clean.
 					conflicts: dayPlan ? openConflicts : [],
 					resolveConflict: (conflictId?: string) => openConflictSheet(conflictId),
 					offerFreeTime: () => (offerOpen = true),
-					// Only in Simple, where the day-digest widget isn't on screen and this
-					// is journaling's ONLY door. On the board the digest owns it, and two
-					// doors to one surface on the same screen is just clutter.
+					// Only in Simple, where this is journaling's ONLY door. On the board the
+					// digest owns it, and two doors to one surface is clutter.
 					...(simple ? { openJournal: (d: string) => openJournal(d) } : {}),
 					addEvent: (startMin) => openAdd(startMin),
 					editBlock: (block) => openDetails(block),
@@ -583,12 +507,8 @@
 		})
 	);
 
-	// Widget configuration now lives WITH each widget (it renders its own picker
-	// via the board's `configuring` signal + the `library` capability above), so the
-	// page no longer owns picker state or handlers.
-
-	// The home goes full-bleed on a wide dashboard (the shell shows its sidebar);
-	// a viewport floor keeps it centered on small screens.
+	// The home goes full-bleed on a wide dashboard (the shell shows its sidebar); a
+	// viewport floor keeps it centered on small screens.
 	const wideVp = new MediaQuery('(min-width: 768px)');
 	const boardWide = $derived(
 		!simple &&
@@ -597,7 +517,6 @@
 	);
 
 	const dayFmt = new DateFormatter('en', { weekday: 'long', month: 'short', day: 'numeric' });
-	// "Today" / "Tomorrow" / "Yesterday", else the weekday name.
 	const relLabel = $derived.by(() => {
 		const diff = selectedDate.compare(todayDate);
 		if (diff === 0) return 'Today';
@@ -606,13 +525,9 @@
 		return dayFmt.formatToParts(selectedDate.toDate(tz)).find((p) => p.type === 'weekday')!.value;
 	});
 	const fullDate = $derived(dayFmt.format(selectedDate.toDate(tz)));
-	// The date BESIDE the label, with nothing the label already said.
-	//
-	// `relLabel` is "Today"/"Tomorrow"/"Yesterday" — which don't name a weekday —
-	// or the weekday itself. Pairing it with `fullDate` ("Thursday, Jul 30")
-	// therefore printed "Thursday" twice on a day more than one away, on two
-	// stacked lines, in a header whose whole job is three controls. So the detail
-	// carries the weekday only when the label isn't already carrying it.
+	// The date BESIDE the label, carrying the weekday only when `relLabel` is not
+	// already carrying it — otherwise a day more than one away prints its weekday
+	// twice, on two stacked lines, in a header whose whole job is three controls.
 	const dayShortFmt = new DateFormatter('en', {
 		weekday: 'short',
 		month: 'short',
@@ -625,12 +540,8 @@
 	const dateDetail = $derived(
 		(relIsWeekday ? dateOnlyFmt : dayShortFmt).format(selectedDate.toDate(tz))
 	);
-	// The day's greeting, motivational headline, and weather now live in their own
-	// dashboard widgets (Motivator, Weather) instead of crowding the page header —
-	// the board itself carries the day's content, so the top stays a slim date nav.
-
 	// Guards against out-of-order responses when the user navigates quickly: only
-	// the most recent request is allowed to update the view.
+	// the most recent request may update the view.
 	let reqId = 0;
 
 	async function buildDay() {
@@ -665,16 +576,13 @@
 		}
 	}
 
-	// In-place refresh after an edit: deterministic plan only (fast, free) and
-	// NO loading skeleton — the timeline just updates under the cursor.
+	// In-place refresh after an edit: deterministic plan only, and NO loading
+	// skeleton — the timeline just updates under the cursor.
 	//
-	// EVERY mutation goes through here, including saving the event editor. That
-	// one used to call `buildDay`, which is the mount path: it blanks the board
-	// to a skeleton, re-fetches the profile and re-runs health, and on any
-	// failure lands on the bare `error`/`offline` screen with no toast. Adding
-	// an event therefore tore the day down and, when anything went wrong,
-	// showed nothing at all — reported as "form closes, nothing appears".
-	// `buildDay` belongs to mount and date changes; an edit is not either.
+	// EVERY mutation goes through here, the event editor's save included. `buildDay`
+	// is the MOUNT path: it blanks the board to a skeleton, re-fetches the profile,
+	// re-runs health, and on any failure lands on the bare error screen with no
+	// toast. It belongs to mount and date changes; an edit is neither.
 	async function refreshQuiet(refine = false, force = false) {
 		if (!profile) return buildDay();
 		const mine = ++reqId;
@@ -694,8 +602,8 @@
 		}
 	}
 
-	// After an edit settles, a cheap background judge decides whether the day
-	// would benefit from a full AI re-tune — and only ASKS, never just does it.
+	// A cheap background judge decides whether the day would benefit from a full AI
+	// re-tune — and only ASKS, never just does it.
 	let assessSeq = 0;
 	function assessInBackground(change: string) {
 		const mine = ++assessSeq;
@@ -727,7 +635,6 @@
 		assessInBackground(change);
 	}
 
-	// ── Event CRUD ─────────────────────────────────────────────────────────────
 	let editorOpen = $state(false);
 	let editorBlock = $state<PlanBlock | null>(null);
 	let editorStart = $state(540);
@@ -745,8 +652,8 @@
 		const m = hm ? /^(\d{2}):(\d{2})$/.exec(hm) : null;
 		return m ? Number(m[1]) * 60 + Number(m[2]) : null;
 	};
-	// Sensible default for "Add event": now (snapped) on today, mid-morning on
-	// other days — clamped inside the waking window.
+	// Now (snapped) on today, mid-morning on other days — clamped inside the waking
+	// window.
 	function defaultAddMin(): number {
 		const wake = toMin(profile?.wake) ?? 420;
 		const sleep = toMin(profile?.sleep) ?? 1380;
@@ -776,9 +683,8 @@
 		editorOpen = true;
 	}
 
-	// A rhythm "Plan it today" from the Goals tab deep-links here as
-	// /?plan=<label>&kind=&act= — open the Add-Event door prefilled, once, then
-	// strip the params so a refresh doesn't reopen it.
+	// A rhythm "Plan it today" deep-links here as /?plan=<label>&kind=&act= — open
+	// the door prefilled, once, then strip the params so a refresh doesn't reopen it.
 	$effect(() => {
 		if (view !== 'ready' || !plan || planConsumed) return;
 		const label = page.url.searchParams.get('plan');
@@ -792,10 +698,9 @@
 		void goto(resolve('/'), { replaceState: true, keepFocus: true, noScroll: true });
 	});
 	// A project timeline's "See it on your day" deep-links here as
-	// /?d=<date>&w=your-day&focus=<uid>: the ?w= renders the Your-day detail
-	// straight away, and once the day's plan is built this pulses + scrolls
-	// its timeline to the block, then strips the one-shot params (keeping ?w=
-	// so the surface stays open and back-button friendly).
+	// /?d=<date>&w=your-day&focus=<uid>. Once the day's plan is built this pulses and
+	// scrolls to the block, then strips the one-shot params — keeping ?w=, so the
+	// surface stays open and back-button friendly.
 	let focusConsumed = false;
 	$effect(() => {
 		if (view !== 'ready' || !plan || focusConsumed) return;
@@ -805,8 +710,7 @@
 		if (plan.blocks.some((b) => b.uid === f)) {
 			timelineFocus = { uid: f, n: (timelineFocus?.n ?? 0) + 1 };
 		} else {
-			// The linked session isn't on this day's plan (a too-full day
-			// trims; things reflow) — say so instead of landing nowhere.
+			// A too-full day trims, and things reflow — say so instead of landing nowhere.
 			toast.info("That session isn't on this day right now.", {
 				description: 'The plan reflows as things change; the timeline has the current picture.'
 			});
@@ -818,8 +722,8 @@
 		void goto(`${u.pathname}${u.search}`, { replaceState: true, keepFocus: true, noScroll: true });
 	});
 
-	// Tap = read first: the details dialog shows the full text the timeline
-	// clips; Edit is its explicit second step.
+	// Tap = read first: the dialog shows the full text the timeline clips, and Edit
+	// is its explicit second step.
 	let detailsOpen = $state(false);
 	let detailsBlock = $state<PlanBlock | null>(null);
 	function openDetails(block: PlanBlock) {
@@ -828,8 +732,8 @@
 	}
 	const hhmmOf = (min: number) => formatClock(min);
 
-	/** Mark how a block actually went — or unmark it (null): the manual
-	 *  path, mistaken taps included. Chat mirrors it. */
+	/** Mark how a block went, or unmark it with null — the manual path, mistaken
+	 *  taps included. Chat mirrors it. */
 	async function commitOutcome(block: PlanBlock, outcome: 'success' | 'fail' | null) {
 		try {
 			await api.saveOverride({
@@ -850,12 +754,11 @@
 		}
 	}
 
-	// ── Project session blocks are the ideal timeline's hand on the day, so
-	// editing one talks BACK to the project (docs/PROJECTS.md): a resize writes
-	// the step's per-day minute pin (the gantt shows it), a move writes a
-	// position-only override the placer honors, a removal pins the day to 0
-	// (a rest day for the step). Duration truth lives in the pin alone —
-	// never duplicated into an override — so the two surfaces can't drift.
+	// A project session block is the ideal timeline's hand on the day, so editing one
+	// talks BACK to the project (docs/PROJECTS.md): a resize writes the step's per-day
+	// minute pin, a move writes a position-only override, a removal pins the day to 0.
+	// Duration truth lives in the pin ALONE — never duplicated into an override — so
+	// the two surfaces cannot drift.
 	const isProjectUid = (uid: string) => uid.startsWith('project-');
 	function projectRefOf(uid: string) {
 		return projectRefOfUid(
@@ -863,8 +766,8 @@
 			projectsData.items.map((li) => li.project.id)
 		);
 	}
-	/** Resolve a project block's step, loading the projects list on demand —
-	 *  a block can be edited before the fire-and-forget onMount load lands. */
+	/** Loads the projects list on demand: a block can be edited before the
+	 *  fire-and-forget onMount load lands. */
 	async function projectRefFor(uid: string) {
 		let ref = projectRefOf(uid);
 		if (!ref && isProjectUid(uid)) {
@@ -873,9 +776,8 @@
 		}
 		return ref;
 	}
-	/** Write (or clear, with null) a step's per-day minute pin, reading the
-	 *  current pins fresh so concurrent edits on other days survive. Returns
-	 *  the previous value for undo. */
+	/** Reads the current pins FRESH, so concurrent edits on other days survive.
+	 *  Returns the previous value for undo. */
 	async function pinProjectDay(
 		ref: { projectId: string; stepId: string },
 		date: string,
@@ -898,10 +800,9 @@
 	async function commitMove(block: PlanBlock, start: number) {
 		try {
 			if (isProjectUid(block.uid)) {
-				// Position AND the on-screen minutes travel together (WYSIWYG):
-				// the rendered duration may have been slot-trimmed, and a bare
-				// move must not let it spring back to the fill's figure. A pin,
-				// when one exists, still outranks the patched minutes.
+				// Position AND the on-screen minutes travel together (WYSIWYG): the
+				// rendered duration may have been slot-trimmed, and a bare move must not
+				// let it spring back to the fill's figure. A pin still outranks them.
 				await api.saveOverride({
 					date: dateStr,
 					uid: block.uid,
@@ -921,9 +822,8 @@
 			if (isProjectUid(block.uid)) {
 				const ref = await projectRefFor(block.uid);
 				if (ref) {
-					// The new duration becomes the step's pin for this date, so
-					// the project timeline shows exactly what the day holds; if
-					// the position write then fails, the pin rolls back too.
+					// The new duration becomes the step's pin for this date; if the position
+					// write then fails, the pin rolls back too.
 					const { prev } = await pinProjectDay(ref, dateStr, durationMin);
 					try {
 						await api.saveOverride({
@@ -937,8 +837,8 @@
 						throw e;
 					}
 				} else {
-					// The step couldn't be resolved (projects list unavailable):
-					// the override alone still renders exactly what was dragged.
+					// No step (projects list unavailable): the override alone still renders
+					// exactly what was dragged.
 					await api.saveOverride({
 						date: dateStr,
 						uid: block.uid,
@@ -955,19 +855,15 @@
 		}
 	}
 
-	// Quick × on a block: remove from this day, with Undo. One-offs restore by
-	// re-saving their add override; recurring blocks restore by deleting the
-	// exclude override the removal created.
+	// One-offs restore by re-saving their add override; recurring blocks restore by
+	// deleting the exclude override the removal created.
 	async function commitRemove(block: PlanBlock) {
 		const date = dateStr;
 		const fields = fieldsOf(block);
-		// A project session: "not this day" is a message to the timeline too —
-		// the exclude hides the block (written FIRST, so a failed pin never
-		// strands a hidden rest day), then the date pins to 0 so the gantt
-		// shows the day going quiet and the effort reflows. Undo restores the
-		// pin AND the exact position the user saw (the exclude row replaced
-		// any prior position patch, so it is re-written from the rendered
-		// block, not guessed).
+		// For a project session "not this day" is a message to the timeline too. The
+		// exclude is written FIRST, so a failed pin never strands a hidden rest day;
+		// then the date pins to 0. Undo restores the pin AND the exact position the
+		// user saw, re-written from the rendered block rather than guessed.
 		if (isProjectUid(block.uid)) {
 			const projectRef = await projectRefFor(block.uid);
 			try {
@@ -1007,15 +903,13 @@
 			}
 			return;
 		}
-		// Engine suggestions (nap/release/pursuit/practice) are dismissed via an
-		// exclude override, so undo = delete that override — same as recurring.
+		// Engine suggestions are dismissed via an exclude override, so undo = delete
+		// that override, same as recurring.
 		const wasRecurring = block.recurring || ENGINE_SUGGESTED.test(block.uid);
 		try {
 			await removeThisDay(date, block);
-			// Drop the block in place instead of re-expanding: removal is not a
-			// retune, so nothing else on the timeline may move. The exclude is
-			// persisted; the next natural regeneration reflows (and, on today,
-			// never places a suggestion before now).
+			// Drop the block in place instead of re-expanding: removal is not a retune,
+			// so nothing else on the timeline may move.
 			if (plan) plan = { ...plan, blocks: plan.blocks.filter((b) => b.uid !== block.uid) };
 			assessInBackground(`Removed "${block.title}" from the day`);
 			toast.success(`Removed "${block.title}" from this day`, {
@@ -1055,19 +949,15 @@
 		}
 	}
 
-	// ── Clashes the day couldn't settle on its own ────────────────────────────
 	// `plan.conflicts` is structured and deliberately UN-repaired: two things the
-	// engine refused to shuffle because at least one of them isn't Pendi's to
-	// move. ABSENT means the conflict pass didn't run — never "all clear" — so an
-	// absent field and an empty array both render nothing, and neither is read as
-	// a clean bill of health (see GeneratedDayPlan.conflicts).
+	// engine refused to shuffle because at least one isn't Pendi's to move. ABSENT
+	// means the pass didn't run — never "all clear" — so absent and empty both render
+	// nothing, and neither is a clean bill of health (see GeneratedDayPlan.conflicts).
 	let conflictSheetOpen = $state(false);
 	let conflictFocusId = $state<string | undefined>(undefined);
-	// Answers taken in THIS session, suppressed locally the moment they're saved.
-	// The decision is persisted and the generator filters on it, but the plan we
-	// are holding was built before the answer existed; without this the card would
-	// linger until the refetch lands. Cleared on reload, where the server's own
-	// filtering takes over.
+	// Answers taken in THIS session. The decision is persisted and the generator
+	// filters on it, but the plan being held was built before the answer existed, so
+	// without this the card lingers until the refetch lands.
 	let answeredConflicts = $state<string[]>([]);
 	const openConflicts = $derived.by<PlanConflict[]>(() => {
 		const dayPlan = plan && plan.date === dateStr ? plan : null;
@@ -1076,18 +966,16 @@
 		return dayPlan.conflicts.filter(
 			(c) =>
 				!answeredConflicts.includes(c.id) &&
-				// A clash whose blocks have since left the day has nothing to point
-				// at; drop it rather than open a card about blocks that aren't there.
+				// A clash whose blocks have left the day has nothing to point at.
 				c.blockUids.filter((u) => uids.has(u)).length >= 2
 		);
 	});
 	/**
 	 * The header's one line, in the shape of what's actually waiting.
 	 *
-	 * Counts EVERY kind, deliberately. The timeline marks double-bookings only —
-	 * a suspected duplicate is a question about the feed rather than about the day
-	 * and gets no mark there — so this is the one place a duplicate can be raised
-	 * from. Drop a kind here and it becomes unreachable.
+	 * Counts EVERY kind, deliberately. The timeline marks double-bookings only, so
+	 * this is the one place a duplicate can be raised from — drop a kind here and it
+	 * becomes unreachable.
 	 */
 	const conflictSummary = $derived.by(() => {
 		const list = openConflicts;
@@ -1106,16 +994,14 @@
 		conflictFocusId = id;
 		conflictSheetOpen = true;
 	}
-	// Nothing left to answer (the last card was just resolved, or the day moved
-	// on under it): close rather than leave an empty surface open. The sheet keeps
-	// itself open across the other answers so working through three in a row
-	// doesn't mean reopening it three times.
+	// Close rather than leave an empty surface open. The sheet stays open across the
+	// other answers, so working through three in a row isn't three reopenings.
 	$effect(() => {
 		if (!openConflicts.length) conflictSheetOpen = false;
 	});
 
-	/** Record a standing answer about one clash. Permanent by design — it's a
-	 *  statement about the pair, not about this date — so it comes with Undo. */
+	/** Permanent by design — a statement about the PAIR, not about this date — so it
+	 *  comes with Undo. */
 	async function commitConflictDecision(
 		conflict: PlanConflict,
 		resolution: PlanConflictResolution
@@ -1156,12 +1042,11 @@
 	/**
 	 * Take a block off THIS day without touching what it came from.
 	 *
-	 * An imported event needs its own path: it exists only as an IN-MEMORY `add`
-	 * the server never stored, so the ordinary removal's `deleteOverride` would
-	 * delete nothing and the event would come straight back on the next expand.
-	 * An `exclude` is the one signal `externalEventOverrides` reads. It hides the
-	 * mirror; the meeting itself stays exactly where its calendar put it, which is
-	 * the whole point — Pendi is not editing someone else's row.
+	 * An imported event needs its own path: it exists only as an IN-MEMORY `add` the
+	 * server never stored, so the ordinary removal's `deleteOverride` deletes nothing
+	 * and the event returns on the next expand. An `exclude` is the one signal
+	 * `externalEventOverrides` reads. The meeting itself stays where its calendar put
+	 * it — Pendi is not editing someone else's row.
 	 */
 	async function hideForToday(block: PlanBlock) {
 		if (!isExternalEventUid(block.uid)) return commitRemove(block);
@@ -1192,8 +1077,8 @@
 	function goToDay(date: CalendarDate) {
 		selectedDate = date;
 		void buildDay();
-		// Keep the journal surface (when open) on the same day, so stepping days swaps
-		// its editor + context too — the page's nav and the journal stay in lockstep.
+		// Keep the journal surface on the same day, so the nav and the journal stay in
+		// lockstep.
 		if (activeJournalDate) openJournal(date.toString());
 	}
 	const prevDay = () => goToDay(selectedDate.subtract({ days: 1 }));
@@ -1201,8 +1086,7 @@
 	const goToday = () => goToDay(todayDate);
 
 	onMount(async () => {
-		// Deep link onto a specific day (`?d=YYYY-MM-DD`) — how other surfaces
-		// (the project timeline's "see that day") land here already focused.
+		// How other surfaces land here already focused on a day.
 		const d = page.url.searchParams.get('d');
 		if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
 			try {
@@ -1214,10 +1098,8 @@
 		void todosData.load();
 		void projectsData.load();
 		await auth.restore();
-		// Logged out → the product demo IS the front door (first open shows the
-		// app, not a form). On-device (local) mode has no account but is still
-		// "in", so it falls through to load the local profile. Native's /welcome
-		// hub carries the same demo above its account options.
+		// Logged out → the product demo IS the front door. On-device has no account but
+		// is still "in", so it falls through to load the local profile.
 		if (!isLoggedInOrLocal()) {
 			void goto(resolve('/welcome'), { replaceState: true });
 			return;
@@ -1226,33 +1108,29 @@
 			started = true;
 			await buildDay();
 		}
-		// If the user just came back from the Tree Studio, finish the save and plant
-		// it on the dashboard so they see it: fill the widget the studio was launched
-		// from (the usual "configure → grow new" path), else an empty Tree widget,
-		// else drop in a new one. A handoff grown FOR the phone (origin 'app' — the
-		// mobile web handoff runs the studio in the system browser) is only uploaded
-		// here: its widget belongs on the phone's board, so we hand the item id back
-		// via deep link instead of planting it on this browser's board.
+		// Back from the Tree Studio: finish the save and plant it where the studio was
+		// launched from, else an empty Tree widget, else a new one. A tree grown FOR the
+		// phone (origin 'app') is only UPLOADED here — its widget belongs on the phone's
+		// board, so the item id goes back by deep link instead.
 		void consumePendingTree().then(async (saved) => {
 			if (!saved) {
-				// Another page consumed an app-bound handoff and routed here to offer
-				// the return trip (the library page can win the exactly-once take).
+				// Another page can win the exactly-once take and route here to offer the
+				// return trip.
 				const offered = takeTreeReturnOffer();
 				if (offered) {
 					treeReturn = offered;
 					return;
 				}
-				// Native: a deep-linked tree from the browser flow may be stashed, or —
-				// if the user returned without tapping the deep link — a grow may be
-				// pending whose freshly uploaded tree we can find and place.
+				// Native: a deep-linked tree may be stashed, or — if the user returned
+				// without tapping the link — a grow may be pending whose tree we can find.
 				if ((await consumeStashedTreePlacement()) || (await consumePendingGrowFallback()))
 					toast.success('Your new tree is planted on your dashboard.');
 				return;
 			}
 			if (saved.origin === 'app') {
 				treeReturn = saved.item.id;
-				// Best-effort automatic return; on prod Android the App Link opens the
-				// app directly, elsewhere the card below is the reliable path.
+				// Best-effort: on prod Android the App Link opens the app directly,
+				// elsewhere the card below is the reliable path.
 				location.href = treeReturnHref(saved.item.id);
 				return;
 			}
@@ -1261,14 +1139,12 @@
 		});
 	});
 
-	// When signed in, sync the board to the server (the widgets package stays
-	// transport-agnostic — we inject the API client here). Idempotent; local/BYOK/
-	// on-device (no session) stay localStorage-only. The store casts the wire
-	// shape back to its own (size: WidgetSize) — it owns + validated what it saved.
-	// adopt() BEFORE configureSync: the board cache is per-identity, so a new
-	// signup or an account switch on this browser starts from its OWN boards
-	// (fresh defaults for a brand-new account), never the previous identity's —
-	// and the on-device profile keeps a cache of its own across account trips.
+	// The widgets package stays transport-agnostic, so the API client is injected
+	// here. Idempotent; a session-less mode stays localStorage-only.
+	//
+	// adopt() BEFORE configureSync: the board cache is per-identity, so a new signup
+	// or an account switch on this browser must start from its OWN boards, never the
+	// previous identity's.
 	$effect(() => {
 		const u = auth.user;
 		if (u) {
@@ -1282,16 +1158,14 @@
 		}
 	});
 
-	// Logging out flips auth.isLoggedIn, but this page already mounted with a
-	// loaded plan — react to the transition so the day's events don't linger in
-	// the logged-out state (only the nav was clearing before).
+	// This page can already be mounted with a loaded plan when auth.isLoggedIn
+	// flips, so the transition is what stops the day's events lingering.
 	let wasLoggedIn = false;
 	$effect(() => {
 		if (auth.isLoggedIn) {
 			wasLoggedIn = true;
 		} else if (wasLoggedIn) {
-			// Signed out from an active session → back to the login root (never
-			// reached in on-device mode, which has no session to drop).
+			// Never reached in on-device mode, which has no session to drop.
 			wasLoggedIn = false;
 			plan = null;
 			profile = null;
@@ -1301,8 +1175,8 @@
 		}
 	});
 
-	// The chat bumps this after a mutating tool runs — refresh the visible day
-	// in place (no skeleton, no AI call; the chat already made the decisions).
+	// The chat bumps this after a mutating tool runs. No skeleton and no AI call —
+	// the chat already made the decisions.
 	let handledPlanVersion = planSignal.version;
 	$effect(() => {
 		const v = planSignal.version;
@@ -1312,9 +1186,8 @@
 		}
 	});
 
-	// Fresh device-health data landed (a workout/nap was just logged, or the
-	// first read finished after the plan rendered) — quietly re-predict the
-	// day so the curve and any nap suggestion reflect reality on their own.
+	// Fresh device-health data landed, so re-predict quietly: the curve and any nap
+	// suggestion should reflect reality on their own.
 	let handledHealthRevision = health.revision;
 	$effect(() => {
 		const v = health.revision;
@@ -1324,9 +1197,8 @@
 		}
 	});
 
-	// ── Sleep guidance: live bedtime/melatonin markers from the observed
-	// rhythm — re-evaluated every minute so the recommendation keeps sliding
-	// ahead of "now" if the user stays up (and gives up past sunrise).
+	// Re-evaluated every minute, so the recommendation keeps sliding ahead of "now"
+	// if the user stays up, and gives up past sunrise.
 	let minuteTick = $state(0);
 	$effect(() => {
 		const t = setInterval(() => (minuteTick += 1), 60_000);
@@ -1342,9 +1214,8 @@
 		void minuteTick;
 		if (!profile) return null;
 		try {
-			// Falls back to profile times without device data — the windows are
-			// universal chronobiology; the snapshot just calibrates them. An
-			// explicit wake set for tomorrow back-plans tonight's bedtime.
+			// The windows are universal chronobiology; the device snapshot only
+			// calibrates them, so profile times alone still work.
 			return sleepGuidance(
 				health.snapshot ?? undefined,
 				profile,
@@ -1356,10 +1227,9 @@
 			return null;
 		}
 	});
-	// Future days project the recovery path: each viewed day shows ITS night's
-	// bedtime (walking ≤30 min back toward the target), the morning wake from
-	// the previous projected night, and that night's melatonin window — so
-	// paging forward shows the pattern converging, not one frozen suggestion.
+	// Future days project the recovery path — each shows ITS night's bedtime walking
+	// back toward the target — so paging forward shows the pattern converging rather
+	// than one frozen suggestion.
 	const dayDiff = $derived(selectedDate.compare(todayDate));
 	const projection = $derived.by(() => {
 		if (dayDiff <= 0 || !profile) return null;
@@ -1369,28 +1239,21 @@
 			return null;
 		}
 	});
-	// Each viewed date shows one full CYCLE as a pair: its bedtime AND the
-	// wake that follows (today: 23:32 → 07:32 both marked here; tomorrow:
-	// its readjusted pair). The calendar date is just the viewport — a night
-	// worker's 06:00 bedtime and 14:00 wake pair the same way. Future pairs
-	// re-sync the moment new sleep data arrives — a reviewable projection,
-	// not a promise.
+	// One full CYCLE as a pair: the date's bedtime AND the wake that follows. The
+	// calendar date is just the viewport, so a night worker's 06:00 bedtime and 14:00
+	// wake pair the same way. A reviewable projection, not a promise.
 	const recBedtime = $derived.by(() => {
-		// Never hidden: past the give-up point the engine rolls the pair
-		// forward to the coming cycle instead of going silent.
+		// Never hidden: past the give-up point the engine rolls the pair forward.
 		if (isToday) return guidance ? fmtHM(guidance.bedtimeMin) : undefined;
 		return projection ? fmtHM(projection.bedtimeMin) : undefined;
 	});
 	const recWake = $derived.by(() => {
-		// An explicit wake set for the viewed day IS the wake — the set
-		// marker (via the wake prop) shows it; no duplicate suggestion.
+		// An explicit wake IS the wake, and the wake prop already marks it.
 		if (plan?.wakeOverride) return undefined;
 		if (!recBedtime) return undefined;
 		if (isToday) return guidance ? fmtHM(guidance.wakeMin) : undefined;
 		return projection ? fmtHM(projection.wakeMin) : undefined;
 	});
-	// The same pairing inlined on the bedtime marker, so the link is explicit
-	// even when the two markers sit far apart on the axis.
 	const recWakeHint = $derived(recWake);
 	const melatonin = $derived.by(() => {
 		if (isToday) {
@@ -1405,8 +1268,7 @@
 				}
 			: undefined;
 	});
-	// Grogginess windows: device-calibrated today; anchored to the day-cycle's
-	// projected wake on future days; engine default otherwise.
+	// Device-calibrated today; anchored to the projected wake on future days.
 	const groggy = $derived.by(() => {
 		if (!profile) return [];
 		// An explicit wake for the viewed day anchors its grogginess window.
@@ -1433,18 +1295,14 @@
 	});
 </script>
 
-<!-- Top padding is a phone-first number. 40px above a date row is a tenth of an
-     844px viewport spent before the day's first widget, and nothing above the
-     stepper needs separating from — the app chrome already ends there, and the
-     header carries its own bottom margin. 8px is the gap, not the frame; it
-     opens back up from `sm` where the room exists. -->
-<!-- Simple needs its OWN width. The timeline splits into a two-column layout from
-     `lg` (hero + a 240px summary rail + a 24px gap), and 2xl is 672px — so on a
-     desktop the rail was taking a third of the day and the timeline was drawing
-     into ~400px. The board never hit this because a desktop/tablet dashboard sets
-     `boardWide`, which drops the clamp entirely; forcing `boardWide` off for
-     Simple inherited the phone width on every screen. Phones are unaffected: the
-     split doesn't apply below `lg`, so 2xl still holds there. -->
+<!-- Two measured width decisions. The top padding is phone-first: nothing above
+     the stepper needs separating from, since the app chrome already ends there
+     and the header carries its own bottom margin.
+     Simple needs its OWN max width because the timeline splits into two columns
+     from `lg` (hero + a 240px rail + a 24px gap) — under the board's clamp the
+     rail took a third of the day. The board never hits this: a desktop dashboard
+     sets `boardWide`, which drops the clamp entirely. Phones are unaffected, the
+     split not applying below `lg`. -->
 <main
 	class={boardWide
 		? 'max-w-none px-6 pt-2 pb-28 sm:pt-10'
@@ -1458,7 +1316,6 @@
 		</div>
 	{:else}
 		<header class="mb-3 space-y-2 sm:mb-6 sm:space-y-3" style="view-transition-name: day-header">
-			<!-- Day navigation: step through past and upcoming schedules. -->
 			<div class="flex items-center justify-between gap-2">
 				<Button
 					variant="ghost"
@@ -1470,19 +1327,14 @@
 					<ChevronLeft class="size-5" />
 				</Button>
 
-				<!-- ONLY the date lives between the chevrons. "Back to today" used to sit
-				     in this column, which made the ROW grow by ~34px the moment you left
-				     today — and with `items-center` on the row, both chevrons slid down to
-				     re-centre against it. A control that moves when you press it is the one
-				     thing a stepper must not do, so the pill moved out to its own line
-				     below (it is conditional there too, so today still costs nothing). -->
+				<!-- ONLY the date lives between the chevrons. Anything conditional here
+				     grows the ROW when it appears, and `items-center` then slides both
+				     chevrons down to re-centre against it — a control that moves when you
+				     press it is the one thing a stepper must not do. -->
 				<div class="flex min-w-0 items-center">
-					<!-- Tap the day to jump to any date; the chevrons still step day by day. -->
 					<Popover.Root bind:open={calOpen}>
-						<!-- ONE line, not two stacked. The label and the date sit on a shared
-						     baseline, so the row is the height of the chevrons beside it (which
-						     stay 36px — they are the tap targets, rule 7) instead of ~12px
-						     taller than them for a second line that repeated the weekday. -->
+						<!-- ONE line, not two stacked, so the row is the height of the chevrons
+					     beside it — they stay 36px, being the tap targets (rule 7). -->
 						<Popover.Trigger
 							class="flex min-w-0 items-baseline gap-1.5 rounded-lg px-2.5 py-1 text-center transition-colors hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
 							aria-label="Jump to a date, currently {relLabel}, {fullDate}"
@@ -1534,8 +1386,7 @@
 				</Button>
 			</div>
 
-			<!-- Its own line, below the stepper: conditional here too, so today costs
-			     nothing, but appearing can no longer move the chevrons. -->
+			<!-- Its own line, so that appearing cannot move the chevrons. -->
 			{#if !isToday}
 				<div class="flex justify-center">
 					<Button
@@ -1552,10 +1403,9 @@
 			{#if view === 'ready' && (openConflicts.length || plan?.conflictNotes?.length)}
 				<div class="space-y-2">
 					{#if openConflicts.length}
-						<!-- A double-booking is information, not a failure: neutral tint, no
-						     red, no count-down. The notes below are prose about repairs the
-						     engine already made; this points at the ones it left alone,
-						     because they were never its to make. -->
+						<!-- A double-booking is information, not a failure: neutral tint, no red,
+					     no count-down. The notes below are about repairs the engine already
+					     made; this points at the ones that were never its to make. -->
 						<Notice variant="neutral" icon={Layers} class="p-2.5">
 							{#snippet actions()}
 								<Button size="sm" variant="outline" onclick={() => openConflictSheet()}>
@@ -1577,42 +1427,34 @@
 		</header>
 
 		{#if view === 'ready' || view === 'loading'}
-			<!-- The shell + board render immediately once signed in — only the
-			     plan-fed widgets wait (their own loaders), never the whole page. The
-			     plan-dependent surfaces below are guarded until the plan arrives. -->
+			<!-- The shell and board render immediately once signed in; only the plan-fed
+			     widgets wait, on their own loaders, never the whole page. -->
 			{#if ActiveDetail}
-				<!-- A widget's OWN detail page (routed via ?w=<type>), rendered over a
-				     HIDDEN board so the swap is a clean page View Transition. -->
+				<!-- Over a HIDDEN board, so the swap is a clean page View Transition. -->
 				{@const Detail = ActiveDetail}
 				<Detail ctx={widgetCtx} onClose={closeWidgetDetail} />
 			{:else if activeJournalDate}
-				<!-- The journal compose surface (routed via ?journal=<date>) — same
-				     hidden-board + View-Transition treatment as a widget detail. -->
 				<JournalCompose
 					date={activeJournalDate}
 					onClose={closeJournal}
 					onNavigate={(d) => goToDay(parseDate(d))}
 				/>
 			{/if}
-			<!-- The board is NEVER unmounted while a detail is open — only hidden
-			     (display:none → not painted, so no bleed, but gridstack + the widgets,
-			     incl. the tree's WebGL canvas, stay alive). Re-mounting it on close was
-			     heavy enough to stutter the back transition; un-hiding is instant. -->
+			<!-- The board is NEVER unmounted while a detail is open, only hidden — so
+			     gridstack and the widgets (the tree's WebGL canvas included) stay alive.
+			     Re-mounting on close stutters the back transition; un-hiding is instant. -->
 			<div class={ActiveDetail || activeJournalDate ? 'hidden' : 'contents'}>
 				{#if simple}
-					<!-- Simple Today: the your-day timeline IS the page. Same component the
-					     board's tile opens into — handed no `onClose`, because there is no
-					     board behind it to go back to. Everything it needs already rides on
-					     `ctx.dayView`, which this page builds either way. -->
+					<!-- Handed no `onClose`, because there is no board behind it to go back
+				     to. Everything else rides on `ctx.dayView`. -->
 					<YourDayTimeline ctx={widgetCtx} />
 				{:else}
 					<WidgetBoard ctx={widgetCtx} onOpenWidget={openWidgetDetail} />
 				{/if}
 				<PursuitNudge />
 			</div>
-			<!-- Modals stay mounted across board↔detail so a detail's actions (add/edit
-			     an event, offer free time) still open them. -->
-			<!-- A reader item opened from the "This day" digest — read here first. -->
+			<!-- Mounted across board↔detail, so a detail's own actions can still open
+			     them. -->
 			<FeedArticleSheet bind:item={articleItem} />
 			<EventDetails
 				bind:open={detailsOpen}
@@ -1682,15 +1524,11 @@
 	{/if}
 </main>
 
-<!-- The mobile web handoff's return door: a tree grown in this browser FOR the
-     native app was saved to the library but deliberately not planted on this
-     browser's board. A real anchor does the deep link — custom-scheme navigation
-     needs a user gesture on mobile browsers, so the automatic attempt above is
-     best-effort only. -->
+<!-- A real ANCHOR does the deep link: custom-scheme navigation needs a user
+     gesture on mobile browsers, so the automatic attempt above is best-effort. -->
 {#if treeReturn}
-	<!-- Clear the floating nav pill too (--sysnav-inset-bottom is set only where
-	     the pill renders), else the two z-50 fixed surfaces paint over each other
-	     on mobile web. -->
+	<!-- Clears the floating nav pill as well, else the two z-50 fixed surfaces paint
+	     over each other on mobile web. -->
 	<div
 		class="fixed inset-x-0 z-50 flex justify-center px-4"
 		style="bottom: calc(1rem + max(var(--sysnav-inset-bottom, 0px), var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))))"
@@ -1717,10 +1555,8 @@
 {/if}
 
 <style>
-	/* The day header morphs as the viewed date changes; widget tile ↔ detail morphs
-	   are styled once in the widget board (the shared `widget-morph` class). View
-	   transition pseudo-elements live on the document root, so these must be global.
-	   Durations per DESIGN.md §Motion (150–250ms, ease-out). */
+	/* View transition pseudo-elements live on the document ROOT, so these must be
+	   global. Durations per DESIGN.md §Motion. */
 	:global(::view-transition-old(root)),
 	:global(::view-transition-new(root)) {
 		animation-duration: 180ms;

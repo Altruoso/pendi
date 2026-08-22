@@ -2,32 +2,28 @@ import { describe, expect, it } from "vitest";
 import { IntegrationLinkRepository } from "./integration-link.repository";
 
 /**
- * The handshake that lets a bot act as somebody, and the two things that must
- * be true of it for that to be safe.
+ * The handshake that lets a bot act as somebody, and the two things that must be
+ * true of it for that to be safe.
  *
  * **A code is worth exactly one attempt.** The read and the invalidation are a
  * single `DELETE … RETURN BEFORE`; split into a SELECT and a DELETE, two
- * browsers replaying the same approval link could both pass the read, and the
- * second one links an account nobody meant to link.
+ * browsers replaying the same approval link both pass the read.
  *
  * **One platform account speaks for one Pendi account.** The identity index is
- * UNIQUE, so a second approval MOVES the link rather than adding a row a lookup
- * would have to choose between — and the displaced account is reported, because
- * somebody has just silently lost a door into their own data.
+ * UNIQUE, so a second approval MOVES the link — and the displaced account is
+ * reported, because somebody has just silently lost a door into their own data.
  *
  * **These fakes answer in the shape the SDK really answers in.** `db.query()`
- * rejects with only the FIRST statement's error, so a transaction's real
- * failure — including the COMMIT conflict that says "can be retried" — is
- * reachable only through the per-statement responses. Faking a plain array hid
- * exactly that class of bug elsewhere in this package.
+ * rejects with only the FIRST statement's error, so a transaction's real failure
+ * — including the COMMIT conflict that says "can be retried" — is reachable only
+ * through the per-statement responses.
  *
  * **Verified against the pinned engine (surrealdb/surrealdb:v3.1.3) with the
- * pinned SDK (2.0.3).** Confirmed on a real database: `DELETE … RETURN BEFORE`
- * returns the row to the first caller and nothing to the second; the
+ * pinned SDK (2.0.3)**, where a real database confirmed: `DELETE … RETURN
+ * BEFORE` returns the row to the first caller and nothing to the second; the
  * delete-then-create pair satisfies the UNIQUE identity index inside one
  * transaction and reports the displaced owner; and a `RETURN { … }` closing a
- * transaction carries both halves out as one value, so nothing depends on
- * counting statements.
+ * transaction carries both halves out as one value.
  */
 
 interface Call {
@@ -81,9 +77,9 @@ describe("IntegrationLinkRepository.findRequestByCodeHash — the peek", () => {
   });
 
   it("SPENDS NOTHING — it selects, it never deletes", async () => {
-    // The bug this method exists to prevent: peeking through `consumeRequest`
-    // would burn the code while the approval page was still drawing, so the
-    // button the person then clicked would 404 the link they were reading.
+    // Peeking through `consumeRequest` would burn the code while the approval
+    // page was still drawing, so the button the person then clicked would 404
+    // the link they were reading.
     const { r, calls } = repo([ok([pending])]);
     await r.findRequestByCodeHash("h1");
     expect(calls[0]?.sql).toContain("SELECT * FROM integration_link_request");
@@ -92,11 +88,9 @@ describe("IntegrationLinkRepository.findRequestByCodeHash — the peek", () => {
   });
 
   it("leaves the code usable, so a peek then an approve still works", async () => {
-    // Both doors in sequence, against a store that only the DELETE empties.
     const { r } = repo([ok([pending])], [ok([pending])], [ok([])]);
     expect(await r.findRequestByCodeHash("h1")).not.toBeNull();
     expect(await r.consumeRequest("h1")).not.toBeNull();
-    // …and only THEN is it spent.
     expect(await r.findRequestByCodeHash("h1")).toBeNull();
   });
 
@@ -130,9 +124,9 @@ describe("IntegrationLinkRepository.consumeRequest — single use", () => {
   });
 
   it("does not filter expired rows out of the predicate", async () => {
-    // A code past its window is still CONSUMED by the attempt — that is what
-    // single-use means. Filtering here would leave a burnt code sitting in the
-    // table looking valid until the sweep.
+    // A code past its window is still CONSUMED by the attempt; filtering here
+    // would leave a burnt code sitting in the table looking valid until the
+    // sweep.
     const { r, calls } = repo([ok([])]);
     await r.consumeRequest("h1");
     expect(calls[0]?.sql).not.toContain("expiresAt");
@@ -147,8 +141,7 @@ describe("IntegrationLinkRepository.consumeRequest — single use", () => {
 describe("IntegrationLinkRepository.createRequest — bounded by design", () => {
   it("sweeps what has expired in the same write that adds one", async () => {
     // Opportunistic rather than a cron: these rows are single-use and ten
-    // minutes old at most, so the one write that creates them can also be the
-    // thing that keeps the table bounded.
+    // minutes old at most, so the write that creates them can bound the table.
     const { r, calls } = repo([ok(), ok(), ok(), ok()]);
     await r.createRequest({
       codeHash: "h1",
@@ -199,13 +192,12 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
     const sql = calls[0]?.sql ?? "";
     expect(calls).toHaveLength(1);
     expect(sql.startsWith("BEGIN TRANSACTION;")).toBe(true);
-    // Interrupted between the two, the platform account would be linked to
-    // NOBODY — and no later write repairs that, because the link it would have
-    // replaced is already gone.
+    // Interrupted between the two, the platform account is linked to NOBODY,
+    // and no later write repairs that because the link it would have replaced is
+    // already gone.
     expect(sql).toContain("DELETE integration_link");
     expect(sql).toContain("CREATE type::record('integration_link', $lid)");
-    // Both halves ride out on the closing RETURN, so nothing here counts
-    // statements to find them.
+    // Both halves ride out on the closing RETURN, so nothing counts statements.
     expect(sql).toContain("RETURN { displaced: $displaced, made: $made }");
   });
 
@@ -216,15 +208,15 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
       platformUserId: "99",
     });
     expect(out.displacedUserId).toBe("alice");
-    // The id is the one this repository MINTED, not whatever the row echoed
-    // back: it addressed the record by that id, so nothing else can be right.
+    // The id this repository MINTED, not whatever the row echoed back: it
+    // addressed the record by that id, so nothing else can be right.
     expect(out.link.id).toBe(calls[0]?.params.lid);
     expect(out.link.platformUserId).toBe("99");
   });
 
   it("does not call a person their own displacement", async () => {
-    // Re-approving your OWN link is a refresh, not a takeover; nobody is owed
-    // a notification for it.
+    // Re-approving your OWN link is a refresh, not a takeover, so nobody is
+    // owed a notification.
     const { r } = repo(
       tx({
         displaced: [
@@ -264,9 +256,8 @@ describe("IntegrationLinkRepository.upsertLink — moving a link, out loud", () 
 
 describe("IntegrationLinkRepository — reads", () => {
   it("returns the OWNER with an identity lookup", async () => {
-    // The wire shape has no `user` because it is what the owner is shown; this
-    // lookup runs before anybody is authenticated, precisely to learn who that
-    // owner is.
+    // The wire shape has no `user` because it is what the owner is shown, and
+    // this lookup runs before anybody is authenticated, to learn who that is.
     const { r, calls } = repo([
       ok([
         {
@@ -303,11 +294,9 @@ describe("IntegrationLinkRepository — reads", () => {
 });
 
 /**
- * The batched read the chat fan-out runs on. Its whole reason to exist is the
- * N+1 it replaces: a broadcast sweep asks about thousands of people at once and
- * gets "nothing" for almost all of them, so the interesting properties are that
- * it is ONE query, that it stays index-shaped, and that it groups by owner
- * without ever handing one person's links to another.
+ * The batched read the chat fan-out runs on. The properties worth holding: it
+ * stays index-shaped, and it groups by owner without ever handing one person's
+ * links to another.
  */
 describe("IntegrationLinkRepository.listForUsers — the batched read", () => {
   const row = (user: string, over: Record<string, unknown> = {}) => ({
@@ -373,12 +362,10 @@ describe("IntegrationLinkRepository.listForUsers — the batched read", () => {
     for (const c of calls) {
       expect((c.params.uids as string[]).length).toBeLessThanOrEqual(32);
     }
-    // Every id asked about exactly once, and none invented.
     expect(calls.flatMap((c) => c.params.uids as string[])).toEqual(audience);
   });
 
   it("merges the chunks into one map", async () => {
-    // The split is an implementation detail; the caller sees one answer.
     const audience = Array.from({ length: 40 }, (_, i) => `u${i}`);
     const { r } = repo([ok([row("u0")])], [ok([row("u33")])]);
     const out = await r.listForUsers(audience);
@@ -388,12 +375,10 @@ describe("IntegrationLinkRepository.listForUsers — the batched read", () => {
   });
 
   it("deduplicates ACROSS chunk boundaries, not merely within one", async () => {
-    // The comment's claim is that the dedupe happens BEFORE the split, and only
-    // a repeat that would fall in a DIFFERENT chunk can tell that apart from a
-    // dedupe applied inside the chunk map. Here `u0` is repeated at index 35:
-    // split the raw list first and it lands in the second chunk too, so it is
-    // asked twice, its links are appended twice, and one person is nudged
-    // twice. A same-chunk repeat cannot fail that way and so cannot pin this.
+    // Only a repeat that would fall in a DIFFERENT chunk can tell a dedupe
+    // BEFORE the split from one applied inside the chunk map. `u0` is repeated
+    // at index 35: split the raw list first and it lands in the second chunk
+    // too, so one person is asked twice and nudged twice.
     const audience = [
       ...Array.from({ length: 35 }, (_, i) => `u${i}`),
       "u0",
@@ -403,7 +388,6 @@ describe("IntegrationLinkRepository.listForUsers — the batched read", () => {
     const out = await r.listForUsers(audience);
     const asked = calls.flatMap((c) => c.params.uids as string[]);
     expect(asked.filter((id) => id === "u0")).toEqual(["u0"]);
-    // 41 entries in, 40 distinct people asked about.
     expect(asked).toHaveLength(40);
     expect(out.get("u0")).toHaveLength(1);
   });
@@ -414,8 +398,8 @@ describe("IntegrationLinkRepository.listForUsers — the batched read", () => {
     const { r, calls } = repo([ok([row("bob"), row("bob")])]);
     const out = await r.listForUsers(["bob", "bob", "bob"]);
     expect(calls[0]?.params.uids).toEqual(["bob"]);
-    // The two rows in that single answer are two real links, not one counted
-    // twice — the dedupe is on the REQUEST, and the response is trusted.
+    // Two rows in one answer are two real links: the dedupe is on the REQUEST,
+    // and the response is trusted.
     expect(out.get("bob")).toHaveLength(2);
   });
 

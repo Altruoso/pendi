@@ -14,9 +14,8 @@
 	import { rhythmCreatePayload, rhythmFormSeed, rhythmUpdatePayload } from './rhythm-payload.js';
 	import { api } from '$lib/api.js';
 
-	// Track / edit a rhythm — something you like coming back to, by when you last
-	// did it. AI is the optional fast path (track_rhythm); this is the manual
-	// door, and the two share CreateRhythmRequest so they can't drift.
+	// The manual door onto a rhythm. `track_rhythm` is the optional fast path, and
+	// the two share CreateRhythmRequest so they cannot drift.
 	let {
 		open = $bindable(false),
 		rhythm = null,
@@ -43,9 +42,9 @@
 	];
 
 	// The seed and both payloads live in `rhythm-payload.ts`, where they can be
-	// tested without mounting a modal — including the part that only an EDIT can
-	// say: an emptied last-done date, ideal gap or notes travel as `null`,
-	// because absent means "unchanged" on a merge.
+	// tested without mounting a modal — including the part only an EDIT can say:
+	// an emptied date, gap or note travels as `null`, because ABSENT means
+	// "unchanged" on a merge.
 	const seed = () => rhythmFormSeed(rhythm, prefill);
 
 	const form = superForm(defaults(seed(), zod4(CreateRhythmRequest)), {
@@ -69,7 +68,6 @@
 	});
 	const { form: formData, enhance, submitting, reset } = form;
 
-	// Re-seed whenever the dialog opens for a different rhythm/prefill.
 	$effect(() => {
 		if (open) reset({ data: seed() });
 	});

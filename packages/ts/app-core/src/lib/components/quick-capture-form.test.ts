@@ -134,8 +134,8 @@ describe('destinationOf', () => {
 	});
 
 	it('refuses an unreadable reminder time WITH a reason', () => {
-		// The bug this replaces: `if (Number.isNaN(d.getTime())) return;` — modal
-		// open, button live, nothing said.
+		// A silent `return` here leaves the modal open and the button live with
+		// nothing said.
 		expect(destinationOf(fields({ kind: 'reminder', remindAt: 'soon' }))).toEqual({
 			kind: 'refused',
 			reason: "That isn't a date and time Pendi can read."
@@ -159,7 +159,7 @@ describe('destinationOf', () => {
 	});
 
 	it('never returns without saying where it went', () => {
-		// Total by construction — the property the silent `return` broke.
+		// Total by construction: every input lands somewhere nameable.
 		const cases: QuickCaptureFormData[] = [
 			fields(),
 			fields({ title: '' }),

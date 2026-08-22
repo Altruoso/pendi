@@ -1,9 +1,8 @@
 <script lang="ts">
-	// Browser fallback for the tree App Link (https://app.pendi.io/link/tree/planted).
-	// Reached ONLY when the verified Android App Link did not intercept — dev tunnels,
-	// self-hosted, desktop, or an unverified/iOS device. The tree is already saved
-	// (its id rides in the URL, uploaded on /tree-return), so we just hand back to the
-	// app via the pendi:// custom scheme, exactly as before App Links existed.
+	// The browser fallback for the tree App Link, reached ONLY when the verified
+	// Android App Link did not intercept — a dev tunnel, self-hosted, desktop, or an
+	// unverified or iOS device. The tree is already saved, its id riding in the URL,
+	// so this only has to hand back to the app via the `pendi://` scheme.
 	import { onMount } from 'svelte';
 	import { Sprout } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';
@@ -16,8 +15,8 @@
 		const id = new URLSearchParams(location.search).get('item');
 		if (!id) return;
 		itemId = id;
-		// Best-effort auto-return; custom-scheme navigation is gesture-gated, so the
-		// button below is the reliable path.
+		// Best-effort: custom-scheme navigation is gesture-gated, so the button below is
+		// the reliable path.
 		try {
 			location.href = pendiHref(id);
 		} catch {

@@ -1,13 +1,12 @@
 /**
  * Native liquid-glass sheet seam for @pendi/ui's ResponsiveModal.
  *
- * The modal lives here in the design-system package, but the iOS native sheet it
- * can present is an app concern: the Tauri plugin bridge lives in the app shell
- * (`runtime.nativeNav`). To keep @pendi/ui free of any hard app dependency, the
- * app REGISTERS a bridge getter (+ live accent tint) once at boot, and the modal
- * reads it lazily. Off iOS — and anywhere the app never registers — the getters
- * return undefined and the modal falls back to the web sheet / dialog. This
- * mirrors the `overlay` singleton: a neutral hand-off, no import cycle.
+ * The modal lives in the design-system package but the iOS sheet is an app
+ * concern, so the app REGISTERS a bridge getter (+ live accent tint) once at
+ * boot and the modal reads it lazily — a neutral hand-off with no import cycle,
+ * mirroring the `overlay` singleton. Off iOS, and anywhere the app never
+ * registers, the getters return undefined and the modal falls back to the web
+ * sheet / dialog.
  */
 
 export interface NativeSheetSelectOption {
@@ -68,22 +67,16 @@ export interface NativeSheetBridge {
  * Does this ResponsiveModal render as a native sheet instead of into the DOM?
  *
  * The native branch renders NOTHING into the DOM — the plugin owns the pixels —
- * so every input this predicate reads must be true before we take it. Missing
- * one is not a degraded sheet, it is an invisible one, with no error anywhere.
- * `rows` is the input that was missing: a caller that passed `id` (for the
- * dismiss/row callbacks) but no `rows` took the native branch and then had
- * nothing to present.
+ * so a missing input is not a degraded sheet, it is an INVISIBLE one with no
+ * error anywhere.
  *
- * The test is `rows !== undefined` — "did the caller wire the native path?" —
- * and deliberately NOT "are there rows right now". Row content is `$derived`
- * and legitimately starts empty (EventDetails' rows are `[]` until a block is
- * selected); branching on it would make this decision reactive, and the branch
- * cannot move mid-life. Flipping into native after mount would leave the row /
- * dismiss subscriptions unmade (they are wired once, in `onMount`), and
- * flipping out of it while a sheet is presented would strand that sheet
- * on-screen underneath a web dialog. Supplied-ness is a fact about the call
- * site, fixed at authoring time; emptiness is a fact about data, and belongs to
- * `nativeSheetRowsToPresent` below, which runs on every change.
+ * The test is `rows !== undefined` ("did the caller wire the native path?") and
+ * deliberately NOT "are there rows right now": row content is `$derived` and
+ * legitimately starts empty, and THE BRANCH CANNOT MOVE MID-LIFE. Flipping into
+ * native after mount leaves the row/dismiss subscriptions unmade (they are wired
+ * once, in `onMount`); flipping out while a sheet is presented strands it
+ * on-screen under a web dialog. Emptiness is a fact about data and belongs to
+ * `nativeSheetRowsToPresent`, which runs on every change.
  */
 export function shouldUseNativeSheet(opts: {
 	/** The registered bridge can present sheets — i.e. we are on iOS. */
@@ -97,12 +90,10 @@ export function shouldUseNativeSheet(opts: {
 /**
  * The rows to present for a native sheet's current state, or `null` to dismiss.
  *
- * Empty rows are the same invisible-modal failure by a second route: an open
- * sheet with nothing in it. There is no useful native sheet to show and no web
- * sheet to fall back to (the branch is latched), so we dismiss and let the
- * modal warn — a caller that opens with no rows has nothing to display on any
- * platform. Returning the rows rather than a verb lets the caller present
- * without re-asserting that they are there.
+ * Empty rows are the invisible-modal failure by a second route. The branch is
+ * latched, so there is no web sheet to fall back to — dismiss instead and let the
+ * modal warn. Returns the rows rather than a verb so the caller can present
+ * without re-asserting they are there.
  */
 export function nativeSheetRowsToPresent(
 	open: boolean,

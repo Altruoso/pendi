@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ChatCard, ChatMessage, ChatStreamEvent, ChatToolUse } from "./index";
 
-// The whole chat-history pipeline hinges on these schemas being additive: an
-// old server never sends a `card`, an old stored row never has one, and neither
-// path may break when a new card rides along. These tests pin that contract.
+// The chat-history pipeline hinges on these schemas being additive: an old
+// server never sends a `card`, and an old stored row never has one.
 
 describe("ChatStreamEvent protocol compat", () => {
   it("accepts a card-less tool_result frame (old server) with no card key", () => {
@@ -16,7 +15,6 @@ describe("ChatStreamEvent protocol compat", () => {
     const parsed = ChatStreamEvent.parse(frame);
 
     expect(parsed).toEqual(frame);
-    // `card` is optional and absent in input → it must not be materialized.
     expect("card" in parsed).toBe(false);
   });
 
@@ -25,13 +23,11 @@ describe("ChatStreamEvent protocol compat", () => {
       type: "tool_result",
       name: "trackMedia",
       summary: "Tracked Frieren",
-      // A field a newer server might add that this client doesn't know yet.
       futureField: { some: "payload" },
     };
 
     const parsed = ChatStreamEvent.parse(frame);
 
-    // Unknown key is dropped, not fatal.
     expect(parsed).not.toHaveProperty("futureField");
     expect(parsed).toEqual({
       type: "tool_result",
@@ -59,7 +55,7 @@ describe("ChatStreamEvent protocol compat", () => {
     const parsed = ChatStreamEvent.parse(frame);
 
     expect(parsed).toEqual(frame);
-    // Narrow the discriminated union so the card survives typed access.
+    // Narrowed so the card survives typed access.
     expect(parsed.type).toBe("tool_result");
     if (parsed.type === "tool_result") {
       expect(parsed.card).toEqual(mediaCard);
@@ -201,7 +197,6 @@ describe("ChatMessage / ChatToolUse persistence compat", () => {
     const parsed = ChatMessage.parse(oldRow);
 
     expect(parsed.tools).toHaveLength(1);
-    // Card is optional on a stored tool use — an old row simply has none.
     expect(parsed.tools[0].card).toBeUndefined();
   });
 
@@ -222,7 +217,6 @@ describe("ChatMessage / ChatToolUse persistence compat", () => {
 
     const parsed = ChatMessage.parse(newRow);
 
-    // The whole history-replay pipeline depends on the card NOT being stripped.
     expect(parsed.tools[0].card).toEqual(card);
   });
 

@@ -1,9 +1,7 @@
 <script lang="ts">
-	// "Continue with Discord" — branded per Discord's guidelines: Blurple
-	// (#5865F2) background with the white Discord mark, undistorted. Blurple is
-	// the sanctioned provider-brand exception to Pendi's warm palette. Sizing,
-	// radius, and focus ring mirror the shadcn Button so it sits naturally
-	// alongside the email/password form.
+	// Blurple and the mark are fixed by Discord's brand guidelines, and are the
+	// sanctioned provider exception to Pendi's warm palette. Everything else —
+	// sizing, radius, focus ring — mirrors the shadcn Button beside it.
 	import DiscordMark from './discord-mark.svelte';
 
 	let {
@@ -31,7 +29,7 @@
 		? 'size-12 rounded-full sm:h-10 sm:w-full sm:gap-2.5 sm:rounded-md sm:px-4'
 		: 'h-10 w-full gap-2.5 rounded-md px-4'}"
 >
-	<!-- Official Discord mark (discord.com/branding). Kept white + unmodified. -->
+	<!-- discord.com/branding: kept white and unmodified. -->
 	<DiscordMark class="shrink-0 {iconOnMobile ? 'size-6 sm:size-5' : 'size-5'}" />
 	<span class={iconOnMobile ? 'hidden sm:inline' : undefined}
 		>{loading ? 'Connecting…' : label}</span

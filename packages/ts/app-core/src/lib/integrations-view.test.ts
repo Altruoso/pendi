@@ -16,14 +16,10 @@ import {
 /**
  * The approval flow's decisions, without a browser.
  *
- * Two of these matter more than the rest. A spent code must land on "ask the bot
- * for a fresh one" rather than a generic failure, because the server returns a
- * plain 404 for expired, consumed and never-existed alike — deliberately, so the
- * endpoint can't be used to guess codes — and the page is the only place that
- * turns that into something a person can act on. And approving must carry the
- * browser's timezone, because the approval page is the ONE moment a real browser
- * is present: a bot that buckets "today" by the wrong zone gives wrong answers,
- * not ugly ones.
+ * The server answers expired, consumed and never-existed alike with a plain 404,
+ * deliberately, so the endpoint cannot be used to guess codes — which leaves this
+ * page as the only thing that can turn one into "ask the bot for a fresh one". It
+ * is also the ONE moment a real browser is present, hence the timezone.
  */
 
 const LINK: IntegrationLink = {
@@ -136,27 +132,25 @@ describe('approving', () => {
 	});
 
 	it('sends nothing about the channel when the box was left alone', async () => {
-		// The default, and the one that matters most. `chatNudges` turns the channel
-		// ON and never off, so an untouched box must not appear on the wire at all:
-		// a `false` there would read as an instruction to silence a channel the
-		// person may have enabled from Settings for another account entirely.
+		// `chatNudges` turns the channel ON and never off, so an untouched box must not
+		// appear on the wire at all: a `false` would read as an instruction to silence
+		// a channel the person may have enabled for another account entirely.
 		const approveIntegrationLink = vi.fn(async () => LINK);
 		await submitApproval(port({ approveIntegrationLink }), 'code-1', { platform: 'discord' });
 		expect(approveIntegrationLink).toHaveBeenCalledWith(
 			expect.not.objectContaining({ chatNudges: expect.anything() })
 		);
 
-		// Stated again at the unit, because this is what makes the Settings row's
-		// `strandedNote` true: "turning this off keeps it off if you connect a chat
-		// app again" is a promise kept HERE, by an omission.
+		// Stated again at the unit: the Settings row's `strandedNote` promise — "turning
+		// this off keeps it off if you connect a chat app again" — is kept HERE, by an
+		// omission.
 		expect('chatNudges' in approvalRequest('c')).toBe(false);
 		expect('chatNudges' in approvalRequest('c', 'Asia/Kolkata', false)).toBe(false);
 	});
 
 	it('produces a body the shared request contract accepts', () => {
-		// The API is the other half of this seam and cannot import this module, so
-		// the schema both sides compile against is what keeps them from drifting —
-		// the same arrangement as the publisher/consumer nudge seam.
+		// The API cannot import this module, so the shared schema is the only thing
+		// keeping the two from drifting.
 		for (const body of [
 			approvalRequest('c'),
 			approvalRequest('c', 'Asia/Kolkata'),
@@ -197,9 +191,9 @@ describe('the second consent on the approval card', () => {
 	});
 
 	it('names where the permission comes back off, because this box cannot do it', () => {
-		// The load-bearing clause. The box only ever grants — the API acts on
-		// `chatNudges` only when true — so a reader left believing an untick
-		// revokes would untick nothing while the DMs carried on.
+		// The box only ever GRANTS — the API acts on `chatNudges` only when true — so
+		// a reader left believing an untick revokes would untick nothing while the DMs
+		// carried on.
 		expect(CHAT_NUDGE_CONSENT.body).toMatch(/settings/i);
 		expect(CHAT_NUDGE_CONSENT.body).toMatch(/notifications/i);
 		expect(CHAT_NUDGE_CONSENT.body).toMatch(/turn it back off/i);
@@ -207,16 +201,15 @@ describe('the second consent on the approval card', () => {
 
 	it('makes the same three promises the channel actually keeps', () => {
 		// Each is answerable in `chat-nudge.sink.ts`: gate 3 reads the same stored
-		// quiet-hours window, `notifyUsers` has already decided who hears anything
-		// before the sink runs, and gate 2 holds `billing` back.
+		// quiet-hours window, `notifyUsers` has already decided who hears anything, and
+		// gate 2 holds `billing` back.
 		expect(CHAT_NUDGE_CONSENT.body).toMatch(/quiet hours/i);
 		expect(CHAT_NUDGE_CONSENT.body).toMatch(/not what gets sent/i);
 		expect(CHAT_NUDGE_CONSENT.body).toMatch(/billing/i);
 	});
 
 	it('never sells the channel, and finishes its sentences', () => {
-		// The same lens the Settings row's copy is held to; a consent card is the
-		// last place a recommendation belongs.
+		// A consent card is the last place a recommendation belongs.
 		const SELLING =
 			/\b(unlock|upgrade|premium|pro\b|boost|supercharge|never miss|don'?t miss|missing out|hurry|limited time|act now|maximi[sz]e|streak|best way|why not)\b|!/i;
 		expect(CHAT_NUDGE_CONSENT.body).not.toMatch(SELLING);

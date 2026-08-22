@@ -1,9 +1,8 @@
 <script lang="ts">
 	/**
-	 * The group side of a project (docs/PROJECTS.md §Group projects) — hosted
-	 * only; the parent gates on serverBacked(). Roster, per-member load from
-	 * the deterministic division, and one-tap application of its proposals.
-	 * The engine owns the split; a person's manual assignment always wins.
+	 * The group side of a project (docs/PROJECTS.md §Group projects), hosted only —
+	 * the parent gates on `serverBacked()`. The engine owns the split; a person's
+	 * manual assignment always wins over it.
 	 */
 	import { formatCalendarDate } from '@pendi/types';
 	import type { ProjectMembersDetail, ProjectStep, PublicUser } from '@pendi/types';
@@ -23,8 +22,8 @@
 	}: {
 		projectId: string;
 		steps: ProjectStep[];
-		/** Roster + division proposal, fetched ONCE by the page and shared with
-		 *  the board and timeline views (who-does-what reads identically). */
+		/** Fetched ONCE by the page and shared with the board and timeline views, so
+		 *  who-does-what reads identically across all three. */
 		detail: ProjectMembersDetail | null;
 		onChanged: () => void;
 	} = $props();
@@ -91,7 +90,6 @@
 		const m = Math.round(min % 60);
 		return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`;
 	};
-	// Proposals for steps that are still unassigned and not done.
 	const proposals = $derived(
 		Object.entries(detail?.allocation?.assignments ?? {}).filter(([stepId]) => {
 			const s = steps.find((x) => x.id === stepId);

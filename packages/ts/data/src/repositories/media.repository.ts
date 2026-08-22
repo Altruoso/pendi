@@ -32,10 +32,9 @@ export class TrackedMediaRepository extends BaseRepository {
     );
     const found = this.parse(existing)[0];
     if (found) {
-      // A re-track can carry counts the first write lacked (a chat-tracked row
-      // predating the meta round-trip, a provider that since learned more):
-      // backfill the missing fields instead of silently discarding them. The
-      // row's existing values always win — this only fills holes.
+      // A re-track can carry counts the first write lacked, so backfill the
+      // missing fields rather than discarding them. The row's existing values
+      // always win: this only fills holes.
       const adds = Object.fromEntries(
         Object.entries(item.meta ?? {}).filter(
           ([k, v]) =>
@@ -48,9 +47,9 @@ export class TrackedMediaRepository extends BaseRepository {
       await this.setMeta(userId, found.id, meta).catch(() => undefined);
       return { ...found, meta };
     }
-    // The one write choke for every path that tracks media (manual form, chat
-    // tool, picker-tile commit, client lookup): art and provider links persist
-    // https-only, so a javascript:/data: URI can never reach an href sink.
+    // The one write choke for every path that tracks media, so art and provider
+    // links persist https-only and a javascript:/data: URI can never reach an
+    // href sink.
     const httpsOnly = (u?: string) =>
       u?.startsWith("https://") ? u : undefined;
     const created = await this.create({
@@ -73,10 +72,9 @@ export class TrackedMediaRepository extends BaseRepository {
     patch: { watchedEpisodes?: number[]; completedAt?: string | null },
     opts?: { captureDay?: string },
   ): Promise<TrackedMedia | null> {
-    // Ambient capture: marking episodes IS a tracker signal ("episodes watched/day").
-    // Compute the delta vs the prior set and bump the shared per-day counter — the
-    // one write point both the server controller and native local-media share, so
-    // "episodes watched" is filled automatically with no opt-in.
+    // Marking episodes IS a tracker signal, so the prior set is read to get a
+    // delta for the shared per-day counter — filling "episodes watched" with no
+    // opt-in, from the one write point every door shares.
     const tracksEpisodes = Array.isArray(patch.watchedEpisodes);
     let priorCount = 0;
     if (tracksEpisodes) {
@@ -102,9 +100,10 @@ export class TrackedMediaRepository extends BaseRepository {
     if (tracksEpisodes) {
       const delta = (patch.watchedEpisodes as number[]).length - priorCount;
       if (delta > 0) {
-        // ONE shared capture write (add-only, clamped) — never a hand-rolled UPSERT,
-        // so this door can't drift from the rhythm/mark doors. `captureDay` is the
-        // client's LOCAL day; the fallback is defensive (both callers supply it).
+        // The shared capture write, never a hand-rolled UPSERT, so this door
+        // cannot drift from the rhythm and mark doors. `captureDay` is the
+        // client's LOCAL day; both callers supply it and the fallback is
+        // defensive.
         const day = opts?.captureDay ?? localDayISO();
         await new ActivityCounterRepository(this.handle).record(
           userId,
@@ -118,8 +117,7 @@ export class TrackedMediaRepository extends BaseRepository {
     return this.parse(rows)[0] ?? null;
   }
 
-  /** Merge refreshed provider metadata onto a tracked row (HLTB backfill
-   *  for games tracked while the endpoint was broken, etc.). */
+  /** Merge refreshed provider metadata onto a tracked row. */
   async setMeta(
     userId: string,
     id: string,
@@ -132,9 +130,8 @@ export class TrackedMediaRepository extends BaseRepository {
     );
   }
 
-  /** Adopt provider art onto a row that has none (the cover heal + the manual
-   *  "Fetch cover" door). Same https-only choke as `track` — a javascript:/
-   *  data: URI can never reach a sink through here. */
+  /** Adopt provider art onto a row that has none. Same https-only choke as
+   *  `track`: a javascript:/data: URI can never reach a sink through here. */
   async setImage(userId: string, id: string, imageUrl: string): Promise<void> {
     if (!imageUrl.startsWith("https://")) return;
     await this.db.query(
@@ -145,17 +142,13 @@ export class TrackedMediaRepository extends BaseRepository {
   }
 
   /**
-   * Turn "friends may find me on this title" on or off for one of the user's
-   * own rows — the single write behind `TrackedMedia.openToCompany`, and the
-   * only thing that makes any part of a private playlist visible to anybody.
+   * Turn "friends may find me on this title" on or off — the only thing that
+   * makes any part of a private playlist visible to anybody.
    *
-   * Scoped by user in the predicate like every other write here, so a row id
-   * belonging to somebody else is a no-op rather than a cross-account grant.
-   *
-   * `false` is STORED rather than unset, and that is deliberate even though
-   * absent and `false` mean the same thing to every reader: MERGE cannot remove
-   * a key, so an unset would have to be a `SET NONE`, and withdrawing consent is
-   * the one operation here that must never depend on a second statement landing.
+   * `false` is STORED rather than unset, even though absent and `false` mean the
+   * same to every reader: MERGE cannot remove a key, so an unset would have to
+   * be a second `SET NONE` statement, and withdrawing consent must never depend
+   * on one landing.
    */
   async setOpenToCompany(
     userId: string,
@@ -170,40 +163,26 @@ export class TrackedMediaRepository extends BaseRepository {
   }
 
   /**
-   * Which of these CANDIDATES track a title and are open to company on it — the
-   * read behind "who else is watching this".
+   * Which of these CANDIDATES track a title and are open to company on it.
    *
-   * **The consent gate is the signature.** It cannot answer without being handed
-   * a candidate set, so there is no page size, offset or title that walks it into
-   * strangers: the caller passes the viewer's ACCEPTED friends minus anyone on
-   * either side of a block, and the widest possible answer is a subset of people
-   * the viewer already knows. Contrast {@link usersTracking}, which asks the same
-   * question of the whole deployment and must never reach a person.
+   * **The consent gate is the signature.** It cannot answer without a candidate
+   * set, so no page size, offset or title walks it into strangers — contrast
+   * {@link usersTracking}, which asks the same question of the whole deployment
+   * and must never reach a person.
    *
-   * **The SYMMETRY is enforced here too, not left to the caller.** The viewer is
-   * put into the same `IN` list as the candidates, and if their OWN row for this
-   * title does not come back `openToCompany = true` the answer is empty — nobody
-   * learns what is on somebody's playlist without being findable on it
-   * themselves. It costs no extra query, and it is the clause the whole privacy
-   * model was invented around, so it does not belong in a comment asking someone
-   * else to remember it. That the viewer's own row is a `tracked_media` row in
-   * the very table this method already reads is what makes it enforceable at
-   * all.
+   * **The SYMMETRY is enforced here, not left to the caller.** The viewer goes
+   * into the same `IN` list, and if their OWN row does not come back
+   * `openToCompany = true` the answer is empty: nobody learns what is on
+   * somebody's playlist without being findable on it themselves.
    *
-   * ONE clause is genuinely the caller's and cannot be checked from here: that
-   * `candidateUserIds` really are the viewer's accepted, unblocked friends. This
-   * method cannot see a friendship or a block. `MediaCompanionsResponse` in
-   * `@pendi/types` states all four clauses together.
+   * **One clause is the CALLER's** and cannot be checked from here — that
+   * `candidateUserIds` really are the viewer's accepted, unblocked friends.
+   * `MediaCompanionsResponse` in `@pendi/types` states all four together.
    *
-   * On the plan: the id list drives the read rather than a scan of every row
-   * that ever named this title — the planner answers `user IN $uids` as a UNION
-   * of per-candidate `tracked_media_user` seeks (verified on the pinned 3.1.3;
-   * `tracked_media_unique` is not what serves it, despite leading with the same
-   * column). That union is what a list longer than {@link MAX_IN_LIST} loses,
-   * and the candidate set here is the viewer's whole friends list, so the read
-   * goes out in chunks of that size. `user` is matched as a plain id STRING
-   * because that is the only form the single write choke (`track`) produces —
-   * the same assumption `usersTracking` makes when it skips anything else.
+   * Chunked at {@link MAX_IN_LIST}: the planner answers `user IN $uids` as a
+   * UNION of per-candidate `tracked_media_user` seeks, and a longer list loses
+   * that union. `user` is matched as a plain id STRING, the only form the write
+   * choke above produces.
    */
   async openCompanions(
     provider: string,
@@ -212,9 +191,9 @@ export class TrackedMediaRepository extends BaseRepository {
     candidateUserIds: string[],
   ): Promise<string[]> {
     if (!candidateUserIds.length) return [];
-    // The viewer rides along in the same lookup, so the symmetry check costs a
-    // set membership rather than a round trip. They are excluded from the
-    // ANSWER below regardless of how they got into the candidate list.
+    // The viewer rides along, so the symmetry check costs a set membership
+    // rather than a round trip. They are excluded from the ANSWER below however
+    // they got into the candidate list.
     const uids = [viewerUserId, ...candidateUserIds];
     const rows = await queryInChunks<{ user?: unknown }>(
       this.db,
@@ -229,15 +208,15 @@ export class TrackedMediaRepository extends BaseRepository {
     for (const row of rows) {
       if (typeof row.user === "string") open.add(row.user);
     }
-    // Fail CLOSED, and before anything is reported: a viewer who has not opened
-    // this title (or does not track it at all) is told about nobody.
+    // Fail CLOSED, before anything is reported: a viewer who has not opened
+    // this title is told about nobody.
     if (!open.has(viewerUserId)) return [];
     const allowed = new Set(candidateUserIds);
     allowed.delete(viewerUserId);
     const out = new Set<string>();
     for (const row of rows) {
-      // Re-check membership in TS as well: the predicate is the gate, and a
-      // second reading of it costs nothing next to the thing it protects.
+      // Re-checked in TS as well: a second reading of the gate costs nothing
+      // next to what it protects.
       if (typeof row.user === "string" && allowed.has(row.user)) {
         out.add(row.user);
       }
@@ -245,10 +224,10 @@ export class TrackedMediaRepository extends BaseRepository {
     return [...out];
   }
 
-  /** Link a row's custom cover to a library item the user owns (or clear the
-   *  link — MERGE can't unset, so the clear is an explicit SET NONE). Only
-   *  the LINK lives here; the library item is the user's asset and is never
-   *  touched. Ownership/image checks belong to the caller. */
+  /** Link a row's custom cover to a library item the user owns, or clear the
+   *  link — MERGE cannot unset, so the clear is an explicit SET NONE. Only the
+   *  LINK is touched; the library item is the user's own asset, and the
+   *  ownership check belongs to the caller. */
   async setCoverItemId(
     userId: string,
     id: string,
@@ -269,7 +248,6 @@ export class TrackedMediaRepository extends BaseRepository {
     );
   }
 
-  /** One row by id (owner-scoped). */
   async byId(userId: string, id: string): Promise<TrackedMedia | null> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT ${FIELDS} FROM tracked_media
@@ -307,24 +285,20 @@ export class TrackedMediaRepository extends BaseRepository {
   }
 
   /**
-   * Reverse lookup for the release-notification sweep: which users track each
-   * of these titles, with just enough state to decide whether to tell them.
-   * Batched — one query covers a whole sweep window.
+   * Reverse lookup for the release-notification sweep: which users track each of
+   * these titles, with just enough state to decide whether to tell them.
    *
-   * **CONSENT-FREE, and it must stay that way and stay out of anything a person
-   * reads.** It answers across the WHOLE deployment with no friendship, block or
-   * opt-in filter anywhere, because its one caller notifies each returned user
-   * about their OWN row — nobody ever learns who else came back. Backing a "who
-   * else is watching this" surface with it would hand a stranger the reverse
-   * index of every private playlist. That question has its own read with the
-   * gate built into its signature: {@link openCompanions}.
+   * **CONSENT-FREE, and it must stay out of anything a person reads.** It
+   * answers across the WHOLE deployment with no friendship, block or opt-in
+   * filter, because its one caller notifies each returned user about their OWN
+   * row. Backing a "who else is watching this" surface with it would hand a
+   * stranger the reverse index of every private playlist; that question is
+   * {@link openCompanions}.
    *
-   * The WHERE matches the RAW columns (`provider IN … AND externalId IN …`) so
-   * the `tracked_media_unique` index can serve it; an earlier
-   * `string::concat(provider, ':', externalId) INSIDE $keys` was index-blind and
-   * forced a full table scan. That predicate is a cross-product superset, so the
-   * exact pairs are re-checked here. Completed rows are excluded in SQL to keep
-   * the payload small.
+   * The WHERE matches the RAW columns so `tracked_media_unique` can serve it —
+   * a `string::concat(provider, ':', externalId) INSIDE $keys` is index-blind
+   * and scans the table. Being a cross-product superset, it re-checks the exact
+   * pairs here.
    */
   async usersTracking(
     keys: Array<{ provider: string; externalId: string }>,
@@ -378,15 +352,13 @@ export interface TrackerOfMedia {
 /**
  * One queued "tell this user about this release" delivery.
  *
- * NOTE there is deliberately no `id` field. This table is the first to use a
- * COMPOSITE (array) record id, and the house `meta::id(id) AS id` idiom does not
- * round-trip one: SurrealDB returns the id as an ARRAY, `BaseRepository.plain`
- * joins it into `"u1:anilist:1:ep:5"`, and feeding that string back into
- * `WHERE meta::id(id) IN $ids` matches nothing — silently, so a write appears to
- * succeed while updating zero rows. (The join is also lossy: `releaseKey` itself
- * contains a colon, so the string cannot even be parsed back apart.) Every query
- * here therefore addresses rows by a RECONSTRUCTED {@link RecordId} built from
- * the four identity columns, which round-trips exactly.
+ * NOTE there is deliberately no `id` field. The house `meta::id(id) AS id` idiom
+ * does not round-trip a COMPOSITE record id: SurrealDB returns it as an ARRAY,
+ * `BaseRepository.plain` joins it into `"u1:anilist:1:ep:5"`, and feeding that
+ * back into `WHERE meta::id(id) IN $ids` matches nothing — silently, so a write
+ * appears to succeed while updating zero rows. The join is lossy too, since
+ * `releaseKey` itself contains a colon. Every query here addresses rows by a
+ * RECONSTRUCTED {@link RecordId} built from the four identity columns.
  */
 export interface ReleaseNoticeRow {
   user: string;
@@ -401,8 +373,8 @@ export interface ReleaseNoticeRow {
   status: "pending" | "sent";
   createdAt: string;
   sentAt?: string;
-  /** Failed/undeliverable attempts so far — drives the backoff that keeps
-   *  permanently-stuck rows from squatting at the head of the work-list. */
+  /** Failed attempts so far — drives the backoff that keeps permanently-stuck
+   *  rows from squatting at the head of the work-list. */
   attempts?: number;
   /** Not eligible for delivery before this instant (backoff parking). */
   nextAttemptAt?: string;
@@ -420,17 +392,17 @@ export type ReleaseNoticeInput = Omit<
 >;
 
 /**
- * The durable delivery queue for new-release notifications. This is the source
- * of truth for both "have we told this user" and "do we still owe them a
- * telling" — deliberately NOT the cache: CacheService returns null on any
- * Valkey error, silently drops failed writes, and degrades to a per-process Map
- * when VALKEY_URL is unset, so cache-held markers would mean duplicate pushes
- * on every replica and a full re-broadcast after any blip. Valkey stays the
- * cross-replica TICK LOCK only (the billing reminders pattern).
+ * The durable delivery queue for new-release notifications, and the source of
+ * truth for both "have we told this user" and "do we still owe them a telling".
  *
- * Rows are enqueued when a release goes live and flipped to `sent` only after a
- * push is actually delivered, so a quiet-hours hold or a delivery failure can
- * never drop a release the way a discovery-window re-scan could.
+ * Deliberately NOT the cache: `CacheService` returns null on any Valkey error,
+ * silently drops failed writes, and degrades to a per-process Map when
+ * VALKEY_URL is unset, so cache-held markers mean duplicate pushes on every
+ * replica and a full re-broadcast after any blip. Valkey stays the cross-replica
+ * TICK LOCK only.
+ *
+ * A row flips to `sent` only after a push is actually delivered, so a
+ * quiet-hours hold or a delivery failure can never drop a release.
  */
 export class ReleaseNoticeRepository extends BaseRepository {
   protected tableName = "release_notice";
@@ -446,8 +418,7 @@ export class ReleaseNoticeRepository extends BaseRepository {
     return p as unknown as ReleaseNoticeRow;
   }
 
-  /** Natural composite id: one notice per user per release, forever. Rebuilt
-   *  from the identity columns wherever a row must be addressed. */
+  /** Natural composite id: one notice per user per release, forever. */
   private ridFor(n: ReleaseNoticeKey): RecordId {
     return new RecordId(this.tableName, [
       n.user,
@@ -458,16 +429,13 @@ export class ReleaseNoticeRepository extends BaseRepository {
   }
 
   /**
-   * Enqueue pending notices, skipping any that already exist in ANY status (an
-   * existing `sent` row IS the durable dedupe; an existing `pending` row is
-   * already owed). One read to find what's already there, then one INSERT for
-   * the genuinely new.
+   * Enqueue pending notices, skipping any that already exist in ANY status — a
+   * `sent` row IS the durable dedupe, and a `pending` row is already owed.
    *
-   * The read is only an optimisation, never the safety net: two replicas can
-   * race between the SELECT and the INSERT (and the Valkey tick lock degrades to
-   * per-process when VALKEY_URL is unset). A batch INSERT that hits one
-   * duplicate aborts the WHOLE statement, losing the genuinely-new rows beside
-   * it, so a failed batch retries row by row and swallows only duplicates.
+   * The read is an optimisation, never the safety net: two replicas can race
+   * between the SELECT and the INSERT. A batch INSERT that hits one duplicate
+   * aborts the WHOLE statement and loses the genuinely-new rows beside it, so a
+   * failed batch retries row by row and swallows only duplicates.
    */
   async enqueueMany(notices: ReleaseNoticeInput[]): Promise<void> {
     if (!notices.length) return;
@@ -504,8 +472,8 @@ export class ReleaseNoticeRepository extends BaseRepository {
   /**
    * Everything owed AND currently eligible, oldest first. Rows parked by
    * {@link deferMany} are excluded until their backoff expires, so a user who
-   * can never be reached (no device, zone still unknown) cannot squat at the
-   * head of the ordering and starve everyone behind them.
+   * can never be reached cannot squat at the head and starve everyone behind
+   * them.
    */
   async listPending(
     limit = 5000,
@@ -524,12 +492,9 @@ export class ReleaseNoticeRepository extends BaseRepository {
     });
   }
 
-  /**
-   * Flip a delivered batch to `sent` (only ever called after a real delivery).
-   * Addresses rows by reconstructed RecordId: the earlier
-   * `WHERE meta::id(id) IN $ids` form matched ZERO rows against a composite id,
-   * so nothing ever left `pending` and the same roll-up re-sent every sweep.
-   */
+  /** Flip a delivered batch to `sent` — only ever called after a real delivery.
+   *  Addressed by reconstructed RecordId, for the reason
+   *  {@link ReleaseNoticeRow} gives. */
   async markSent(keys: ReleaseNoticeKey[], sentAt: string): Promise<void> {
     if (!keys.length) return;
     await this.db.query(
@@ -564,15 +529,14 @@ export class ReleaseNoticeRepository extends BaseRepository {
   }
 
   /**
-   * Most recent delivery instant per user (batched) — the cap's input.
+   * Most recent delivery instant per user — the cap's input.
    *
-   * **Deliberately NOT chunked at `MAX_IN_LIST`**, and for the same reason
-   * `StoryRepository.listActiveByAuthors` is not: verified on the pinned 3.1.3,
-   * this statement is served by `release_notice_status`, seeking on the literal
-   * `status = 'sent'`, and `user IN $ids` is only a filter on top. So the id
-   * list never drove the plan and cannot fall off the 32-id cliff, while
-   * splitting it would repeat that one seek per chunk. Measured against 40 000
-   * notices over 3000 users, a batch of 80 took 102 ms as one statement and
+   * **Deliberately NOT chunked at `MAX_IN_LIST`**, for the same reason
+   * `StoryRepository.listActiveByAuthors` is not: on the pinned 3.1.3 this is
+   * served by `release_notice_status` seeking the literal `status = 'sent'`,
+   * with `user IN $ids` only a filter on top, so the id list never drove the
+   * plan and splitting it repeats that seek per chunk. Measured over 40 000
+   * notices and 3000 users, a batch of 80 took 102 ms as one statement against
    * 232 ms as three chunks; at 160, 223 ms against 530 ms.
    */
   async lastSentAtForUsers(userIds: string[]): Promise<Map<string, string>> {
@@ -595,17 +559,14 @@ export class ReleaseNoticeRepository extends BaseRepository {
     return out;
   }
 
-  /**
-   * Drop pending notices older than `days` (and long-settled sent ones). News
-   * nobody could be told (push off, no device, category disabled) stops being
-   * news; without this the queue would grow without bound.
-   */
+  /** Drop pending notices older than `days`, and long-settled sent ones. News
+   *  nobody could be told stops being news. */
   async prune(days = 7, sentDays = 60): Promise<number> {
     const staleP = new Date(Date.now() - days * 86_400_000).toISOString();
     const staleS = new Date(Date.now() - sentDays * 86_400_000).toISOString();
-    // RETURN BEFORE so the caller can SEE undeliverable news being thrown away
-    // (a user stuck without a resolvable timezone loses their releases here, and
-    // that must not happen silently).
+    // RETURN BEFORE so the caller can SEE undeliverable news being thrown away:
+    // a user stuck without a resolvable timezone loses their releases here, and
+    // that must not happen silently.
     const [dropped] = await this.db.query<[unknown[]]>(
       `DELETE release_notice WHERE status = 'pending' AND createdAt < $staleP RETURN BEFORE;
        DELETE release_notice WHERE status = 'sent' AND sentAt < $staleS;`,

@@ -1,7 +1,7 @@
 /**
  * Energy/alertness model — the deterministic chronobiology behind Pendi.
- * Implements docs/ENERGY_MODEL.md §1–§3 and §2b (sleep, recovery & device
- * signals). Pure functions; no I/O.
+ * Implements docs/ENERGY_MODEL.md §1–§3, which owns the science and every
+ * argument behind it. Pure functions; no I/O.
  */
 import type {
   OnboardingProfile,
@@ -27,15 +27,14 @@ import {
 } from "./catalog.js";
 
 export const SAMPLE_STEP = 30; // minutes between energy samples
-export const SAMPLES = (24 * 60) / SAMPLE_STEP; // 48 points/day
+export const SAMPLES = (24 * 60) / SAMPLE_STEP;
 const OMEGA = (2 * Math.PI) / 1440; // angular frequency, per minute (24h)
 
-// Two-process model constants (Daan, Beersma & Borbély 1984), as tunables.
+// Two-process model constants (Daan, Beersma & Borbély 1984).
 const TAU_R = 18.2; // homeostatic rise constant (h, awake)
 const TAU_D = 4.2; // homeostatic decay constant (h, asleep)
 
-// Circadian phases (minutes) — calibrated to the cognitive-performance literature
-// (morning peak, post-lunch dip ~14:00, early-evening rebound). See ENERGY_MODEL §1.
+// Circadian phases, clock minutes (docs/ENERGY_MODEL.md §1).
 const PHI_C = 1020; // fundamental acrophase ~17:00
 const PHI_H = 480; // 12h harmonic peak ~08:00 & 20:00, troughs ~14:00 & 02:00
 const W_C = 0.5;
@@ -53,26 +52,25 @@ export function parseClock(hhmm: string): number {
 }
 
 /**
- * The awake window [wake, sleep) in minutes; sleep may extend past 1440 when it
- * crosses midnight. `unfold` folds a raw minute-of-day into this frame (a time
- * before wake belongs to the tail of the cycle → +1440). The single home for
- * the "cycles, not days" frame — schedule/pursuits/projects/resolve-day all use
- * it instead of re-deriving `parseClock(wake/sleep) + if (sleep <= wake) …`.
+ * The awake window [wake, sleep) in minutes; **`sleep` may exceed 1440** when it
+ * crosses midnight. `unfold` lifts a raw minute-of-day into that frame (a time
+ * before wake belongs to the tail of the cycle → +1440). The single home for the
+ * "cycles, not days" frame; never re-derive it.
  */
 export function awakeWindow(
   profile: Pick<OnboardingProfile, "wake" | "sleep">,
 ) {
   const wake = parseClock(profile.wake);
   let sleep = parseClock(profile.sleep);
-  if (sleep <= wake) sleep += 1440; // sleep after midnight relative to wake
+  if (sleep <= wake) sleep += 1440;
   return { wake, sleep, unfold: (m: number) => (m < wake ? m + 1440 : m) };
 }
 
-/** Mid-sleep point (minutes, mod 1440) — the chronotype proxy. Computed in
- *  the unfolded cycle frame so past-midnight onsets (01:00→09:00) center
- *  correctly (05:00, not 17:00). */
+/** Mid-sleep point (minutes, mod 1440) — the chronotype proxy. Computed in the
+ *  unfolded cycle frame: a past-midnight onset (01:00→09:00) centers on 05:00,
+ *  where the naive average lands on 17:00. */
 function midSleep(profile: OnboardingProfile): number {
-  const { wake, sleep } = awakeWindow(profile); // sleep unfolded ≥ wake
+  const { wake, sleep } = awakeWindow(profile);
   const sleepDur = 1440 - (sleep - wake);
   return (((sleep + sleepDur / 2) % 1440) + 1440) % 1440;
 }
@@ -90,12 +88,9 @@ function morningS(profile: OnboardingProfile): number {
 /** Signed circular distance (minutes), ∈ [−720, 720). */
 const circSigned = (m: number) => ((((m + 720) % 1440) + 1440) % 1440) - 720;
 
-/**
- * How much of a WORK-IMPOSED schedule shift the internal clock is assumed
- * to follow, ∈ [0.15, 0.85] (§2d). Consistency raises it; a flipping
- * schedule (day sleep on days off) drags it down; no data → the
- * conservative base (Folkard 2008: full entrainment is rare).
- */
+/** How much of a WORK-IMPOSED schedule shift the internal clock is assumed to
+ *  follow, ∈ [0.15, 0.85] (docs/ENERGY_MODEL.md §2d). No data → the
+ *  conservative `lambdaBase`. */
 export function entrainmentLambda(
   pattern?: import("@pendi/types").SleepPattern,
 ): number {
@@ -110,13 +105,9 @@ export function entrainmentLambda(
   return clamp(lambda, E.lambdaMin, E.lambdaMax);
 }
 
-/**
- * Phase shift (minutes) from mid-sleep + age, with the §2d entrainment
- * piecewise: shifts inside the natural chronotype range (±3.5 h of the
- * 03:00 reference) are genuine biology and pass through whole; the excess
- * beyond it is work-imposed and only the λ fraction of it is assumed to
- * have moved the internal clock.
- */
+/** Phase shift (minutes) from mid-sleep + age. Shifts inside the natural
+ *  chronotype range pass through whole; only the λ fraction of the excess
+ *  beyond it counts (docs/ENERGY_MODEL.md §2d). */
 function phaseShiftFrom(
   midSleepMin: number,
   age: number,
@@ -147,12 +138,11 @@ function circularMidpoint(onsetMin: number, wakeMin: number): number {
   return (((onsetMin + (wakeU - onsetMin) / 2) % 1440) + 1440) % 1440;
 }
 
-/** Amplitude scaling — circadian amplitude flattens modestly with age. */
 function ageAmplitude(profile: OnboardingProfile): number {
   return clamp(1 - (profile.age - 30) * 0.002, 0.85, 1);
 }
 
-/** Menstrual-cycle load multiplier (opt-in). docs/ENERGY_MODEL §2. */
+/** Menstrual-cycle load multiplier (opt-in; docs/ENERGY_MODEL.md §2). */
 export function cycleMultiplier(
   profile: OnboardingProfile,
   date: string,
@@ -171,13 +161,12 @@ export function cycleMultiplier(
   return 1; // follicular / ovulation
 }
 
-/** Weather energy multiplier (small). docs/ENERGY_MODEL §2. */
+/** Weather energy multiplier (small; docs/ENERGY_MODEL.md §2). */
 export function weatherMultiplier(weather?: WeatherSummary): number {
   if (!weather) return 1;
   const t = weather.tempC;
-  // Comfort peak ~21°C; gentle penalty for heat/cold.
-  const comfort = clamp(1 - Math.abs(t - 21) / 30, 0, 1); // 1 at 21°C, → ~0 far away
-  let w = 0.96 + 0.08 * comfort; // 0.96–1.04
+  const comfort = clamp(1 - Math.abs(t - 21) / 30, 0, 1); // 1 at the 21°C peak
+  let w = 0.96 + 0.08 * comfort;
   if (weather.isDaylight) w += 0.01;
   return clamp(w, 0.92, 1.06);
 }
@@ -186,10 +175,9 @@ export function weatherMultiplier(weather?: WeatherSummary): number {
  * Baseline circadian/homeostatic energy curve (no activity effects), 48 samples
  * normalized to [0,1] across the waking window; ~0.05 while asleep.
  *
- * `wakeOverrideMin` re-anchors the waking window to the *actual* wake (from
- * device sleep data, §2b) — Process S and the window gate start there, while
- * chronotype/steady-state stay habitual. `phaseShiftOverrideMin` injects the
- * §2d entrainment-aware circadian phase (see `circadianPhaseShift`).
+ * `wakeOverrideMin` re-anchors the window to the ACTUAL wake — Process S and the
+ * window gate start there, while chronotype and steady-state stay habitual.
+ * `phaseShiftOverrideMin` takes {@link circadianPhaseShift}'s answer.
  */
 export function baselineEnergy(
   profile: OnboardingProfile,
@@ -207,11 +195,10 @@ export function baselineEnergy(
   const raw: number[] = new Array(SAMPLES);
   for (let i = 0; i < SAMPLES; i++) {
     const t = i * SAMPLE_STEP;
-    // unfold time to the awake frame so the wrap is handled
     const tt = t < wake ? t + 1440 : t;
     const awake = tt >= wake && tt < sleep;
     if (!awake) {
-      raw[i] = NaN; // mark; filled as rest after normalization
+      raw[i] = NaN; // sentinel; becomes the rest floor after normalization
       continue;
     }
     const hAwake = (tt - wake) / 60;
@@ -221,7 +208,6 @@ export function baselineEnergy(
     raw[i] = amp * (W_C * C + W_H * H) - W_S * S;
   }
 
-  // Normalize the awake samples to [0,1].
   const vals = raw.filter((v) => !Number.isNaN(v));
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
@@ -231,11 +217,9 @@ export function baselineEnergy(
   );
 }
 
-// ── Activity-effects layer (docs/ENERGY_MODEL §3) ────────────────────────────
-
 const KERNEL_DECAY = BLOCK_KERNEL_DECAY_MIN;
 
-/** A block perturbs energy from its start onward: delta · exp(−Δt/decay). */
+/** A block's signed energy delta, ∈ [−1, 1] (expected + outcome offset). */
 function blockDelta(block: PlanBlock): number {
   const delta =
     block.expectedEnergyDelta +
@@ -243,7 +227,8 @@ function blockDelta(block: PlanBlock): number {
   return clamp(delta, -1, 1);
 }
 
-/** Apply planned/observed activity kernels on top of a baseline curve. */
+/** Activity kernels over a baseline curve: delta · exp(−Δt/decay) from each
+ *  block's start onward. */
 export function applyActivityEffects(
   baseline: number[],
   blocks: PlanBlock[],
@@ -263,26 +248,21 @@ export function applyActivityEffects(
   return out;
 }
 
-// ── Caffeine layer (docs/ENERGY_MODEL.md §3b) ───────────────────────────────
-
 /**
- * Caffeine's lift at `t` minutes after drinking, as a Bateman curve: it has to
- * be absorbed before it can do anything, and it leaves far more slowly than it
- * arrives. A single exponential (what every other activity kernel uses) gets
- * both ends wrong — it would put the peak at the first sip and be gone before
- * the coffee actually mattered.
+ * Caffeine's lift at `minutesSince` after drinking (docs/ENERGY_MODEL.md §3b).
+ * A Bateman curve, not the single exponential every other kernel uses: that one
+ * would peak at the first sip and be gone before the coffee mattered.
  */
 export function caffeineLift(mg: number, minutesSince: number): number {
   if (mg <= 0 || minutesSince < 0) return 0;
   const { riseTauMin, halfLifeMin, maxLift, halfSatMg } = CAFFEINE_TUNING;
   const ke = Math.LN2 / halfLifeMin;
   const ka = 1 / riseTauMin;
-  // Normalized so the curve peaks at 1 regardless of the two rate constants.
+  // Normalized so the shape peaks at 1 whatever the two rate constants are.
   const tPeak = Math.log(ka / ke) / (ka - ke);
   const peak = Math.exp(-ke * tPeak) - Math.exp(-ka * tPeak);
   const shape =
     (Math.exp(-ke * minutesSince) - Math.exp(-ka * minutesSince)) / (peak || 1);
-  // Saturating dose response — the second cup does much less than the first.
   const dose = maxLift * (1 - Math.exp(-mg / halfSatMg));
   return Math.max(0, shape) * dose;
 }
@@ -308,25 +288,15 @@ function minutesOfDay(iso: string): number | null {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-// ── Sleep, recovery & device signals (docs/ENERGY_MODEL.md §2b) ─────────────
-//
-// The wake dip and wind-down ramp are universal chronobiology — they apply
-// for everyone from the profile's wake/sleep. A `HealthSnapshot` (native
-// mobile, optional) calibrates them and adds the sleep/readiness multipliers
-// and observed-workout kernels. A snapshot only applies to the local day it
-// was captured on — past/future days fall back to the defaults.
-
-// Wake dip — sleep inertia (Tassi & Muzet 2000; Hilditch & McHill 2019:
-// mostly dissipated within 15–60 min; deeper/longer after restriction).
+// Wake-dip depth/τ — sleep inertia (Tassi & Muzet 2000; Hilditch & McHill 2019).
 const DIP_DEPTH = DIP_TUNING.depth;
 const DIP_DEPTH_MAX = DIP_TUNING.depthMax;
 const DIP_TAU = DIP_TUNING.tauMin;
 const DIP_TAU_MAX = DIP_TUNING.tauMaxMin;
 const SHORT_NIGHT_MIN = DIP_TUNING.shortNightMin;
 
-// Wind-down ramp — melatonin onset ≈ 2 h before habitual sleep; the curve
-// commits to the decline across the window (Åkerstedt & Folkard 1997;
-// Irish 2015 on the pre-sleep routine).
+// Wind-down ramp — melatonin onset ≈ 2 h before habitual sleep (Åkerstedt &
+// Folkard 1997; Irish 2015).
 const WINDDOWN_LEAD = RAMP_TUNING.leadMin;
 const WINDDOWN_FLOOR = RAMP_TUNING.floor;
 
@@ -334,16 +304,14 @@ const WINDDOWN_FLOOR = RAMP_TUNING.floor;
 const M_SLEEP_MIN = SLEEP_TUNING.mMin;
 const M_SLEEP_MAX = SLEEP_TUNING.mMax;
 
-// Readiness vs own baseline (same device only; HRV is SDNN/RMSSD per platform).
+// Readiness vs the user's OWN baseline, and only within one device: HRV is
+// SDNN on some platforms and RMSSD on others, so cross-device ratios are noise.
 const RHR_STRAIN_BPM = READINESS_TUNING.rhrStrainBpm;
 const HRV_STRAIN_RATIO = READINESS_TUNING.hrvStrainRatio;
 
-// Observed-workout kernels — acute exercise boosts alertness for ~1–2 h.
 const WORKOUT_DECAY = WORKOUT_TUNING.decayMin;
 const LATE_WORKOUT_GUARD = WORKOUT_TUNING.lateGuardMin;
 
-// Observed-nap kernels — a brief nap restores alertness for ~1–3 h; long
-// naps (>45 min) trade some of it back to sleep inertia.
 const NAP_DECAY = NAP_TUNING.boostDecayMin;
 const LATE_NAP_GUARD = NAP_TUNING.lateGuardMin;
 
@@ -367,12 +335,11 @@ export interface SleepAnchors {
 }
 
 /**
- * The single anchor-resolution policy: a *stable* observed pattern wins for
- * the physiology (grogginess anchor, melatonin window, bedtime guidance,
- * nap windows, late-activity guards) — that's what makes night shifts work.
- * The schedule skeleton (meals, blocks, curve normalization) deliberately
- * stays on the profile clock; a `rhythm` insight nudges the user to update
- * the profile when the two diverge far.
+ * The single anchor-resolution policy: a STABLE observed pattern wins for the
+ * physiology (grogginess, melatonin window, bedtime guidance, nap windows,
+ * late-activity guards). The schedule skeleton — meals, blocks, curve
+ * normalization — deliberately stays on the profile clock instead; a `rhythm`
+ * insight asks the user to update the profile when the two diverge far.
  */
 export function sleepAnchors(
   profile: OnboardingProfile,
@@ -395,10 +362,8 @@ export function sleepAnchors(
 
 /**
  * The actual wake (minutes of day) for `date` from last night's sleep data,
- * clamped to ±3 h of the *anchor* wake — the stable observed pattern when
- * there is one (so a consistent night-shift wake at 14:00 is honored), else
- * the profile. One-off outliers (a nap mis-filed as the night) still get
- * rejected. Undefined when no applicable data.
+ * clamped to ±3 h of the ANCHOR wake so a nap mis-filed as the night is
+ * rejected. Undefined when there is no applicable data.
  */
 export function effectiveWakeMin(
   profile: OnboardingProfile,
@@ -410,7 +375,7 @@ export function effectiveWakeMin(
   if (!wakeClock) return undefined;
   const habitual = sleepAnchors(profile, health, date).wakeMin;
   const actual = parseClock(wakeClock);
-  // Shortest signed distance on the 24h circle, then the sanity clamp.
+  // Shortest signed distance on the 24 h circle.
   const d = ((((actual - habitual + 720) % 1440) + 1440) % 1440) - 720;
   if (Math.abs(d) > 180) return undefined;
   return (((habitual + d) % 1440) + 1440) % 1440;
@@ -425,9 +390,7 @@ export function sleepMultiplier(
   needMinOverride?: number,
 ): number {
   if (!healthAppliesOn(health, date)) return 1;
-  // The user's real per-cycle sleep need (their quota, else the age band) —
-  // never a flat 480, so a teen (540) or senior (450) is scored against their
-  // own target. Mirrors needMinFor() without importing pursuits (cycle-free).
+  // Mirrors needMinFor() rather than importing pursuits, to stay cycle-free.
   const needMin =
     needMinOverride ?? profile.quotas?.sleepMin ?? sleepNeedMin(profile.age);
   const debt = health.sleepDebt;
@@ -443,7 +406,6 @@ export function sleepMultiplier(
     1 -
     SLEEP_TUNING.debtWeight * debtIndex -
     SLEEP_TUNING.shortfallWeight * shortfall;
-  // Well-rested streak earns a gentle lift.
   if (debt && debt.avgNightlyMin >= needMin && (lastNight ?? 0) >= needMin) {
     m += SLEEP_TUNING.wellRestedBonus;
   }
@@ -472,11 +434,9 @@ export function readinessMultiplier(
   return 1;
 }
 
-/**
- * The melatonin window — `[onset − 2h, onset]`, clock minutes (mod 1440),
- * may wrap midnight. Anchored on the *observed* onset when the pattern is
- * stable (a night-shift user's window sits ~04:00–06:00), else the profile.
- */
+/** The melatonin window `[onset − 2h, onset]`, clock minutes (mod 1440) — **may
+ *  wrap midnight**, so `startMin > endMin` is normal. Onset from
+ *  {@link sleepAnchors}. */
 export function melatoninWindow(
   profile: OnboardingProfile,
   health?: HealthSnapshot,
@@ -523,12 +483,11 @@ const smoothstep = (x: number) => {
 };
 
 /**
- * Post-normalization shape pass: the post-wake grogginess dip and the
- * melatonin wind-down ramp, both multiplicative over awake samples only.
- * The ramp anchors on the *observed* onset when the pattern is stable — if
- * that onset sits outside the profile's waking window (a divergent night
- * shift), the in-curve ramp gracefully no-ops and the visible melatonin
- * band + bedtime guidance carry the truth instead.
+ * Post-normalization shape pass: grogginess dip and melatonin wind-down ramp,
+ * both multiplicative and over AWAKE samples only. When the anchor onset sits
+ * outside the profile's waking window (a divergent night shift) the in-curve
+ * ramp no-ops by design — the visible melatonin band and bedtime guidance carry
+ * the truth there instead.
  */
 export function shapeBaseline(
   curve: number[],
@@ -541,8 +500,7 @@ export function shapeBaseline(
   const severity = dipSeverity(profile, date, health);
   const depth = DIP_DEPTH + (DIP_DEPTH_MAX - DIP_DEPTH) * severity;
   const tau = DIP_TAU + (DIP_TAU_MAX - DIP_TAU) * severity;
-  // Ramp target = habitual onset (observed when stable), in the same
-  // unfolded frame as the awake gate.
+  // Unfolded into the same frame as the awake gate.
   const onsetClock = sleepAnchors(profile, health, date).sleepMin % 1440;
   const onsetU = onsetClock < wake ? onsetClock + 1440 : onsetClock;
   const rampStart = onsetU - WINDDOWN_LEAD;
@@ -550,7 +508,7 @@ export function shapeBaseline(
   return curve.map((v, i) => {
     const t = i * SAMPLE_STEP;
     const tt = t < wake ? t + 1440 : t;
-    if (tt < wake || tt >= sleep) return v; // asleep — leave the rest floor
+    if (tt < wake || tt >= sleep) return v; // asleep — leave the rest floor be
     let out = v * (1 - depth * Math.exp(-(tt - wake) / tau));
     if (tt >= rampStart) {
       const x = (tt - rampStart) / WINDDOWN_LEAD;
@@ -568,11 +526,8 @@ export interface WorkoutBoost {
   decay?: number;
 }
 
-/**
- * Observed-workout kernels for `date`: magnitude by intensity (kcal/min
- * bands; duration fallback), halved after long vigorous sessions
- * (depletion), and suppressed entirely within 90 min of habitual sleep.
- */
+/** Observed-workout kernels for `date`, sized by `WORKOUT_TUNING`'s kcal/min
+ *  bands (duration is the fallback when kcal is missing). */
 export function workoutBoosts(
   health: HealthSnapshot | undefined,
   profile: OnboardingProfile,
@@ -580,7 +535,7 @@ export function workoutBoosts(
 ): WorkoutBoost[] {
   if (!healthAppliesOn(health, date)) return [];
   const tz = health.tzOffsetMin;
-  // Sleep-protective guard relative to the user's REAL rhythm — a night-shift
+  // The late guard is relative to the user's REAL rhythm: a night-shift
   // worker's "too close to bed" is ~04:00, not 22:00.
   const anchors = sleepAnchors(profile, health, date);
   const unfold = (m: number) => (m < anchors.wakeMin ? m + 1440 : m);
@@ -634,11 +589,7 @@ export function applyWorkoutBoosts(
   return out;
 }
 
-/**
- * Observed-nap kernels: a brief nap lifts alertness for the next couple of
- * hours (10 min → +0.07, 20 → +0.10, capped +0.12); naps over 45 min trade
- * half back to inertia; naps within 4 h of habitual sleep get no boost.
- */
+/** Observed-nap kernels, sized by `NAP_TUNING`. */
 export function napBoosts(
   health: HealthSnapshot | undefined,
   profile: OnboardingProfile,
@@ -664,17 +615,14 @@ export function napBoosts(
   return out;
 }
 
-// Post-nap sleep inertia — grogginess after ANY wake, not just the morning
-// one. Naps over 30 min wake from deeper stages and pay a pronounced but
-// brief dip before their lift (Brooks & Lack 2006: ≤20-min naps benefit
-// without inertia; Hilditch 2016: 30-min naps impair for the first ~½ h).
-// The dip must initially OUTWEIGH the slow-decaying boost so the net curve
-// sags ~20–30 min, then lifts.
+// Post-nap sleep inertia (Brooks & Lack 2006: ≤20-min naps benefit without it;
+// Hilditch 2016: 30-min naps impair for the first ~½ h).
 const NAP_INERTIA_TAU = NAP_TUNING.inertiaDecayMin;
 const NAP_INERTIA_THRESHOLD_MIN = NAP_TUNING.inertiaThresholdMin;
 
-/** Negative kernels right after long naps; composes with napBoosts so the
- *  net curve dips first, then lifts. */
+/** Negative kernels right after long naps. **They must initially OUTWEIGH
+ *  {@link napBoosts}' slow-decaying lift** — the composed curve is meant to sag
+ *  for ~20–30 min and only then rise. */
 export function napInertiaDips(
   health: HealthSnapshot | undefined,
   profile: OnboardingProfile,
@@ -701,19 +649,12 @@ export function napInertiaDips(
 }
 
 /**
- * The declared peak-focus window's additive deltas per 30-min sample —
- * a trapezoid-with-tail kernel (docs/ATTENTION_STYLE.md §6), composed like
- * `workoutBoosts`/`napBoosts` but shaped by the window's own duration:
+ * The declared peak-focus window's additive deltas per 30-min sample — a
+ * trapezoid-with-tail kernel (docs/ATTENTION_STYLE.md §6).
  *
- *   ramp   R = clamp(0.25·d, 20, 45)   rise 0 → A over [s, s+R] (linear)
- *   hold   A = +0.10                   over [s+R, s+d]
- *   tail   A·exp(−(t−(s+d))/τ),        τ = clamp(0.30·d, 45, 90)/2
- *   guard  d > 240 ⇒ A × max(0.6, 1 − (d−240)/600)
- *
- * Shape from pharmacokinetics read purely as curve geometry; amplitude is a
- * design choice calibrated to the kernel family. No post-window dip: a
- * "crash" is not a clean PK phenomenon, so it is never assumed. Non-medical:
- * the window is whatever the user says it is ("my mornings", "after coffee").
+ * **There is deliberately no post-window dip.** A "crash" is not a clean
+ * phenomenon, so it is never assumed; the window is whatever the user says it
+ * is ("my mornings", "after coffee"), and nothing here is a medical claim.
  */
 export function focusWindowBoosts(fw: FocusWindow): number[] {
   const F = FOCUS_TUNING;
@@ -721,7 +662,6 @@ export function focusWindowBoosts(fw: FocusWindow): number[] {
   const d = fw.durationMin;
   let amp = F.fwAmp;
   if (d > F.fwGuardStartMin) {
-    // Long-window guard: the doc's 1 − (d − 240)/600 floor-clamped slope.
     amp *= Math.max(F.fwGuardFloor, 1 - (d - F.fwGuardStartMin) / 600);
   }
   const ramp = Math.min(
@@ -733,7 +673,7 @@ export function focusWindowBoosts(fw: FocusWindow): number[] {
   const out: number[] = new Array(SAMPLES).fill(0);
   for (let i = 0; i < SAMPLES; i++) {
     const t = i * SAMPLE_STEP;
-    // Unfold so a late window crossing midnight keeps its hold and tail.
+    // Unfolded, so a window crossing midnight keeps its hold and tail.
     const tt = t < s ? t + 1440 : t;
     out[i] =
       tt <= s + ramp
@@ -745,8 +685,8 @@ export function focusWindowBoosts(fw: FocusWindow): number[] {
   return out;
 }
 
-/** Add the focus-window kernel to a 48-sample curve, clamped to [0,1].
- *  No window → the curve is returned untouched (identity, byte-for-byte). */
+/** Add the focus-window kernel to a 48-sample curve, clamped to [0,1]. No
+ *  window → the same array back, untouched. */
 export function applyFocusWindow(
   curve: number[],
   fw: FocusWindow | undefined,
@@ -756,11 +696,9 @@ export function applyFocusWindow(
   return curve.map((v, i) => clamp(v + boosts[i]));
 }
 
-/**
- * Planned movement blocks that an actual workout already covers (≥50%
- * overlap) — their *expected* kernel is suppressed in favor of the observed
- * one, so the boost never counts twice. Outcome offsets still apply.
- */
+/** Planned movement blocks an actual workout already covers (≥50% overlap):
+ *  their EXPECTED kernel yields to the observed one so the boost never counts
+ *  twice. Outcome offsets still apply. */
 export function suppressedBlockIds(
   blocks: PlanBlock[],
   health: HealthSnapshot | undefined,
@@ -788,12 +726,8 @@ export function suppressedBlockIds(
   return ids;
 }
 
-/**
- * The visible grogginess windows for a day — wherever the user woke up:
- * after the main sleep (45 min by default, stretched toward 75 by a short
- * night/debt, mirroring the dip's severity) and after every >30-min nap
- * (a flat 30 — nap inertia is sharp but brief). Clock minutes, may wrap.
- */
+/** The visible grogginess windows for a day — after the main sleep and after
+ *  every long nap. Clock minutes; may wrap midnight. */
 export function groggyWindows(
   profile: OnboardingProfile,
   health: HealthSnapshot | undefined,
@@ -829,11 +763,10 @@ export function groggyWindows(
 }
 
 /**
- * The §2d circadian phase for a day: when a stable observed pattern exists,
- * the behavioral mid-sleep leads — attenuated by the entrainment λ beyond
- * the chronotype range (a night worker's clock has only PARTLY followed
- * their schedule, so their real trough still lands mid-shift). Falls back
- * to the profile phase (base λ).
+ * The circadian phase for a day (docs/ENERGY_MODEL.md §2d). A stable observed
+ * pattern leads, attenuated by the entrainment λ beyond the chronotype range:
+ * a night worker's clock has only PARTLY followed their schedule, so their real
+ * trough still lands mid-shift. Otherwise the profile phase at base λ.
  */
 export function circadianPhaseShift(
   profile: OnboardingProfile,
@@ -858,11 +791,8 @@ export interface EnergyOptions {
   wakeOverrideMin?: number;
 }
 
-/**
- * The full §2 composition for a day's baseline:
- * normalize → ·m_cycle (inside baselineEnergy) → ·w_weather → ·m_sleep →
- * ·m_readiness → wake dip → wind-down ramp.
- */
+/** A day's baseline, in the composition order of docs/ENERGY_MODEL.md §2b
+ *  ("Full composition"). */
 export function healthAdjustedBaseline(
   profile: OnboardingProfile,
   date: string,
@@ -872,16 +802,13 @@ export function healthAdjustedBaseline(
     weatherMultiplier(opts.weather) *
     sleepMultiplier(opts.health, profile, date) *
     readinessMultiplier(opts.health, date);
-  // Priority: the user's explicit wake for the date > the device-detected
-  // wake > the profile habit.
   const wakeEff =
     opts.wakeOverrideMin ?? effectiveWakeMin(profile, date, opts.health);
   const phase = circadianPhaseShift(profile, opts.health, date);
   const raw = baselineEnergy(profile, date, wakeEff, phase).map((v) =>
     clamp(v * m),
   );
-  // Declared peak-focus window (docs/ATTENTION_STYLE.md §6) — composed last
-  // so predict/expand pick it up; unset = the identical curve.
+  // Composed last, so predict/expand pick the focus window up.
   return applyFocusWindow(
     shapeBaseline(raw, profile, date, opts.health),
     profile.focusStyle?.focusWindow,
@@ -910,7 +837,7 @@ export function predictEnergy(
   return curve.map((value, i) => ({ minutes: i * SAMPLE_STEP, value }));
 }
 
-/** Sample the curve (array of 48) at an arbitrary minute via nearest sample. */
+/** Sample a 48-point curve at an arbitrary minute (nearest sample). */
 export function energyAt(curve: number[], minute: number): number {
   const i = clamp(Math.round(minute / SAMPLE_STEP), 0, curve.length - 1);
   return curve[i];

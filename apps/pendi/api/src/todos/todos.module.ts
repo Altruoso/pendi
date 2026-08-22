@@ -9,10 +9,8 @@ import { FocusService } from './focus.service';
 import { RemindersService } from './reminders.service';
 import { ExamsService } from './exams.service';
 
-// The live timer lives here rather than in a module of its own: stopping it is
-// what writes the `focus_session` rows this module already owns, so the run in
-// progress and the runs it leaves behind stay one story. FocusService is
-// exported for the chat tools, which start and stop the same timer.
+// The live timer lives here rather than in a module of its own, because
+// stopping it writes the `focus_session` rows this module already owns.
 @Module({
   imports: [MailModule, NotificationsModule, PlansModule, PursuitsModule],
   controllers: [TodosController, FocusController],

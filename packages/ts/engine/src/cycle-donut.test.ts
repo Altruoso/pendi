@@ -42,11 +42,10 @@ describe("cycleDonutModel — segments", () => {
       "Social",
       "Breaks & easing",
     ]);
-    // No project time -> a zero slice the renderer filters out entirely.
+    // A zero slice, which the renderer filters out entirely.
     expect(m.segments.find((s) => s.label === "Projects")!.minutes).toBe(0);
     expect(m.ideal).toHaveLength(6);
     expect(m.lenses).toHaveLength(3);
-    // The 24h split sums to exactly a day.
     expect(m.segments.reduce((n, s) => n + s.minutes, 0)).toBe(1440);
   });
 
@@ -79,7 +78,6 @@ describe("cycleDonutModel — segments", () => {
       m.segments.find((s) => s.label === "Sleep")!.minutes;
     expect(sleepOf(measured)).toBe(360);
     expect(sleepOf(planned)).toBe(450);
-    // Still a full day after the override.
     expect(measured.segments.reduce((n, s) => n + s.minutes, 0)).toBe(1440);
   });
 

@@ -4,11 +4,8 @@ import { PLAN_CONFLICT_UID_SEPARATOR, planConflictId } from "./index";
 /**
  * `planConflictId` produces the PERSISTED `plan_conflict_decision.key`, so two
  * distinct clashes colliding on one id means one stored answer silently settles
- * both — the user stops being asked about a conflict they never resolved.
- *
- * Block uids are engine-generated slugs today, but `RecurringBlock.uid` and
- * `DayOverride.uid` are bare strings a client supplies, so the separator has to
- * survive a uid that contains it.
+ * both. `RecurringBlock.uid` and `DayOverride.uid` are bare strings a client
+ * supplies, so the separator has to survive a uid that contains it.
  */
 describe("planConflictId", () => {
   it("is stable regardless of the order blocks were emitted in", () => {
@@ -24,8 +21,7 @@ describe("planConflictId", () => {
   });
 
   it("cannot be collided by a uid containing the separator", () => {
-    // The concrete attack: ["a|b", "c"] and ["a", "b|c"] both naively join to
-    // "a|b|c". Escaping keeps them distinct.
+    // ["a|b", "c"] and ["a", "b|c"] both naively join to "a|b|c".
     expect(planConflictId("double_booked", ["a|b", "c"])).not.toBe(
       planConflictId("double_booked", ["a", "b|c"]),
     );
@@ -40,10 +36,8 @@ describe("planConflictId", () => {
   });
 
   it("is INJECTIVE over an alphabet of every metacharacter", () => {
-    // The strong form, not hand-picked cases: this value is a persisted key, so
-    // any collision at all means one stored decision silently settles two
-    // different clashes. The alphabet is every character the escaping touches,
-    // plus ordinary ones to build the `a|b` shapes that break a naive join.
+    // The alphabet is every character the escaping touches, plus ordinary ones
+    // to build the `a|b` shapes that break a naive join.
     const alphabet = ["a", "b", "%", "|", "7", "C"];
     const words: string[] = [""];
     for (let len = 0; len < 3; len++) {
@@ -53,8 +47,7 @@ describe("planConflictId", () => {
     }
 
     // UNORDERED pairs only: the id sorts its input, so [a,b] and [b,a] are the
-    // same clash and are SUPPOSED to produce the same key. Any other collision
-    // is the defect.
+    // same clash and are SUPPOSED to share a key. Any other collision is a bug.
     const seen = new Map<string, string>();
     let collisions = 0;
     for (let i = 0; i < words.length; i++) {
@@ -76,10 +69,9 @@ describe("planConflictId", () => {
   });
 
   it("orders the id the same way a caller sorts blockUids (raw)", () => {
-    // `PlanConflict.blockUids` is documented as sorted, and callers sort raw.
-    // Sorting the ESCAPED forms instead would order ["a|","ab"] differently, so
-    // the array and the id would disagree about the canonical order and every
-    // caller would have to re-derive it a second, different way.
+    // `PlanConflict.blockUids` is documented as sorted, and callers sort RAW.
+    // Sorting the ESCAPED forms instead orders ["a|","ab"] differently, so the
+    // array and the id would disagree about the canonical order.
     const uids = ["a|", "ab"];
     const escaped = [...uids]
       .sort()

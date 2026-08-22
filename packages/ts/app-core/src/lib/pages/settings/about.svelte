@@ -1,8 +1,6 @@
 <script lang="ts">
-	// About & credits: what Pendi is, how it plans, the research it stands on, and
-	// the data sources it owes attribution to. The TMDB notice and logo follow
-	// their API terms (logo subordinate to our own branding, plus the required
-	// non-endorsement statement); that block is an obligation, not decoration.
+	// About & credits. The TMDB notice and logo follow their API terms — that block
+	// is an obligation, not decoration.
 	import { resolve } from '$app/paths';
 	import {
 		MessageCircle,
@@ -21,9 +19,8 @@
 	import { runtime } from '$lib/runtime.js';
 	import { BRAND_LOGOS } from '$lib/brand-logos.js';
 
-	// How this client is connected. Shown plainly so anyone, especially in dev, can
-	// confirm the exact endpoint the app talks to. hosted/self-hosted are "API"
-	// modes and carry a URL; byok/on-device are standalone (no server).
+	// hosted/self-hosted are "API" modes and carry a URL; byok/on-device are
+	// standalone.
 	const mode = runtime.mode();
 	const isApi = mode === 'hosted' || mode === 'self-hosted';
 	const apiUrl = isApi ? runtime.apiUrl() : '';
@@ -64,24 +61,12 @@
 		}
 	}
 
-	// A community/support link (e.g. Discord) set in the admin console, shown only
-	// when one is configured and enabled. Optional, so a failure folds to undefined
-	// (the section just stays hidden) and the promise never rejects. Asked in every
-	// mode, on-device included: its adapter answers with an empty config, which is
-	// the truth — there is no admin console behind a single-device profile, so
-	// nothing is set, which is the same answer a hosted server gives before anyone
-	// sets one.
-	//
 	// Started INSIDE the chain rather than called straight, and that is what makes
-	// "never rejects" true rather than hopeful. `api` is a proxy that builds its
+	// "never rejects" true rather than hopeful: `api` is a proxy that builds its
 	// implementation on first property access, so `api.getSupportConfig` can throw
-	// before there is any promise to attach a `.catch` to — the native shell's
-	// factory does exactly that when a local profile's embedded database failed to
-	// open, a state the shell deliberately renders through (it sets `ready` either
-	// way) so a page can tell the person what went wrong. Deferring the access into
-	// the chain turns that synchronous throw into a rejection the `.catch` below
-	// actually sees. This page least of all may die there: it is the one whose job
-	// is to say which mode and which server you are on.
+	// before there is any promise to attach a `.catch` to — which the native shell's
+	// factory does when a local profile's embedded database failed to open. This
+	// page least of all may die there: its job is to say which server you are on.
 	const supportDiscord: Promise<string | undefined> = Promise.resolve()
 		.then(() => api.getSupportConfig())
 		.then((c) => c.discordUrl)
@@ -270,7 +255,7 @@
 		}
 	];
 
-	// `logo` is a simple-icons slug in BRAND_LOGOS where a clean mark exists.
+	// A simple-icons slug, where BRAND_LOGOS has a clean mark.
 	const sources: { name: string; url: string; provides: string; logo?: string }[] = [
 		{
 			name: 'IGDB',
@@ -319,17 +304,16 @@
 		{ name: "Anthropic's Claude", url: 'https://anthropic.com', logo: 'anthropic' }
 	];
 
-	// Independent open state per accordion group (starts collapsed). Seed every
-	// group key to false up front: Collapsible's `open` has a fallback value, so
-	// binding an undefined member (an unseeded key) throws props_invalid_value.
+	// Seed every group key to false up front: Collapsible's `open` has a fallback
+	// value, so binding an undefined member throws props_invalid_value.
 	let openGroup = $state<Record<string, boolean>>(
 		Object.fromEntries(science.map((g) => [g.group, false]))
 	);
 </script>
 
 {#snippet brandMark(slug: string)}
-	<!-- Each BRAND_LOGOS value is a complete monochrome <svg> (varied viewBoxes,
-	     some multi-path), sized to fill this square slot in currentColor. -->
+	<!-- Each value is a complete monochrome <svg>, with varied viewBoxes, sized to
+	     fill this square slot in currentColor. -->
 	<span class="inline-flex size-4 shrink-0 opacity-70" aria-hidden="true">
 		<!-- eslint-disable-next-line svelte/no-at-html-tags — trusted static BRAND_LOGOS constant, no user input -->
 		{@html BRAND_LOGOS[slug]}

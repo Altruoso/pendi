@@ -9,12 +9,10 @@
 
 	let { summary }: { summary: ConversationSummary } = $props();
 
-	// The 'ai' kind is defensive rendering for older self-hosted servers that
-	// still emit the pinned AI summary — the AI lives in the Life tab now, so it
-	// deep-links there. Static routes go via resolve(); the dm/circle routes are
-	// dynamic and this route-less package can't type-resolve params, so they're
-	// built by hand and the anchor opts out of
-	// svelte/no-navigation-without-resolve below.
+	// The 'ai' kind is defensive rendering for older self-hosted servers that still
+	// emit the pinned AI summary; the AI lives in the Life tab, so it deep-links
+	// there. The dm/circle routes are dynamic and this route-less package cannot
+	// type-resolve params, hence the hand-built hrefs and the eslint opt-out below.
 	const href = $derived(
 		summary.kind === 'ai'
 			? resolve('/life')
@@ -31,7 +29,6 @@
 			: d.toLocaleDateString('en', { month: 'short', day: 'numeric' });
 	}
 
-	// Unread rows lean forward a little: bolder title, full-ink preview.
 	const hasUnread = $derived(summary.unread > 0);
 </script>
 

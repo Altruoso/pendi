@@ -32,18 +32,13 @@ import { AiEntitledGuard } from './guards/ai-entitled.guard';
 import { AiRateLimitGuard } from './guards/rate-limit.guard';
 
 /**
- * The provider-agnostic entitlement core (#97). Global so the AI-gate guards +
- * `EntitlementService` are injectable from any feature module. The core itself
- * (`EntitlementService`, the provider strategies, `BillingDeletionService`) now
- * lives in the shared `@pendi/billing` package so the admin API runs the SAME
- * hardened writer in-process (no HTTP hop). Those classes are framework-agnostic
- * (like the `@pendi/data` repos), so they are wired here via `useFactory`, with
- * the two app-local seams bound as ports: `BILLING_CACHE` → this app's
- * `CacheService`, `BILLING_REALTIME` → a Valkey publisher (replica-safe) that
- * falls back to the local `RealtimeService` when Valkey is absent. The HTTP /
- * schedule / better-auth glue (controllers, crons, guards, management) stays
- * app-local. A future `StripeBillingProvider` still drops into the registry with
- * no change to gating/metering/admin/money-safety.
+ * The provider-agnostic entitlement core (#97). Global so the AI-gate guards and
+ * `EntitlementService` are injectable from any feature module.
+ *
+ * The core lives in `@pendi/billing` so the admin API runs the SAME hardened
+ * writer in-process rather than over an HTTP hop. Those classes are
+ * framework-agnostic, hence the `useFactory` wiring; only the app-local seams
+ * are bound here.
  */
 @Global()
 @Module({
@@ -54,20 +49,15 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
     BillingWebhookController,
   ],
   providers: [
-    // App-local glue (@Injectable, compiled here with decorator metadata).
     BillingCronService,
     BillingManagementService,
     BillingMigrationService,
     SubscriptionRemindersService,
     AiEntitledGuard,
     AiRateLimitGuard,
-    // ── Shared @pendi/billing core (one source for the 12-token inject list) ──
-    // Only the two app-local seams are bound here: cache = this app's real
-    // CacheService; realtime = the RabbitMQ event bus (EventsPublisher) whose
-    // `emitToUser` rides the bus back to the user's SSE (cross-process +
-    // replica-safe) and whose `emitToAdmins` fans a change out to the admin
-    // dashboard — falling back to the local RealtimeService when no broker is
-    // configured (in-process billing changes still reach the user's SSE).
+    // The bus is preferred because its `emitToUser` rides back to the user's SSE
+    // across processes and replicas; the local `RealtimeService` reaches only
+    // this one, which is all a broker-less deployment has.
     ...billingCoreProviders({
       cache: { provide: BILLING_CACHE, useExisting: CacheService },
       realtime: {
@@ -83,8 +73,8 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
         },
       },
     }),
-    // App-local (not registered by the admin API): the deletion writer that must
-    // cancel providers + capture ids into the deletion-surviving tombstone/ledger.
+    // NOT registered by the admin API: the deletion writer has to cancel at the
+    // providers and capture ids into the tombstone that survives the deletion.
     {
       provide: BillingDeletionService,
       inject: [
@@ -110,9 +100,8 @@ import { AiRateLimitGuard } from './guards/rate-limit.guard';
     DodoBillingProvider,
     AiEntitledGuard,
     AiRateLimitGuard,
-    // The realtime seam, exported so AuthModule's Dodo webhook plugin can emit
-    // operator billing.alert cues through the SAME binding (bus with local
-    // fallback) instead of re-deriving it.
+    // Exported so AuthModule's webhook plugin emits operator alerts through the
+    // SAME binding rather than re-deriving the bus-or-local choice.
     BILLING_REALTIME,
   ],
 })

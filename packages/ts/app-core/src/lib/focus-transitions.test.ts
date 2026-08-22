@@ -9,12 +9,10 @@ import {
 } from './focus-transitions.js';
 
 /**
- * The four actions, checked against the ONE derivation every surface shares.
- *
- * The interesting property throughout is that a transition folds in whatever
- * rolled by unattended: these functions run on a laptop that was asleep and on a
- * phone opened an hour later, and neither is allowed to lose an interval or
- * invent one.
+ * The four actions, checked against the ONE derivation every surface shares. The
+ * property throughout is that a transition folds in whatever rolled by
+ * unattended: these run on a laptop that was asleep and on a phone opened an
+ * hour later, and neither may lose an interval or invent one.
  */
 
 const T0 = Date.parse('2026-08-11T09:00:00.000Z');

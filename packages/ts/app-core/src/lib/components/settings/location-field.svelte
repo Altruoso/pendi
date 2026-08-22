@@ -10,10 +10,9 @@
 	import { MapPin, ChevronsUpDown } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 
-	// Operates on the profile form's `location` object. The picker resolves a
-	// precise place (lat/lon/timezone) so weather stops guessing — but free text
-	// still works: anything typed and committed is stored as a bare label the
-	// server geocodes, exactly as before (the picker is an accelerator, not a gate).
+	// The picker resolves a precise place (lat/lon/timezone) so weather stops
+	// guessing, but it is an accelerator and not a gate: anything typed and
+	// committed is stored as a bare label the server geocodes.
 	let {
 		form,
 		label = 'Where are you?'
@@ -45,8 +44,8 @@
 		}
 	}
 
-	// Fresh Google session token each time the picker opens (couples the
-	// autocomplete burst with its details call for billing).
+	// A fresh session token each time the picker opens, which is what couples the
+	// autocomplete burst with its details call for billing.
 	$effect(() => {
 		if (open) {
 			session = newSession();
@@ -55,8 +54,8 @@
 		}
 	});
 
-	// Debounced type-ahead. A monotonic sequence drops out-of-order responses so
-	// fast typing never lands a stale list.
+	// The monotonic sequence is what drops out-of-order responses, so fast typing
+	// never lands a stale list.
 	$effect(() => {
 		const term = q;
 		if (!pickerAvailable || term.length < 3) {
@@ -82,8 +81,8 @@
 	async function pick(c: PlaceCandidate) {
 		if (resolving) return; // a details lookup is already in flight
 		let { lat, lon, timezone } = c;
-		// Google candidates arrive without coords — resolve them now (with a
-		// spinner, since this round-trip can be slow).
+		// Google candidates arrive without coords, and this round-trip is slow
+		// enough to need the spinner.
 		if ((lat == null || lon == null) && typeof api.placeDetails === 'function') {
 			resolving = true;
 			try {
@@ -103,7 +102,7 @@
 		close();
 	}
 
-	// Keep whatever the user typed as a bare label — the legacy server-geocoded path.
+	// A bare label is the server-geocoded path.
 	function commitFreeText() {
 		if (!q) return;
 		$formData.location = { label: q };
@@ -148,8 +147,8 @@
 										{resolving ? 'Getting that spot…' : 'Searching…'}
 									</div>
 								{:else if !candidates.length}
-									<!-- Plain markup, not Command.Empty: with a synthetic free-text
-									     item always present, Empty's count-based gate never fires. -->
+									<!-- Not Command.Empty: with a synthetic free-text item always
+									     present, its count-based gate never fires. -->
 									<div class="px-3 py-4 text-sm text-muted-foreground">
 										{q.length < 3
 											? 'Type at least 3 letters to search.'
@@ -188,7 +187,6 @@
 					</Popover.Content>
 				</Popover.Root>
 			{:else}
-				<!-- No geocoding service reachable — plain text still works. -->
 				<input
 					{...props}
 					bind:value={$formData.location.label}

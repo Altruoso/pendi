@@ -1,9 +1,7 @@
 <script lang="ts">
-	// Connect / disconnect social logins (Discord, Google, GitHub) on the account
-	// page. Email + password always keeps working; this is purely additive. Better
-	// Auth blocks unlinking the last sign-in method server-side — we mirror that
-	// here by disabling a provider's button when it's the only way in, so a
-	// social-only user can't lock themselves out.
+	// Purely additive — email and password keep working either way. Better Auth
+	// blocks unlinking the last sign-in method server-side, and this mirrors that
+	// so a social-only user cannot lock themselves out.
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
@@ -47,30 +45,23 @@
 	let busy = $state<SocialProvider | null>(null);
 
 	const linkedOf = (id: SocialProvider) => accounts.find((a) => a.providerId === id);
-	// Disconnecting a provider is safe as long as some OTHER login remains
-	// (another social account or the email/password `credential`).
+	// Any OTHER login will do — another social account, or the email/password
+	// `credential`.
 	const hasOtherLogin = (id: SocialProvider) => accounts.some((a) => a.providerId !== id);
-	// Show a provider only if it's already connected, or the server has it
-	// configured (so we never render a "Connect X" the backend would reject) —
-	// same gating the login/signup pages apply.
+	// Never a "Connect X" the backend would reject.
 	const visible = $derived(PROVIDERS.filter((p) => !!linkedOf(p.id) || auth.socialProviders[p.id]));
 
-	// Every catch here reads the reason through `errorMessage` rather than
-	// `e.message` — for a `PendiApiError` that string is the wire line, status
-	// code and route included. Surfacing the reason discloses nothing on this
-	// page: the caller is signed in AS the account being changed, so a refusal
-	// only ever describes the person's own links back to them. It is also where
-	// the one reason worth reading lives — Better Auth answers the last-remaining
-	// login with "You can't unlink your last account", and a person who cannot
-	// see that just presses Disconnect again.
+	// Every catch below reads its reason through `errorMessage` rather than
+	// `e.message`, which discloses nothing here: the caller is signed in AS the
+	// account being changed, so a refusal only describes their own links back to
+	// them. It is also where the one reason worth reading lives — Better Auth
+	// answers the last remaining login with "You can't unlink your last account",
+	// and somebody who cannot see that just presses Disconnect again.
 	async function load() {
 		loading = true;
 		try {
 			await auth.ensureSocialProviders();
 			accounts = await auth.listLinkedAccounts();
-			// Fetch each connected provider's profile (avatar/name/handle/email) on
-			// demand; null if it can't be retrieved — the card still shows a basic
-			// connected state.
 			const next: Record<SocialProvider, SocialConnection | null> = {
 				discord: null,
 				google: null,
@@ -92,7 +83,6 @@
 	async function connect(p: ProviderMeta) {
 		busy = p.id;
 		try {
-			// Web navigates the tab to the provider and back; native opens the browser.
 			if (p.id === 'discord') await auth.linkDiscord();
 			else if (p.id === 'google') await auth.linkGoogle();
 			else if (p.id === 'apple') await auth.linkApple();
@@ -100,8 +90,8 @@
 		} catch (e) {
 			toast.error(errorMessage(e, PROVIDER_ERROR.connect(p.name)));
 		} finally {
-			// Native returns here without navigating away (the deep link finishes
-			// linking), so always clear — else the button stays stuck.
+			// Native returns here without navigating away, the deep link finishing
+			// the link, so an uncleared flag leaves the button stuck.
 			busy = null;
 		}
 	}
@@ -124,8 +114,8 @@
 		}
 	}
 
-	// Pull the provider's name + photo into the Pendi profile (email untouched);
-	// only fields the provider actually supplies are updated.
+	// Name and photo only, and only where the provider supplies them; the email is
+	// never touched.
 	async function syncProfile(p: ProviderMeta) {
 		busy = p.id;
 		try {
@@ -144,7 +134,7 @@
 	}
 
 	onMount(() => {
-		// Web linking returns here with ?linked=<provider> — confirm it landed.
+		// Web linking returns here with `?linked=<provider>`.
 		const linked = page.url.searchParams.get('linked');
 		const meta = PROVIDERS.find((p) => p.id === linked);
 		if (meta) toast.success(`${meta.name} connected.`);
@@ -152,9 +142,6 @@
 	});
 </script>
 
-<!-- Render only once we know both the linked accounts and which providers the
-     server offers, and only when there's at least one to show (connected or
-     connectable) — otherwise the whole section stays hidden. -->
 {#if !loading && visible.length}
 	<section class="mt-10 space-y-3">
 		<div class="space-y-1">

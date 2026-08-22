@@ -15,7 +15,6 @@ export interface AmenityPreset extends Amenity {
 }
 
 export const AMENITY_PRESETS: AmenityPreset[] = [
-  // ── Home spaces ────────────────────────────────────────────────────────────
   {
     id: "home-kitchen",
     label: "Kitchen",
@@ -43,7 +42,6 @@ export const AMENITY_PRESETS: AmenityPreset[] = [
     category: "home",
     tags: ["indoor", "reading", "cozy", "relax"],
   },
-  // ── Fitness gear & access ──────────────────────────────────────────────────
   {
     id: "fit-gym",
     label: "Gym membership",
@@ -96,7 +94,6 @@ export const AMENITY_PRESETS: AmenityPreset[] = [
     tags: ["cardio"],
     blurb: "Tennis, badminton, squash — a session whenever a court's free.",
   },
-  // ── Outdoor access ─────────────────────────────────────────────────────────
   {
     id: "out-park",
     label: "Park nearby",
@@ -116,7 +113,6 @@ export const AMENITY_PRESETS: AmenityPreset[] = [
     category: "outdoor",
     tags: ["outdoor", "cardio", "social"],
   },
-  // ── Tech ───────────────────────────────────────────────────────────────────
   {
     id: "tech-quest-3",
     label: "Meta Quest 3",
@@ -180,8 +176,6 @@ export const AMENITY_PRESETS: AmenityPreset[] = [
     category: "tech",
     tags: ["focus", "music", "indoor"],
   },
-  // ── Instruments & making (capability-tagged; "tech" keeps them SEEDABLE so
-  //    they surface as rhythms the same way gear does) ────────────────────────
   {
     id: "music-guitar",
     label: "Guitar",
@@ -202,7 +196,6 @@ export const AMENITY_PRESETS: AmenityPreset[] = [
     tags: ["art", "indoor"],
     blurb: "A set-up easel is half the battle to actually painting.",
   },
-  // ── Games (capability-tagged; add any game via search for cover art) ──────
   {
     id: "game-beat-saber",
     label: "Beat Saber",

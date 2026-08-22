@@ -1,16 +1,11 @@
 /**
- * Where a block came from, and which blocks the day could not settle.
+ * Where a block came from, and which blocks the day could not settle —
+ * presentation-only derivations over `PlanBlock.origin` and
+ * `GeneratedDayPlan.conflicts`, kept out of `day-timeline.svelte` so their edge
+ * cases are testable without mounting a timeline.
  *
- * Both are presentation-only derivations over data the engine already produced
- * (`PlanBlock.origin`, `GeneratedDayPlan.conflicts`). They live here rather than
- * inside `day-timeline.svelte` because they are plain string/`Map` work with
- * real edge cases — an empty uid, two calendars a user labelled the same, a
- * block in more than one clash — and those deserve to be testable without
- * mounting a timeline.
- *
- * Nothing in this file knows a vendor's name: `BlockOrigin.sources[].name` is
- * the user's own label for a connected calendar ("Work", "Family"), and a new
- * backend is a new source row, not a change here.
+ * Nothing here knows a vendor's name: `BlockOrigin.sources[].name` is the user's
+ * own label for a connected calendar, and a new backend is a new source row.
  */
 
 import type { BlockOrigin, PlanConflict } from '@pendi/types';
@@ -33,16 +28,13 @@ const EXTERNAL_UID_PREFIX = 'extcal-';
 /**
  * Did this block come from someone else's calendar?
  *
- * Load-bearing, not cosmetic: this is what stops the timeline offering to drag
- * or resize an imported event. Pendi never moves what it does not own, and a
- * local override on an imported block would silently disagree with its source
- * while the meeting had not moved for anybody else in the room. The resolution
- * sheet says exactly that in words; this is what makes the sentence true.
+ * LOAD-BEARING: this is what stops the timeline offering to drag or resize an
+ * imported event. Pendi never moves what it does not own, and a local override
+ * would silently disagree with a source that had not moved for anyone else.
  *
- * `origin` is the primary signal — minted in one place, alongside the import —
- * and the uid prefix is a structural fallback, so a block still reads as
- * imported if provenance failed to populate. Either alone would be a single
- * point of failure for a rule that must not fail open.
+ * `origin` is the primary signal and the uid prefix a structural fallback, so a
+ * block still reads as imported if provenance failed to populate — either alone
+ * is a single point of failure for a rule that must not fail open.
  */
 export const isImported = (block: { uid?: string; origin?: BlockOrigin }): boolean =>
 	!!block.origin || !!block.uid?.startsWith(EXTERNAL_UID_PREFIX);

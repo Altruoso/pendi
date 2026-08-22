@@ -1,58 +1,38 @@
 // Turning "tomorrow 9am" into an instant, deterministically.
 //
-// **No model runs here, and that is the point.** A reminder is the one feature
-// where being confidently wrong is worse than refusing: a misparse is not a bad
-// answer on screen, it is a message that never arrives. AI.md's rule — AI is an
-// accelerator, never the door — would allow a model to help fill this field, but
-// it must never be the only thing that can read it. So the grammar below is
-// small, total, and says no out loud.
+// **No model runs here, and that is the point.** A misparsed reminder is not a
+// bad answer on screen, it is a message that never arrives — so the grammar is
+// small, total, and says no out loud. AI.md would allow a model to help FILL
+// this field; it may never be the only thing that can read it.
 //
 // Three properties the whole file is built around:
 //
-// **Everything resolves in the PERSON's zone.** The caller passes their local
-// calendar day, their minutes past local midnight, and the instant those two
-// name (all three of which `ZoneContext` computes) rather than this file
-// reaching for a clock. A bot runs on a server somewhere; "tomorrow 9am"
-// computed in the host's zone is the right words and the wrong hour, which for
-// a reminder is the wrong day roughly a third of the time.
+// **Everything resolves in the PERSON's zone**, passed in rather than read off
+// a clock here. A bot runs on a server somewhere, and "tomorrow 9am" in the
+// host's zone is the right words and the wrong hour — for a reminder, the wrong
+// day about a third of the time.
 //
-// **A refusal is a real answer.** `parseWhen` never guesses. Four refusals, each
-// with its own sentence, because "I didn't understand" and "that's already gone"
-// send a person to two different fixes. The caller ECHOES the resolved instant
-// back either way, so a parse that succeeded wrongly is visible before it costs
-// somebody a missed reminder rather than after.
+// **A refusal is a real answer.** Four of them, each with its own sentence,
+// because "I didn't understand" and "that's already gone" send a person to two
+// different fixes. The caller ECHOES the resolved instant back either way, so a
+// parse that succeeded WRONGLY is visible before it costs a missed reminder.
 //
-// **Local wall clock and instants are converted in exactly one place.**
-// {@link toInstant} is it. Everything else in this file works in local
-// (date, minutes) pairs, where "is this in the past" is a string-and-number
-// comparison with no timezone in it at all.
+// **Wall clock and instant are converted in exactly one place**,
+// {@link toInstant}. Everything else works in local (date, minutes) pairs.
 //
-// ── What it refuses, deliberately ───────────────────────────────────────────
-//
-// - **`8/20`, `20.8`, `08-20-2026`** — a slash or dot date. There is no way to
-//   know which number is the month, and the two readings are five months apart.
-//   `ambiguous-date` names the forms that do work rather than picking one.
-// - **A bare number with no unit and no marker** (`/remind water 9`). Nine
-//   minutes, nine o'clock, or the ninth? Marked by `at`, or standing beside a
-//   day, it is an hour; alone it is nothing anybody can be sure of.
-// - **`later`, `soon`, `next week`, `sometime`** — these fall out of the grammar
-//   as leftover words rather than needing a list, which is the useful direction:
-//   anything the tokens below do not account for is refused, so a new vague
-//   phrase is refused without this file being taught about it.
+// What it refuses, deliberately: a slash-or-dot date (`8/20`, `20.8` — the two
+// readings are five months apart); a bare number with no unit and no marker
+// (`/remind water 9` — nine minutes, nine o'clock, or the ninth?); and vague
+// words like "later" or "soon", which fall out as LEFTOVERS rather than needing
+// a list — so a new vague phrase is refused without this file being taught it.
 
 import { addDays, nowMinutes, offsetMinutesFor, today } from "../time";
 
-/**
- * Where the person is in their own calendar, when they typed this.
- *
- * All three describe ONE moment and the caller reads them together — the
- * past-check compares an instant against `epochMs` while the echo is spelled
- * from `date`, so a triple assembled from two clocks refuses times that have
- * not happened yet. {@link nowFrom} is the only sanctioned way to build it from
- * a `ZoneContext`, and it reads all three off that one object for exactly that
- * reason. Tests construct it directly, which is what makes every case below
- * deterministic without freezing a clock.
- */
+/** Where the person is in their own calendar. **All three fields describe ONE
+ *  moment** and are read together — the past check compares against `epochMs`
+ *  while the echo is spelled from `date`, so a triple assembled from two clocks
+ *  refuses times that have not happened yet. {@link nowFrom} is the only
+ *  sanctioned way to build one from a `ZoneContext`. */
 export interface WhenNow {
   /** Their local calendar day, `YYYY-MM-DD`. */
   date: string;
@@ -60,17 +40,13 @@ export interface WhenNow {
   minutes: number;
   /** The absolute instant those two describe. */
   epochMs: number;
-  /** Their IANA zone. Undefined means we are falling back to UTC, exactly as
+  /** Their IANA zone. Undefined means falling back to UTC, exactly as
    *  `ZoneContext.timezone` does. */
   zone?: string;
 }
 
-/**
- * Why a `when` was refused.
- *
- * Four, not one, because they send a person to four different fixes and a
- * single "I didn't get that" would make the two interesting ones invisible.
- */
+/** Why a `when` was refused. Four rather than one, because they send a person
+ *  to four different fixes. */
 export type WhenRefusal =
   /** Nothing in it named a time. */
   | "unclear"
@@ -94,43 +70,30 @@ export type WhenParse =
     }
   | { ok: false; reason: WhenRefusal };
 
-/**
- * How far ahead a `when` may reach — two years.
- *
- * Generous enough for a real plan and tight enough to catch a typo: `in 9999
- * weeks` is a slip, not a reminder, and storing it silently means a row that
- * outlives the product. It also bounds the arithmetic, which matters more than
- * it looks — an unbounded amount reaches `Infinity` and then an Invalid Date,
- * and an Invalid Date's ISO string throws.
- */
+/** How far ahead a `when` may reach. Generous enough for a real plan and tight
+ *  enough to catch a typo — and it bounds the ARITHMETIC, which matters more
+ *  than it looks: an unbounded amount reaches `Infinity`, then an Invalid Date,
+ *  whose ISO string throws. */
 const MAX_AHEAD_DAYS = 730;
 
 /** Minutes in a day, named because four separate things divide by it. */
 const DAY_MINUTES = 1440;
 
-/**
- * The hour a day-only expression means.
- *
- * "Remind me Friday" has to mean SOME time on Friday, and morning is the
- * reading that makes a reminder useful — a nine o'clock nudge can still shape
- * the day it is about. It is stated in the echo every time, so nobody has to
- * infer it from behaviour.
- */
+/** The hour a day-only expression means. Morning is the reading that makes a
+ *  reminder useful — it can still shape the day it is about — and the echo
+ *  states it every time, so nobody infers it from behaviour. */
 const DEFAULT_HOUR = 9;
 
 /** What "tonight" means. Late enough to be the evening, early enough to still
  *  be a reminder rather than an alarm. */
 const TONIGHT_HOUR = 20;
 
-/** Words that carry no meaning of their own here and are simply stepped over.
+/** Words that carry no meaning of their own here and are stepped over.
  *
  *  **`next` is in this list on purpose.** "Next Friday" is genuinely ambiguous
- *  in English — the coming Friday, or the one in the following week — and the
- *  two readings are seven days apart. Treating it as filler makes it mean the
- *  same as a bare "friday" (the next Friday there is), which is the reading
- *  that cannot be off by a week in the direction that matters: too early is a
- *  reminder somebody sees and reschedules, too late is one that never arrives
- *  in time. The echo says which date it chose. */
+ *  in English and the two readings are seven days apart; as filler it means the
+ *  same as a bare "friday", which errs EARLY — a reminder somebody sees and
+ *  reschedules, rather than one that never arrives in time. */
 const FILLER = new Set([
   "at",
   "on",
@@ -165,14 +128,9 @@ const WEEKDAYS = new Map<string, number>([
   ["sat", 6],
 ]);
 
-/**
- * Month words → a zero-based month index.
- *
- * The INPUT vocabulary, which is why it lives here rather than in copy.ts: these
- * are words a person types, not words the bot says. The month names the bot
- * prints back are `copy.when.moment`'s, and the two tables are allowed to differ
- * — this one has to accept "sept", and no reply should ever print it.
- */
+/** Month words → a zero-based month index. The INPUT vocabulary, which is why
+ *  it is not in copy.ts: this one has to accept "sept", and no reply should
+ *  ever print it. */
 const MONTHS = new Map<string, number>([
   ["january", 0],
   ["jan", 0],
@@ -200,8 +158,7 @@ const MONTHS = new Map<string, number>([
   ["dec", 11],
 ]);
 
-/** How many minutes one unit of a duration is worth. Longer spellings come
- *  first in the pattern below, so `min` never matches as `m` plus leftovers. */
+/** How many minutes one unit of a duration is worth. */
 const DURATION_UNITS: Record<string, number> = {
   m: 1,
   min: 1,
@@ -226,40 +183,30 @@ const DURATION_UNITS: Record<string, number> = {
 /**
  * `<amount><unit>` — the atom "in 1h30m" is two of.
  *
- * **The two amount branches take different separators, and that is a bug fix
- * rather than tidiness.** Written as one branch (`(\d+|an?)\s*`), the word
- * **and** parses as an ATOM: `an?` takes the `an`, `\s*` matches nothing, and
- * the unit alternation takes the trailing `d` as `days`. So "in 1 hour and 30
- * minutes" read as 1530 minutes — the next day — and the inter-atom gap check
- * could not see it, because "and" was not a gap, it was an atom. Requiring
- * whitespace after an article (`(an?)\s+`) makes "and" unmatchable, and the
- * connector is then handled where it belongs, as a permitted gap in
- * {@link parseDuration}.
+ * **The article branch REQUIRES trailing whitespace (`(an?)\s+`), and that is
+ * load-bearing.** Share a separator with the digits branch and the word **and**
+ * parses as an ATOM — `an?` takes the `an`, the unit alternation takes the `d`
+ * as `days` — so "in 1 hour and 30 minutes" reads as 1530 minutes, invisible to
+ * {@link parseDuration}'s gap check because "and" was not a gap.
  *
- * **The tail guard is a letter lookahead and NOT `\b`**, which is the
- * difference between reading "1h30m" and refusing it: `\b` after the `h` asks
- * for a word boundary, and `h` followed by `3` is word-to-word, so there is
- * none. What the unit actually needs is to not be the front of a longer word —
- * so that "5 dogs" does not read as five days with "ogs" left over — and that
- * is a letter lookahead. Longer spellings come first in the alternation for the
- * same reason, so `min` is never read as `m` plus a stray `in`.
+ * **The tail guard is a letter lookahead and NOT `\b`.** `\b` after the `h`
+ * asks for a word boundary, and `h` followed by `3` is word-to-word, so "1h30m"
+ * would be refused. What the unit needs is not to be the front of a longer word
+ * ("5 dogs" must not read as five days). Longer spellings come first in the
+ * alternation for the same reason, so `min` is never `m` plus a stray `in`.
  */
 const DURATION_ATOM =
   /(?:(\d+(?:\.\d+)?)\s*|(an?)\s+)(minutes|minute|mins|min|m|hours|hour|hrs|hr|h|days|day|d|weeks|week|wks|wk|w)(?![a-z])/g;
 
-/**
- * Words that may sit BETWEEN two duration atoms and mean nothing.
- *
- * Only between: a leading one is refused, so "and 5 minutes" is not silently
- * read as five minutes. {@link FILLER} cannot serve here — it is consulted only
- * by the absolute grammar, which is exactly how the connector went unhandled in
- * the duration one while appearing to have been thought about.
- */
+/** Words that may sit BETWEEN two duration atoms and mean nothing. Only
+ *  between: a leading one is refused, so "and 5 minutes" is not read as five
+ *  minutes. {@link FILLER} is the absolute grammar's and does not serve
+ *  here. */
 const DURATION_JOINERS = new Set(["and", "&", "+"]);
 
-/** A numeric date nobody can read unambiguously — `8/20`, `20.8.2026`. Checked
- *  only against words the grammar could not otherwise account for, so a decimal
- *  duration ("in 1.5 hours") is long since parsed before this is consulted. */
+/** A numeric date nobody can read unambiguously. Checked only against words the
+ *  grammar could not account for, so a decimal duration ("in 1.5 hours") is
+ *  parsed long before this is consulted. */
 const AMBIGUOUS_DATE = /^\d{1,4}[/.]\d{1,2}(?:[/.]\d{1,4})?$/;
 
 /** `2026-08-20`, the shape every Pendi date field already speaks. */
@@ -271,17 +218,12 @@ const CLOCK_24 = /^(\d{1,2}):(\d{2})$/;
 /** `9pm`, `9:30am`, and the same with a space before the meridiem. */
 const CLOCK_12 = /^(\d{1,2})(?::(\d{2}))?(am|pm)$/;
 
-/** The person's "now", in the frame this file resolves against.
- *
- *  **Every field comes off the `ZoneContext`, including the instant.** There is
- *  no clock argument on purpose: taking `epochMs` from anywhere else is how the
- *  three fields end up describing two different moments, and the past-check
- *  below then refuses a time the day-and-minute pair says is still ahead.
- *
- *  `nowMin()` is undefined exactly when the zone is a guess, and `today()` is
- *  already UTC in that case — so falling back to UTC minutes, read off that
- *  same instant, keeps the pair describing one moment rather than mixing two
- *  frames. */
+/** The person's "now". **Every field comes off the one `ZoneContext`, including
+ *  the instant** — there is no clock argument on purpose, because taking
+ *  `epochMs` from anywhere else is how the three end up describing two moments
+ *  and the past check refuses a time that is still ahead. `nowMin()` is
+ *  undefined exactly when the zone is a guess, and `today()` is already UTC
+ *  then, so the UTC fallback keeps the pair in one frame. */
 export function nowFrom(zone: {
   timezone?: string;
   today(): string;
@@ -297,14 +239,9 @@ export function nowFrom(zone: {
   };
 }
 
-/**
- * Read a `when` expression.
- *
- * Two grammars, tried in order, and the order matters: a duration is checked
- * first because "in 1.5 hours" contains something the ambiguous-date rule would
- * otherwise object to. Anything a duration cannot consume falls through to the
- * absolute grammar, and anything THAT cannot account for is refused.
- */
+/** Read a `when` expression. Two grammars, and **the order matters**: a
+ *  duration is checked first because "in 1.5 hours" contains something the
+ *  ambiguous-date rule would otherwise object to. */
 export function parseWhen(input: string, now: WhenNow): WhenParse {
   const norm = input
     .toLowerCase()
@@ -319,15 +256,10 @@ export function parseWhen(input: string, now: WhenNow): WhenParse {
   return parseAbsolute(norm, now);
 }
 
-/**
- * "in 20 minutes", "1h30m", "in an hour" — minutes, or null if this is not a
- * duration at all.
- *
- * Null rather than a refusal because failing here is not a failure: it is how
- * the absolute grammar gets its turn. Only a duration that PARSES and is
- * nonsensical (zero, or past the horizon) is a refusal, and that is decided by
- * the caller.
- */
+/** "in 20 minutes", "1h30m", "in an hour" — minutes, or null. Null rather than
+ *  a refusal because failing here is how the absolute grammar gets its turn;
+ *  only a duration that PARSES and is nonsensical is a refusal, and that is the
+ *  caller's call. */
 function parseDuration(norm: string): number | null {
   const rest = norm.replace(/^in\s+/, "");
   let total = 0;
@@ -336,13 +268,10 @@ function parseDuration(norm: string): number | null {
 
   DURATION_ATOM.lastIndex = 0;
   for (const m of rest.matchAll(DURATION_ATOM)) {
-    // What sits between two atoms may only be a connector. Without this check,
-    // "3 days after the thing" would parse as three days and quietly drop the
-    // half of the sentence that made it wrong.
-    //
-    // Nothing may sit BEFORE the first atom, which is why the joiner is allowed
-    // only once something has already been counted: otherwise "and 5 minutes"
-    // reads as five minutes, inventing a duration out of a fragment.
+    // What sits between two atoms may only be a connector: without this, "3
+    // days after the thing" parses as three days and drops the half of the
+    // sentence that made it wrong. Nothing may sit BEFORE the first atom, which
+    // is why the joiner waits on `atoms > 0`.
     const gap = rest.slice(cursor, m.index).trim();
     if (gap !== "" && !(atoms > 0 && DURATION_JOINERS.has(gap))) return null;
     // Group 1 is the digits, group 2 the article — exactly one is present, and
@@ -359,20 +288,17 @@ function parseDuration(norm: string): number | null {
   return total;
 }
 
-/** A duration, as an instant plus the local reading to echo.
- *
- *  The local pair is derived FROM the instant rather than by adding the same
- *  minutes to the local clock. Across a daylight-saving change the two disagree
- *  by an hour, and the instant is the half that has to be right — "in twenty
- *  minutes" means twenty real minutes, whatever the wall clock does in between. */
+/** A duration, as an instant plus the local reading to echo. The local pair is
+ *  derived FROM the instant, never by adding the same minutes to the local
+ *  clock: across a daylight-saving change the two disagree by an hour, and "in
+ *  twenty minutes" means twenty real minutes. */
 function fromDuration(minutes: number, now: WhenNow): WhenParse {
   if (minutes > MAX_AHEAD_DAYS * DAY_MINUTES) {
     return { ok: false, reason: "too-far" };
   }
-  // Rounded FIRST, then checked. Testing the raw value would let "in 0.4
-  // minutes" through to round down to zero and store an instant equal to now —
-  // a reminder due in the past by the time it is written. Anything under half a
-  // minute is not a duration somebody meant.
+  // Rounded FIRST, then checked: testing the raw value lets "in 0.4 minutes"
+  // through to round down to zero and store an instant equal to now — a
+  // reminder already due by the time it is written.
   const whole = Math.round(minutes);
   if (whole <= 0) return { ok: false, reason: "unclear" };
   const at = new Date(now.epochMs + whole * 60_000);
@@ -389,27 +315,18 @@ function fromDuration(minutes: number, now: WhenNow): WhenParse {
 interface DaySpec {
   /** The local date that word points at, before the past check. */
   date: string;
-  /**
-   * How far to jump when the resolved moment has already gone, or 0 where the
-   * expression names no repeat.
-   *
-   * This is what separates "friday" from "today". A weekday recurs, so a Friday
-   * afternoon "friday" means the next one; a date does not, so "2020-01-01" is
-   * simply gone and says so.
-   */
+  /** How far to jump when the resolved moment has already gone, or 0 where the
+   *  expression names no repeat — what separates "friday" from "today". A
+   *  weekday recurs; a date does not, so "2020-01-01" is simply gone. */
   repeatDays: number;
   /** The hour this word means when no clock was given. */
   defaultMinutes: number;
 }
 
-/**
- * The absolute grammar: a day word, a clock, or both.
- *
- * Tokens are consumed one at a time and anything not accounted for is kept.
- * **Leftovers are the refusal mechanism**, and that is why this reads as a loop
- * rather than a set of regexes over the whole string: a pattern that merely
- * FINDS "friday" inside "some friday-ish afternoon maybe" would accept it.
- */
+/** The absolute grammar: a day word, a clock, or both. **Leftovers are the
+ *  refusal mechanism**, which is why this is a token loop rather than regexes
+ *  over the whole string — a pattern that merely FINDS "friday" inside "some
+ *  friday-ish afternoon maybe" would accept it. */
 function parseAbsolute(norm: string, now: WhenNow): WhenParse {
   const tokens = norm.split(" ");
   const leftover: string[] = [];
@@ -430,19 +347,17 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
       continue;
     }
 
-    // ── Month-and-number, in either order — "aug 20" / "20 august" ──────────
-    // Checked before the clock forms, because a number beside a month name is
-    // a date and never an hour.
+    // "aug 20" / "20 august", checked before the clock forms: a number beside a
+    // month name is a date and never an hour.
     const month = MONTHS.get(t);
     if (month !== undefined) {
       const n = dayNumber(tokens[i + 1]);
-      // Only consumed once it resolves. "feb 31" names no day in any year, so
-      // both tokens stay leftover and the whole thing is refused — rather than
+      // Only consumed once it RESOLVES: "feb 31" names no day in any year, so
+      // both tokens stay leftover and the whole thing is refused rather than
       // the month being swallowed and the parse limping on.
       //
-      // Annotated, not inferred: this reads `day` and is then assigned INTO
-      // `day`, which is a circular inference `tsc` refuses (TS7022) rather than
-      // resolving to something surprising.
+      // Annotated, not inferred: this reads `day` and is assigned INTO `day`,
+      // which is a circular inference `tsc` refuses (TS7022).
       const named: DaySpec | null =
         n !== null && day === null ? monthDay(month, n, now) : null;
       if (named) {
@@ -468,11 +383,10 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
       }
     }
 
-    // ── Day words ───────────────────────────────────────────────────────────
     const named = namedDay(t, now);
     if (named) {
-      // A second day word is not a day, it is a contradiction — "tomorrow
-      // friday" names two different days and we refuse rather than pick.
+      // A second day word is a contradiction — "tomorrow friday" names two
+      // different days, and we refuse rather than pick.
       if (day !== null) {
         leftover.push(t);
         continue;
@@ -489,7 +403,6 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
       continue;
     }
 
-    // ── Clock forms ─────────────────────────────────────────────────────────
     const clock = clockMinutes(t, tokens[i + 1]);
     if (clock !== null && minutes === null) {
       minutes = clock.minutes;
@@ -497,7 +410,7 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
       continue;
     }
 
-    // A bare integer: held, because whether it is an hour depends on the rest.
+    // Held, because whether it is an hour depends on the rest.
     if (/^\d{1,2}$/.test(t)) {
       bare.push(Number(t));
       continue;
@@ -506,9 +419,9 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
     leftover.push(t);
   }
 
-  // A single held number becomes an hour only where something marked it as one
-  // — an "at", or a day word standing beside it. Alone it stays a leftover, and
-  // "/remind water 9" is refused rather than silently filed at nine o'clock.
+  // A held number becomes an hour only where something MARKED it as one — an
+  // "at", or a day word beside it. Alone it stays a leftover, so "/remind water
+  // 9" is refused rather than silently filed at nine o'clock.
   if (minutes === null && bare.length === 1 && (marked || day !== null)) {
     const h = bare[0];
     if (h >= 0 && h <= 23) minutes = h * 60;
@@ -524,7 +437,7 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
   if (day === null && minutes === null) return { ok: false, reason: "unclear" };
 
   // A clock with no day is today's — and tomorrow's the moment today's has
-  // gone, which is what somebody typing "9am" at three in the afternoon means.
+  // gone, which is what "9am" typed at three in the afternoon means.
   const spec: DaySpec = day ?? {
     date: now.date,
     repeatDays: 1,
@@ -532,19 +445,14 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
   };
   const atMinutes = minutes ?? spec.defaultMinutes;
 
-  // ── The past check runs in INSTANT space, not on the wall clock ────────────
-  //
-  // A local (date, minutes) pair is not a moment: on the autumn fall-back night
-  // one wall clock names two instants, and on the spring-forward morning some
-  // name none. Comparing wall clocks therefore accepts things that have already
-  // happened — 01:45 asked for at 01:30 during the SECOND pass of a repeated
-  // hour is 45 minutes in the past, and a wall-clock comparison calls it ahead.
-  // Converting first and comparing the instants is exact in every zone, and
-  // costs one conversion per candidate on a loop that runs at most twice.
+  // **The past check runs in INSTANT space, never on the wall clock.** A local
+  // (date, minutes) pair is not a moment: on the autumn fall-back night one
+  // wall clock names two instants, and comparing them accepts things already
+  // past — 01:45 asked for at 01:30 during the SECOND pass of a repeated hour
+  // is 45 minutes ago, and a wall-clock comparison calls it ahead.
   let date = spec.date;
   let instant = toInstant(date, atMinutes, now.zone);
-  // Bounded: a weekday needs at most one jump and a clock at most one, but the
-  // loop is written as a loop so the two cases share it, and a loop over a
+  // Bounded: each case needs at most one jump, but a loop over a
   // caller-supplied date deserves a ceiling regardless.
   for (let guard = 0; guard < 8; guard++) {
     if (Date.parse(instant) > now.epochMs || spec.repeatDays === 0) break;
@@ -557,10 +465,9 @@ function parseAbsolute(norm: string, now: WhenNow): WhenParse {
   }
 
   // **The echo is read back OFF the instant, never from what was asked for.**
-  // On a spring-forward morning "02:30" names an hour that does not exist, and
-  // the conversion lands on 01:30 — so echoing the request would promise a time
-  // nothing will ever fire at. Reading the stored instant back means the words
-  // and the row always agree, which is the entire job of the echo.
+  // On a spring-forward morning "02:30" names an hour that does not exist and
+  // the conversion lands on 01:30, so echoing the request would promise a time
+  // nothing will ever fire at.
   const local = localOf(instant, now.zone);
   return {
     ok: true,
@@ -587,9 +494,9 @@ function namedDay(token: string, now: WhenNow): DaySpec | null {
   }
   const wd = WEEKDAYS.get(token);
   if (wd === undefined) return null;
-  // The nearest matching day from today forward — today included, because on a
-  // Friday morning "friday" means this morning's Friday. The past check below
-  // moves it a week where that has already gone.
+  // The nearest match from today FORWARD, today included: on a Friday morning
+  // "friday" means this morning's. The past check moves it a week where that
+  // has already gone.
   const delta = (wd - weekdayOf(now.date) + 7) % 7;
   return {
     date: addDays(now.date, delta),
@@ -599,17 +506,13 @@ function namedDay(token: string, now: WhenNow): DaySpec | null {
 }
 
 /**
- * "aug 20" — the next time that month and day come round.
+ * "aug 20" — the next time that month and day come round. The search walks
+ * FORWARD rather than trying this year and next, so "feb 29" lands on the next
+ * leap year rather than being refused three years in four.
  *
- * A year is never asked for, because nobody typing a month and a day means a
- * past one. The search walks forward instead of trying this year and next, so
- * "feb 29" lands on the next leap year rather than being refused for the three
- * years in four that it does not exist.
- *
- * **Null is a real answer**, and the case that needs it is "feb 31": no year
- * has one. Returning a nearby date instead would file a reminder on a day
- * nobody named — and worse, silently, because `Date.UTC(2026, 1, 31)` is
- * cheerfully the 3rd of March.
+ * **Null is a real answer**, for "feb 31": no year has one, and returning a
+ * nearby date files a reminder on a day nobody named — silently, because
+ * `Date.UTC(2026, 1, 31)` is cheerfully the 3rd of March.
  */
 function monthDay(
   month: number,
@@ -617,8 +520,8 @@ function monthDay(
   now: WhenNow,
 ): DaySpec | null {
   const year = Number(now.date.slice(0, 4));
-  // Eight years is comfortably past the horizon anything here will accept, and
-  // more than the four a leap day ever needs.
+  // Comfortably past the horizon anything here accepts, and more than the four
+  // a leap day ever needs.
   for (let i = 0; i <= 8; i++) {
     const iso = isoOf(year + i, month, dayOfMonth);
     if (iso !== null && iso >= now.date) {
@@ -636,27 +539,23 @@ function isoOf(year: number, month: number, dayOfMonth: number): string | null {
   return d.toISOString().slice(0, 10);
 }
 
-/** An ISO date that names a day that exists — `2026-02-31` parses as a shape
- *  and is not a date. */
+/** An ISO date naming a day that EXISTS — `2026-02-31` parses as a shape and is
+ *  not a date. */
 function isRealDate(iso: string): boolean {
   const m = ISO_DATE.exec(iso);
   if (!m) return false;
   return isoOf(Number(m[1]), Number(m[2]) - 1, Number(m[3])) === iso;
 }
 
-/** A day-of-month token, or null. */
 function dayNumber(token: string | undefined): number | null {
   if (!token || !/^\d{1,2}$/.test(token)) return null;
   const n = Number(token);
   return n >= 1 && n <= 31 ? n : null;
 }
 
-/**
- * A clock, and how many EXTRA tokens it ate — `9 pm` is two, `21:00` is one.
- *
- * `noon` and `midnight` are here rather than among the day words because they
- * say an hour and nothing about which day, which is exactly what a clock is.
- */
+/** A clock, and how many EXTRA tokens it ate. `noon` and `midnight` are here
+ *  rather than among the day words because they say an hour and nothing about
+ *  which day. */
 function clockMinutes(
   token: string,
   next: string | undefined,
@@ -690,7 +589,7 @@ function clockMinutes(
 }
 
 /** A 12-hour clock in minutes past midnight. 12am is 00:00 and 12pm is 12:00 —
- *  the one pair of values the arithmetic gets backwards if written naively. */
+ *  the one pair the arithmetic gets backwards if written naively. */
 function twelveHour(
   hour: number,
   minute: number,
@@ -706,8 +605,8 @@ function weekdayOf(date: string): number {
   return new Date(`${date}T00:00:00Z`).getUTCDay();
 }
 
-/** Whole days from one `YYYY-MM-DD` to another. Pure calendar arithmetic — both
- *  ends are read as UTC midnight, so no local offset can shift the count. */
+/** Whole days from one `YYYY-MM-DD` to another. Both ends are read as UTC
+ *  midnight, so no local offset can shift the count. */
 export function daysBetween(from: string, to: string): number {
   const a = Date.parse(`${from}T00:00:00Z`);
   const b = Date.parse(`${to}T00:00:00Z`);
@@ -718,14 +617,11 @@ export function daysBetween(from: string, to: string): number {
  * A local wall clock, as the instant it names in a zone.
  *
  * **The two-pass offset is the daylight-saving fix, not belt and braces.** The
- * offset a zone is on depends on the instant, and the instant is what we are
- * computing — so the first pass uses the offset at the naive reading to get
- * close, and the second re-asks at that answer. Across a spring-forward
- * boundary the two differ by an hour, and one pass would file an evening
- * reminder an hour out on exactly the day somebody most notices.
+ * offset a zone is on depends on the instant, which is what we are computing —
+ * so the first pass gets close and the second re-asks at that answer. Across a
+ * spring-forward boundary the two differ by an hour.
  *
- * A zone of `undefined` means UTC, which is what `ZoneContext` already means by
- * it — the bot said so out loud once this session.
+ * A zone of `undefined` means UTC, as `ZoneContext` already means by it.
  */
 export function toInstant(
   date: string,
@@ -742,15 +638,10 @@ export function toInstant(
   return new Date(guess).toISOString();
 }
 
-/**
- * An instant, read back as the person's own local day and clock.
- *
- * The inverse of {@link toInstant}, and the other half of the same rule: a
- * `dueAt` or a `releaseAt` is stored in UTC, so every surface that PRINTS one
- * has to convert it or it shows the right moment as the wrong number for
- * everybody outside UTC. Null for a string that is not a date — a provider's
- * feed is not something to trust into `new Date` unchecked.
- */
+/** An instant, read back as the person's own local day and clock — the inverse
+ *  of {@link toInstant}. A `dueAt` or `releaseAt` is stored in UTC, so every
+ *  surface that PRINTS one converts or shows the right moment as the wrong
+ *  number. Null for a string that is not a date. */
 export function localOf(
   iso: string,
   zone: string | undefined,

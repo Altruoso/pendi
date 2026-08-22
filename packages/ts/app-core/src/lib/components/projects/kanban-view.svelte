@@ -1,11 +1,9 @@
 <script lang="ts">
 	/**
-	 * The board view of a project: one column per stored step status, blocked
-	 * as a badge (derived state, never a column). Desktop gets hand-rolled
-	 * HTML5 drag (the reader.svelte pattern); the card menu is the primary
-	 * affordance everywhere else, since HTML5 drag does not exist on touch.
-	 * Owners move anything and decide assignments; a member moves the steps
-	 * assigned to them. Pure component: all persistence rides the callbacks.
+	 * The board view of a project: one column per stored step status, with blocked
+	 * as a badge rather than a column, since it is derived state. The card menu is
+	 * the primary affordance everywhere but desktop, because HTML5 drag does not
+	 * exist on touch. Pure component: all persistence rides the callbacks.
 	 */
 	import type { ProjectDetail, ProjectMember, ProjectStep, ProjectStepStatus } from '@pendi/types';
 	import { MoreHorizontal } from '@lucide/svelte';
@@ -33,7 +31,6 @@
 		onEditStep: (step: ProjectStep) => void;
 		/** Owner: clear this step's dependencies — it can run in parallel. */
 		onUnchain?: (step: ProjectStep) => Promise<void>;
-		/** Any view can set the step's finish target (shared data, many doors). */
 		onSetDeadline?: (step: ProjectStep) => void;
 	} = $props();
 
@@ -54,13 +51,12 @@
 			.map((x) => x.title)
 			.join(', ');
 
-	// Moving a card = doing the work: the owner, or the person who ACCEPTED
-	// the hand-off (a proposed one isn't yours until you say yes).
+	// Moving a card is doing the work: the owner, or whoever ACCEPTED the hand-off
+	// — a proposed one is not yours until you say yes.
 	const canMove = (s: ProjectStep) =>
 		isOwner ||
 		(meId != null && s.assignee === meId && (s.assigneeStatus ?? 'accepted') === 'accepted');
 
-	// HTML5 drag (desktop): the dragged step id + the hovered column.
 	let dragging = $state<string | null>(null);
 	let dropCol = $state<ProjectStepStatus | null>(null);
 	async function drop(to: ProjectStepStatus) {

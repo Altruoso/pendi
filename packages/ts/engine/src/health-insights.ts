@@ -36,8 +36,8 @@ export function healthInsights(
   const today = localDateOf(nowMs, tz);
   const nowMin = localMinutesOf(nowMs, tz);
 
-  // Unfolded frame anchored on the user's RHYTHM (observed pattern when
-  // stable, else profile) — wall-clock "evening" means nothing on a shift.
+  // Anchored on the user's RHYTHM, not the wall clock — "evening" means
+  // nothing on a shift.
   const anchors = sleepAnchors(profile, snapshot, today);
   const wake = anchors.wakeMin;
   let sleep = anchors.sleepMin;
@@ -45,7 +45,6 @@ export function healthInsights(
   const nowU = nowMin < wake ? nowMin + 1440 : nowMin;
   const guidance = sleepGuidance(snapshot, profile, nowMs, sunrise);
 
-  // 1 · Sleep debt — the always-on summary line.
   const debt = snapshot.sleepDebt;
   if (debt) {
     let title: string;
@@ -72,9 +71,8 @@ export function healthInsights(
     });
   }
 
-  // 1b · Rhythm nudge — the observed pattern is stable but far from the
-  // profile clock (the night-shift case). Physiology already follows the
-  // pattern; the schedule skeleton needs the user's one tap.
+  // Physiology already follows the observed pattern; the schedule skeleton
+  // needs the user's one tap to catch up, so this asks for it.
   if (snapshot.pattern?.stable) {
     const drift =
       ((((snapshot.pattern.onsetMin - parseClock(profile.sleep) + 720) % 1440) +
@@ -94,9 +92,8 @@ export function healthInsights(
     }
   }
 
-  // 1c · Anchor sleep — the schedule FLIPS between shift nights and days
-  // off, so the body clock never settles. The best-evidenced fix is a fixed
-  // core sleep block kept every single day (Smith & Eastman).
+  // The best-evidenced fix for a flipping schedule is a fixed core sleep block
+  // kept every single day (Smith & Eastman).
   if (snapshot.pattern?.flipping && snapshot.pattern.nights >= 5) {
     const onset = snapshot.pattern.onsetMin;
     out.push({
@@ -108,7 +105,7 @@ export function healthInsights(
     });
   }
 
-  // 2 · Readiness — strained morning vs own baseline.
+  // Strain is measured against their OWN baseline, never a population number.
   const r = snapshot.readiness;
   const hrStrained =
     r?.restingHr != null &&
@@ -129,7 +126,6 @@ export function healthInsights(
     });
   }
 
-  // 3 · Workout boost — a session ended within the last 2 hours.
   const recent = (snapshot.workouts ?? [])
     .filter(
       (w) =>
@@ -150,7 +146,7 @@ export function healthInsights(
     });
   }
 
-  // 4 · Slow start — within 75 min of (actual, else habitual) wake.
+  // Measured from the ACTUAL wake where the device knows it, else the habitual.
   const wakeEff = snapshot.lastNight?.wakeClock
     ? parseClock(snapshot.lastNight.wakeClock)
     : wake;
@@ -168,9 +164,8 @@ export function healthInsights(
     });
   }
 
-  // 5 · Nap — meaningful debt, 4–8h after THEIR wake (their "early
-  // afternoon"), far enough from THEIR bedtime, and only if one hasn't
-  // already happened today (the device would know).
+  // The window is 4–8 h after THEIR wake — their "early afternoon", wherever it
+  // falls on the clock — and never when the device already saw a nap today.
   if (
     (debt?.index ?? 0) >= 0.5 &&
     !snapshot.naps?.length &&
@@ -187,8 +182,7 @@ export function healthInsights(
     });
   }
 
-  // 6 · Bedtime — the live recommendation, state-aware. Quiet until the
-  // melatonin window approaches; honest when the night's already gone.
+  // The live recommendation: quiet until the melatonin window approaches.
   const bedU = (() => {
     const b = guidance.bedtimeMin;
     return (b < wake ? b + 1440 : b) as number;
@@ -202,8 +196,8 @@ export function healthInsights(
       body: "The night went by — no forcing sleep now. The pair rolls forward: a steady day, lights out at the regular time tonight, and the wake that follows it.",
     });
   } else if (guidance.state === "sliding") {
-    // The wake shifts WITH the slid bedtime — say so, or the user only
-    // hears "go to bed later" and still sets the old alarm.
+    // The copy must name the shifted WAKE too, or the user hears only "go to
+    // bed later" and still sets the old alarm.
     out.push({
       id: "bedtime",
       kind: "bedtime",

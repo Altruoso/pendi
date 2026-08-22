@@ -70,11 +70,8 @@
 		}
 	});
 
-	// ── Projects, answered back — for ONE row, and only one ────────────────────
-	// Projects feed this recommender and used to get nothing in return: the row
-	// named the project in a sentence and stopped there. A project row now carries
-	// the step it is actually about (the sub-goal beside the parent that gives it
-	// its point) and what the person already put in.
+	// A project row carries the step it is actually about — the sub-goal beside the
+	// parent that gives it its point — and what the person already put in.
 	//
 	// Exactly one row, though. `composeFulfillment` can emit up to three project
 	// rows, score-ranked, each already carrying a "Plan & show" that places a

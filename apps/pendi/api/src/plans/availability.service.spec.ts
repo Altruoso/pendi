@@ -1,12 +1,10 @@
 import { AvailabilityService } from './availability.service';
 
 /**
- * "When is this person free?" over a REAL day. A planned day is dense: the
- * engine lays blocks down with 20–40 minute seams between them, and those seams
- * are exactly the free time the availability graph is supposed to show. The
- * answer used to be filtered at a 45-minute floor, so an ordinary planned day
- * came back with nothing at all and every surface reading this drew an empty
- * matrix — "nobody free", about a person with three free pockets in the evening.
+ * "When is this person free?" over a REAL day. A planned day is dense — the
+ * engine lays blocks down with 20–40 minute seams between them — and those seams
+ * ARE the free time this graph exists to show. Filter them out and an ordinary
+ * day answers "nobody free" about somebody with three free evening pockets.
  */
 const block = (date: string, start: string, end: string) => ({
   start: `${date}T${start}:00`,
@@ -15,7 +13,7 @@ const block = (date: string, start: string, end: string) => ({
 
 const DATE = '2026-07-21'; // a Tuesday
 
-/** A dense but ordinary day: work, meals, hobbies, 20–40 minute seams. */
+/** Dense but ordinary: work, meals, hobbies, 20–40 minute seams. */
 const DENSE_DAY = [
   block(DATE, '07:30', '08:00'),
   block(DATE, '08:00', '08:30'),
@@ -76,8 +74,8 @@ describe('availability from a real day plan', () => {
   });
 
   it('offer-a-slot seeds keep the coarse floor — a slot you could meet in', async () => {
-    // Same day, different question: the seams above are 25–40 minutes, so the
-    // only offerable gaps are the wider morning ones.
+    // Same day, different question: the seams above are 25–40 minutes, so only
+    // the wider morning gaps are offerable.
     const gaps = await harness().freeGapsFor('u1', DATE);
     expect(gaps).toEqual([]);
     const roomy = await harness({
@@ -101,8 +99,8 @@ describe('availability from a real day plan', () => {
         },
       ],
     }).windowedFreeIntervals('u1', DATE);
-    // Only what falls inside 18:00–21:00 — but the 40- and 25-minute pockets
-    // there are real free time and must survive the intersection.
+    // Only what falls inside 18:00–21:00, and the 40- and 25-minute pockets
+    // there are real free time that must survive the intersection.
     expect(asClock(free)).toEqual([
       '18:10-18:50',
       '19:35-20:00',

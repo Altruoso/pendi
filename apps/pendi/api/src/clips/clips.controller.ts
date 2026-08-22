@@ -22,11 +22,10 @@ import { ClipsService } from './clips.service';
 import type { AdProfile } from './providers/klipy.provider';
 
 /**
- * Proxy for the Klipy-backed media picker (GIFs / stickers / clips / memes). The
- * Klipy key never leaves the server; the browser only ever talks to these
- * routes. Auth-guarded so the optional upstream key can't be driven by anonymous
- * traffic. Device hints (w/dw/dh/dpr + User-Agent) are forwarded so Klipy fills
- * the inline ad slots — they have no effect on which content is returned.
+ * The media picker's proxy. The upstream key never leaves the server, and the
+ * routes are guarded so anonymous traffic cannot drive it. Device hints
+ * (`w`/`dw`/`dh`/`dpr` and the User-Agent) are forwarded only to fill the inline
+ * ad slots — they have no effect on which content comes back.
  */
 @Controller('clips')
 @UseGuards(AuthGuard)
@@ -55,8 +54,7 @@ export class ClipsController {
     if (!m.success) throw new BadRequestException('Unknown feed mode');
     const query = (q ?? '').trim().slice(0, 100);
     if (m.data === 'search' && query.length < 1) {
-      // Empty search short-circuits to nothing — the picker shows trending until
-      // the user actually types.
+      // The picker keeps showing trending until the user actually types.
       return Promise.resolve({
         entries: [],
         page: 1,
@@ -89,7 +87,7 @@ export class ClipsController {
     return this.clips.categories(userId, k.data);
   }
 
-  /** Fire-and-forget Klipy engagement signal (view on preview, share on send). */
+  /** An engagement signal: view on preview, share on send. */
   @Post('track')
   @HttpCode(204)
   async track(

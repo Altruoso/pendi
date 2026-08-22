@@ -10,10 +10,7 @@ export interface SmtpConfig {
   pass?: string;
 }
 
-/**
- * SMTP transport via nodemailer. In dev this points at Mailpit
- * (host `localhost`, port `1025`), whose web inbox is http://localhost:8025.
- */
+/** In dev this points at Mailpit, whose web inbox is http://localhost:8025. */
 export class SmtpMailSender implements MailSender {
   readonly kind = 'smtp';
   private readonly logger = new Logger(SmtpMailSender.name);

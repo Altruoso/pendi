@@ -61,11 +61,10 @@ import { UserResolver } from '../db/user-resolver.service';
 import { LedgerService } from '../ledger/ledger.service';
 import { TimeSlicesService } from '../time-slices/time-slices.service';
 
-/** Fresh member rows start at the ProjectMember default: an hour a cycle. */
 const MEMBER_DEFAULT_CAPACITY_MIN = 60;
 
 /** Shelf order: the user's drag order wins; undragged projects sink, oldest
- *  first (mirrors sortPursuits). */
+ *  first. */
 const shelfOrder = (a: Project, b: Project): number => {
   const ao = a.sortOrder ?? Number.MAX_SAFE_INTEGER;
   const bo = b.sortOrder ?? Number.MAX_SAFE_INTEGER;
@@ -82,17 +81,14 @@ interface ProjectAccess {
 
 /**
  * Projects — the one mutation path for multi-step tracking (REST and the chat
- * tools both come through here, like PursuitsService). All schedule math
- * (PERT effort, CPM float, the CCPM buffer, Monte Carlo finish range) lives
- * in @pendi/engine's `projects.ts` so the embedded local mode behaves
- * identically; this service owns persistence + ownership checks only.
+ * tools both come through here). All the schedule math lives in @pendi/engine's
+ * `projects.ts` so the embedded local mode behaves identically; this service
+ * owns persistence and ownership checks only.
  *
- * Group projects (hosted layer, docs/PROJECTS.md §Group projects): the project
- * row's user stays the OWNER; invited friends get `project_member` rows.
- * Members may view, log their own reality, and assign steps; every structure
- * mutation stays owner-only. The division is deterministic engine math
- * (`computeProjectAllocation`) — AI is never in this loop. A single-user
- * project (no member rows) behaves exactly as before and emits nothing.
+ * Group projects (docs/PROJECTS.md § Group projects): the project row's user
+ * stays the OWNER and invited friends get `project_member` rows. Members may
+ * view, log their own reality and assign steps; every structure mutation stays
+ * owner-only, and the division is deterministic engine math, never AI.
  */
 @Injectable()
 export class ProjectsService {
@@ -106,11 +102,9 @@ export class ProjectsService {
     /** Recurring project work — a standing charge on capacity, never a step
      *  (docs/PROJECTS.md, issue #180 §5). */
     private readonly cadences: ProjectCadenceRepository,
-    /** The one ledger both old log shapes collapse into. REQUIRED, not
-     *  `@Optional()`: an optional collaborator makes a lost module import a
-     *  silent regression — deletion would quietly stop cascading while every
-     *  spec passing `undefined` in this slot still went green. The individual
-     *  CALLS stay best-effort; the wiring does not. */
+    /** The one ledger both log shapes collapse into. REQUIRED, not `@Optional()`:
+     *  an optional collaborator turns a lost module import into a silent
+     *  regression. The individual CALLS stay best-effort; the wiring does not. */
     private readonly ledger: LedgerService,
     /** Slices of time pointed AT a project, so deleting the project takes its
      *  orphans with it. Required for the same reason. */
@@ -131,10 +125,8 @@ export class ProjectsService {
   }
 
   /**
-   * Owner or invited member. The owner resolves through the Phase-1
-   * owner-scoped read (single-user behavior unchanged); a member resolves the
-   * owner via the stored owner row (anchored when the first member is added),
-   * because project and step reads are scoped to the owner's user id.
+   * Owner or invited member. A member resolves the owner through the stored
+   * owner row, because project and step reads are scoped to the owner's user id.
    */
   private async requireMemberOrOwner(
     userId: string,
@@ -156,7 +148,6 @@ export class ProjectsService {
     return { project, ownerId, role: 'member' };
   }
 
-  /** Everyone on the project: the owner plus every member row's user. */
   private async memberIds(
     projectId: string,
     ownerId: string,
@@ -167,13 +158,10 @@ export class ProjectsService {
     return [...new Set([ownerId, ...rows.map((r) => r.user)])];
   }
 
-  // ── Live updates (group projects only) ─────────────────────────────────────
-
   /**
-   * Fan a live event out to a project's whole roster — actor included; clients
-   * dedupe by refetching (the circles notify pattern). A single-user project
-   * (no member rows, or only the owner's anchor row) emits nothing, so the
-   * Phase-1 behavior is untouched.
+   * Fan a live event out to a project's whole roster, actor included; clients
+   * dedupe by refetching. A single-user project — no member rows, or only the
+   * owner's anchor row — emits nothing.
    */
   private async notifyProject(
     projectId: string,
@@ -190,8 +178,8 @@ export class ProjectsService {
   /**
    * Warm best-effort push about a shared project. Every project notice rides
    * the `projects` category with the `project` kind and carries `projectId`, so
-   * a tap lands on the project itself, and collapses per project so a busy
-   * board leaves one notice rather than a stack.
+   * a tap lands on the project, and collapses per project so a busy board
+   * leaves one notice rather than a stack.
    */
   private async pushProject(
     recipientId: string,
@@ -221,8 +209,6 @@ export class ProjectsService {
     }
   }
 
-  /** The name to put in a project notice, without leaking an id when the
-   *  account lookup fails. */
   private async actorName(actorId: string): Promise<string> {
     const users = await this.resolveUsers([actorId]).catch(() => null);
     return users?.get(actorId)?.name || 'Someone';
@@ -245,7 +231,6 @@ export class ProjectsService {
     );
   }
 
-  /** Close the loop for whoever offered a step: their hand-off was answered. */
   private async pushHandoffAnswered(
     recipientId: string,
     actorId: string,
@@ -265,7 +250,6 @@ export class ProjectsService {
     );
   }
 
-  /** Someone picked a step up themselves — the owner is keeping the board. */
   private async pushPickedUp(
     actorId: string,
     ownerId: string,
@@ -301,27 +285,22 @@ export class ProjectsService {
     return profile?.focusStyle?.timeSense === 'optimistic';
   }
 
-  /** The user's LOCAL today (profile timezone, UTC fallback) — the anchor for
-   *  every schedule read, so the timeline and the day plan agree with the
-   *  user's wall clock, never the server's. */
+  /** The user's LOCAL today (profile timezone, UTC fallback), so every schedule
+   *  read agrees with the user's wall clock and never the server's. */
   private async refDateFor(userId: string): Promise<string> {
     const profile = await this.profiles.get(userId).catch(() => null);
     return todayInTz(profile?.location?.timezone);
   }
 
-  /** The capacity frame every schedule read shares: the user's local today plus
-   *  their commitments, so a project paired to one is paced on the days that
-   *  commitment actually runs. Without the commitments the engine would read
-   *  every paired project as personal and quietly disagree with the day plan. */
+  /** The capacity frame every schedule read shares: the user's local today, their
+   *  commitments, and the weekly forecast the day plan already paces against.
+   *  Without them the engine reads a paired project as personal, and a detail
+   *  view disagrees with the day by days on a heavily-committed week. */
   private async capacityCtxFor(userId: string): Promise<ProjectCapacityCtx> {
     const profile = await this.profiles.get(userId).catch(() => null);
     return {
       refDate: todayInTz(profile?.location?.timezone),
       commitments: profile?.commitments ?? [],
-      // The weekly forecast, for the same reason the commitments are here: the
-      // day plan already paces projects against it, and a detail view that
-      // paced against the old flat default would disagree with the day by
-      // days, on exactly the heavily-committed week the forecast exists for.
       ...(profile ? { capacity: weeklyCapacity(profile) } : {}),
     };
   }
@@ -353,8 +332,6 @@ export class ProjectsService {
     const profile = await this.profiles.get(userId).catch(() => null);
     const optimistic = profile?.focusStyle?.timeSense === 'optimistic';
     const refDate = todayInTz(profile?.location?.timezone);
-    // Commitments ride the frame so a paired project's timeline is paced on the
-    // days its commitment runs — the same calendar the day plan places into.
     const ctx: ProjectCapacityCtx = {
       refDate,
       commitments: profile?.commitments ?? [],
@@ -363,9 +340,8 @@ export class ProjectsService {
       optimistic,
     });
     // Group projects run member-PARALLEL: with two or more accepted hands the
-    // single-resource fill overstates the calendar (independent steps with
-    // different people overlap), so per-step dates prefer the allocation's
-    // walk. Chain math (slack, critical, buffer, health) stays CPM-derived.
+    // single-resource fill overstates the calendar, so per-step dates prefer the
+    // allocation's walk. Chain math (slack, critical, buffer, health) stays CPM.
     try {
       const rows = (await this.members.listByProject(project.id)).filter(
         (r) => r.status !== 'invited',
@@ -396,8 +372,7 @@ export class ProjectsService {
 
   /**
    * Keep the project's own status honest against its steps: the last step
-   * finishing completes the project; a reopened or newly added unfinished
-   * step re-opens it. An empty project is never auto-completed.
+   * finishing completes it; a reopened or newly added one re-opens it.
    */
   private async reconcileStatus(
     userId: string,
@@ -437,12 +412,10 @@ export class ProjectsService {
       project: p,
       steps: byProject.get(p.id) ?? [],
     }));
-    // Group projects shared WITH me: resolved through their owner row, same
-    // computed vitals. My own anchor rows dedupe against the owned list.
+    // Projects shared WITH me, resolved through their owner row.
     const seen = new Set(projects.map((p) => p.id));
     for (const m of await this.members.listByUser(userId)) {
-      // A pending INVITE shares nothing: the project appears only after the
-      // person accepts (the invites strip is its only surface until then).
+      // A pending INVITE shares nothing until the person accepts.
       if (m.status === 'invited') continue;
       if (seen.has(m.project)) continue;
       seen.add(m.project);
@@ -457,18 +430,16 @@ export class ProjectsService {
 
   /**
    * Every step the caller OWNS, across every project, in one read — the shape
-   * the chat's per-turn context needs to name what comes next without a
-   * per-project detail call.
+   * the chat's per-turn context needs to name what comes next.
    *
-   * Deliberately owner-scoped: steps of a project shared WITH me live under
-   * its owner's user id, and pulling those here would mean a roster walk per
-   * project on a hot path. The context block is a summary, not the board.
+   * Deliberately owner-scoped: steps of a project shared WITH me live under its
+   * owner's user id, and pulling those here would mean a roster walk per project
+   * on a hot path. The context block is a summary, not the board.
    */
   async listSteps(userId: string): Promise<ProjectStep[]> {
     return this.steps.listByUser(userId);
   }
 
-  /** Load a project I'm invited to (entity + steps) through its owner row. */
   private async sharedEntry(
     projectId: string,
   ): Promise<{ project: Project; steps: ProjectStep[] } | null> {
@@ -495,9 +466,8 @@ export class ProjectsService {
       targetDate: req.targetDate,
       status: 'active',
       commitment: req.commitment,
-      // What kind of activity this is, so its sessions can prefer the block
-      // that already exists for it (docs/PROJECTS.md, "What a project is a
-      // kind of"). Always the user's own statement, never inferred.
+      // Always the user's own statement, never inferred (docs/PROJECTS.md,
+      // "What a project is a kind of").
       linkedGoalLabel: req.linkedGoalLabel,
       // Deadline work defaults to the obligated budget (docs/PROJECTS.md);
       // the user's tags win when given.
@@ -570,14 +540,10 @@ export class ProjectsService {
     // A single-user project has no member rows at all, so the owner has to be
     // added explicitly or the cascade below would run over an empty set.
     const ledgerHolders = new Set([userId, ...roster]);
-    // Everything that hangs off this project goes with it. A cadence orphaned
-    // by its parent's deletion was proven unrecoverable by any repair path
-    // (see ProjectCadence's docstring), and a ledger row or a time slice
-    // pointing at a project nobody has is equally unreachable.
-    //
-    // Deleting is an explicit erase, and the product already offers the
-    // lossless alternative: shelving a project ("I'm letting this go") cascades
-    // nothing at all (docs/WELLBEING_EVIDENCE.md §4.5).
+    // Everything that hangs off this project goes with it: a cadence, a ledger
+    // row or a time slice orphaned by its parent's deletion is unreachable by
+    // any repair path. Deleting is an explicit erase — shelving is the lossless
+    // alternative, and cascades nothing (docs/WELLBEING_EVIDENCE.md §4.5).
     const stepIds = (await this.steps.listByProject(userId, id)).map(
       (s) => s.id,
     );
@@ -585,13 +551,9 @@ export class ProjectsService {
     await this.cadences.removeByProject(userId, id);
     await this.members.removeByProject(id);
     await this.projects.remove(userId, id);
-    // Over the WHOLE roster, not just the owner. Members log their own reality
+    // Over the WHOLE roster, not just the owner: members log their own reality
     // on a shared project and the mirror records it under THEIR user id, so an
-    // owner-only cascade leaves every member's rows behind with a `subjectId`
-    // that resolves to nothing — still showing up in their own ledger read.
-    // They carry `user`, so account deletion still reaches them; that makes
-    // this an orphan rather than a leak, and orphans are what this whole
-    // commit set out to stop creating.
+    // owner-only cascade leaves their rows behind pointing at nothing.
     for (const holder of ledgerHolders) {
       for (const sid of [id, ...stepIds]) {
         await this.ledger.removeForSubject(holder, sid).catch(() => undefined);
@@ -648,7 +610,6 @@ export class ProjectsService {
       loggedMin: 0,
       createdAt: new Date().toISOString(),
     });
-    // A new unfinished step re-opens a done project.
     await this.reconcileStatus(userId, project, [...steps, step]);
     await this.notifyProject(projectId, {
       type: 'project.changed',
@@ -663,22 +624,16 @@ export class ProjectsService {
     sid: string,
     patch: UpdateProjectStepRequest,
   ): Promise<ProjectStep> {
-    // The owner edits structure; an ASSIGNEE may move only their own step's
-    // status (the board drag). Everything else stays owner-only.
+    // Owner edits structure; an accepted assignee may change only their own
+    // step's board status, effort and timeline.
     const access = await this.requireMemberOrOwner(userId, projectId);
     const step = await this.ownedStep(access.ownerId, projectId, sid);
     if (access.role !== 'owner') {
-      // The work you PICKED UP is yours to steer: its board status and its
-      // effort estimate (the three-point figures behind your own timeline
-      // bar). Structure — title, dependencies, dates — stays the owner's.
       const MINE_EDITABLE = new Set([
         'status',
         'estimateMin',
         'optimisticMin',
         'pessimisticMin',
-        // Their timeline is theirs to steer: the finish target, the
-        // start-no-earlier-than a dragged bar writes, per-day minute pins,
-        // and their own declared break periods.
         'targetDate',
         'notBefore',
         'dayBudgets',
@@ -731,8 +686,6 @@ export class ProjectsService {
     const project = await this.requireOwner(userId, projectId);
     await this.ownedStep(userId, projectId, sid);
     await this.steps.remove(userId, sid);
-    // Dependencies on the removed step dissolve; nothing stays blocked on a
-    // step that no longer exists.
     const remaining = await this.steps.listByProject(userId, projectId);
     await Promise.all(
       remaining
@@ -744,10 +697,9 @@ export class ProjectsService {
         ),
     );
     await this.reconcileStatus(userId, project, remaining);
-    // NOT the project's cascade. Removing a step is a routine edit on a LIVE
-    // project — tidying a list — so its progress events and slices go: a delta
-    // or a slice with no subject means nothing. Over the roster, for the same
-    // reason the project cascade is.
+    // NOT the project's cascade: removing a step is a routine edit on a LIVE
+    // project, so only its progress events and slices go — a delta or a slice
+    // with no subject means nothing. Over the roster, for the same reason.
     const holders = new Set(await this.memberIds(projectId, userId));
     holders.add(userId);
     for (const holder of holders) {
@@ -821,12 +773,11 @@ export class ProjectsService {
     const log = [...project.log, entry].slice(-PROJECT_TUNING.logCap);
     const withLog =
       (await this.projects.patch(ownerId, projectId, { log })) ?? project;
-    // Mirror into the one ledger (issue #180). The embedded `project.log` stays
-    // authoritative and capped; this row is the uncapped, addressable copy the
-    // unified ledger reads. A reader takes ONE of the two — never both, or
-    // every minute counts twice. Recorded under the person who did the work,
-    // not the project's owner, and against the STEP, which is the subject the
-    // minutes actually moved.
+    // Mirror into the one ledger (issue #180): the embedded `project.log` stays
+    // authoritative and capped, this row is the uncapped addressable copy. A
+    // reader takes ONE of the two — never both, or every minute counts twice.
+    // Recorded under the person who did the work, against the STEP the minutes
+    // actually moved.
     if (req.deltaMin) {
       await this.ledger?.mirror(userId, {
         at,
@@ -847,19 +798,11 @@ export class ProjectsService {
     return this.buildDetail(userId, fresh, steps);
   }
 
-  // ── Cadences: recurring work that never becomes a step ────────────────────
-
   /**
-   * A cadence is a STANDING CHARGE ON CAPACITY, not a `ProjectStep`: the whole
-   * scheduling apparatus assumes a step is a finite effort bucket
-   * (`capacityFill` terminates on remaining effort reaching zero,
-   * `chainCompletePct` divides by a total, the CCPM buffer sums per-step
-   * safety, CPM float is meaningless without a finish), and an unbounded step
-   * poisons all four. Recurring work therefore consumes the day's project
-   * minutes before the fill walks the chain, which pushes the projected finish
-   * out — not a side effect, the truth.
-   *
-   * Structure, so owner-only, like every other project mutation.
+   * A cadence is a STANDING CHARGE ON CAPACITY, never a `ProjectStep`: the
+   * scheduling apparatus assumes a step is a finite effort bucket, and an
+   * unbounded one poisons the capacity fill, the completion percentage, the
+   * CCPM buffer and CPM float alike (docs/PROJECTS.md § Cadences).
    */
   async listCadences(
     userId: string,
@@ -938,11 +881,10 @@ export class ProjectsService {
   }
 
   /**
-   * `cadenceWindowOk` cannot live on the schema — a `.refine()` there makes the
-   * `.omit()`/`.partial()` derivations at the top level of @pendi/types THROW
-   * at module evaluation, taking the API down at import time, invisibly to
-   * `tsc`. So every door that accepts a window calls it by hand; this is that
-   * call for both of the project's.
+   * `cadenceWindowOk` cannot live on the schema: a `.refine()` there makes the
+   * `.omit()`/`.partial()` derivations in @pendi/types THROW at module
+   * evaluation, taking the API down at import time and invisibly to `tsc`. So
+   * every door that accepts a window calls it by hand.
    */
   private assertCadenceWindow(c: {
     from?: string | null;
@@ -954,8 +896,6 @@ export class ProjectsService {
       );
     }
   }
-
-  // ── Group members (hosted layer — division is engine math, never AI) ───────
 
   /** The group view: roster (owner first) + the deterministic division
    *  proposal when there is work left to divide between more than one person. */
@@ -972,8 +912,8 @@ export class ProjectsService {
 
   /**
    * Add accepted friends as members (owner only). The first add also anchors
-   * the owner's own row (role "owner"), which is what lets invited members
-   * resolve the project back through the owner-scoped reads.
+   * the owner's own row, which is what lets invited members resolve the project
+   * back through the owner-scoped reads.
    */
   async addMembers(
     userId: string,
@@ -1020,8 +960,6 @@ export class ProjectsService {
       });
       invited.push(id);
     }
-    // Only the FRESHLY invited hear about it: a re-add of an existing member
-    // changed nothing they need to answer.
     for (const id of invited) {
       void this.pushInvited(id, userId, project).catch(() => undefined);
     }
@@ -1032,7 +970,6 @@ export class ProjectsService {
     return this.buildMembersDetail(project, userId);
   }
 
-  /** The projects I've been INVITED to and haven't answered — my call to make. */
   async listInvites(userId: string): Promise<ProjectInvite[]> {
     const rows = (await this.members.listByUser(userId)).filter(
       (r) => r.status === 'invited',
@@ -1056,7 +993,6 @@ export class ProjectsService {
     return out.sort((a, b) => b.invitedAt.localeCompare(a.invitedAt));
   }
 
-  /** Accept an invite: the row becomes a real membership from now. */
   async acceptInvite(userId: string, projectId: string): Promise<void> {
     const row = await this.members.get(projectId, userId);
     if (!row || row.status !== 'invited') {
@@ -1073,7 +1009,6 @@ export class ProjectsService {
     });
   }
 
-  /** Decline an invite: the row disappears; nothing was ever shared. */
   async declineInvite(userId: string, projectId: string): Promise<void> {
     const row = await this.members.get(projectId, userId);
     if (!row || row.status !== 'invited') {
@@ -1147,7 +1082,6 @@ export class ProjectsService {
     );
   }
 
-  /** Decline a hand-off: the step returns to the shared pool, no hard feelings. */
   async declineHandoff(
     userId: string,
     projectId: string,
@@ -1175,9 +1109,8 @@ export class ProjectsService {
   /**
    * Tell whoever offered a step that it was answered. Assignment is
    * collaborative, so the person waiting is whoever did the handing
-   * (`assignedBy`), not automatically the owner. Legacy rows written before
-   * that field existed fall back to the owner, who keeps the board and can
-   * already read every step's assignee anyway.
+   * (`assignedBy`), not automatically the owner; rows written before that field
+   * existed fall back to the owner.
    */
   private async answerHandoff(
     actorId: string,
@@ -1313,8 +1246,7 @@ export class ProjectsService {
           : 'proposed'
         : null,
       // Remember who did the handing, so the answer goes back to the person
-      // actually waiting on it. Assignment is collaborative, so that is not
-      // always the owner. Self-pickup and unassign record nobody.
+      // actually waiting on it. Self-pickup and unassign record nobody.
       assignedBy: req.assignee && req.assignee !== userId ? userId : null,
     });
     if (!updated) throw new NotFoundException('No such step');
@@ -1333,8 +1265,6 @@ export class ProjectsService {
         `"${updated.title}" on ${project.title} is yours when you are ready.`,
       ).catch(() => undefined);
     } else if (req.assignee === userId) {
-      // Someone picked work up themselves. The owner is the person tracking the
-      // board, so they hear it; picking up your own step tells nobody twice.
       void this.pushPickedUp(userId, ownerId, project, updated).catch(
         () => undefined,
       );
@@ -1374,9 +1304,8 @@ export class ProjectsService {
     }
     const steps = await this.steps.listByProject(ownerId, project.id);
     const unfinished = steps.some((s) => s.status !== 'done');
-    // Deterministic MSPSP list scheduling (@pendi/engine) — zero model calls.
-    // Only computed when there is work left AND more than one ACCEPTED pair
-    // of hands: a pending invite never gets work divided onto them.
+    // Only when there is work left AND more than one ACCEPTED pair of hands: a
+    // pending invite never gets work divided onto them.
     const accepted = members.filter((m) => m.status !== 'invited');
     const allocation =
       unfinished && accepted.length > 1

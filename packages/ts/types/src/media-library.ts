@@ -4,7 +4,6 @@
 import { z } from "zod";
 import { KlipyAttachmentInput } from "./message-media.js";
 
-// ── Media library (custom emoji / sticker / saved gif / widget media) ────────
 // A personal (and optionally instance-`global`) library. An emoji and a sticker
 // are the SAME asset — `kind` is only the picker's default size hint; render
 // size is driven by `:code:` (inline) vs `::code::` (block) in message text.
@@ -274,7 +273,6 @@ export type EmojiCatalogEntry = z.infer<typeof EmojiCatalogEntry>;
 export const EmojiCatalog = z.array(EmojiCatalogEntry);
 export type EmojiCatalog = z.infer<typeof EmojiCatalog>;
 
-// ── Clip picker (GIFs / stickers / clips / memes via Klipy) ──────────────────
 // A server-proxied, key-gated media picker: the Klipy key is a path segment in
 // Klipy's URLs, so the browser only ever talks to our /clips proxy. A pick then
 // rides on a message as MessageMedia { source: "klipy" }. Availability is
@@ -361,7 +359,6 @@ export const ClipTrackRequest = z.object({
 });
 export type ClipTrackRequest = z.infer<typeof ClipTrackRequest>;
 
-// ── Media uploads (S3, presigned) ────────────────────────────────────────────
 // All user media (avatars, story photos/videos) lives in PRIVATE S3 storage.
 // Clients upload directly to S3 with a presigned PUT, then call finalize;
 // downloads are short-lived presigned GET URLs the API mints only after an

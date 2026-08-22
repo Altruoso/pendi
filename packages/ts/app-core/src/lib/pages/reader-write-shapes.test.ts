@@ -1,11 +1,9 @@
 /**
- * The two shapes the reader writes through — what they ALLOW.
- *
- * `reader.svelte` applies these in its SHARED submit functions rather than on
- * its `<form>`s, because the iOS native sheet submits rows with no DOM form in
- * the path, so what is asserted here is what BOTH surfaces are held to. How a
- * refusal is WORDED, and that both surfaces word it the same, is `reader-form.ts`
- * and its own tests; nothing below depends on the wording.
+ * The two shapes the reader writes through — what they ALLOW. `reader.svelte`
+ * applies these in its SHARED submit functions rather than on its `<form>`s,
+ * because the iOS native sheet submits rows with no DOM form in the path, so this
+ * is what BOTH surfaces are held to. How a refusal is WORDED is `reader-form.ts`
+ * and its own tests.
  */
 import { describe, expect, it } from 'vitest';
 import { CreateReaderFolderRequest, SubscribeFeedRequest } from '@pendi/types';

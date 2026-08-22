@@ -4,23 +4,6 @@ import { BusChatNudgeSink } from './chat-nudge.sink';
 import { NotificationsService } from './notifications.service';
 import type { PushPayload } from './senders/sender';
 
-/**
- * The chat channel: the three gates it owns, and the person it exists for.
- *
- * Every one of these tests is about NOT sending, or about sending to somebody
- * the device fan-out cannot reach — which are the two things no other layer can
- * check. The gates in particular are silent when they break: a sink that
- * forgets the opt-in speaks first to everybody who ever linked an account to run
- * a command, and nothing anywhere reports it.
- *
- * The population that matters most is the DEVICE-LESS user. They have no
- * `device_token` row, so the notifier's own quiet-hours pass can never place
- * them in time and its `if (!tokens.length)` guard returns before any fan-out
- * that sits after it. They are the reason this channel exists, and the reason
- * two of these tests drive the real `NotificationsService` rather than the sink
- * alone: the unit passing says nothing about where it was called from.
- */
-
 const link = (over: Partial<IntegrationLink> = {}): IntegrationLink => ({
   id: 'l1',
   platform: 'discord',
@@ -35,7 +18,6 @@ const payload: PushPayload = {
   data: { kind: 'planBlock', entityId: 'b1' },
 };
 
-/** Fakes for the four reads/writes the sink makes, each recording its calls. */
 function harness(opts: {
   prefs?: Record<string, Record<string, boolean>>;
   links?: Record<string, IntegrationLink[]>;
@@ -89,7 +71,6 @@ function harness(opts: {
   return { sink, published, links, notifications, profiles, linkCalls };
 }
 
-/** Opted in, one Discord link, no quiet window — the ordinary happy path. */
 const willing = (userId = 'u1', over: Partial<IntegrationLink> = {}) => ({
   prefs: { [userId]: { chatNudges: true } },
   links: { [userId]: [link(over)] },
@@ -98,17 +79,11 @@ const willing = (userId = 'u1', over: Partial<IntegrationLink> = {}) => ({
 describe('BusChatNudgeSink', () => {
   describe('gate 1 — the chatNudges opt-in', () => {
     it('says nothing to a linked user who never opted in', async () => {
-      // The population this protects is everybody who linked an account BEFORE
-      // nudges existed: they linked it so they could ask the bot things, and
-      // reading that as permission to start DMing them would be inventing a
-      // consent nobody gave.
       const h = harness({ prefs: {}, links: { u1: [link()] } });
       await expect(
         h.sink.nudgeUsers(['u1'], payload, 'planBlocks'),
       ).resolves.toBe(0);
       expect(h.published).toEqual([]);
-      // And it never even looked their links up — the switch is off, so there
-      // is nothing to resolve.
       expect(h.links.listForUsers).not.toHaveBeenCalled();
     });
 
@@ -132,16 +107,15 @@ describe('BusChatNudgeSink', () => {
         h.sink.nudgeUsers(['yes', 'no'], payload, 'planBlocks'),
       ).resolves.toBe(1);
       expect(h.published.map((n) => n.platformUserId)).toEqual(['9001']);
-      // The link read is batched, and asks only about the people who said yes.
       expect(h.linkCalls).toEqual([['yes']]);
     });
   });
 
   describe('gate 2 — the excluded categories', () => {
     it('withholds billing from a user who opted in and is linked', async () => {
-      // `billing` is the one category with no NotificationPrefs key at all, so
-      // it cannot be silenced. A category nobody can switch off must not reach
-      // a channel whose only opt-out is disconnecting the account.
+      // `billing` is the one category with no `NotificationPrefs` key, so it
+      // cannot be silenced — and a channel whose only opt-out is disconnecting
+      // the account must not carry one of those.
       const h = harness(willing());
       await expect(h.sink.nudgeUsers(['u1'], payload, 'billing')).resolves.toBe(
         0,
@@ -150,8 +124,6 @@ describe('BusChatNudgeSink', () => {
     });
 
     it('withholds it before making a single read', async () => {
-      // Cheapest and most absolute: no read below the exclusion can change the
-      // answer, so none of them happen.
       const h = harness(willing());
       await h.sink.nudgeUsers(['u1'], payload, 'billing');
       expect(h.notifications.getPrefsForUsers).not.toHaveBeenCalled();
@@ -173,9 +145,8 @@ describe('BusChatNudgeSink', () => {
   });
 
   describe('gate 3 — quiet hours, against the link’s own clock', () => {
-    // 03:00 UTC. In Europe/Berlin that is 04:00 — inside a 22:00–07:00 window,
-    // and precisely the 4am DM this gate exists to stop. In America/Denver the
-    // same instant is 20:00 the previous evening, which is outside it.
+    // One instant, two verdicts: 03:00 UTC is 04:00 in Berlin, inside the
+    // window below, and 20:00 the previous evening in Denver, outside it.
     const at0300Z = Date.parse('2026-03-10T03:00:00Z');
     const nightly = { enabled: true, from: '22:00', to: '07:00' };
     beforeEach(() => {
@@ -190,7 +161,7 @@ describe('BusChatNudgeSink', () => {
         ...willing('u1', { timezone: 'Europe/Berlin' }),
         quiet: { u1: nightly },
       });
-      // `messages` is quietable; `planBlocks` is exempt (see the next test).
+      // `messages` is quietable where `planBlocks` is exempt.
       await expect(
         h.sink.nudgeUsers(['u1'], payload, 'messages'),
       ).resolves.toBe(0);
@@ -208,9 +179,7 @@ describe('BusChatNudgeSink', () => {
     });
 
     it('judges per LINK, not per person', async () => {
-      // One person, two connected accounts approved from browsers in different
-      // places. The device path has one zone per user and could never express
-      // this; the link path must, because the zone is a property of the link.
+      // The device path has one zone per user and could not express this.
       const h = harness({
         prefs: { u1: { chatNudges: true } },
         links: {
@@ -236,9 +205,8 @@ describe('BusChatNudgeSink', () => {
     });
 
     it('never holds a quiet-hours-exempt category', async () => {
-      // Same link, same window, same instant as the holding test above. The
-      // exemption is the caller's rule and the sink applies the identical one,
-      // so the two channels cannot disagree about when a block nudge may fire.
+      // Same link, window and instant as the holding test above; only the
+      // category differs.
       const h = harness({
         ...willing('u1', { timezone: 'Europe/Berlin' }),
         quiet: { u1: nightly },
@@ -246,13 +214,10 @@ describe('BusChatNudgeSink', () => {
       await expect(
         h.sink.nudgeUsers(['u1'], payload, 'planBlocks'),
       ).resolves.toBe(1);
-      // Exempt means the window is never even read.
       expect(h.notifications.getQuietHours).not.toHaveBeenCalled();
     });
 
     it('falls back to the profile zone when the link captured none', async () => {
-      // `IntegrationLink.timezone` is optional — an approval page that sent no
-      // zone leaves the link without one, and the profile is the next clock.
       const h = harness({
         ...willing('u1'),
         quiet: { u1: nightly },
@@ -265,9 +230,6 @@ describe('BusChatNudgeSink', () => {
     });
 
     it('prefers the link’s own zone over the profile’s', async () => {
-      // The link zone was captured from the browser the person approved in,
-      // and the port asks for a judgement per link. A profile zone must not
-      // override it — that would collapse the per-link pass into a per-user one.
       const h = harness({
         ...willing('u1', { timezone: 'America/Denver' }),
         quiet: { u1: nightly },
@@ -280,7 +242,7 @@ describe('BusChatNudgeSink', () => {
     });
 
     it('fails OPEN with no zone on the link and none on the profile', async () => {
-      // Matching `isQuietNow`. Silently swallowing somebody's notifications is
+      // As `isQuietNow` does: swallowing somebody's notifications silently is
       // the worse failure, so an unplaceable person is sent to.
       const h = harness({ ...willing('u1'), quiet: { u1: nightly } });
       await expect(
@@ -306,7 +268,6 @@ describe('BusChatNudgeSink', () => {
       await expect(
         h.sink.nudgeUsers(['u1'], payload, 'messages'),
       ).resolves.toBe(1);
-      // Nothing to enforce, so the per-link zone work is skipped entirely.
       expect(h.profiles.get).not.toHaveBeenCalled();
     });
   });
@@ -332,9 +293,9 @@ describe('BusChatNudgeSink', () => {
     });
 
     it('narrows the payload and carries no Pendi user id', async () => {
-      // `toChatNudgeData` is an allowlist COPY, and this is what makes the
-      // narrowing real: `actorId` and the join keys structurally satisfy
-      // `ChatNudgeData`, so assigning the push bag would type-check and leak.
+      // `actorId` and the join keys structurally satisfy `ChatNudgeData`, so
+      // assigning the push bag whole would type-check and leak. Hence the
+      // allowlist copy in `toChatNudgeData`, and hence asserting on the wire.
       const h = harness(willing());
       await h.sink.nudgeUsers(
         ['u1'],
@@ -354,8 +315,7 @@ describe('BusChatNudgeSink', () => {
       expect(wire).not.toContain('u-sam');
       expect(wire).not.toContain('c-42');
       expect(wire).not.toContain('u1');
-      // The collapse key survives as an opaque tag, so an adapter keeps its
-      // dedupe without holding the conversation id.
+      // An adapter keeps its dedupe without holding the conversation id.
       expect(h.published[0].data.collapseTag).toEqual(expect.any(String));
       expect(h.published[0].data.collapseTag).not.toBe('c-42');
     });
@@ -391,12 +351,9 @@ describe('BusChatNudgeSink', () => {
 });
 
 /**
- * The composition — the half a unit test of the sink cannot see.
- *
- * `notifyUsers` has an `if (!tokens.length) return …` guard, and a chat fan-out
- * placed after it would satisfy every test above while reaching nobody who is
- * device-less in production. So these drive the real service with a device
- * table that is empty on purpose.
+ * `notifyUsers` has an `if (!tokens.length) return …` guard, so a chat fan-out
+ * placed one line below it satisfies every test above and still reaches nobody
+ * who is device-less. These drive the real service with an empty device table.
  */
 describe('notifyUsers reaching a device-less person', () => {
   function service(opts: {
@@ -428,10 +385,8 @@ describe('notifyUsers reaching a device-less person', () => {
       deleteByToken: jest.fn(async () => undefined),
     };
     const notifications = {
-      // `planBlocks` defaults to FALSE (a block nudge is three deliberate acts,
-      // not something a fresh account opts into), so the stored blob has to say
-      // yes or `notifyUsers` suppresses before either fan-out and these tests
-      // would pass for the wrong reason.
+      // `planBlocks` defaults to FALSE, so without a stored yes `notifyUsers`
+      // suppresses before either fan-out and these pass for the wrong reason.
       getPrefs: jest.fn(async () => opts.stored ?? { planBlocks: true }),
       append: jest.fn(async () => undefined),
       appendOnce: jest.fn(async () => undefined),
@@ -456,23 +411,18 @@ describe('notifyUsers reaching a device-less person', () => {
   }
 
   it('nudges somebody with no registered device at all', async () => {
-    // The whole point. Before the chat channel this person heard nothing at
-    // all outside the app, and the `!tokens.length` guard is what would keep
-    // it that way if the fan-out sat one line lower.
     const w = service({ tokens: [] });
     const out = await w.svc.notifyUsers(['u1'], payload, 'planBlocks');
     expect(w.published.map((n) => n.platformUserId)).toEqual(['9001']);
     expect(out.nudged).toBe(1);
-    // Still nothing DELIVERED: no transport accepted anything for a device.
     expect(out.delivered).toBe(0);
     expect(w.sent).toEqual([]);
   });
 
   it('counts a nudge separately from a delivery when both happen', async () => {
-    // A hard contract: both queue senders read `delivered > 0` as "recorded,
-    // stop retrying", and a nudge is an unobservable publish. Folding it in
-    // would let a queue mark somebody told on a message that may never have
-    // existed.
+    // Both queue senders read `delivered > 0` as "recorded, stop retrying",
+    // and a nudge is an unobservable publish: folding the two together marks
+    // somebody told on a message that may never have existed.
     const w = service({ tokens: [{ transport: 'fcm', token: 'tok-1' }] });
     const out = await w.svc.notifyUsers(['u1'], payload, 'planBlocks');
     expect(out.delivered).toBe(1);
@@ -481,16 +431,12 @@ describe('notifyUsers reaching a device-less person', () => {
   });
 
   it('never nudges a recipient the category preference suppressed', async () => {
-    // The sink is handed the ALLOWED set, never the raw audience: a person who
-    // muted a category muted it everywhere, and a channel that re-derived that
-    // for itself would be the parallel notification system the seam avoids.
     const w = service({ tokens: [], stored: { messages: false } });
     const out = await w.svc.notifyUsers(['u1'], payload, 'messages');
     expect(w.published).toEqual([]);
     expect(out.suppressed).toBe(1);
-    // Absent and 0 are the same fact by contract — "nobody has linked an
-    // account" and "this deployment does not deliver to chat" are one answer
-    // from here — so this reads the field the way a caller is allowed to.
+    // Absent and 0 are one fact by contract, so this reads the field the way
+    // a caller is allowed to.
     expect(out.nudged ?? 0).toBe(0);
   });
 });

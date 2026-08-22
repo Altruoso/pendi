@@ -1,16 +1,12 @@
 <script lang="ts">
-	// The signed-out front door, in two screens.
-	//
-	//   Screen 1 — the splash: Pendi introduces itself. Brand, one line of what it
-	//              is for, and the calls to action, so someone who already knows
-	//              why they came never has to scroll.
-	//   Screen 2 — the hero: the product demo, for someone who wants to see it
-	//              before committing. Reached by scrolling, or by the cue.
+	// The signed-out front door, in two screens: the splash, where the calls to
+	// action sit so somebody who already knows why they came never has to scroll,
+	// and the hero below it for somebody who wants to see the thing first.
 	//
 	// The splash is the only place in the product allowed page-load choreography
 	// (DESIGN.md forbids it everywhere else); this is where a person arrives cold.
-	// See docs/brand/Pendi_Logo_Design_Brief.md for the open question about which
-	// artwork direction wins — until it is settled, `kit` decides.
+	// docs/brand/Pendi_Logo_Design_Brief.md carries the open question of which
+	// artwork direction wins — until it settles, `kit` decides.
 	import { onMount, type Snippet } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
@@ -33,11 +29,10 @@
 		kit?: KitName;
 		/** Hold the splash on its loader while the host resolves config. */
 		loading?: boolean;
-		/** Extra classes for the intro screen (e.g. safe-area-aware paddings). */
 		class?: string;
-		/** Extra classes for the hero screen below. Separate from `class` because
-		 *  the two screens need different insets — the intro wants the top one, the
-		 *  hero the bottom — and one shared value gets both wrong. */
+		/** Separate from `class` because the two screens need different insets —
+		 *  the intro the top one, the hero the bottom — and one shared value gets
+		 *  both wrong. */
 		heroClass?: string;
 	} = $props();
 
@@ -48,8 +43,7 @@
 	const activeKit = $derived(KITS[kit] ?? retroWarm);
 
 	let heroEl = $state<HTMLElement | null>(null);
-	// 0 at rest, 1 once the intro has been scrolled fully away. Drives the hand-off
-	// so the two screens read as one continuous move rather than a hard cut.
+	// 0 at rest, 1 once the intro has been scrolled fully away.
 	let progress = $state(0);
 	let reduced = $state(false);
 
@@ -64,9 +58,8 @@
 		});
 	}
 
-	// If nobody has moved after a while, the page lifts and settles — vertical only,
-	// pointing the way we want them to go. It keeps offering on a slow cycle for as
-	// long as they sit still, and stops for good the instant they scroll.
+	// If nobody has moved after a while the page lifts and settles, on a slow cycle
+	// for as long as they sit still, and stops for good the instant they scroll.
 	const NUDGE_MS = 1200;
 	const NUDGE_FIRST = 4500;
 	const NUDGE_EVERY = 8000;
@@ -81,9 +74,8 @@
 		nudgeTimer = setTimeout(() => {
 			if (done || progress > 0.02) return;
 			nudging = true;
-			// Re-arm only after the animation has fully unwound, so a restart can
-			// never interrupt a run mid-flight — that mid-flight restart is what
-			// made it read as a jerk rather than a movement.
+			// Re-armed only once the animation has fully unwound: a restart that
+			// interrupts a run mid-flight reads as a jerk, not a movement.
 			setTimeout(() => {
 				nudging = false;
 				scheduleNudge(NUDGE_EVERY);
@@ -111,23 +103,19 @@
 		}
 	});
 
-	// The intro deliberately stops short of a full viewport so the hero's headline
-	// crests the fold. Something real peeking over the edge is a far better scroll
-	// signal than any affordance we could draw, because it is the actual content.
+	// Short of a full viewport on purpose, so the hero's headline crests the fold:
+	// real content peeking over the edge is a better scroll signal than any
+	// affordance we could draw.
 	const INTRO_VH = 0.9;
 
-	// Parallax: the splash lags the scroll and dims as it is left behind. Transform
-	// and opacity only, so it stays on the compositor.
+	// Transform and opacity only, so the parallax stays on the compositor.
 	const introShift = $derived(reduced ? 0 : progress * 46);
-	// Clears well before the hand-off completes. A gentler ramp left the splash's
-	// CTA still legible over the hero's, so two "Get started" buttons sat on screen
-	// at once — the intro has to be gone by the time the hero owns the view.
+	// Clears well before the hand-off completes: a gentler ramp leaves the splash's
+	// CTA legible over the hero's, and two "Get started" buttons on screen at once.
 	const introFade = $derived(reduced ? 1 : Math.max(0, 1 - progress * 1.35));
 	const cueFade = $derived(Math.max(0, 1 - progress * 4));
-	// Softens the fold itself. Without it the hero's headline is sliced clean in
-	// half by the bottom edge, which reads as an overflow bug rather than as an
-	// invitation. Fading it out instead keeps the "there is more here" signal and
-	// loses the broken look. Lifts as soon as they start scrolling.
+	// Softens the fold: without it the hero's headline is sliced in half by the
+	// bottom edge, which reads as an overflow bug rather than an invitation.
 	const scrimFade = $derived(reduced ? 0 : Math.max(0, 1 - progress * 2.4));
 
 	function toHero() {
@@ -138,15 +126,14 @@
 	}
 </script>
 
-<!-- Viewport-fit, so it must subtract the in-flow chrome the shells render above
-     the page. It is 0 when nothing is showing and unset where the shell drops the
-     chrome, so the fallback is the no-chrome height to the pixel. -->
+<!-- Viewport-fit, so it subtracts `--app-chrome-top` unconditionally: it is 0
+     when nothing is showing and unset where a shell drops the chrome. -->
 <section
 	class={cn('mx-auto flex max-w-2xl flex-col px-5 pt-10 pb-3 text-center', className)}
 	style="min-height: calc({INTRO_VH * 100}svh - var(--app-chrome-top, 0px))"
 >
-	<!-- `will-change` only while the hand-off is actually in flight: a permanent
-	     compositor promotion costs memory for the whole life of the page. -->
+	<!-- `will-change` only while the hand-off is in flight: a permanent compositor
+	     promotion costs memory for the whole life of the page. -->
 	<div
 		class="flex flex-1 flex-col items-center justify-center"
 		style="transform: translate3d(0, {introShift}px, 0); opacity: {introFade}; will-change: {progress >
@@ -154,8 +141,8 @@
 			? 'transform, opacity'
 			: 'auto'}"
 	>
-		<!-- Separate element from the parallax wrapper above: both animate transform,
-		     and a keyframe would simply overwrite the inline one. -->
+		<!-- A separate element from the parallax wrapper above: both animate
+		     transform, and the keyframe would overwrite the inline one. -->
 		<div class="flex w-full flex-col items-center" class:nudge={nudging}>
 			<WelcomeSplash {loading} kit={activeKit}>
 				{#snippet cta()}
@@ -168,9 +155,9 @@
 	</div>
 
 	<!-- No chrome and no label: a bordered pill with words on it reads as "click
-	     me", which is the wrong instruction. This is a quiet mark that drifts the
-	     way we want the page to go, next to a hero that is already visibly there.
-	     Still a real button so keyboard and screen-reader users get the shortcut. -->
+	     me", which is the wrong instruction next to a hero already visibly there.
+	     Still a real button, so keyboard and screen-reader users get the
+	     shortcut. -->
 	<div class="flex shrink-0 justify-center pt-3" style="opacity: {cueFade}">
 		<button
 			type="button"
@@ -184,9 +171,8 @@
 	</div>
 </section>
 
-<!-- Sits exactly over the strip of hero that crests the fold: the viewport below
-     the intro's own height. The cue lives inside the intro, above this, so it is
-     never dimmed by it. -->
+<!-- Exactly over the strip of hero that crests the fold. The cue lives inside
+     the intro, above this, so it is never dimmed by it. -->
 {#if scrimFade > 0}
 	<div
 		class="pointer-events-none fixed inset-x-0 bottom-0 z-30"
@@ -201,19 +187,18 @@
 </div>
 
 <style>
-	/* A slow settle rather than a bounce: the front door's whole register is calm,
-	   and a bouncing arrow is the manufactured urgency PRODUCT.md rules out. */
+	/* A slow settle rather than a bounce: a bouncing arrow is the manufactured
+	   urgency PRODUCT.md rules out. */
 	@media (prefers-reduced-motion: no-preference) {
 		.cue :global(svg) {
 			animation: cue-drift 2.6s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 		}
 	}
 
-	/* The idle nudge: one unbroken lift and return. Two things were making the
-	   earlier version feel jerky — a bounce-back overshoot past the resting point,
-	   and a single easing curve stretched across four stops, which snaps direction
-	   at each one. This is two stops with their own curves: accelerate out of rest,
-	   decelerate back into it. */
+	/* One unbroken lift and return: two stops with their own curves, accelerating
+	   out of rest and decelerating back into it. No overshoot past the resting
+	   point, and no single curve stretched across stops it then snaps direction
+	   at. */
 	@media (prefers-reduced-motion: no-preference) {
 		.nudge {
 			animation: intro-nudge 1200ms both;

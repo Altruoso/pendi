@@ -12,8 +12,6 @@ import {
 } from "./message-media.js";
 import { PublicUser } from "./social.js";
 
-// ── Messaging: conversations & messages (friend DMs + circle threads) ────────
-
 /**
  * A conversation id is DERIVED, never stored: `dm:<lowUserId>:<highUserId>`
  * for a 1:1 (the sorted pair, so both sides compute the same id) or
@@ -55,7 +53,6 @@ export function parseConversationId(
   throw new Error(`Unrecognized conversation id: ${id}`);
 }
 
-// ── Reactions ────────────────────────────────────────────────────────────────
 // Either a native `unicode` glyph or a `custom` library emoji/sticker (by its
 // `:shortcode:`, with a resolved `imageUrl`). Per message we send a grouped
 // summary — one row per distinct value — so the bubble can render

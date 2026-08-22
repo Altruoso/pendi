@@ -1,7 +1,7 @@
 <script lang="ts">
-	// Amplitude bars used both for the LIVE recording waveform (bars update each
-	// frame, no progress) and the SENT bubble (static peaks + played-progress
-	// fill + optional drag-to-seek). Purely presentational: heights are 0–100.
+	// Amplitude bars, for both the LIVE recording waveform and the SENT bubble
+	// (played-progress fill, optional drag-to-seek). Purely presentational: heights
+	// are 0–100.
 	import { cn } from '@pendi/ui/utils';
 
 	let {
@@ -66,7 +66,7 @@
 	{#each bars as v, i (i)}
 		<span
 			class={cn(
-				// flex-1 + min-w-0 makes the bars share the container width and shrink
+				// `flex-1` + `min-w-0` makes the bars share the container width and shrink
 				// to fit, so the waveform never overflows the bubble at any bar count.
 				'min-w-0 flex-1 rounded-full transition-[height,background-color] duration-100',
 				progress === undefined || played(i) ? 'bg-primary' : 'bg-muted-foreground/40'

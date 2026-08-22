@@ -1,49 +1,25 @@
 <script lang="ts">
 	// The Motivator's body: ONE line, typeset to the box the shell measured.
+	// DESIGN.md §"The tier ladder" and §"Content rules" are the calibration.
 	//
 	// It lives beside the widget rather than inside it because every decision here
-	// needs the MEASURED tier, and the shell hands that to its `children` snippet
-	// — a snippet cannot own an `$effect`, and the AI request has to be sized from
-	// the same tier the type is (`ctx.generateMotivation({ maxWords })`: a 124 px
-	// tile asks for a short line, a tower asks for a long one).
+	// needs the MEASURED tier, and a snippet cannot own an `$effect` — the AI
+	// request has to be sized from the same tier the type is
+	// (`ctx.generateMotivation({ maxWords })`).
 	//
-	// THE LADDER. The widget has one fact — the line — so the ladder is about how
-	// much of the box that fact gets, and which of the three decorations survive:
-	//
-	//   nano   the line alone (below any box the board can hand out; see sizes.ts)
-	//   micro  the line + the "another" affordance. No greeting, no quote mark:
-	//          124-181 px square is a glance, and every glyph beside the text is a
-	//          character off the line.
-	//   strip  + the quote mark, BESIDE the line: there are two cells of width and
-	//          only one of height, so the affordance moves onto the line's row too.
-	//   rail   + the quote mark ABOVE the line. Same decoration, other axis: 16 px
-	//          is a sixth of a 98 px column's width and nothing at all of its
-	//          height, and it gives the composition something at the top to answer
-	//          the affordance at the bottom.
-	//   card   the balanced 2x2 and the 616 x 300 mobile 2x1.
-	//   rich   the same, set larger. There is no fourth fact to promote here, and
-	//          inventing one to fill a tower would be exactly the padding rule 3
-	//          is about.
-	//
-	// The greeting is NOT on that ladder, deliberately: it costs a 20 px row, so
-	// the question is whether the box has a row, which is an axis fact and not a
-	// rank (`box.tall` — see `showGreeting`). Every rung from `rail` up has one.
-	//
-	// And the SIZE of the line is not on it either. A tier says which decorations
-	// survive; how big the type gets is `fitFontPx` against the measured box,
-	// bounded by `MIN_CHARS_PER_LINE` so a tall narrow column sets a sentence
+	// The tier decides only which DECORATIONS survive (the quote mark, and on which
+	// axis). The greeting is deliberately NOT on that ladder: it costs a 20 px row,
+	// so the question is whether the box HAS a row, which is an axis fact and not a
+	// rank (`box.tall`). Nor is the SIZE — that is `fitFontPx` against the measured
+	// box, floored by `MIN_CHARS_PER_LINE` so a tall narrow column sets a sentence
 	// rather than a ladder of single words.
 	//
-	// WHICH line, not just how big. The candidates are ranked by what they are
-	// worth to the person reading: the AI line (already sized to the tier), then
+	// WHICH line, ranked by what it is worth to the reader: the AI line, then
 	// TODAY'S OWN guidance (`plan.intro`), then Pendi's warm vocabulary. A
 	// candidate that cannot be set at its tier's floor is SKIPPED rather than
-	// shrunk into unreadability, which is rule 2 applied to a widget whose "rows"
-	// are sentences: the day's guidance runs ~75 characters and does not belong in
-	// a 124 px square, so that square shows a warm line WHOLE instead of the
-	// guidance ellipsised mid-word. It fits from a 264 x 124 strip up (the default
-	// placement is `wide`) and on a 180 px tablet tile, and it always leads where
-	// it fits.
+	// shrunk into unreadability — rule 2 applied to a widget whose "rows" are
+	// sentences, so a 124 px square shows a warm line WHOLE instead of ~75
+	// characters of guidance ellipsised mid-word.
 	import { Quote as QuoteIcon, RefreshCw } from '@lucide/svelte';
 	import { rowsThatFit, tierAtLeast, type ContentBox, type ContentTier } from '../../sizes.js';
 	import type { WidgetContext } from '../../types.js';
@@ -78,8 +54,6 @@
 	} = $props();
 
 	const tier = $derived(box.tier);
-
-	// ── the ladder, as tables rather than as branches ──────────────────────────
 
 	/** Words to ask the AI layer for. A line the model wrote to fit needs no
 	 *  fitting; this is the cheapest way to fill a box well. */
@@ -166,36 +140,22 @@
 	const HELLO_RE =
 		/^\s*(good\s+(morning|afternoon|evening|day)|morning|afternoon|evening|hi|hey|hello)\b/i;
 
-	// The greeting is the day's own hello, not a label for the widget, so it only
-	// appears where there is a whole row to spare — and only where nothing else is
-	// already saying it. The day's guidance usually IS a hello (the plan prompt
-	// asks the model for "the intro greeting"), and the two come from different
-	// clocks: the guidance was written this morning, this row reads the device
-	// now, so a tile opened after lunch said "Good afternoon." directly above
-	// "Good morning, Ash." — the first thing the eye lands on, contradicting
-	// itself, for 20 px of the line's height.
+	// The greeting only appears where nothing else is already saying one. The day's
+	// guidance usually IS a hello, and the two read different clocks — the guidance
+	// was written this morning, this row reads the device now — so a tile opened
+	// after lunch would say "Good afternoon." directly above "Good morning, Ash."
 	//
-	// Gated on the SOURCES and never on the line that WON, for the same reason
-	// `mayAttribute` asks the pool: `textH` is computed from this and the fit is
-	// computed from `textH`, so reading `shown` here would close a loop. `aiLine`
-	// and `plan.intro` are the two candidates that lead wherever this row renders
-	// (`card` and up), and both are inputs to the fit rather than outputs of it.
-	//
-	// EITHER of them greeting is enough. Asking only about the one that would win
-	// means guessing at the fit, and the failure modes are not symmetric: a hello
-	// this row leaves unsaid is a quieter tile, while two of them disagreeing is
-	// the tile telling you the wrong time of day.
+	// Gated on the SOURCES, never on the line that WON: `textH` is computed from
+	// this and the fit from `textH`, so reading the winner here would close a loop.
+	// EITHER source greeting is enough, and the failure modes are not symmetric —
+	// a hello left unsaid is a quieter tile, two disagreeing is the tile telling
+	// you the wrong time of day.
 	const helloSaid = $derived(HELLO_RE.test(aiLine ?? '') || HELLO_RE.test(ctx.plan?.intro ?? ''));
 	// "Is there a whole row to spare" is a HEIGHT question, so it goes to the BOX
-	// (DESIGN.md: ask the ladder about layout, never about an axis). It used to be
-	// `tierAtLeast(tier, 'card')`, and a ladder comparison answers a different
-	// question than it looks like it does: `rail` ranks BELOW `card`, so the
-	// tallest boxes on the board — a 179 x 569 column, 101,851 px² — were refused
-	// the row that a 264 x 264 card got with a third less area, purely for being
-	// one cell wide. `box.tall` is the actual condition ("two cells down"), and it
-	// is true at `rail`, `card` and `rich` alike while staying false on the one
-	// shape that genuinely cannot spare 20 px: a 264 x 124 strip, whose whole body
-	// is ~102 px tall.
+	// and never to the ladder — `rail` ranks BELOW `card` while being the tallest
+	// shape on the board. `box.tall` is true at `rail`, `card` and `rich` alike and
+	// false on the one shape that genuinely cannot spare 20 px: a 264 x 124 strip,
+	// whose whole body is ~102 px.
 	const showGreeting = $derived(ctx.isToday && box.tall && !helloSaid);
 	// The quote mark goes where the box has room to give it, which is an AXIS
 	// question and not a ladder one (`rail` outranks `strip` and is half its
@@ -247,8 +207,6 @@
 			(glyphAbove ? glyphPx + 4 : 0) -
 			(showFoot ? (footChip ? chipPx + 4 : 20) : 0)
 	);
-
-	// ── the face the line is set in ────────────────────────────────────────────
 
 	let lineEl = $state<HTMLElement | null>(null);
 	let face = $state<Face>(DEFAULT_FACE);
@@ -306,8 +264,6 @@
 		};
 	});
 
-	// ── what the line says ─────────────────────────────────────────────────────
-
 	const webQuotes = $derived(ctx.config.webQuotes === true);
 
 	// Greeting from the device clock (the widget cannot reach the app's tz prefs;
@@ -351,36 +307,22 @@
 		return (daySeed + turn) % Math.max(1, pool.length);
 	});
 
-	// ── fitting it ─────────────────────────────────────────────────────────────
-
-	/**
-	 * The ceiling on the type, on the two axes the MEASURE does not cover.
-	 *
-	 * `MAX_PX` keeps a 616 x 932 tower a poster rather than a billboard, and
-	 * `textH / 2` says one line may not eat half the height — under that a
-	 * two-line quote is a box with a hole down the middle of it.
-	 *
-	 * The width used to be here too, as a flat `textW / 3.2`. That was the right
-	 * idea with the arithmetic left out — a ~6-character minimum line is the
-	 * ladder, not a floor under it — and it is now `MIN_CHARS_PER_LINE`, applied
-	 * inside the fit where the wrap is, because "how many characters land on a
-	 * line" is answerable exactly there and only estimable here.
-	 */
+	/** The ceiling on the type, on the two axes the MEASURE does not cover:
+	 *  `MAX_PX` keeps a 616 x 932 tower a poster rather than a billboard, and
+	 *  `textH / 2` says one line may not eat half the height. The WIDTH bound is
+	 *  not here — it is `MIN_CHARS_PER_LINE`, applied inside the fit where the wrap
+	 *  is, because "how many characters land on a line" is answerable exactly there
+	 *  and only estimable here. */
 	const maxPx = $derived(Math.min(MAX_PX, textH / 2));
 
 	/**
-	 * Most lines this BOX will carry — a function of the measured height, not of
-	 * the tier alone.
-	 *
-	 * A per-tier constant was the bug it looks least like. `rail` covers a 124 x
-	 * 264 box and a 179 x 569 one, and capping both at four lines meant the line
-	 * count could not grow, so the SIZE could not grow either (a bigger face
-	 * needs more lines in a 153 px column, and more lines were refused) — a 1x3
-	 * column rendered the same sentence at the same 17 px as the 1x1 tile beside
-	 * it, with ~200 px of dead air above and below. Tripling a cell's height
-	 * added no information and no legibility, which is rule 6 exactly, and the
-	 * audit's reach probe cannot see it: the quote mark at the top and the chip
-	 * at the bottom make the CONTENT BOX span a cell that is mostly empty.
+	 * Most lines this BOX will carry — a function of the measured height, never of
+	 * the tier alone. A per-tier constant caps `rail`'s 124 x 264 and its 179 x 569
+	 * at the same count, and since the SIZE can only grow by taking more lines, the
+	 * column then sets the same sentence at the same 17 px as the tile beside it
+	 * with ~200 px of dead air. A reach probe cannot see that: the quote mark at
+	 * the top and the chip at the bottom make the content BOX span a mostly empty
+	 * cell.
 	 *
 	 * So the height decides, bounded on both sides: `BASE_MAX_LINES` where the
 	 * box is short (a 374 x 179 strip really does read as a wall at nine lines),
@@ -457,22 +399,16 @@
 			const hit = attempt(pool[(start + i) % pool.length]);
 			if (hit) return hit;
 		}
-		// NOTHING in the vocabulary fits at this tier's floor. That is a real box:
-		// a 124 x 98 tile (a phone 1x1 with the drag pill on it) set in
-		// OpenDyslexic, whose line box is a third taller than Fraunces's. Show the
-		// shortest thing Pendi has to say, and drop the legibility floor rather
-		// than the words — small type still says something, and an overrun says
-		// nothing while looking broken. `min: 8` is low enough that every box the
-		// board can produce clears it.
+		// NOTHING in the vocabulary fits at this tier's floor — a real box: a
+		// 124 x 98 tile (a phone 1x1 under the drag pill) set in OpenDyslexic, whose
+		// line box is a third taller than Fraunces's. Show the shortest thing Pendi
+		// has and DROP THE LEGIBILITY FLOOR rather than the words: small type still
+		// says something, an overrun says nothing while looking broken.
 		//
-		// `minChars: 0` for the same reason `min` drops: the MEASURE is a
-		// legibility floor too, and this is the branch that has already given up
-		// on those. Left in, it bound the OpenDyslexic 124 px tile to two lines
-		// (28 characters over two) and set them at 10 px in a box that held three
-		// at 14 — a 53% fill, i.e. it turned "nothing fits" into a rule 3 underfill
-		// on the way past. `fitFontPx`'s own floor (never below what `min` needs)
-		// cannot catch that here, because `min` is 8 in this call and 8 px lines
-		// are wide enough to satisfy any measure.
+		// `minChars: 0` for the same reason `min` drops — the MEASURE is a
+		// legibility floor too, and this branch has already given up on those. Left
+		// in, it holds the tile to two 10 px lines in a box that fits three at 14,
+		// turning "nothing fits" into a rule 6 underfill on the way past.
 		let shortest = WARM_LINES[0];
 		for (const l of WARM_LINES) if (l.length < shortest.length) shortest = l;
 		const last = fitFontPx(wordsOf(shortest), f, { ...lim, min: 8, maxLines: 12, minChars: 0 });
@@ -484,25 +420,16 @@
 	});
 
 	/**
-	 * Leading, as the leftovers of the fit rather than a constant.
+	 * Leading, as the LEFTOVERS of the fit rather than a constant. Line count is
+	 * granular — two lines to three is a third of the block — so the largest size
+	 * that fits leaves 20-40 px unused, and a quote pinned tight in the middle of
+	 * that reads as floating (rule 6). Air a quote wants beats margin it does not.
 	 *
-	 * Line count is granular — the step from two lines to three is a third of the
-	 * block — so the largest size that fits often leaves 20-40 px of the box
-	 * unused, and a quote pinned tight in the middle of that reads as floating
-	 * (rule 6; it is what left a 478 x 149 desktop banner at 53% reach). Spending
-	 * the remainder on LEADING fills the box with air a quote actually wants,
-	 * instead of margin it does not.
-	 *
-	 * Never below `shown.lh`, the face's own tightest line box — that is what the
+	 * NEVER below `shown.lh`, the face's own tightest line box: that is what the
 	 * fit budgeted with, and going under it shaves the ink off the first line
-	 * rather than the box off the paragraph.
-	 *
-	 * The ceiling is looser on a PORTRAIT box, where what bounds the size is the
-	 * width (a word wider than a 153 px column overruns at any line count), so
-	 * the height is left over however many lines are allowed: a five-word warm
-	 * line in a 179 x 569 rail runs out of width at ~43 px and leaves a third of
-	 * the column empty at 1.6. A poster wants that air between its lines, not
-	 * under them.
+	 * rather than the box off the paragraph. Looser on a PORTRAIT box, where the
+	 * WIDTH bounds the size so the height is left over however many lines are
+	 * allowed.
 	 */
 	const leadMax = $derived(box.portrait ? MAX_LINE_HEIGHT_PORTRAIT : MAX_LINE_HEIGHT);
 	const leading = $derived(
@@ -520,13 +447,10 @@
 	     own content and pinning that lump to the top (DESIGN.md rule 6). -->
 	<div class="flex min-h-0 min-w-0 flex-1 items-center gap-2">
 		<!-- The quote mark rides with the TEXT BLOCK, not with the row: the block is
-		     what is centred in a tall box, and an opening quote mark pinned to the
-		     top of a 900 px tower is 300 px away from the sentence it opens. That
-		     is why BOTH placements live in here — `glyphAbove` used to render as a
-		     sibling of this row, which pinned it to the very top of the body and
-		     stranded it ~250 px above the first word of the sentence it opens, on
-		     exactly the rails the comment was written about. Stacked or beside, it
-		     travels with the paragraph. -->
+		     what is centred in a tall box, so a mark pinned outside it lands ~300 px
+		     from the sentence it opens on a 900 px tower. BOTH placements live in
+		     here for that reason — stacked or beside, it travels with the
+		     paragraph. -->
 		<div
 			class={glyphAbove
 				? 'flex min-w-0 flex-1 flex-col gap-1'

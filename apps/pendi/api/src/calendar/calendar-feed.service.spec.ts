@@ -18,8 +18,6 @@ const KNOWN = 'known-token';
 const PUBLIC = 'public-token';
 const REVISED_AT = '2024-05-01T10:00:00.000Z';
 
-/** A schedule with one block, so a re-render can be made to produce genuinely
- *  different bytes rather than relying on the renderer's own stamps. */
 const scheduleWith = (title: string): ScheduleVersion => ({
   id: 'sched-1',
   priority: 0,
@@ -27,9 +25,8 @@ const scheduleWith = (title: string): ScheduleVersion => ({
   validUntil: null,
   source: 'profile',
   createdAt: REVISED_AT,
-  // Through the schema so every default lands the way a stored row's would —
-  // the renderer reads several of them, and hand-writing the object would pin
-  // this test to today's field list.
+  // Through the schema so every default lands as a stored row's would; a
+  // hand-written object pins this to today's field list.
   blocks: [
     RecurringBlock.parse({
       uid: 'goal-focus',
@@ -42,12 +39,9 @@ const scheduleWith = (title: string): ScheduleVersion => ({
   ],
 });
 
-/**
- * The service under test with both token namespaces mocked, plus handles to
- * mutate what the "database" says. `resolvePrivate` matches only {@link KNOWN}
- * and `resolvePublic` only {@link PUBLIC}, mirroring the repository: they filter
- * DIFFERENT columns, so the namespaces are disjoint by construction.
- */
+/** `resolvePrivate` matches only {@link KNOWN} and `resolvePublic` only
+ *  {@link PUBLIC}, mirroring the repository: they filter DIFFERENT columns, so
+ *  the namespaces are disjoint by construction. */
 const makeService = () => {
   const state = {
     revision: 1,
@@ -87,7 +81,6 @@ const makeService = () => {
   };
 };
 
-/** The rendered document, or a failure that names what came back instead. */
 const icsOf = async (
   rendered: Promise<RenderedFeed | null>,
 ): Promise<string> => {
@@ -96,12 +89,9 @@ const icsOf = async (
   return feed.ics;
 };
 
-/**
- * The public feed route is unauthenticated, so its budgets are the only thing
- * standing between an anonymous caller and the database. These tests pin the
- * property that matters: budgets are charged to the CALLER, never to the
- * caller-supplied token.
- */
+/** The route is unauthenticated, so the budget is all that stands between an
+ *  anonymous caller and the database: it is charged to the CALLER, never to the
+ *  caller-supplied token. */
 describe('CalendarFeedService rate limiting', () => {
   const drain = async (
     svc: CalendarFeedService,
@@ -122,17 +112,14 @@ describe('CalendarFeedService rate limiting', () => {
     return served;
   };
 
-  // The regression this whole keying change exists for: the old limiter keyed
-  // on the token, so a caller sending a fresh random one every time missed the
-  // bucket on every request and was never charged at all.
   it('limits a caller that sends a different token every request', async () => {
     const { svc, resolvePrivate } = makeService();
     let n = 0;
     const served = await drain(svc, () => `rand-${n++}`, '10.0.0.1', 500);
 
     expect(served).toBeLessThan(500);
-    // The miss budget is the binding constraint, so it should cut in fast and
-    // stop the traffic reaching the DB long before 500 lookups.
+    // The miss budget binds long before the request budget, so the DB sees ten
+    // lookups and not 500.
     expect(resolvePrivate.mock.calls.length).toBeLessThanOrEqual(11);
   });
 
@@ -142,7 +129,6 @@ describe('CalendarFeedService rate limiting', () => {
     await drain(svc, () => `rand-${n++}`, '10.0.0.2', 500);
     const spent = resolvePrivate.mock.calls.length;
 
-    // A spent enumerator is turned away without another DB read.
     await expect(
       svc.renderByToken('another', '10.0.0.2'),
     ).rejects.toBeInstanceOf(FeedRateLimited);
@@ -154,7 +140,6 @@ describe('CalendarFeedService rate limiting', () => {
     let n = 0;
     await drain(svc, () => `rand-${n++}`, '10.0.0.3', 500);
 
-    // A different client with a valid token is unaffected.
     await expect(
       icsOf(svc.renderByToken(KNOWN, '10.0.0.4')),
     ).resolves.toContain('BEGIN:VCALENDAR');
@@ -162,8 +147,8 @@ describe('CalendarFeedService rate limiting', () => {
 
   it('never charges a miss to a subscriber holding a valid token', async () => {
     const { svc } = makeService();
-    // Far more than the miss budget: a real subscriber always resolves, so the
-    // strict miss budget must never apply to it.
+    // Far more than the miss budget, which must never apply to a token that
+    // resolves.
     for (let i = 0; i < 50; i++) {
       await expect(
         icsOf(svc.renderByToken(KNOWN, '10.0.0.5')),
@@ -182,22 +167,18 @@ describe('CalendarFeedService rate limiting', () => {
     await expect(svc.renderByToken('nope', '10.0.0.8')).resolves.toBeNull();
   });
 
-  // Legitimate subscribers share addresses: a company NAT, or the shared egress
-  // ranges the big fetchers poll from. One dead subscription there (a user
-  // rotated; their client keeps hammering the old URL) must not take everyone
-  // else's calendar down with it.
+  // Legitimate subscribers share addresses — a company NAT, the big fetchers'
+  // egress ranges.
   it('does not let a dead subscription block a valid one on the same address', async () => {
     const { svc } = makeService();
     const SHARED = '10.0.0.9';
-    // Warm the valid subscriber first, the way a real one would already be.
+    // Warm the exemption first, the way a live subscriber's already would be.
     await expect(icsOf(svc.renderByToken(KNOWN, SHARED))).resolves.toContain(
       'BEGIN:VCALENDAR',
     );
-    // Now burn the whole miss budget from that same address.
     let n = 0;
     await drain(svc, () => `dead-${n++}`, SHARED, 100);
 
-    // The valid token still resolves; only the unknown ones are refused.
     await expect(icsOf(svc.renderByToken(KNOWN, SHARED))).resolves.toContain(
       'BEGIN:VCALENDAR',
     );
@@ -206,7 +187,7 @@ describe('CalendarFeedService rate limiting', () => {
     ).rejects.toBeInstanceOf(FeedRateLimited);
   });
 
-  // The exemption above must not become a way to keep a revoked URL working.
+  // The exemption above must not become a way to keep a revoked url working.
   it('stops serving a token the moment it stops resolving', async () => {
     const resolvePrivate = jest.fn(
       async () =>
@@ -224,16 +205,13 @@ describe('CalendarFeedService rate limiting', () => {
     await expect(
       icsOf(svc.renderByToken(KNOWN, '10.0.0.10')),
     ).resolves.toContain('BEGIN:VCALENDAR');
-    // Rotation: the same token now resolves to nobody.
     resolvePrivate.mockResolvedValue(null);
     await expect(svc.renderByToken(KNOWN, '10.0.0.10')).resolves.toBeNull();
   });
 
-  /**
-   * ONE budget across BOTH routes. Two budgets would hand an enumerator twice
-   * the miss allowance for nothing: alternate the routes and each bucket only
-   * ever sees half the traffic while the database sees all of it.
-   */
+  // Two budgets would hand an enumerator twice the miss allowance: alternate
+  // the routes and each bucket sees half the traffic while the database sees
+  // all of it.
   it('shares the miss budget across the private and public routes', async () => {
     const { svc, resolvePublic } = makeService();
     const CLIENT = '10.0.0.11';
@@ -243,26 +221,21 @@ describe('CalendarFeedService rate limiting', () => {
     await expect(
       svc.renderPublicByToken('guessed', CLIENT),
     ).rejects.toBeInstanceOf(FeedRateLimited);
-    // And the refusal happened before the DB was touched at all.
     expect(resolvePublic).not.toHaveBeenCalled();
   });
 
-  /**
-   * The budget is shared, but the "recently resolved" EXEMPTION is not. The two
-   * namespaces are disjoint, so a valid private token is guaranteed to miss on
-   * the public route — and if that guaranteed miss evicted the private route's
-   * exemption, anybody could quietly re-expose a live subscriber to a budget
-   * their neighbours had spent.
-   */
+  // The budget is shared, the "recently resolved" EXEMPTION is not. A valid
+  // private token is guaranteed to miss on the public route, and if that miss
+  // evicted the private exemption, anybody could re-expose a live subscriber to
+  // a budget their neighbours had spent.
   it('does not let a miss on one route evict the other route’s exemption', async () => {
     const { svc } = makeService();
     const SHARED = '10.0.0.12';
     await expect(icsOf(svc.renderByToken(KNOWN, SHARED))).resolves.toContain(
       'BEGIN:VCALENDAR',
     );
-    // The private token cannot resolve on the public route: a miss, charged.
+    // A guaranteed miss on the public route, and charged.
     await expect(svc.renderPublicByToken(KNOWN, SHARED)).resolves.toBeNull();
-    // Spend the rest of the shared budget.
     let n = 0;
     await drain(svc, () => `dead-${n++}`, SHARED, 100);
 
@@ -272,12 +245,9 @@ describe('CalendarFeedService rate limiting', () => {
   });
 });
 
-/**
- * The two feeds are separate capabilities with separate tokens, and the routes
- * must not be interchangeable — a private token reaching the busy route (or the
- * reverse) would either publish the wrong document or confirm that a guessed
- * token belongs to a real account.
- */
+/** The routes must not be interchangeable: a token honoured on the other one
+ *  either publishes the wrong document or confirms that a guessed token belongs
+ *  to a real account. */
 describe('CalendarFeedService token namespaces', () => {
   it('renders the public feed for a public token', async () => {
     const { svc } = makeService();
@@ -298,9 +268,8 @@ describe('CalendarFeedService token namespaces', () => {
     ).resolves.toBeNull();
   });
 
-  // "Off" and "never existed" have to be the same answer. A route that
-  // distinguished them would confirm which guessed tokens belong to real
-  // accounts, which is exactly the oracle the 404 rule exists to close.
+  // "Off" and "never existed" have to be the same answer, or the route is an
+  // oracle for which guessed tokens belong to real accounts.
   it('answers null when the owner has no public token', async () => {
     const { svc, state } = makeService();
     state.publicEnabled = false;
@@ -320,8 +289,7 @@ describe('CalendarFeedService token namespaces', () => {
     expect(resolvePublic).not.toHaveBeenCalled();
   });
 
-  // A freshly-pasted URL must not look broken in the user's calendar app, so a
-  // user with no schedule renders an empty but well-formed document, not a 404.
+  // A freshly-pasted url must not look broken in the user's calendar app.
   it('renders an empty but valid calendar when the user has no schedule', async () => {
     const { svc } = makeService();
     const ics = await icsOf(svc.renderByToken(KNOWN, '10.1.0.6'));
@@ -338,12 +306,6 @@ describe('CalendarFeedService token namespaces', () => {
   });
 });
 
-/**
- * The cache is keyed by `${detail}:${userId}` and validated against the row's
- * revision and the render day — never by the TTL alone. The ETag is a hash of
- * the rendered BODY, so it tracks whatever actually changed the bytes rather
- * than a hand-maintained derivation the renderer knows nothing about.
- */
 describe('CalendarFeedService caching and validators', () => {
   it('serves a repeat request from cache with the same ETag', async () => {
     const { svc, getSchedule, state } = makeService();
@@ -354,8 +316,8 @@ describe('CalendarFeedService caching and validators', () => {
 
     expect(first?.etag).toBe(second?.etag);
     expect(first?.ics).toBe(second?.ics);
-    // The second request re-ran the token lookup (so a rotation revokes at
-    // once) but not the render.
+    // The token lookup re-runs, so a rotation revokes at once; the render does
+    // not.
     expect(getSchedule).toHaveBeenCalledTimes(1);
   });
 
@@ -372,28 +334,22 @@ describe('CalendarFeedService caching and validators', () => {
     const priv = await svc.renderByToken(KNOWN, '10.2.0.3');
     const pub = await svc.renderPublicByToken(PUBLIC, '10.2.0.3');
 
-    // Same user, same revision, same day — but two cache entries, so the busy
-    // render can never be served from the full render's slot (or vice versa).
+    // Same user, same revision, same day — two cache entries, so neither render
+    // can be served from the other's slot.
     expect(priv?.ics).toBeDefined();
     expect(pub?.ics).toBeDefined();
     expect(priv?.etag).toBeDefined();
     expect(pub?.etag).toBeDefined();
   });
 
-  /**
-   * A cached entry at revision N must not survive the row moving to N+1. This
-   * is the cross-replica invalidation: the replica that renders is usually not
-   * the one that took the write, so the TTL is a ceiling and the revision is the
-   * signal.
-   */
+  // Cross-replica invalidation: the replica that renders is usually not the one
+  // that took the write, so the TTL is a ceiling and the revision is the signal.
   it('re-renders when the lookup comes back at a newer revision', async () => {
     const { svc, getSchedule, state } = makeService();
     state.schedule = scheduleWith('Deep work');
     const before = await svc.renderByToken(KNOWN, '10.2.0.4');
     expect(getSchedule).toHaveBeenCalledTimes(1);
 
-    // A schedule write elsewhere: the row's revision advances and the stored
-    // schedule changes with it.
     state.revision = 2;
     state.schedule = scheduleWith('Shallow work');
     const after = await svc.renderByToken(KNOWN, '10.2.0.4');
@@ -404,9 +360,8 @@ describe('CalendarFeedService caching and validators', () => {
     expect(after?.ics).toContain('Shallow work');
   });
 
-  // Even when the schedule itself is unchanged, a bump must force the render —
-  // the service cannot know whether the write touched an override, and the
-  // revision is a change MARKER, not a description of what changed.
+  // The revision is a change MARKER, not a description: the service cannot know
+  // whether the write touched an override.
   it('re-renders on a bump even when the content is identical', async () => {
     const { svc, getSchedule, state } = makeService();
     state.schedule = scheduleWith('Deep work');
@@ -422,17 +377,15 @@ describe('CalendarFeedService caching and validators', () => {
     const parsed = Date.parse(feed?.lastModified ?? '');
     expect(Number.isFinite(parsed)).toBe(true);
     // `icsRevisionFor`'s `at` is UTC midnight of a LOCAL date, so east of UTC it
-    // can lead the viewer's clock; a future Last-Modified makes RFC 9111's
+    // can lead the viewer's clock, and a future Last-Modified makes RFC 9111's
     // heuristic freshness negative.
     expect(parsed).toBeLessThanOrEqual(Date.now());
   });
 });
 
-/**
- * `If-None-Match` uses the WEAK comparison function (RFC 9110 §13.1.2), accepts
- * `*`, and is a comma list — real clients send two tags once they have seen a
- * resource change. Getting any of these wrong costs a 304 and nobody notices.
- */
+/** `If-None-Match` uses the WEAK comparison function (RFC 9110 §13.1.2), accepts
+ *  `*`, and is a comma list. Getting any of it wrong costs a 304 and nobody
+ *  notices. */
 describe('etagMatches', () => {
   const TAG = '"abc123"';
 
@@ -492,8 +445,8 @@ describe('clientKeyFrom', () => {
   });
 
   // X-Forwarded-For is $proxy_add_x_forwarded_for — it APPENDS to whatever the
-  // client sent, so reading it would let a caller rotate a fresh limiter key
-  // per request and walk past every budget.
+  // client sent, so reading it lets a caller rotate a fresh limiter key per
+  // request and walk past every budget.
   it('ignores a client-supplied x-forwarded-for', () => {
     const key = clientKeyFrom(
       req({ 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '1.2.3.4' }),
@@ -502,7 +455,6 @@ describe('clientKeyFrom', () => {
   });
 
   it('never lets x-forwarded-for alone mint a key', () => {
-    // Two requests differing only in a forged XFF must share one bucket.
     const a = clientKeyFrom(req({ 'x-forwarded-for': '1.2.3.4' }));
     const b = clientKeyFrom(req({ 'x-forwarded-for': '5.6.7.8' }));
     expect(a).toBe(b);
@@ -514,13 +466,9 @@ describe('clientKeyFrom', () => {
   });
 });
 
-/**
- * The urls a management route hands the user are derived from the request that
- * asked for them, because the API runs under a global prefix behind a proxy in
- * every deployment we ship. The property that matters is that one route can
- * build a url for a DIFFERENT route — which is why this is an api ROOT and not
- * a suffix trim.
- */
+/** The urls are derived from the request that asked for them, because the API
+ *  runs under a global prefix behind a proxy in every deployment we ship. An api
+ *  ROOT rather than a suffix trim, so one route can build a url for another. */
 describe('apiRootFrom', () => {
   const req = (originalUrl: string, headers: Record<string, string> = {}) =>
     ({
@@ -563,8 +511,6 @@ describe('apiRootFrom', () => {
     );
   });
 
-  // The point of the generalisation: `POST /calendar/feed/public/enable` has to
-  // report a url under `/calendar/public/`, which a suffix trim cannot reach.
   it('lets one route build a url for another route', () => {
     const r = req('/api/calendar/feed/public/enable');
     expect(
@@ -582,19 +528,9 @@ describe('apiRootFrom', () => {
   });
 });
 
-/**
- * The cross-track property neither half could prove on its own.
- *
- * The transport passes `{detail:'busy', uidSalt}` and the renderer performs the
- * redaction, so while those lived on separate branches the public route happily
- * served full detail with the salt accepted and ignored — titles, notes and raw
- * uids on a world-readable url. Each track was correct in isolation and the
- * combination was not, which is exactly the class of defect a merge has to be
- * asked about rather than assumed.
- *
- * Block uids encode user labels (`goal-<slug>`), so "the title is gone" is not
- * enough — the uid has to be opaque too.
- */
+/** The transport passes `{detail:'busy', uidSalt}` and the RENDERER redacts, so
+ *  only the pair proves anything. Block uids encode user labels (`goal-<slug>`),
+ *  so "the title is gone" is not enough — the uid has to be opaque too. */
 describe('public feed redaction (renderer + transport together)', () => {
   const revealing = () =>
     ScheduleVersion.parse({
@@ -621,13 +557,11 @@ describe('public feed redaction (renderer + transport together)', () => {
 
     expect(ics).toContain('BEGIN:VEVENT');
     expect(ics).toContain('SUMMARY:Busy');
-    // The label, in every place it could surface.
     expect(ics).not.toContain('Therapy');
     expect(ics).not.toContain('therapy');
     expect(ics).not.toContain('notebook');
     expect(ics).not.toContain('DESCRIPTION');
     expect(ics).not.toContain('CATEGORIES');
-    // The uid is the subtle one: `goal-therapy-tuesdays` names the goal.
     expect(ics).not.toContain('goal-therapy-tuesdays');
     expect(ics).toMatch(/UID:busy-[0-9a-f]{32}@pendi\.io/);
   });
@@ -638,7 +572,6 @@ describe('public feed redaction (renderer + transport together)', () => {
     const pub = await icsOf(svc.renderPublicByToken(PUBLIC, '10.9.0.2'));
     const priv = await icsOf(svc.renderByToken(KNOWN, '10.9.0.3'));
 
-    // A busy feed that loses the times is worse than useless — it is wrong.
     for (const line of ['DTSTART:', 'RRULE:', 'DURATION:']) {
       const from = (s: string) =>
         s.split(/\r?\n/).filter((l) => l.startsWith(line));

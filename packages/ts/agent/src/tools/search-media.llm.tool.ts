@@ -73,7 +73,6 @@ export const searchMediaTool: LlmTool = {
   async run(ctx, input) {
     const req = Input.parse(input);
 
-    // ── Batch mode: resolve the model's OWN picks into one picker ────────────
     const titles = (req.titles ?? []).map((t) => t.trim()).filter(Boolean);
     if (titles.length) {
       const resolveOne = async (
@@ -141,7 +140,6 @@ export const searchMediaTool: LlmTool = {
       };
     }
 
-    // ── Query mode: one user-named title ─────────────────────────────────────
     const query = (req.query ?? "").trim();
     if (query.length < 2) {
       return {

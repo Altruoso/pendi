@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	// Only one voice note plays at a time across the whole thread.
+	// Module-level, so only one voice note plays at a time across the whole thread.
 	let stopOther: (() => void) | null = null;
 </script>
 
@@ -21,8 +21,8 @@
 	let metaMs = $state(0); // finite duration learned from the element, if any
 	let pendingSeekT: number | null = null; // latest drag target awaiting a seekable timeline
 
-	// durationMs is authoritative (a Chrome-recorded WebM reports Infinity); fall
-	// back to the element's metadata for a paperclip-uploaded file that lacks it.
+	// `durationMs` is authoritative, because a Chrome-recorded WebM reports Infinity.
+	// The element's metadata is the fallback for an uploaded file that carries none.
 	const totalMs = $derived(media.durationMs ?? metaMs);
 	const bars = $derived(media.waveform?.length ? media.waveform : DEFAULT_WAVE);
 	const progress = $derived(totalMs > 0 ? Math.min(1, currentMs / totalMs) : 0);
@@ -62,9 +62,9 @@
 			currentMs = t * 1000;
 			return;
 		}
-		// A Chrome-recorded WebM reports duration=Infinity and isn't seekable until
-		// coerced. Remember the latest target and poke the timeline ONCE; the single
-		// durationchange handler below applies it (a drag mustn't stack listeners).
+		// A Chrome-recorded WebM reports `duration=Infinity` and is not seekable until
+		// coerced. Remember the latest target and poke the timeline ONCE — the single
+		// `durationchange` handler applies it, so a drag cannot stack listeners.
 		pendingSeekT = t;
 		currentMs = t * 1000; // reflect the intent immediately in the UI
 		try {
@@ -93,7 +93,7 @@
 	}
 	function onTimeUpdate() {
 		if (!audio) return;
-		// Ignore the 1e101 seek-priming spike before the timeline resolves.
+		// Ignore the 1e101 seek-priming spike from above, before the timeline resolves.
 		if (audio.currentTime > 1e6) return;
 		currentMs = audio.currentTime * 1000;
 	}

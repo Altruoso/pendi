@@ -12,17 +12,14 @@
 	import MemberPicker from './member-picker.svelte';
 	import HangoutForm from './hangout-form.svelte';
 
-	// Standalone "Plan a hangout" entry point (the chat compose menu) — the same
-	// flow the circle detail offers, but launched without a circle in hand. A
-	// hangout always lives in a circle, so step one resolves WHICH circle: pick an
-	// existing one, or pick people and either drop it into an existing circle or
-	// spin up a brand-new one. Step two is the shared HangoutForm, unchanged.
+	// The circle detail's flow, launched without a circle in hand. A hangout always
+	// lives in a circle, so step one resolves WHICH circle: an existing one, or some
+	// people dropped into an existing circle or a brand-new one. Step two is the
+	// shared HangoutForm.
 	let { onPlanned }: { onPlanned: (circleId: string) => void } = $props();
 
 	let phase = $state<'who' | 'details'>('who');
-	// Who's this with: a whole circle, or a hand-picked set of people.
 	let mode = $state<'circle' | 'people'>('circle');
-	// People path: drop the hangout into an existing circle or make a new one.
 	let placement = $state<'existing' | 'new'>('new');
 
 	let circles = $state<Circle[]>([]);
@@ -33,20 +30,19 @@
 
 	let resolving = $state(false);
 	let error = $state('');
-	// The circle the hangout will live in, resolved at the end of step one.
+	// Resolved at the end of step one.
 	let target = $state<Circle | null>(null);
 
 	onMount(async () => {
 		try {
 			circles = await api.getCircles();
 		} catch {
-			// No server / no circles — the people → new-circle path still works.
+			// No server, or no circles: the people → new-circle path still works.
 		}
 		if (circles.length) {
 			circleModeId = circles[0].id;
 			existingCircleId = circles[0].id;
 		} else {
-			// Nothing to pick from yet — start on the people path, new circle.
 			mode = 'people';
 			placement = 'new';
 		}
@@ -57,8 +53,6 @@
 		return c ? `${c.emoji ? `${c.emoji} ` : ''}${c.name}` : 'Choose a circle…';
 	};
 
-	// Resolve the target circle from step one, creating/inviting as needed, then
-	// advance to the hangout details form.
 	async function resolveAndContinue() {
 		error = '';
 		if (mode === 'circle') {
@@ -92,8 +86,8 @@
 					error = 'Pick a circle to plan in.';
 					return;
 				}
-				// Pull the picked people into that circle — best-effort, since some
-				// (or all) may already be members; either way the hangout reaches them.
+				// Best-effort: some or all may already be members, and either way the
+				// hangout reaches them.
 				try {
 					await api.inviteToCircle(c.id, emails);
 				} catch {
@@ -116,7 +110,6 @@
 
 {#if phase === 'who'}
 	<div class="space-y-4">
-		<!-- Who's this with? -->
 		<div class="grid grid-cols-2 gap-2">
 			<Button
 				type="button"
