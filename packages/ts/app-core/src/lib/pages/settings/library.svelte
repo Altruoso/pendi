@@ -363,6 +363,7 @@
 		</form>
 	{/if}
 
+	<!-- Management -->
 	{#snippet exportOverlay(item: LibraryItem)}
 		<button
 			type="button"
@@ -402,6 +403,7 @@
 		</div>
 	{:else}
 		<div class="space-y-8">
+			<!-- Chat assets, hosted only. -->
 			{#if !onDevice}
 				{#if emojiItems.length}
 					<section class="space-y-3">
