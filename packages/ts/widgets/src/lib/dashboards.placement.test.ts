@@ -24,8 +24,8 @@ describe('add() placement', () => {
 		expect(at(store, a)).toMatchObject({ x: 0, y: 0 });
 		expect(at(store, b)).toMatchObject({ x: 0, y: 1 });
 
-		// The hole at (1,0) is the first place a 1×1 fits. Before the fix this
-		// landed at y=2 — below everything, off-screen on a phone.
+		// The hole at (1,0) is the first place a 1×1 fits; y=2 would be below
+		// everything, off-screen on a phone.
 		const c = store.add('todos', 'tile');
 		expect(at(store, c)).toMatchObject({ x: 1, y: 0 });
 	});
@@ -44,8 +44,8 @@ describe('add() placement', () => {
 		const w = at(store, uid);
 		expect(w.w).toBe(2);
 		expect(w.x).toBe(0);
-		// The size TOKEN is preserved — the widget still knows what it wanted, and
-		// the same placement on a tablet/desktop board is unaffected.
+		// The size TOKEN survives, so the same placement on a wider board is
+		// unaffected.
 		expect(w.size).toBe('panel');
 	});
 

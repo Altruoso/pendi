@@ -1,10 +1,8 @@
 <script lang="ts">
-	// A self-contained media slideshow: cycles a list of resolved media (image or
-	// video) on a timer, in order or shuffled, with a CSS-driven transition between
-	// slides. Built on Svelte's transition primitives (no carousel dependency) —
-	// the outgoing and incoming slides are absolutely layered so any transition
-	// reads as a crossfade. One item just renders statically (no timer). Pauses
-	// while the board is being edited and honors prefers-reduced-motion.
+	// A self-contained media slideshow: resolved media cycled on a timer, in order or
+	// shuffled. Built on Svelte's transition primitives rather than a carousel
+	// dependency — the outgoing and incoming slides are absolutely layered, so any
+	// transition reads as a crossfade.
 	import { cubicInOut } from 'svelte/easing';
 	import type { MediaOrder, MediaTransition, ResolvedMedia } from './types.js';
 

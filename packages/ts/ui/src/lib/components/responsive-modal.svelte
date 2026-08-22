@@ -81,12 +81,11 @@
 	const nav = nativeSheetBridge();
 	const useNative = untrack(() => {
 		const native = shouldUseNativeSheet({ canPresent: !!nav?.presentSheet, id, rows });
-		// An `id` with no `rows` on a native-capable host used to take the native
-		// branch and then render nothing, with no error anywhere: the modal simply
-		// never appeared. It now falls back to the web sheet — which works — but
-		// the caller almost certainly meant to ship native rows, so say so. Not
-		// dev-gated, matching nav-pill's native diagnostics: this is unreachable
-		// off iOS, and a TestFlight build is exactly where it gets found.
+		// An `id` with no `rows` on a native-capable host falls back to the web
+		// sheet, which works — but the caller almost certainly meant to ship native
+		// rows, so say so. NOT dev-gated, matching nav-pill's native diagnostics:
+		// this is unreachable off iOS, and a TestFlight build is where it gets
+		// found.
 		if (!native && nav?.presentSheet && id)
 			console.warn(
 				`[pendi-modal] "${id}" passed an id but no rows — using the web sheet. ` +

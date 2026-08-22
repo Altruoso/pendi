@@ -3,15 +3,11 @@
 	// chronologically left → right, so the MOST RECENT one is the right-hand bar,
 	// beside the value it belongs to.
 	//
-	// IT TRIMS, IT NO LONGER SCROLLS. The row used to be a horizontal scroller with
-	// edge fades: bars kept a 9px minimum and whatever did not fit went past the
-	// edge. On a 124px phone tile that is fourteen weeks in a 92px window — a
-	// scroll-to-read on fixed chrome, which rule 1 does not allow — so it now keeps
-	// the bars legible and drops the OLDEST buckets, the same trade the heatmap
-	// grid makes (`gridFit`). Nothing is lost: the older buckets are what a bigger
-	// placement, or the Trackers list in Life, is for.
-	//
-	// Hover (pointer) / tap (touch) a bar to see that bucket's date + count.
+	// IT TRIMS RATHER THAN SCROLLS. Fourteen weeks at a legible bar width is a 92 px
+	// window on a 124 px phone tile, and a scroll-to-read on fixed chrome is a rule
+	// 1 failure — so the bars stay legible and the OLDEST buckets go, the same trade
+	// `gridFit` makes for the grid. A bigger placement, or the Trackers list in
+	// Life, is where the older buckets live.
 	import { fmtShort, type SeriesPoint } from './cells.js';
 	import { fillColor } from './palette.js';
 	import { createTip } from './tip.svelte.js';
@@ -44,7 +40,6 @@
 	// Chronological, and trimmed from the OLD end so the newest bucket always shows.
 	const shown = $derived(series.slice(Math.max(0, series.length - fits)));
 	const max = $derived(Math.max(1, ...shown.map((p) => p.value)));
-	// Label only a few ticks so the axis never crowds.
 	const tickEvery = $derived(Math.max(1, Math.ceil(shown.length / 6)));
 
 	const tip = createTip();

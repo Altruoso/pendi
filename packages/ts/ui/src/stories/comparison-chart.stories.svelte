@@ -40,12 +40,9 @@
 
 	const sum = (c: Record<string, number>) => Object.values(c).reduce((n, v) => n + v, 0);
 
-	/**
-	 * A stand-in photo. An inline SVG silhouette rather than a network URL:
-	 * Storybook has to render these with no connectivity and no external hosts,
-	 * and a broken `<img>` would quietly exercise the initials fallback while
-	 * pretending to be the photo path.
-	 */
+	/** A stand-in photo, inline rather than a network URL: Storybook renders with
+	 *  no connectivity, and a broken `<img>` would quietly exercise the INITIALS
+	 *  fallback while pretending to be the photo path. */
 	const portrait = (bg: string, ink: string) =>
 		`data:image/svg+xml,${encodeURIComponent(
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">` +
@@ -110,13 +107,9 @@
 		axis: 'value'
 	};
 
-	// NINE people — the only fixture that exercises the whole palette. Slots 0–7
-	// are the eight fixed hues; the ninth member wraps back to slot 0 and shares
-	// a colour with the first, which is deliberate and visible here rather than
-	// discovered in production. It is survivable because every line ends in a
-	// face and every face is named in the strip: colour is never the sole
-	// carrier of identity. Most of these nine have no photo on purpose — the
-	// initials are the case that has to hold up at nine members, not the photos.
+	// NINE people — the only fixture that exercises the whole palette, including the
+	// ninth member WRAPPING back to slot 0 and sharing the first's colour. Most have
+	// no photo on purpose: the initials are the case that has to hold at nine.
 	const bigCircle = ['You', 'Sam', 'Ril', 'Noa', 'Kit', 'Ari', 'Wren', 'Tam', 'Bo'].map(
 		(label, i) =>
 			person(
@@ -195,9 +188,8 @@
 		...Object.entries(bexCounts).map(([day, value]) => ({ userId: 'u7', day, value }))
 	];
 
-	// Nobody logs daily. You log every other day, Sam roughly twice a week, Ril
-	// twice in the whole month — and every one of those used to render as loose
-	// dots with no line at all, because a run of one day has no path to draw.
+	// Nobody logs daily: every other day, roughly twice a week, twice in a month.
+	// The extreme is Ril, whose runs are all one day long and so have no path.
 	const sparse = [
 		person('u1', 'You', someDays(8, 2), 8, false, portrait('#f3d8b6', '#8a5a2b')),
 		person('u2', 'Sam', someDays(6, 4, 1), 6),
@@ -253,21 +245,16 @@
 
 	/**
 	 * The server's own reading of a fraction-mode comparison, RUN rather than
-	 * hand-typed.
+	 * hand-typed: `fractionBand` and `median` are the functions the API calls, so
+	 * this fixture cannot quietly disagree with a real payload. Nothing here
+	 * re-implements a statistic.
 	 *
-	 * `fractionBand` and `median` are the functions the API calls, so a fixture
-	 * built from them cannot quietly disagree with a real payload about where the
-	 * axis stops, who sits above it, or which days are off-scale — and a story
-	 * whose band was typed by hand is exactly how a chart ends up reviewed against
-	 * numbers no server would ever send. Nothing here re-implements a statistic.
-	 *
-	 * Three details that are the shape of the real thing rather than convenience:
-	 * the cloud is every contributor's POSITIVE days divided by their OWN goal,
-	 * flattened into one sample; `typical` is the median of a member's RAW days,
-	 * because every number a person reads stays raw; and `aboveAxis` is that
-	 * typical divided by their own goal, never a second median taken over
-	 * normalised values, which would answer the same question a second way and
-	 * can disagree in the last bit.
+	 * Three details that are the real shape rather than convenience: the cloud is
+	 * every contributor's POSITIVE days over their OWN goal flattened into one
+	 * sample; `typical` is the median of a member's RAW days; and `aboveAxis` is
+	 * that typical divided by their goal, never a second median over normalised
+	 * values, which answers the same question a second way and can disagree in the
+	 * last bit.
 	 */
 	const fractionPayload = (
 		people: Contributor[]
@@ -495,13 +482,12 @@
 	}}
 >
 	{#snippet template(args)}
-		<!-- THE REGRESSION STORY. Every one of these three logs with gaps, and
-		     gaps used to mean no line: a run of one day has no path to draw, so
-		     the whole chart came out as loose dots you could not follow. Each
-		     person is now one line — solid where their days ran together, a faint
-		     dashed bridge where they did not, a dot on every day they logged.
-		     Ril's two days a month is the extreme end of it and still reads as a
-		     person. If this story ever comes back as scattered dots, the bug is
+		<!-- THE ONE THAT PROVES THE BRIDGES. All three log with gaps, and a run of
+		     one day has no path to draw — so each person has to come out as ONE
+		     followable line: solid where their days ran together, a faint dashed
+		     bridge where they did not, a dot on every day they logged. Ril's two
+		     days a month is the extreme end and still reads as a person. If this
+		     story ever renders as scattered dots, the bug is
 		     back. -->
 		<div class="w-full max-w-xl">
 			<ComparisonChart {...args} />

@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { DashboardState } from '@pendi/widget-sdk';
 import { DashboardStore } from './dashboards.svelte.js';
 
-// Minimal Map-backed localStorage — node has none, and the store treats a
-// missing (throwing) storage as session-only, which would turn every
-// persistence assertion below into a vacuous pass.
+// Minimal Map-backed localStorage. Node has none, and the store treats a missing
+// (throwing) storage as session-only — which would make every persistence assertion
+// below a vacuous pass.
 let storage: Map<string, string>;
 function installStorage() {
 	storage = new Map<string, string>();
@@ -125,8 +125,8 @@ describe('dashboard cache ownership (cross-account isolation)', () => {
 			save: async () => {}
 		});
 		await store.ready;
-		// A's server board is live (plus the guaranteed per-device Home boards
-		// the post-reconcile seed always adds — pre-existing behavior).
+		// A's server board is live, beside the per-device Home boards the
+		// post-reconcile seed always guarantees.
 		expect(hasBoard(store.state, 'a-board')).toBe(true);
 
 		// B signs in on the same browser: fresh defaults, never A's boards.
@@ -152,9 +152,8 @@ describe('dashboard cache ownership (cross-account isolation)', () => {
 	});
 
 	it('adopting a new owner fires no save through the previous port (token cross-save)', async () => {
-		// The port's save closure resolves its bearer per request, so any save
-		// issued AT switch time would carry the old boards under the new
-		// identity's session. adopt() must therefore never flush.
+		// The port's save closure resolves its bearer per request, so any save issued
+		// AT switch time carries the old boards under the new identity's session.
 		const store = new DashboardStore();
 		store.init(TYPES);
 		store.adopt('user:a');
@@ -212,9 +211,9 @@ describe('dashboard cache ownership (cross-account isolation)', () => {
 	});
 
 	it('the on-device profile claims the legacy cache whichever order identities arrive', () => {
-		// Local-first: the pre-ownership NATIVE cache is the local profile's
-		// boards, and it has no server row that could restore them — the claim
-		// must keep them, and an account round trip must not destroy them.
+		// Local-first: the pre-ownership NATIVE cache IS the local profile's boards,
+		// and no server row can restore them, so an account round trip must not
+		// destroy them.
 		storage.set('pendi_dashboards', JSON.stringify(foreignState()));
 		const localFirst = new DashboardStore();
 		localFirst.init(TYPES);
@@ -248,10 +247,9 @@ describe('dashboard cache ownership (cross-account isolation)', () => {
 	});
 
 	it('a server-backed board becomes the owner cache and survives an empty re-reconcile', async () => {
-		// After a load that found real boards, the scoped cache is the owner's
-		// own: a LATER empty server response (e.g. the row was wiped server-side)
-		// re-seeds from this device instead of resetting — the pre-ownership
-		// offline-preservation behavior, kept for the same owner.
+		// After a load that found real boards the scoped cache is the owner's own, so
+		// a LATER empty server response (the row wiped server-side) re-seeds from
+		// this device rather than resetting it.
 		const store = new DashboardStore();
 		store.init(TYPES);
 		store.adopt('user:a');

@@ -1,56 +1,33 @@
 // DESIGN.md's measured figures, re-derived from app.css on every run.
 //
-// DESIGN.md is a document of record: it states, as fact, which accents take the
-// dark-family lift, which theme × accent pairings fall below 3:1 and by how
-// much, how far apart the colour languages stay. Every one of those is a
-// property of `app.css` — and until this file existed, nothing tied the two
-// together. The figures were kept true by whoever last edited the document,
-// which is another way of saying they were kept true by nobody: this workstream
-// found NINE false or self-contradicting enumerations across the repo, three of
-// them in DESIGN.md, including a policy the document said "covers all seven
-// accents" when the stylesheet applies it to five.
+// DESIGN.md states as FACT which accents take the dark-family lift, which
+// pairings fall below 3:1, how far apart the colour languages stay — every one a
+// property of `app.css`. So the figures are not trusted, they are PARSED out of
+// the document's own prose and compared against a fresh measurement, which makes
+// both directions of drift loud. Neither file is the assertion; the assertion is
+// that they agree.
 //
-// So the figures are no longer trusted, they are PARSED. Each set below pulls
-// the numbers out of DESIGN.md's own prose and compares them against a fresh
-// measurement of the shipped stylesheet, which makes both directions of drift
-// loud: edit a figure in the document and this goes red, edit the token in
-// app.css and it goes red too. Neither file can be quietly moved to agree with
-// the other, because neither is the assertion — the assertion is that they
-// agree.
+// THE PARSE MUST NEVER PASS VACUOUSLY. {@link section} THROWS when an anchor has
+// moved rather than returning an empty string, and every extractor asserts how
+// many entries it found — a guard that silently matches nothing is worse than no
+// guard, because it reads as coverage.
 //
-// **The parse must never pass vacuously.** {@link section} THROWS when an anchor
-// has moved rather than returning an empty string, and every extractor asserts
-// how many entries it found. A guard that silently matches nothing is worse than
-// no guard, because it reads as coverage. (The sibling guard in `@pendi/app-core`
-// learned this the hard way: its first cut scanned the file it lived in, found
-// its OWN literals, and survived the mutation of the prose it was written to
-// protect.)
+// EVERY RATIO HERE IS QUANTISED — both colours converted to sRGB and rounded to 8
+// bits per channel, which is what a screen paints and what `token-contrast.test.ts`
+// measures. Not cosmetic: unquantised, `--mind`/`--kind-break` sit 0.0079 apart
+// instead of the 0.0002 that makes them the dead heat both documents name.
 //
-// **Every ratio here is QUANTISED** — both colours converted to sRGB and rounded
-// to 8 bits per channel before measuring. That is what a screen paints, it is
-// what `token-contrast.test.ts` measures everywhere, and it is not cosmetic: it
-// decides figures at the second decimal. Unquantised, `--kind-personal` reads
-// 2.77 rather than 2.76, and `--mind`/`--kind-break` sit 0.0079 apart instead of
-// the 0.0002 that makes them the dead heat both documents spend a sentence on.
-// DESIGN.md now states the convention beside the ranking.
+// WHAT IT DELIBERATELY DOES NOT COVER, so the coverage is not overstated:
 //
-// **What this file deliberately does NOT cover**, so the coverage is not
-// overstated:
-//
-//  1. **The pre-fix FILL measurements** — "Clementine **2.93:1**, Sky 3.45, Sage
-//     3.71, Lavender 4.00, Terracotta 4.39 … Honey (6.32) and Slate (5.66)".
-//     Those were measured against a near-white `--primary-foreground` that
-//     app.css no longer contains, so the shipped stylesheet cannot reproduce
-//     them and no re-derivation from it would mean anything. They were checked
-//     by hand against the stylesheet as of `d3071859^` and are correct under the
-//     quantised convention; they are simply not checkABLE from here, and a guard
-//     that pretended otherwise would be asserting a value against itself.
-//  2. **Numbers mentioned in passing outside the anchored sections** — the
-//     semantic-colour asides, the typography ratios, the spacing scale. They are
-//     prose, not tables, and pinning them would make this file a tax on editing
-//     the document rather than a check on its truth.
-//  3. **`comparison-palette.ts`'s hue-angle spacing claims** (75° consecutive,
-//     80° pairwise). They belong to the palette's own guard, not to DESIGN.md.
+//  1. The PRE-FIX fill measurements, which were taken against a
+//     `--primary-foreground` app.css no longer contains — no re-derivation from
+//     the shipped stylesheet could mean anything, and a guard that pretended
+//     otherwise would assert a value against itself.
+//  2. Numbers mentioned in passing OUTSIDE the anchored sections. They are prose,
+//     not tables, and pinning them would tax editing the document rather than
+//     check its truth.
+//  3. `comparison-palette.ts`'s hue-angle spacing claims, which belong to the
+//     palette's own guard.
 
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';

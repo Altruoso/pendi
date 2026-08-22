@@ -1,18 +1,13 @@
 /**
- * WHO IS THE BUTTON, pinned.
+ * WHO IS THE BUTTON, pinned (DESIGN.md §"The shared frame").
  *
- * The shell's opener used to be keyed on `!!action` — whether a snippet was
- * PASSED. A Svelte snippet prop is truthy whatever its body emits, so a widget
- * that correctly dropped its 36 px control on a 124 px box still lost
- * `role="button"` on the tile: at four of nine sizes on every phone width, a
- * 334 × 159 tap target became a 306 × 17 header line with 320 × 140 px of dead
- * surface under it. This is a pure decision table precisely so it can be tested
- * without a DOM: the component derives from these two functions and renders the
- * action under the same predicate, so markup and role cannot disagree.
+ * Keying the opener on `!!action` is the failure this forbids: a snippet prop is
+ * truthy whatever its body emits, so a widget correctly dropping its 36 px control
+ * on a 124 px box loses `role="button"` on the tile too — a 334 × 159 tap target
+ * becoming a 306 × 17 header line, at four of nine sizes on every phone width.
  *
- * What it does NOT cover, because it is not a decision: the tile stays the
- * POINTER target in both `frame` and `header`. That lives in the component's
- * guarded `onclick`.
+ * NOT covered here, because it is not a decision: the tile stays the POINTER target
+ * in both `frame` and `header`, which lives in the component's guarded `onclick`.
  */
 import { describe, expect, it } from 'vitest';
 import { TIER_ORDER, type ContentTier } from './sizes.js';
@@ -42,8 +37,8 @@ describe('shellOpener', () => {
 	});
 
 	it('moves the role to the header only where the action really renders', () => {
-		// The reference shell: a 36 px Add that cannot fit a 124 px strip, so it
-		// is declared from `card` up.
+		// The reference shell: a 36 px Add cannot fit a 124 px strip, so it is
+		// declared from `card` up.
 		for (const tier of TIER_ORDER) {
 			const i = input({ tier, action: true, actionFrom: 'card' });
 			const expected = tier === 'card' || tier === 'rich' ? 'header' : 'frame';
@@ -71,7 +66,7 @@ describe('shellOpener', () => {
 	});
 
 	it('never leaves an openable tile without an opener', () => {
-		// The invariant the regression broke in spirit: something always opens it.
+		// The invariant: something always opens it.
 		for (const tier of TIER_ORDER) {
 			for (const action of [false, true]) {
 				for (const actionFrom of TIER_ORDER) {

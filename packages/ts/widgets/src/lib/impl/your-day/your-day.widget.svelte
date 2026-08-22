@@ -1,20 +1,13 @@
 <script lang="ts">
-	// The "Your day" doorway — the board's front page into the full timeline.
+	// The "Your day" doorway — the board's front page into the full timeline. It
+	// answers ONE question at a glance ("what am I meant to be doing next?") and
+	// then as much of the rest of the day as the MEASURED box holds whole. DESIGN.md
+	// §"The tier ladder" and §"Content rules" are the calibration.
 	//
-	// It answers ONE question at a glance ("what am I meant to be doing next?")
-	// and then as much of the rest of the day as the MEASURED box can hold whole
-	// (DESIGN.md widget rules 1–2). Everything it can no longer hold — the whole
-	// timeline, the energy curve, logging how a block went — is one tap away in
-	// `detail.svelte`, which is exactly why the tile can afford to say less.
-	//
-	// The frame, the two measurements and the header belong to the shared
-	// `WidgetShell`; this file owns only the ladder from "one fact" to "the day",
-	// and it reads the ladder off `contentTier` rather than a private `cw < 150`
-	// (which is what used to paint the hero-plus-list-plus-footer layout inside a
-	// 159 px phone tile and clip it).
-	//
-	// The tile carries the `day-canvas` view-transition-name; tapping it calls
-	// onOpen and the host morphs the tile into the timeline.
+	// Everything it cannot hold — the whole timeline, the energy curve, logging how
+	// a block went — is one tap away in `detail.svelte`, which is why the tile can
+	// afford to say less (rule 4). The tile carries the `day-canvas`
+	// view-transition-name and the host morphs it into the timeline.
 	import type { PlanBlock } from '@pendi/types';
 	import type { WidgetProps } from '../../types.js';
 	import { roughReader, ROUGH_HINT, minOfISO } from '../../rough.js';
@@ -45,17 +38,11 @@
 		return `${h12}:${m} ${period}`;
 	};
 
-	// ── Register-aware granularity (docs/WELLBEING_EVIDENCE.md §4.2) ───────────
-	// This tile is the FRONT PAGE of a person's day, so it is the surface where a
-	// clock time on leisure or a break does the most damage: a start time alone is
-	// enough to turn the thing into an errand and spend the enjoyment it exists for
-	// (Tonietto & Malkoc 2016, Study 4 — and Study 6b's manipulation was a timed
-	// coffee break). A `window` block therefore never wears a clock here either;
-	// it gets a home in the day and a rough length, exactly as the timeline draws
-	// it, so the two surfaces can never say different things about the same block.
-	// The reader is built over the WHOLE day (see rough.ts): a window's phrase is
-	// clamped to the same container the timeline clamps it to, so the tile and the
-	// surface it is a doorway into cannot name different parts of the day.
+	// A `window` block never wears a clock here: a start time alone turns the thing
+	// into an errand and spends the enjoyment it exists for
+	// (docs/WELLBEING_EVIDENCE.md §4.2). The reader is built over the WHOLE day
+	// (rough.ts), so a window's phrase is clamped to the same container the timeline
+	// clamps it to and the two surfaces cannot name different parts of the day.
 	const say = $derived(roughReader(ctx.plan?.blocks ?? []));
 	/** When a block happens, in the register the block itself claims. */
 	const whenOf = (b: PlanBlock) => (say.isRough(b) ? say.where(b) : clockOf(b.start));
@@ -173,7 +160,6 @@
 		ctx.isToday ? (headIsNow ? 'Now' : 'Next') : isFuture ? 'First' : 'Started'
 	);
 
-	// ── The tier ladder's per-step measurements ────────────────────────────────
 	// One record per axis rather than a branch per size: adding a size can never
 	// add a layout, and the numbers sit beside the tier they belong to.
 
@@ -224,28 +210,17 @@
 	const MORE_PX = 14;
 
 	/**
-	 * ── The empty day, sized from the BOX ──────────────────────────────────────
+	 * The empty day, sized from the BOX. It is the one state with no facts to rank,
+	 * so the state itself has to fill the box — and a tier step cannot, because
+	 * `card` spans 264 × 264 to 300 × 932 and one constant across that is a speck in
+	 * the tall box or too big for the small one. ONE CLUSTER, CENTRED, that grows
+	 * with the box rather than being spread across it.
 	 *
-	 * The empty day is the one state with no facts to rank, so what has to fill
-	 * the box is the state itself — and a tier step cannot do that: `card` spans
-	 * everything from 264 × 264 to 300 × 932, so one constant across it is either a
-	 * speck in the tall box or too big for the small one. It was a tier step, and
-	 * a 616 × 616 tile got a 40 px mark, a `text-sm` line and a pill — three specks
-	 * the old layout then STRETCHED to the corners to look full.
-	 *
-	 * So one measured budget drives all of it: {@link emptyPlan} sizes the mark
-	 * from the box, and the line and the pill step with the mark. One cluster,
-	 * centred, that grows with the box instead of being spread across it.
-	 *
-	 * WHY NOT `@pendi/ui`'s `EmptyState`. It is the house's page-section pattern
-	 * and its metrics are fixed — a `size-6` mark, a `text-sm` line, `p-6` — so its
-	 * cluster cannot grow with a box that ranges from 264 px to 616 px square. It
-	 * was tried here: composed at `card`+ it measured 47–54 % reach on 30 of the 63
-	 * empty cells, i.e. the same "specks in a big box" failure with a dashed border
-	 * around it — and that border is a SECOND frame inside the shell's own
-	 * `rounded-xl border`, which a page section (which has no frame of its own)
-	 * never has to deal with. Same three parts, same vocabulary (`buttonVariants`
-	 * for the pill), sized to the tile.
+	 * NOT `@pendi/ui`'s `EmptyState`: its metrics are fixed (a `size-6` mark, a
+	 * `text-sm` line, `p-6`), and its dashed border would be a SECOND frame inside
+	 * the shell's own `rounded-xl border`, which a page section never has to deal
+	 * with. Same three parts, same vocabulary (`buttonVariants` for the pill),
+	 * sized to the tile.
 	 */
 	interface EmptyPlan {
 		/** The mark's px size. Bounded by BOTH axes — a share of the width so it
@@ -281,32 +256,23 @@
 			cta: mark >= 96 ? 'lg' : mark >= 56 ? 'sm' : 'xs'
 		};
 	};
-	/**
-	 * The narrowest body the long CTA label survives. "Plan your day" plus the
-	 * chevron and the pill's own padding measures ~140 px at the small step, so
-	 * anything under this truncates the verb out of its own button — which is why
-	 * a 124 px rail says "Plan". Measured, not a tier: `card` spans 264 → 616 px of
-	 * width and the two boxes want different labels.
-	 */
+	/** The narrowest body the long CTA label survives — "Plan your day" plus the
+	 *  chevron and the pill's padding measures ~140 px at the small step, so under
+	 *  this the verb truncates out of its own button. Measured, not a tier: `card`
+	 *  spans 264 → 616 px of width. */
 	const CTA_LONG_MIN_PX = 150;
-	/**
-	 * The loading skeleton's head block: two bars (8 + 12) with `gap-1` inside
-	 * `py-1.5`, i.e. 36 px of content. It is the SKELETON's height, not the real
-	 * head card's ({@link HEAD_PX}) — budgeting the list against a card that is
-	 * not on screen would leave the pulse short of the box it is standing in for.
-	 */
+	/** The loading skeleton's head block: two bars (8 + 12) with `gap-1` inside
+	 *  `py-1.5`. The SKELETON's height, not the real head card's — budgeting against
+	 *  a card that is not on screen leaves the pulse short of the box it stands in
+	 *  for. */
 	const SKEL_HEAD_PX = 36;
 	/** Bar widths, cycled, so the pulse reads as the lines of a day rather than as
 	 *  one grey slab. */
 	const SKEL_W = ['w-4/5', 'w-3/5', 'w-3/4', 'w-1/2'];
-	/**
-	 * How many row bars the pulse will ever draw. `rowsIn` answers "how many COULD
-	 * fit" — seventeen in a 334 × 509 tower — and a skeleton is a promise about
-	 * what is ARRIVING, not about the box: a planned day is a handful of blocks,
-	 * so seventeen bars collapsing to seven is a worse first frame than eight bars
-	 * that land where the rows do. The bars spread (`flex-1`) exactly like the
-	 * loaded rows, so the shape holds at every box either way.
-	 */
+	/** How many row bars the pulse will ever draw. A skeleton is a promise about
+	 *  what is ARRIVING, not about the box: `rowsIn` would say seventeen in a
+	 *  334 × 509 tower, and seventeen bars collapsing to seven is a worse first
+	 *  frame than eight that land where the rows do. */
 	const SKEL_MAX_ROWS = 8;
 
 	/** Measured head-slot height — the fixed chrome `rowsIn` cannot see. */
@@ -314,13 +280,10 @@
 </script>
 
 {#snippet whenBit(b: PlanBlock, cls: string, iconCls: string, long: boolean)}
-	<!-- The hourglass IS the "no set time" mark, so it is NAMED rather than hidden
-	     beside a `sr-only` restatement: one node carries the meaning to sighted
-	     and screen-reader users alike, in the same place, and the string cannot
-	     drift between the two. `role="img"` + `aria-label` is also what makes
-	     @lucide/svelte drop its default `aria-hidden` (`hasA11yProp`), so the icon
-	     is announced exactly once — where a decorative icon plus a trailing hidden
-	     span announced the phrase and then explained it. -->
+	<!-- The hourglass IS the "no set time" mark, so it is NAMED rather than paired
+	     with an `sr-only` restatement that could drift from it. `role="img"` +
+	     `aria-label` is also what makes @lucide/svelte drop its default
+	     `aria-hidden` (`hasA11yProp`), so it is announced exactly once. -->
 	<span class="flex items-center gap-1 {cls}">
 		{#if say.isRough(b)}
 			<Hourglass class="{iconCls} shrink-0" role="img" aria-label={ROUGH_HINT} />
@@ -411,31 +374,19 @@
 
 {#snippet emptyDay(text: string, box: ContentBox)}
 	{@const plan = emptyPlan(box)}
-	<!-- DESIGN.md's empty state is "a line + a single CTA to plan", and the CTA is
-	     what a 616 × 932 tower was missing: one muted sentence in that box is the
-	     "float in the box" failure, in the state a freshly-onboarded person sees.
-	     The pill opens the detail, whose FIRST control is the manual "Add event" —
+	<!-- The pill opens the detail, whose FIRST control is the manual "Add event" —
 	     a shortcut into a form, not an AI door.
 
-	     WHY THE PILL IS A SPAN AND NOT A `Button`. The shell makes the FRAME
-	     itself `role="button"` whenever no header `action` renders, and a
-	     `role="button"` must never wrap an interactive descendant — invalid ARIA,
-	     and the frame's bubbling keydown would swallow the inner button's Enter
-	     (the shell says so itself, WHO IS THE BUTTON). So the tile stays the single
-	     control — one gesture, one meaning, `TAP_MIN_PX` many times over — and the
-	     pill is what VISIBLY affords it (rule 8), the same job the chevron does on
-	     the micro branch. It wears `buttonVariants` so it is the house's button and
-	     not a bespoke chip, and `shellLabel` says the same sentence to a screen
-	     reader that the pill says on screen.
+	     WHY THE PILL IS A SPAN AND NOT A `Button`: the shell makes the FRAME
+	     `role="button"` whenever no header action renders, and that role must never
+	     wrap an interactive descendant. So the tile stays the single control and the
+	     pill is what VISIBLY affords it (rule 8). It wears `buttonVariants` so it is
+	     the house's button and not a bespoke chip.
 
-	     ONE CLUSTER, CENTRED — never three specks stretched to the corners. The
-	     line used to take `flex-1`, which pinned the mark under the header and the
-	     pill to the bottom edge with 400 px of nothing between them. That scores a
-	     perfect reach (the bounding box spans the cell) and reads as broken, which
-	     is the exact failure rule 6 names: what fills a box is CONTENT that grew
-	     with it, never three small things spread across it. So the mark, the line
-	     and the pill all scale off one measured budget ({@link emptyPlan}) and sit
-	     in a bounded, centred stack. -->
+	     ONE CLUSTER, CENTRED — the mark, the line and the pill all scale off one
+	     measured budget ({@link emptyPlan}) and sit in a bounded, centred stack.
+	     Three small things stretched to the corners score a perfect bounding-box
+	     reach and read as broken. -->
 	<div class="flex min-h-0 flex-1 flex-col items-center justify-center" style:gap="{plan.gap}px">
 		{#if box.tall}
 			<CalendarClock
@@ -447,9 +398,8 @@
 		{/if}
 		<!-- Three lines where there are two cells of height, two where there is one.
 		     "It fits" is a claim about a FACE: at 124 px OpenDyslexic takes three
-		     lines for the sentence Inter takes two, and a flat `line-clamp-2` cut it
-		     to "Nothing planned…" — losing the one word ("yet") that makes the line
-		     warm rather than a verdict. A tall box has the rows to spare. -->
+		     lines for the sentence Inter takes two, and a flat `line-clamp-2` costs
+		     the one word ("yet") that makes the line warm rather than a verdict. -->
 		<p
 			class="px-1 text-center {box.tall
 				? 'line-clamp-3'

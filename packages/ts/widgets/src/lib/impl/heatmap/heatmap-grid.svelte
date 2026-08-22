@@ -1,36 +1,16 @@
 <script lang="ts">
-	// A GitHub-style cell heatmap that FILLS its measured box. `gridFit` (cells.ts)
-	// decides everything about the layout from the box alone: which way round the
-	// grid runs — weeks ACROSS with the seven weekdays down (the classic row), or
-	// weeks DOWN with the weekdays across (a calendar column) — how big a day cell
-	// is on each axis, and how many bands the window folds into. Whichever
-	// arrangement shows more of the window wins, and ties go to the one covering
-	// more of the box.
+	// A cell heatmap that FILLS its measured box. `gridFit` (cells.ts) decides the
+	// whole layout from the box alone — orientation, the cell's two sides, and how
+	// many bands the window folds into — so a day cell here is a RECTANGLE and may
+	// be banded. Pure presentational otherwise: counts in, styled cells out, shaded
+	// by the shared `cellVisual`, so a day looks identical here and in the
+	// retro-edit calendar.
 	//
-	// That replaces the old "size to the height, cap at 16px, trim the width": in a
-	// 616 × 300 strip the cap left a 252 × 124 grid floating in the middle (rule 6),
-	// and in a 124px rail the trim cut a quarter down to five weeks. When the window
-	// will not fit at a legible cell we still trim to the most RECENT weeks rather
-	// than shrinking cells into texture — legibility first, then history.
-	//
-	// A DAY CELL IS A RECTANGLE, not a square, and it is banded when the window is
-	// long. Both exist for the same reason: 98 square cells cannot fill a 616 × 616
-	// block however big they get, so what was left over became a 268px band of
-	// nothing — which the audit's bounding-box probe cannot see, because the header
-	// and the hero stretch its box over the gap. `gridFit` spends that room on the
-	// cells instead.
-	//
-	// Pure presentational: counts in, styled cells out, shaded by the shared
-	// `cellVisual` (so a day looks identical here and in the retro-edit calendar).
-	// Two shading modes live in that helper: with a `target` (the daily goal) days
-	// are judged against it; without, they're judged relative to their own
-	// distribution.
-	//
-	// READ-ONLY, deliberately. Days used to be individual buttons, but a day cell is
-	// 7–20px on every box a phone board hands out — an order under `TAP_MIN_PX`, and
-	// rule 7 says a control that can't hold that is dropped, not shrunk. Editing a
-	// past day lives on the widget's Edit button, which opens the month calendar
-	// where a day is a real target.
+	// READ-ONLY, deliberately. A day cell is 7–20 px on every box a phone board
+	// hands out — an order under `TAP_MIN_PX`, and rule 7 drops a control that
+	// cannot hold that rather than shrinking it. Editing a past day lives on the
+	// widget's Edit button, which opens the month calendar, where a day is a real
+	// target.
 	import {
 		weekColumns,
 		fmtShort,
@@ -72,7 +52,6 @@
 	let cw = $state(0);
 	let ch = $state(0);
 
-	// Hover (pointer) / tap (touch) tooltip showing the day's date + count.
 	const tip = createTip();
 	let wrap = $state<HTMLElement | null>(null);
 	let wrapW = $state(0);
@@ -100,21 +79,18 @@
 	const cellH = $derived(fit ? (fit.vertical ? fit.week : fit.weekday) : 0);
 	const shortSide = $derived(Math.min(cellW, cellH));
 	const radius = $derived(Math.max(1, Math.round(shortSide * 0.22)));
-	// The shading inputs, computed once per series (`dist` only bites in no-target mode).
+	// Computed once per series; `dist` only bites in the no-target mode.
 	const shade = $derived<ShadeContext>({
 		hasTarget: typeof target === 'number' && target > 0,
 		target: target ?? 0,
 		dist: stats(Object.values(counts)),
 		colorKey
 	});
-	// Only draw the outlier dot when the cell is big enough to actually read it —
-	// the SHORT side is what decides, or an oblong cell would draw a dot wider
-	// than the cell it sits in.
+	// The SHORT side decides, or an oblong cell draws a dot wider than itself.
 	const dot = $derived(shortSide >= 7 ? Math.max(3, Math.round(shortSide * 0.42)) : 0);
 
-	// Month marks run along each band's leading edge: across the top when weeks run
-	// across, down the left when they run down. Positioned by week index WITHIN the
-	// band, so the same numbers serve both orientations and every band.
+	// Positioned by week index WITHIN the band, so the same numbers serve both
+	// orientations and every band.
 	const monthMarks = $derived.by(() => {
 		if (!labels || !fit) return [] as { col: number; label: string }[][];
 		let last = -1;
@@ -153,9 +129,8 @@
 				{#each bands as band, bi (bi)}
 					<div class="flex {fit.vertical ? 'flex-row' : 'flex-col'}" style="gap: {GRID_GAP_PX}px">
 						{#if labels}
-							<!-- The label track sits on each band's leading edge and is sized in
-							     the cross axis only, so the band's own box is unchanged by it.
-							     Down the side the marks are right-aligned against the grid;
+							<!-- Sized in the cross axis only, so the band's own box is unchanged
+							     by it. Down the side the marks are right-aligned against the grid;
 							     across the top they start at their week's column. -->
 							<div
 								class="relative shrink-0"

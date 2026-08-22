@@ -1,23 +1,20 @@
 /**
  * How the tree scene NAMES and CACHES its texture files.
  *
- * This lives beside scene.svelte rather than inside it because both halves of
- * the cache-epoch bust are compositions — a base, a file name and an epoch only
- * go wrong once they meet — and a `.svelte` file cannot be driven by a test
- * without a WebGL context. Pulled out here, the loader is an injected callback,
- * so `textures.test.ts` runs the exact code the scene runs and asserts the urls
- * that are actually REQUESTED. That is the coverage the old suite lacked: it
- * proved `stampAsset` correct on a file url no call site ever passed it, while
- * the one real call site handed it a directory and shipped a 403.
+ * Beside scene.svelte rather than inside it, because both halves of the
+ * cache-epoch bust are COMPOSITIONS — a base, a file name and an epoch only go
+ * wrong once they meet — and a `.svelte` file cannot be driven by a test without
+ * a WebGL context. Out here the loader is an injected callback, so
+ * `textures.test.ts` runs the code the scene runs and asserts the urls really
+ * REQUESTED, rather than a helper on an input no call site ever passes it.
  */
 import { assetFileUrl } from '../../asset-url.js';
 
 /**
- * Where the app serves bark/foliage textures (same-origin, non-isolated).
- *
- * A DIRECTORY, deliberately unstamped: the epoch belongs on the file url, which
- * is `textureUrl`'s job. It is exported so the test composes the same string the
- * widget passes, instead of a hand-written one that can quietly disagree with it.
+ * Where the app serves bark/foliage textures (same-origin, non-isolated). A
+ * DIRECTORY, deliberately unstamped: the epoch belongs on the file url, which is
+ * {@link textureUrl}'s job. Exported so the test composes the same string the
+ * widget passes rather than a hand-written one that can disagree with it.
  */
 export const TREE_TEXTURE_BASE = '/florasynth/textures/';
 
@@ -51,20 +48,16 @@ export interface TextureCache<T> {
  * A texture cache KEYED BY THE RESOLVED URL, which is the whole point.
  *
  * The epoch reaches a widget from an async read in the app shell, so it lands
- * AFTER the scene has already mounted and loaded its textures from the unstamped
- * url. A cache keyed by file name would answer the post-epoch re-render with the
- * texture fetched before it: the url would change, the material would rebuild,
- * and no request would ever go out. Keying on the url makes a late epoch a MISS,
- * and the miss is the re-fetch — which is also why the timing needs no
- * load-order workaround.
+ * AFTER the scene has mounted and loaded from the unstamped url. Keyed by file
+ * name, the cache would answer the post-epoch re-render with the texture fetched
+ * before it — the url changes, the material rebuilds, and no request ever goes
+ * out. Keyed by the URL, a late epoch is a MISS and the miss is the re-fetch, so
+ * the timing needs no load-order workaround.
  *
- * Superseded entries stay until unmount disposes them. Be honest about the size
- * of that: a bump re-derives BOTH materials, so what is retained is one extra
- * copy of every texture the scene is using — the bark colour, its normal map
- * where the preset has one, and the foliage: two or three files, not one — per
- * bump, per live scene. It is still the right trade. An admin bumps the epoch
- * about as often as the textures change, and evicting on a bump would mean
- * disposing GPU objects the previous frame's material may still reference.
+ * SUPERSEDED ENTRIES STAY until unmount disposes them: a bump re-derives both
+ * materials, so one extra copy of every texture in use (two or three files) is
+ * retained per bump, per live scene. Evicting on a bump would mean disposing GPU
+ * objects the previous frame's material may still reference.
  *
  * @param load called once per (url, srgb) pair — it must issue the actual load
  */

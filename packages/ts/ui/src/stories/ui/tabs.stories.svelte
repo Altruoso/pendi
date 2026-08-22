@@ -5,12 +5,11 @@
 	import * as Tabs from '$lib/components/ui/tabs/index.js';
 	import { cn } from '$lib/utils.js';
 
-	/** What these stories actually drive, taken FROM the components rather than
-	 *  restated: `class` off Root and `variant` off List. Storybook cannot infer
-	 *  it — `defineMeta` knows only `component: Tabs.Root`, and `variant` lives on
-	 *  List — so the snippet has to say. It used to say `Record<string, unknown>`,
-	 *  which types every `args.x` as `unknown` and fails on the way into a real
-	 *  prop; deriving keeps it honest if either component's props change. */
+	/** Taken FROM the components rather than restated, so it stays honest if either
+	 *  one's props change. Storybook cannot infer it — `defineMeta` knows only
+	 *  `component: Tabs.Root`, and `variant` lives on List — and a
+	 *  `Record<string, unknown>` here types every `args.x` as `unknown`, which
+	 *  fails on the way into a real prop. */
 	type TabsStoryArgs = Pick<ComponentProps<typeof Tabs.Root>, 'class'> &
 		Pick<ComponentProps<typeof Tabs.List>, 'variant'>;
 

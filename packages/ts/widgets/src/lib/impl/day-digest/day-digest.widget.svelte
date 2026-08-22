@@ -1,66 +1,31 @@
 <script lang="ts">
 	// "This day" — a per-day digest: the reminders & deadlines, project sessions,
 	// episode releases and reader items that land on the viewed date, plus the
-	// doorway into that day's journal. Reminders/episodes/feeds are app-owned
-	// reads threaded through ctx (the package can't reach the API client); the
-	// journal summary comes from the journal store and a tap opens the app's
-	// full-screen compose surface.
+	// doorway into that day's journal. Reminders/episodes/feeds are app-owned reads
+	// threaded through ctx; the journal summary comes from the journal store.
 	//
-	// THE DENSITY MODEL. This is the widest-ranging widget on the board and it
-	// used to render five labelled sections at every size above `strip`, which on
-	// a 334 px phone block meant five half-sections behind a scrollbar. It now
-	// ranks every item into ONE stream by decision value (`digest-rows.ts`) and
-	// shows the top N that fit WHOLE, where N is what the box's own pixels pay
-	// for (`rowsThatFit`) and nothing else. The kind travels with the row as a
-	// labelled icon, so the section headers are gone without the information
-	// going with them.
+	// ONE RANKED STREAM, not five labelled sections: `digest-rows.ts` ranks every
+	// item by decision value and the box's own pixels say how many fit WHOLE. The
+	// kind travels with the row as a labelled icon, so the section headers are gone
+	// without the information going with them. DESIGN.md §"The tier ladder",
+	// §"Content rules" and §"How a widget spends its vertical surplus" are the
+	// calibration — row count, row height, lines-per-row and the type step are all
+	// shares of the pixels this box has, never numbers keyed to the tier.
 	//
-	// Layout comes from the MEASURED box the shell hands us, never from the size
-	// token: the same `tile` is 124 px on a 320 phone and 300 px on a 744 board,
-	// where the old token-driven branch painted one number into 90,000 px².
+	// ONE DESTINATION: the day's journal page, which renders the SAME context in
+	// full (`<DayContext>`, `cap={6}`, every item openable). So everything the tile
+	// drops is one tap away (rule 4) and the stream itself renders NO controls — a
+	// row that opens an article on one tile and the journal on another is the coin
+	// flip rule 8 forbids.
 	//
-	//   nano/micro — one headline fact: the top-ranked kind's count and its noun,
-	//                as ONE centred group whose type step comes off the box, over
-	//                a pen doorway. (Three marks pinned to the top, middle and
-	//                bottom of the tile scored 100% on a bounding-box reach probe
-	//                and read as an empty card to a person.)
-	//   strip      — the stream, compact metas, no journal line (no height for it).
-	//   rail       — the stream with no meta column (124 px has no room beside a
-	//                title) but TWO lines per row, because one line of a 100 px
-	//                column is 11–17 characters — an ellipsis where the fact
-	//                should be — plus a one-word journal doorway.
-	//   card/rich  — the stream with its when-column + the journal line; two
-	//                columns once the box is two grid cells wide AND there are
-	//                enough rows to fill both.
-	//
-	// And the rows SHARE THE BOX — but SLACK BUYS INFORMATION, THEN LEGIBILITY,
-	// THEN AIR, in that order, and only the first two are unbounded. Row count,
-	// row height, lines-per-row and the type step are all shares of the pixels
-	// this box has, never numbers keyed to the tier: the same `card` is a 264 px
-	// phone square and a 300 × 932 iPad-mini column. Letting the rows take an
-	// equal share of ALL of it is the opposite mistake to a tier-keyed ceiling —
-	// nine facts in a 616 × 932 tower each got a 99 px slot to carry 20 px of
-	// text. So a taller box first spends its slack on a second line of real
-	// context and a bigger type step, and what is left over is CAPPED and settles
-	// as one block under the last row.
-	//
-	// WHAT THE TILE IS. One destination: the day's journal page, which renders
-	// the SAME day context in full (via <DayContext>, `cap={6}`, the whole feed,
-	// every item openable). So everything this tile drops is one tap away
-	// (DESIGN.md rule 4) and the stream itself renders no controls — a row that
-	// opens an article on one tile and the journal on another is the coin flip
-	// rule 8 forbids.
-	//
-	// Two ways in, on purpose, and they are not the same mechanism. The whole
-	// frame is the POINTER target (`onActivate`), and the header carries a real
-	// `<button>` — the pen — so the shell moves `role="button"` OFF the frame
-	// (`shellOpener` → 'header'). That matters for more than tidiness: `button` is
-	// children-presentational in ARIA, so a frame wearing the role publishes its
-	// `aria-label` and NOTHING else — a screen-reader user on a card heard "Open
-	// this day's journal, button" and none of the day's nine facts. With the pen
-	// there the `<ul>` stays exposed at every tier that renders a header. Below
-	// that (`micro`/`nano`) there is no header to put a control in, so the frame
-	// keeps the role and the label carries the one fact the tile shows.
+	// Two ways in, and they are not the same mechanism. The frame is the POINTER
+	// target and the header's pen is a real `<button>`, so the shell moves
+	// `role="button"` off the frame. That matters beyond tidiness: `button` is
+	// CHILDREN-PRESENTATIONAL in ARIA, so a frame wearing the role publishes its
+	// `aria-label` and nothing else — a screen reader would announce the doorway and
+	// none of the day's nine facts. Below `strip` there is no header to put a
+	// control in, so the frame keeps the role and the label carries the one fact the
+	// tile shows.
 	import type { WidgetProps } from '../../types.js';
 	import type { FeedItem, MediaRelease, Reminder } from '@pendi/types';
 	import {
@@ -173,7 +138,7 @@
 		lead ? `${lead.count} ${lead.noun} · Open this day’s journal` : 'Open this day’s journal'
 	);
 
-	/** The icon that replaces the section header a row used to sit under. */
+	/** The row's kind, carried as a labelled icon instead of a section header. */
 	const KIND_ICON = {
 		reminder: BellRing,
 		todo: CheckSquare,
@@ -223,38 +188,24 @@
 	 */
 	const MAX_ROW_LINES = 2;
 
-	/**
-	 * `text-base`'s line box — the type step a `rich` box earns once every row
-	 * already fits. `ROW_PX` tops out at `text-sm` because that is the right
-	 * default for a 264 px square; a 616 px-wide tower is a different room, and
-	 * leaving it at the phone's step is how eight facts end up looking lost in it.
-	 * Legibility is bought AFTER information ({@link DigestRow.sub}) and only
-	 * when it costs no row (see the ladder in {@link streamFor}).
-	 */
+	/** `text-base`'s line box — the type step a `rich` box earns once every row
+	 *  already fits. Bought AFTER information ({@link DigestRow.sub}) and only when
+	 *  it costs no row (the ladder in {@link streamFor}). */
 	const RICH_ROW_PX = 24;
 
 	/**
-	 * The ceiling on one row's slot, as a multiple of the text it carries.
-	 *
-	 * This is the number that stops the fix for one hole becoming eight. Rows are
-	 * `flex-1`, so without a cap they divide the WHOLE list height between them —
-	 * nine facts in a 616 × 932 tower got 99 px each to carry 20 px of text, which
-	 * is five-times leading between consecutive rows and reads as a broken
-	 * layout, not as a generous one. 1.6 keeps a row's ink at ~60% of its slot at
-	 * every size; the remainder settles as ONE block under the last row, where a
-	 * person reads it as "that is the whole day" rather than as drift.
+	 * The ceiling on one row's slot, as a multiple of the text it carries. Rows are
+	 * `flex-1`, so UNCAPPED they divide the whole list height between them: nine
+	 * facts in a 616 × 932 tower get 99 px each to carry 20 px of text, which reads
+	 * as a broken layout rather than a generous one. 1.6 keeps a row's ink at ~60%
+	 * of its slot at every size, and the remainder settles as ONE block under the
+	 * last row.
 	 */
 	const SLOT_MAX = 1.6;
 
-	/**
-	 * The headline number's type step at `micro`, biggest first, each with the
-	 * noun that sits under it.
-	 *
-	 * The count IS the tile at this tier, so it scales with the measured box: one
-	 * fixed `text-3xl` is a lump in a 163 px body and a crowd in a 80 px one. `px`
-	 * is the step's own font size, because the fit test needs a number and a class
-	 * name cannot be measured.
-	 */
+	/** The headline number's type step at `micro`, biggest first, each with the
+	 *  noun under it. `px` is the step's own font size, because the fit test needs
+	 *  a number and a class name cannot be measured. */
 	const HERO_STEPS = [
 		{ px: 60, count: 'text-6xl', noun: 'text-sm' },
 		{ px: 48, count: 'text-5xl', noun: 'text-sm' },
@@ -263,13 +214,10 @@
 		{ px: 24, count: 'text-2xl', noun: 'text-[11px]' }
 	] as const;
 
-	/** The share of the body's height the headline number itself may take. The
-	 *  rest pays for the noun that names it and the pen doorway under it, both of
-	 *  which are part of the same centred unit and must not be crowded out.
-	 *  0.45 is also what keeps the tile's REACH honest: the number and its noun
-	 *  are two short marks, so if the number does not grow with the box the pair
-	 *  huddles in the middle of it and the tile is underfilled for real rather
-	 *  than by a bounding box's courtesy. */
+	/** The share of the body's height the headline number may take. The rest pays
+	 *  for the noun naming it and the pen doorway under it, which are part of the
+	 *  same centred unit — and the number has to GROW with the box, or the pair
+	 *  huddles in the middle of a large tile. */
 	const HERO_SHARE = 0.45;
 
 	/**
@@ -292,43 +240,29 @@
 
 	/**
 	 * Rule 2 as this widget's layout: how many rows fit WHOLE beside the journal
-	 * line, what each one renders, how tall it really is, and how they are dealt
-	 * into columns.
+	 * line, what each renders, how tall it is, and how they are dealt into columns.
 	 *
-	 * EVERY NUMBER HERE COMES OFF THE BOX, not off the tier. The tier picks the
-	 * starting type step (`ROW_PX`) and the journal line's height; the row count,
-	 * the row's height, the lines it renders and whether it earns the bigger step
-	 * are all shares of the pixels this particular box has. A tier-keyed row
-	 * CEILING is what left a 300 × 932 column with eight 44 px rows in its top
-	 * third and half the tile blank above the journal line — but removing the
-	 * ceiling outright is the mirror error, and traded that one hole for eight
-	 * evenly-spread ones. The answer is a ladder of what to BUY with the slack,
-	 * with air last and capped ({@link SLOT_MAX}).
-	 *
-	 * The reach probe can see neither failure: a hole in the MIDDLE keeps a
-	 * bounding box honest, and so does an evenly-spread one. A person sees both,
-	 * and rule 6 is about the person.
+	 * EVERY NUMBER HERE COMES OFF THE BOX, not off the tier — the tier picks only
+	 * the starting type step and the journal line's height. A tier-keyed row
+	 * CEILING leaves a 300 × 932 column half blank; removing the ceiling outright
+	 * is the mirror error and trades one hole for eight evenly-spread ones. The
+	 * answer is a ladder of what to BUY with the slack, air last and capped
+	 * ({@link SLOT_MAX}).
 	 */
 	function streamFor(box: ContentBox) {
 		const tier = box.tier;
 		const dense = tierAtLeast(tier, 'card');
-		// The journal line carries the day's OWN words. With none written yet and
-		// facts waiting for the pixels, the facts win: the header's pen is already
-		// the invitation to write, so an invitation repeated as a row costs a real
-		// fact and says nothing new (DESIGN.md rule 3 — keep the datum, cut the
-		// gloss). It comes back the moment there is an entry to show.
+		// The journal line carries the day's OWN words, so with none written yet the
+		// facts win the pixels: the header's pen is already the invitation, and an
+		// invitation repeated as a row costs a real fact (rule 3).
 		const footPx = journal?.preview ? JOURNAL_PX[tier] : 0;
-		// A single-cell-wide box hands the title 80–130 px, which is 11–17
-		// characters: an ellipsis where the fact should be, on the very font axis
-		// (Atkinson, OpenDyslexic) that people who need it read on. Rule 2 says
-		// fewer facts rendered WHOLE beats more rendered clipped, so a narrow box
-		// budgets two lines per row from the start and shows fewer rows.
-		// Width is a question for the BOX — the ladder answers it wrong, since
-		// `rail` outranks `strip` and is the narrowest box on the board.
+		// A single-cell-wide box hands the title 80–130 px — 11–17 characters, and
+		// fewer on the wide faces — so a narrow box budgets TWO lines per row from
+		// the start and shows fewer rows (rule 2). Width is a question for the BOX,
+		// never the ladder.
 		const titleLines = box.wide ? 1 : MAX_ROW_LINES;
-		// The height the LIST really gets. Computed ONCE, because the row count
-		// and the row height have to be shares of the same pixels: `rowsIn` would
-		// re-do this subtraction for the count and leave the height guessing.
+		// Computed ONCE: the row count and the row height must be shares of the same
+		// pixels, and `rowsIn` would re-do this subtraction for the count alone.
 		const listH = box.h - (footPx ? footPx + ROW_GAP_PX : 0);
 		// Two columns only when the box really is two grid cells wide AND there are
 		// enough rows to fill both — a second column that runs out a third of the
@@ -427,17 +361,11 @@
 		!box.wide ? undefined : tierAtLeast(box.tier, 'card') ? row.meta : row.metaShort;
 </script>
 
-<!-- The pen. It is the tile's one action wearing a real control, and the whole
-     frame stays the pointer target beside it (the shell keeps its guarded
-     click). Passing it is also what takes `role="button"` OFF the frame: that
-     role is children-presentational, so while the frame wore it the day's facts
-     were painted and not published to a screen reader. `actionFrom` is `strip` —
-     everywhere the shell renders a header — because the exposure matters at the
-     tiers that hold a LIST, and it costs one row at the two narrowest of them
-     (the header grows by a tap target). A fact traded for the whole list
-     becoming readable is the right way round, and the fact itself is one tap
-     away (rule 4). Declared out here because the shell has to be HANDED it, and
-     a snippet cannot be referenced from the tag it is written inside. -->
+<!-- The pen — the tile's one action wearing a real control, and what takes
+     `role="button"` OFF the frame. `actionFrom="strip"` is everywhere the shell
+     renders a header, i.e. every tier that holds a LIST, because that is where the
+     ARIA exposure matters. It costs one row at the two narrowest of them (the
+     header grows by a tap target), and the lost fact is one tap away (rule 4). -->
 {#snippet write()}
 	<button
 		type="button"
@@ -465,18 +393,12 @@
 	{#snippet children(box)}
 		{#if box.tier === 'nano' || box.tier === 'micro'}
 			{@const hero = heroFor(box, lead?.count)}
-			<!-- ONE headline fact: how many of the top-ranked kind land today. A
-			     mixed total ("8") is a number about nothing; this one always has its
-			     noun under it, and the rest is one tap away.
-			     The number and the noun are ONE centred group that owns the height,
-			     not two marks pinned to opposite ends of it: a hero at the vertical
-			     centre with its label on the bottom padding stops reading as a
-			     datum — "due" became a stranded footer a hundred pixels under the
-			     "3" it names. The type step comes off the measured box for the same
-			     reason (rule 6): a fixed `text-3xl` is a lump in a 163 px body.
-			     Under it, the doorway — the pen with its word, so the thing this
-			     tile DOES is visible and not just a 14 px identity glyph on a
-			     surface that happens to be tappable (rule 8). -->
+			<!-- ONE headline fact, always with its NOUN: a mixed total ("8") is a
+			     number about nothing. The number and the noun are one centred group
+			     that owns the height, never two marks pinned to opposite ends — a
+			     label on the bottom padding is a stranded footer, not a datum. The
+			     doorway sits under it so the thing this tile DOES is visible and not
+			     just a tappable surface (rule 8). -->
 			{#if busy}
 				<div class="min-h-0 flex-1 animate-pulse rounded bg-muted/60"></div>
 			{:else if lead}
@@ -561,20 +483,17 @@
 												: KIND_LABEL[cell.row.kind]}
 										/>
 										<span class="min-w-0 flex-1">
-											<!-- `line-clamp-2` is rule 5's multi-line form, and it is the
-											     shape a narrow box takes: the title is the fact, and half of
-											     it under an ellipsis is not the fact.
-											     The two branches carry their OWN display: `line-clamp-*` is
-											     `display:-webkit-box`, so a `block` sitting beside it is a
-											     coin toss on utility order — and when `block` won, the clamp
-											     silently stopped clamping and a rail row ran to three lines. -->
+											<!-- The two branches carry their OWN display: `line-clamp-*` is
+											     `display:-webkit-box`, so a `block` beside it is a coin toss
+											     on utility order, and when `block` wins the clamp silently
+											     stops clamping. -->
 											<span
 												class={v.lines > 1 ? `line-clamp-2 ${v.text}` : `block truncate ${v.text}`}
 												>{cell.row.text}</span
 											>
 											{#if v.sub && cell.row.sub}
-												<!-- The second line the box paid for: context that used to sit
-												     in the when-column at the same weight as a clock. -->
+												<!-- The second line the box paid for — context that has no
+												     business in the when-column. -->
 												<span class="block truncate {v.subText} text-muted-foreground"
 													>{cell.row.sub}</span
 												>

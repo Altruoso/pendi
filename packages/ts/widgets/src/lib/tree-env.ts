@@ -1,8 +1,7 @@
-// The tree widget's editable environment: a sky (vertical gradient backdrop) and
-// a ground disc, plus the per-tap watering amount. These ride on the placement's
-// config (TreeWidgetConfig), so each placed tree keeps its own scene. Built-in
-// presets ship here; user-downloaded Poly Haven HDRI/PBR layer on top later via
-// the config's `skyHdrUrl` / `groundTexUrl`.
+// The tree widget's editable environment: a sky (vertical gradient backdrop), a
+// ground disc, and the per-tap watering amount, all riding on the placement's
+// config so each placed tree keeps its own scene. These are the built-in presets;
+// a downloaded Poly Haven HDRI/PBR layers over them via `skyHdrUrl`/`groundTexUrl`.
 
 export interface SkyPreset {
 	id: string;

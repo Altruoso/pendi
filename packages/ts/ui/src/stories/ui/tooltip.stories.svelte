@@ -4,13 +4,10 @@
 	import type { ComponentProps } from 'svelte';
 	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
 
-	/** What these stories actually drive, taken FROM the components rather than
-	 *  restated: `delayDuration` off Provider, and the placement/appearance props
-	 *  off Content. This one spans three components in the group, so there is no
-	 *  chance of Storybook inferring it from `component: Tooltip.Root` — which is
-	 *  the whole reason the snippet has to be annotated. It used to say
-	 *  `Record<string, unknown>`, which types every `args.x` as `unknown`; `unknown
-	 *  ?? 6` is then `{}` rather than a number, so even the defaulted reads failed
+	/** Taken FROM the components rather than restated — this one spans three of them,
+	 *  so Storybook has no chance of inferring it from `component: Tooltip.Root`. A
+	 *  `Record<string, unknown>` here types every `args.x` as `unknown`, and
+	 *  `unknown ?? 6` is `{}` rather than a number, so even the DEFAULTED reads fail
 	 *  on the way into a real prop. */
 	type TooltipStoryArgs = Pick<ComponentProps<typeof Tooltip.Provider>, 'delayDuration'> &
 		Pick<ComponentProps<typeof Tooltip.Content>, 'side' | 'sideOffset' | 'arrowClasses' | 'class'>;

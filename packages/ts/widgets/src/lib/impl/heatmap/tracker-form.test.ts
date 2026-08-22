@@ -28,9 +28,8 @@ function form(over: Partial<TrackerFormData> = {}): TrackerFormData {
 const issuePaths = (input: unknown) =>
 	(TrackerForm.safeParse(input).error?.issues ?? []).map((i) => i.path.join('.'));
 
-// ── The daily goal ──────────────────────────────────────────────────────────
-// Four states the form has to keep apart: a goal it was given, a goal of zero,
-// a goal the person removed, and no goal at all.
+// Four states the form has to keep apart: a goal it was given, a goal of zero, a
+// goal the person removed, and no goal at all.
 describe('the daily goal', () => {
 	it('is what superforms would clear on its own, which is why the form is seeded', () => {
 		// Not a preference — a fact about the adapter that the seeding exists to
@@ -53,9 +52,8 @@ describe('the daily goal', () => {
 	});
 
 	it('is REMOVED when the field is emptied — not left standing as unchanged', () => {
-		// The headline: `undefined` here means "unchanged" under the update's merge
-		// semantics, so the old goal used to quietly survive every attempt to
-		// delete it.
+		// `undefined` means "unchanged" under the update's merge semantics, so it
+		// would leave the old goal standing.
 		expect(trackerUpdatePayload(form({ target: null })).target).toBe(null);
 	});
 
@@ -95,7 +93,6 @@ describe('the daily goal', () => {
 	});
 });
 
-// ── The name ────────────────────────────────────────────────────────────────
 describe('the name', () => {
 	it('rejects blank and whitespace-only rather than inventing one', () => {
 		expect(issuePaths(form({ name: '' }))).toContain('name');
@@ -126,7 +123,6 @@ describe('the name', () => {
 	});
 });
 
-// ── The ambient signal ──────────────────────────────────────────────────────
 describe('the ambient signal', () => {
 	it('is required for a derived tracker', () => {
 		expect(issuePaths(form({ source: 'derived', signal: undefined }))).toContain('signal');
@@ -148,22 +144,15 @@ describe('the ambient signal', () => {
 		expect(trackerCreatePayload(form({ source: 'manual', signal: SIGNAL })).signal).toBeUndefined();
 	});
 
-	// ── and dropping it ───────────────────────────────────────────────────────
-	//
-	// "Stop deriving this — I'll log it myself" is a whole sentence somebody says
-	// by moving one radio, and it had no way to travel: the payload spread
-	// `signal: undefined`, `JSON.stringify` dropped the key on its way out of the
-	// browser, and the server read the silence as "I didn't touch this". The
-	// tracker went on holding a live description of an ambient signal its owner
-	// had walked away from — and on a derived tracker the spec IS the series, so
-	// nothing about the switch appeared to take.
+	// Dropping it. "Stop deriving this — I'll log it myself" is a sentence somebody
+	// says by moving one radio, and on a derived tracker the spec IS the series, so
+	// a switch that does not travel is a switch that appears not to take.
 
 	it('is what the form must NOT default on its own, which is why it takes the create shape', () => {
-		// The trap, stated from both ends. Superforms defaults every nullable
-		// field to `null`, so a form built on the bare update schema would submit
-		// a removal for a spec nobody touched — and a spec is not a caption, it is
-		// the whole series. `TrackerForm` therefore keeps the create side's
-		// `.optional()` and converts once, on the way out.
+		// The trap from both ends. Superforms defaults every nullable field to
+		// `null`, so a form built on the bare update schema submits a removal for a
+		// spec nobody touched. `TrackerForm` keeps the create side's `.optional()`
+		// and converts once, on the way out.
 		expect(zod4(UpdateTrackerRequest).defaults.signal).toBe(null);
 		expect(zod4(TrackerForm).defaults.signal).toBeUndefined();
 	});
@@ -179,12 +168,11 @@ describe('the ambient signal', () => {
 	});
 
 	it('is REMOVED when the tracker switches to self-logged — not left standing', () => {
-		// The headline. `undefined` means "unchanged" under the update's merge
-		// semantics, so the old spec used to survive every attempt to leave it.
+		// `undefined` means "unchanged" under the update's merge semantics.
 		expect(trackerUpdatePayload(form({ source: 'manual', signal: undefined })).signal).toBeNull();
-		// Even with the chips still filled in, which is the real gesture: the
-		// picker keeps its state while you flip between surfaces, so the source is
-		// the only thing that says whether the spec is wanted.
+		// Even with the chips still filled in, which is the real gesture: the picker
+		// keeps its state while you flip between surfaces, so `source` is the only
+		// thing that says whether the spec is wanted.
 		expect(trackerUpdatePayload(form({ source: 'manual', signal: SIGNAL })).signal).toBeNull();
 		expect(trackerUpdatePayload(form({ source: 'external', signal: SIGNAL })).signal).toBeNull();
 	});
@@ -217,10 +205,9 @@ describe('the ambient signal', () => {
 	});
 
 	it('drops the spec, the unit and the goal together when a tracker stops deriving', () => {
-		// The whole gesture on one wire: an ambient tracker turned self-logged
-		// with an empty unit box and an empty goal box. Three nullable fields, one
-		// save — and the `source` that explains all three travelling beside them,
-		// because nothing infers any of it from anything else.
+		// The whole gesture on one wire: an ambient tracker turned self-logged with
+		// an empty unit box and an empty goal box. Three nullable fields and the
+		// `source` that explains all three, because nothing is inferred downstream.
 		const patch = trackerUpdatePayload(
 			form({ source: 'manual', signal: SIGNAL, unit: '', target: null })
 		);
@@ -232,13 +219,10 @@ describe('the ambient signal', () => {
 	});
 });
 
-// ── The unit ────────────────────────────────────────────────────────────────
-//
 // Not a caption. `sameUnit` matches a comparison's members by it, so a word left
 // standing after somebody emptied the box changes who is measured against whose
-// goal: a tracker that explicitly names a DIFFERENT unit from the comparison's
-// gets no shared default (`memberCriterion` rule 3), while one that names
-// nothing is compatible with everybody.
+// goal: a tracker naming a DIFFERENT unit from the comparison's gets no shared
+// default (`memberCriterion` rule 3), one naming nothing suits everybody.
 describe('the unit', () => {
 	it('is the typed one for a self-logged tracker, trimmed, and absent when blank', () => {
 		expect(trackerCreatePayload(form({ source: 'manual', unit: '  cups ' })).unit).toBe('cups');
@@ -261,8 +245,7 @@ describe('the unit', () => {
 	});
 
 	it('is REMOVED when the box is emptied — not left standing as unchanged', () => {
-		// The headline: `undefined` means "unchanged" under the update's merge
-		// semantics, so the old word used to survive every attempt to delete it.
+		// `undefined` means "unchanged" under the update's merge semantics.
 		expect(trackerUpdatePayload(form({ source: 'manual', unit: '' })).unit).toBeNull();
 		expect(trackerUpdatePayload(form({ source: 'manual', unit: '   ' })).unit).toBeNull();
 	});
@@ -310,14 +293,10 @@ describe('the unit', () => {
 	});
 });
 
-// ── The fold ────────────────────────────────────────────────────────────────
-//
 // An ambient tracker stores what the FOLD produced, not what one source counts,
-// so the signal's own unit only survives the folds that leave the quantity
-// alone. Every case here turns on the SPEC's `aggregate` — the one the editor
-// saves and a reader reads back — and never on the picker's chips, which is the
-// half that used to be missing: the editor knew not to LABEL a "How many" in
-// minutes and saved it in minutes anyway.
+// so the signal's own unit only survives the folds that leave the quantity alone.
+// Every case here turns on the SPEC's `aggregate` — the one the editor saves and
+// a reader reads back — never on the picker's chips.
 describe('a fold that changes what the number means', () => {
 	/** An ambient tracker under one fold, with a stale 'cups' left in the box. */
 	const folded = (aggregate: TrackerAggregate) =>
@@ -344,11 +323,9 @@ describe('a fold that changes what the number means', () => {
 	});
 
 	it('REMOVES the old word on an update rather than leaving it standing', () => {
-		// The gesture is "I switched this tracker to How many". Under the update's
-		// merge semantics an `undefined` reads as "I didn't touch this", so the old
-		// word would go on standing beside a count of shows — and `sameUnit` would
-		// go on excluding this tracker from the shared goal of every comparison
-		// that counts minutes.
+		// An `undefined` reads as "I didn't touch this", so the old word would stand
+		// beside a count of shows, and `sameUnit` would go on excluding this tracker
+		// from the shared goal of every comparison that counts minutes.
 		expect(trackerUpdatePayload(folded('any'), 'min').unit).toBeNull();
 		expect(trackerUpdatePayload(folded('distinct'), 'min').unit).toBeNull();
 		expect(trackerUpdatePayload(folded('max'), 'min').unit).toBe('min');
@@ -384,10 +361,8 @@ describe('a fold that changes what the number means', () => {
 		// A scan rather than a behaviour, for the same reason the todo editor scans
 		// its own source: this package has no component-rendering harness (every
 		// test here is pure logic, no DOM), and the way this regresses is somebody
-		// re-inlining the list of unit-changing folds beside the label. That
-		// duplicate spelling is exactly how the label and the SAVED unit came to
-		// disagree — the editor already refused to print "min" over a "How many"
-		// while sending "min" to the server.
+		// re-inlining the list of unit-changing folds beside the label — the
+		// duplicate spelling that lets the label and the SAVED unit disagree.
 		const src = readFileSync('src/lib/impl/heatmap/config.svelte', 'utf8');
 		expect(src).toMatch(/foldKeepsUnit\(effectiveFold\)/);
 		expect(src).not.toMatch(/===\s*'(any|distinct)'/);

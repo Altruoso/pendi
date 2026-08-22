@@ -4,26 +4,21 @@
  *
  * A `window` block never wears a clock: a start time alone is enough to turn a
  * leisure thing into an errand and spend the enjoyment it exists for (Tonietto &
- * Malkoc 2016, Study 4; docs/WELLBEING_EVIDENCE.md §4.2). It gets a home in the
- * day and a rough length instead, and the surface holds the person to neither
- * end of it.
+ * Malkoc 2016, Study 4; docs/WELLBEING_EVIDENCE.md §4.2). It gets a home in the day
+ * and a rough length instead.
  *
- * **Why this is a reader over the whole day and not a per-block helper.** The
- * phrase comes from the MIDPOINT of the widened span, and `windowFor` rounds
- * that span outwards to a 30-minute grain — asymmetrically, since it floors the
- * low edge and ceils the high one. So the same block labelled with bounds and
- * without them can land on different sides of a part-of-day boundary: a
- * 07:30–07:50 block inside a container that starts at 07:30 reads "morning"
- * when the container clamps it and "early morning" when nothing does. The
- * timeline (`@pendi/ui/day-timeline`) clamps, via the same `resolveContainment`
- * used here, so a tile that skipped the bounds would quietly contradict the
- * surface it is a doorway into.
+ * A READER OVER THE WHOLE DAY, not a per-block helper, because the phrase comes
+ * from the MIDPOINT of the widened span and `windowFor` rounds outwards
+ * asymmetrically (floors the low edge, ceils the high one). The same block can
+ * therefore land on either side of a part-of-day boundary depending on whether its
+ * container clamps it: 07:30–07:50 inside a container starting at 07:30 is
+ * "morning" clamped and "early morning" unclamped. The timeline
+ * (`@pendi/ui/day-timeline`) clamps, through the same `resolveContainment`.
  *
- * The one residual difference is deliberate: the timeline also clips to its own
- * VISIBLE window, which the user can expand and collapse. That is view state a
- * tile has no access to and no business inventing, and it can only tighten a
- * halo at the very edges of the day, never move a block into a different
- * container. The day's own extent stands in for it here.
+ * One residual difference is deliberate: the timeline also clips to its own VISIBLE
+ * window, which is view state a tile cannot see. It only ever tightens a halo at the
+ * edges of the day, never moves a block into another container, so the day's own
+ * extent stands in for it.
  *
  * Pure and framework-free so the rule is unit-testable without a DOM.
  */
@@ -32,9 +27,8 @@ import { resolveContainment, type Span } from '@pendi/ui/containment';
 import { resolvePrecision, windowFor, windowLabel, partOfDay } from '@pendi/ui/precision';
 
 /** Minutes-of-day of a block's wall-clock ISO. The engine writes every block as
- *  `date + clock` (`isoAt`), wrapping a past-midnight time back onto the SAME
- *  date, so the date part carries no ordering information and the minutes are
- *  the only honest key. */
+ *  `date + clock` (`isoAt`), wrapping a past-midnight time back onto the SAME date,
+ *  so the date part carries no ordering and the minutes are the only honest key. */
 export const minOfISO = (iso: string): number =>
 	Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
 
@@ -67,10 +61,8 @@ export interface RoughReader {
 	where: (b: PlanBlock) => string;
 }
 
-/**
- * Build a reader for one day's blocks. Containment is resolved once for the
- * whole set, so every lookup is a map read.
- */
+/** Build a reader for one day's blocks. Containment is resolved once for the whole
+ *  set, so every lookup is a map read. */
 export function roughReader(blocks: PlanBlock[]): RoughReader {
 	const spans = blocks.map(spanOfBlock);
 	const day = dayBounds(blocks);

@@ -119,9 +119,9 @@ describe('windowFor', () => {
 	});
 
 	it('never cuts a window short of a block that runs past midnight', () => {
-		// The engine's currency for a late night is unfolded minutes (23:20 →
-		// 01:00 is 1400 → 1500). A hardcoded 1440 ceiling used to hand back a
-		// window that did not even cover the block.
+		// The engine's currency for a late night is UNFOLDED minutes (23:20 → 01:00
+		// is 1400 → 1500), so a hardcoded 1440 ceiling hands back a window that does
+		// not even cover the block.
 		const w = windowFor({ start: 1400, end: 1500 });
 		expect(w.start).toBeLessThanOrEqual(1400);
 		expect(w.end).toBeGreaterThanOrEqual(1500);

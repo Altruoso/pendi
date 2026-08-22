@@ -1,26 +1,20 @@
 /**
- * The gallery's measurement probe — ONE implementation, shared by the dev
- * gallery (`src/routes/+page.svelte`) and the audit harness
- * (`scripts/widget-audit.mjs`).
+ * The gallery's measurement probe — ONE implementation, shared by the dev gallery
+ * (`src/routes/+page.svelte`) and the audit harness (`scripts/widget-audit.mjs`),
+ * which reads it off `window` (see `GALLERY_BRIDGE`) rather than re-implementing
+ * it. Two probes that disagree is worse than no probe.
  *
- * DEV-ONLY. It lives under `lib/dev/` so `svelte-check` type-checks it, but
+ * DEV-ONLY: it lives under `lib/dev/` so `svelte-check` type-checks it, and
  * `package.json`'s `files` excludes `dist/dev/**` so it never ships.
  *
- * The harness deliberately does NOT re-implement any of this. Two probes that
- * disagree is worse than no probe: the wave's eleven tracks and their reviewers
- * are going to trust whichever one is in front of them, and a harness that says
- * "clean" where the gallery says "clipped" makes both worthless. The gallery
- * publishes this on `window` (see `GALLERY_BRIDGE`) and the script reads it.
+ * It measures BOTH failure modes, because rule 6 ("fill the box") is as binding
+ * as rule 1 ("nothing clips"):
  *
- * It measures BOTH failure modes, because they are opposite errors and rule 3
- * ("fill the box") is as binding as rule 1 ("nothing clips"):
- *
- *  - OVERRUN — something's scroll size exceeds its client box. Red when the
- *    overflow is hidden (content is genuinely lost), amber when it scrolls
- *    (legitimate only for an unbounded list that already shows its top rows).
- *  - UNDERFILL — the painted content occupies less than {@link UNDERFILL_MIN}
- *    of the cell. The overrun probe is completely blind to this: a widget that
- *    renders one number in a 300 × 300 iPad-mini tile scans perfectly clean.
+ *  - OVERRUN — a scroll size exceeding a client box. Red when the overflow is
+ *    hidden (content is lost), amber when it scrolls.
+ *  - UNDERFILL — painted content under {@link UNDERFILL_MIN} of the cell. The
+ *    overrun probe is completely blind to this: one number in a 300 × 300
+ *    iPad-mini tile scans perfectly clean.
  */
 
 /** What a widget's cell is doing wrong, if anything. */
@@ -37,29 +31,24 @@ export interface CellProbe {
 	underfilled: boolean;
 	/**
 	 * Tallest ink-free horizontal band ÷ cell height, 0–1 — the void INSIDE a
-	 * layout, which {@link fill} cannot see (a bounding box is saturated by any
-	 * two edge-pinned groups, so `justify-between` scores 100% around a hole).
+	 * layout, which {@link fill} cannot see (a bounding box is saturated by any two
+	 * edge-pinned groups, so `justify-between` scores 100% around a hole).
 	 *
-	 * Reported, not yet enforced: it landed mid-wave, and failing tracks on a
-	 * criterion they were not given would be its own kind of unfair. Treat a
-	 * value over ~0.4 as rule 3's "dead 40%" and worth a look.
+	 * REPORTED, NOT ENFORCED. Treat a value over ~0.4 as rule 6's "dead 40%".
 	 */
 	deadBand: number;
 }
 
 /**
- * The share of its cell a tile's content has to REACH before it counts as
- * filling it (see {@link CellProbe.fill}).
+ * The share of its cell a tile's content has to REACH before it counts as filling
+ * it (see {@link CellProbe.fill}).
  *
- * 0.55 is deliberately forgiving. The shell's own frame costs a border and
- * 6–16 px of padding a side, which is already 10–25% of a 124 px tile before a
- * single glyph is drawn, so a layout that owns its whole body scores ~0.75–0.9
- * and a header-plus-list one scores higher still. What it does flag is the
- * failure that is rule 1's mirror image and just as binding — "a layout leaving
- * a dead 40% is as wrong as one that clips": a number bottom-aligned in a
- * 143 px body, or a `micro` branch shown in a 300 px iPad-mini tile.
+ * 0.55 is deliberately forgiving: the shell's frame alone costs 10–25% of a
+ * 124 px tile before a glyph is drawn, so a layout that owns its whole body
+ * scores ~0.75–0.9. What it flags is a `micro` branch shown in a 300 px tile, or
+ * a number bottom-aligned in a 143 px body.
  *
- * The fix is essentially always the same: let the content block own the height
+ * The fix is nearly always the same: let the content block own the height
  * (`flex-1`) and centre INSIDE it, rather than hugging its own content and
  * pinning that lump to one edge.
  */
@@ -146,10 +135,9 @@ function scanOverrun(root: HTMLElement): { clipped: boolean; scrolls: boolean } 
 			scrolls = true;
 			continue;
 		}
-		// `visible` does not clip — the content paints outside its box and is
-		// caught (or not) by whichever ancestor actually hides overflow, which
-		// this walk will reach on its own. Flagging it here just reports the
-		// ascender of a `leading-none` heading as a bug.
+		// `visible` does not clip — whichever ancestor actually hides overflow is
+		// reached by this walk on its own. Flagging it here reports the ascender of
+		// a `leading-none` heading as a bug.
 		if (!modes.includes('hidden') && !modes.includes('clip')) continue;
 		// Deliberate truncation is the RULE, not a defect: an ellipsis or a line
 		// clamp is content the design CHOSE to cut, and it says so on screen.
@@ -161,25 +149,13 @@ function scanOverrun(root: HTMLElement): { clipped: boolean; scrolls: boolean } 
 }
 
 /**
- * How much of the cell the content REACHES, 0–1: the bounding box of everything
- * the tile actually paints, over the cell's own area.
+ * Every painted leaf's rect, clipped to the cell — the one definition of "ink" on
+ * this page. Both {@link scanReach} and {@link scanDeadBand} read it, so the two
+ * metrics can never disagree about what counts as content.
  *
- * Reach, not coverage. The failure rule 3 names is "a layout leaving a dead
- * 40%" — content huddled in one corner of a box it was given all of — and that
- * is a question about where the content's edges are, not about how many pixels
- * are ink. Coverage would flag every legitimate tile (text is mostly gaps); a
- * bounding box flags the tile that bottom-aligns a number in a 143 px body and
- * passes the one that lets its text block own the height and centre inside it.
- *
- * LEAVES only — an element with no element children (a text run, an icon, a
- * rule, an `<img>`). A `size-full` wrapper would otherwise buy 100% for
- * whatever it contains, which is exactly the layout this is looking for.
- */
-/**
- * Every painted leaf's rect, clipped to the cell — the one definition of "ink"
- * on this page. Both {@link scanReach} and {@link scanDeadBand} read it, so the
- * two metrics can never disagree about what counts as content (a spacer, an
- * `<svg>`'s internals, a transparent wrapper).
+ * LEAVES only — an element with no element children. A `size-full` wrapper would
+ * otherwise buy 100% of the reach for whatever it contains, which is exactly the
+ * layout this is looking for.
  */
 function leafRects(
 	root: HTMLElement,
@@ -219,6 +195,15 @@ function leafRects(
 	return out;
 }
 
+/**
+ * How much of the cell the content REACHES, 0–1: the bounding box of everything
+ * the tile paints, over the cell's own area.
+ *
+ * REACH, NOT COVERAGE. The failure rule 6 names is content huddled in one corner
+ * of a box it was given all of, which is a question about where the edges are and
+ * not how many pixels are ink — coverage would flag every legitimate tile, since
+ * text is mostly gaps.
+ */
 function scanReach(root: HTMLElement): number {
 	const cell = root.getBoundingClientRect();
 	if (!(cell.width > 0) || !(cell.height > 0)) return 0;
@@ -237,24 +222,19 @@ function scanReach(root: HTMLElement): number {
 }
 
 /**
- * The tallest horizontal band of the cell with no ink in it, as a fraction of
- * the cell's height.
+ * The tallest horizontal band of the cell with no ink in it, as a fraction of the
+ * cell's height.
  *
- * {@link scanReach} is structurally blind to this, and the blindness has a
- * name: it takes the UNION bounding box of the leaves, so a layout that pins
- * one group to the top and another to the bottom saturates it by construction —
- * 100% reach with a hole down the middle you could park a second widget in.
- * `justify-between` over two `shrink-0` groups produces exactly that shape, and
- * it is the single most natural way to write a tile, so this is not an exotic
- * case.
+ * {@link scanReach} is STRUCTURALLY blind to this: it takes the UNION bounding
+ * box of the leaves, so a layout pinning one group to the top and another to the
+ * bottom saturates it by construction — 100% reach with a hole down the middle.
+ * `justify-between` over two `shrink-0` groups is exactly that shape and the most
+ * natural way to write a tile. Reach asks whether the content's edges reach the
+ * box's; this asks whether there is a void inside it, and rule 6 needs both.
  *
- * Reach answers "do the edges of the content reach the edges of the box";
- * this answers "is there a void inside it". Rule 3 needs both — one gap of 40%
- * is the failure it names, whether or not something sits below the gap.
- *
- * Vertical only, deliberately: the cells are short and wide far more often than
- * tall and narrow, and a horizontal void between two columns usually reads as
- * deliberate spacing rather than as a dead band.
+ * VERTICAL ONLY: the cells are short and wide far more often than tall and
+ * narrow, and a horizontal void between two columns usually reads as deliberate
+ * spacing.
  */
 function scanDeadBand(root: HTMLElement): number {
 	const cell = root.getBoundingClientRect();

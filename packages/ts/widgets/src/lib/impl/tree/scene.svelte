@@ -30,14 +30,11 @@
 		 *  DIRECTORY, and never a stamped one — the epoch goes on `assetVersion`. */
 		textureBaseUrl: string;
 		/** The static-asset cache epoch (`ctx.assetVersion`), passed as the NUMBER it
-		 *  is rather than pre-applied to `textureBaseUrl`: a query parameter belongs
-		 *  on the finished FILE url, which is what this scene composes. A base stamped
-		 *  on top of this prop is no longer fatal — the file is spliced in ahead of the
-		 *  query — but it comes back double-stamped (`…/bark_color2.jpg?v=3&v=3`), a
-		 *  second cache key for the same bytes. It WAS fatal: the scene used to append the file
-		 *  after the base's `?`, requesting `/florasynth/textures/?v=3/bark_color2.jpg`
-		 *  — the bare directory, 403 in production. Undefined until an admin has ever
-		 *  bumped the epoch; the urls are bare until then. */
+		 *  is rather than pre-applied to `textureBaseUrl`: a query parameter belongs on
+		 *  the finished FILE url, which is what this scene composes. A base stamped on
+		 *  top of this prop comes back double-stamped (`…/bark_color2.jpg?v=3&v=3`), a
+		 *  second cache key for the same bytes. Undefined until an admin has ever
+		 *  bumped the epoch, and the urls are bare until then. */
 		assetVersion?: number;
 		/** Hand the camera to OrbitControls (drag/pinch/keys to look around). */
 		interactive?: boolean;
@@ -81,25 +78,23 @@
 
 	const { invalidate, dom, scene } = useThrelte();
 
-	// Per-scene texture cache; re-render once each texture lands. It lives in
-	// textures.ts (keyed by the resolved url, so a late epoch is a miss and the
-	// miss is the re-fetch) and takes the loader as a callback, which is what lets
-	// a test assert the urls this scene really requests.
+	// Keyed by the resolved url, so a late epoch is a miss and the miss is the
+	// re-fetch. The loader is a callback so a test can assert the urls this scene
+	// really requests.
 	const textures = createTextureCache<THREE.Texture>((url, srgb) => {
 		const t = new THREE.TextureLoader().load(url, () => invalidate());
 		if (srgb) t.colorSpace = THREE.SRGBColorSpace;
 		t.anisotropy = 4;
 		return t;
 	});
-	// Reading both props HERE, on every call, is deliberate: `tex` runs inside
-	// `$derived.by`, so this is what makes barkMat/foliage depend on the base and
-	// the epoch. The old shape read them only on a cache miss, so a material built
-	// from a cached texture tracked neither and could never rebuild.
+	// Both props are read HERE, on EVERY call: `tex` runs inside `$derived.by`, so
+	// this is what makes the materials depend on the base and the epoch. Read them
+	// only on a cache miss and a material built from a cached texture tracks
+	// neither, and can never rebuild.
 	function tex(file: string, srgb: boolean): THREE.Texture {
 		return textures.get({ base: textureBaseUrl, file, version: assetVersion, srgb });
 	}
 
-	// Branch geometry — rebuilt only when the baked stage changes (tap-to-water).
 	const geometry = $derived(buildBranchGeometry(stage));
 
 	const barkMat = $derived.by(() => {
@@ -134,11 +129,10 @@
 		return mesh;
 	});
 
-	// Framing: distance from the bounding sphere (headroom baked into radius), but
-	// the focus point is a STABLE, deterministic spot — horizontally centered on the
-	// tree's extent, at a fixed fraction of its height — not the bounding-sphere
-	// center, which drifts with branch asymmetry and would re-aim the camera at a
-	// different spot each time the tree re-mounts (e.g. after a studio round-trip).
+	// Distance comes off the bounding sphere, but the focus point is a STABLE,
+	// deterministic spot — horizontally centred on the tree's extent, at a fixed
+	// fraction of its height. The bounding-sphere centre drifts with branch
+	// asymmetry, which re-aims the camera every time the tree re-mounts.
 	const sphere = $derived(geometry.boundingSphere ?? new THREE.Sphere(new THREE.Vector3(), 1));
 	const frameRadius = $derived(sphere.radius * 1.3);
 	const dist = $derived(frameRadius / Math.sin((42 * Math.PI) / 180 / 2));
@@ -158,8 +152,6 @@
 	]);
 	const sun = $derived(lightPosition(spec.lightAngleDeg, frameRadius));
 
-	// Environment: a gradient sky dome (drawn as a background — no depth) and a
-	// ground disc at the tree's base. Both come from editable presets (tree-env.ts).
 	const skyP = $derived(skyPreset(sky));
 	const groundP = $derived(groundPreset(ground));
 	const groundY = $derived(geometry.boundingBox ? geometry.boundingBox.min.y : 0);
@@ -180,9 +172,8 @@
 	});
 	$effect(() => () => skyMat.dispose());
 
-	// A Poly Haven HDRI, when chosen, becomes the equirect sky + image-based light:
-	// it owns scene.background (so the gradient dome is hidden) and scene.environment
-	// (ambient tint on the tree). Clearing it returns to the gradient dome.
+	// A chosen HDRI owns `scene.background` (hiding the gradient dome) and
+	// `scene.environment` (the ambient tint on the tree).
 	function clearSky() {
 		const bg = scene.background as THREE.Texture | null;
 		if (bg && bg.isTexture) bg.dispose();
@@ -190,9 +181,9 @@
 		scene.environment = null;
 		invalidate();
 	}
-	// Guard on the URL so this only (re)loads when the HDRI actually changes. A
-	// config change from watering re-fires the effect with the SAME url; without
-	// the guard its cleanup would null scene.background every tap → a sky flash.
+	// Guarded on the URL, because a config change from watering re-fires this effect
+	// with the SAME url and its cleanup would null `scene.background` every tap — a
+	// sky flash on every watering.
 	let appliedHdrUrl: string | null | undefined = undefined;
 	$effect(() => {
 		const url = skyHdrUrl ?? null;
@@ -220,16 +211,15 @@
 			undefined,
 			() => {} // load failed (offline / CORS) → keep the gradient dome
 		);
-		// Only cancel the in-flight load on re-run; never null the background here
-		// (that's what caused the flash). The unmount cleanup below releases it.
+		// Cancel the in-flight load on re-run, but never null the background here —
+		// that is the flash. The unmount cleanup below releases it.
 		return () => {
 			cancelled = true;
 		};
 	});
 	$effect(() => () => clearSky());
 
-	// A Poly Haven PBR diffuse for the ground disc, tiled across it. null → the flat
-	// preset colour. URL-guarded for the same reason (no reload / flash on watering).
+	// `null` is the flat preset colour. URL-guarded for the reason above.
 	let groundTex = $state<THREE.Texture | null>(null);
 	let appliedGroundUrl: string | null | undefined = undefined;
 	$effect(() => {
@@ -252,10 +242,8 @@
 	});
 	$effect(() => () => groundTex?.dispose());
 
-	// Watering rain: a short burst of droplets falling through the tree's own space
-	// (so it falls in perspective). `rainKey` ticking up starts a burst; between
-	// bursts the points are unmounted, so it costs nothing. A soft round sprite
-	// makes the drops read as water, not blocky squares.
+	// The burst falls through the tree's OWN space, so it falls in perspective.
+	// Between bursts the points are unmounted, so it costs nothing.
 	const RAIN_COUNT = 320;
 	const RAIN_DURATION = 1.7; // seconds
 	const dropTex = makeDropTexture();
@@ -268,8 +256,7 @@
 		opacity: 0,
 		depthWrite: false
 	});
-	// Scale the drops with the tree so they read clearly at any size (the old fixed
-	// 0.08 was invisible on a grown tree).
+	// Scaled with the tree: a fixed drop size is invisible on a grown one.
 	$effect(() => {
 		rainMat.size = Math.max(0.22, frameRadius * 0.09);
 	});

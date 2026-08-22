@@ -107,7 +107,6 @@
 
 	const hhmm = (min: number): string => fmtClock(Math.floor(min / 60) % 24, min % 60, hour12);
 
-	// ── The tree ─────────────────────────────────────────────────────────────
 	const containment = $derived(
 		resolveContainment(
 			nodes.map((n) => ({
@@ -255,7 +254,6 @@
 		return `${row.title}, ${row.kids.length === 1 ? '1 thing' : `${row.kids.length} things`} inside`;
 	});
 
-	// ── Axis ticks: one collision-free strip per row ─────────────────────────
 	const TICK_STEPS = [15, 30, 60, 120, 180, 360, 720];
 	function ticksFor(span: { start: number; end: number }, widthPx: number) {
 		const dur = Math.max(1, span.end - span.start);
@@ -271,7 +269,6 @@
 		return Math.max(1, ...kids.map((i) => places[i]?.cols ?? 1));
 	}
 
-	// ── Hold-to-engage drag ──────────────────────────────────────────────────
 	// Same discipline as day-timeline: the track is wide and scrollable, so an
 	// immediate drag would hijack every swipe. Hold still ~350ms to pick a bar
 	// up; move first and the browser keeps the gesture. A tap still descends.
