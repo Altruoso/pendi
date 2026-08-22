@@ -1,8 +1,7 @@
 <script lang="ts">
-	// A rendered custom emoji / sticker in a message. When it's someone else's
-	// emoji you don't already have, clicking it opens a small popover to quick-add
-	// it to your library — as an emoji OR a sticker (same art, your choice). Your
-	// own emoji (and ones already in your library) render as a plain image.
+	// A rendered custom emoji / sticker in a message. Somebody else's, and not
+	// already yours, is tappable to add to your library as either an emoji or a
+	// sticker — same art, your choice. Everything else is a plain image.
 	import * as Popover from '@pendi/ui/popover';
 	import Loader from '@pendi/ui/loader';
 	import { Button } from '@pendi/ui/button';
@@ -38,7 +37,6 @@
 	let saving = $state(false);
 	let saved = $state(false);
 
-	// Don't offer to add what's already in the viewer's own library.
 	const have = $derived(emojiCatalog.self().map.has(shortcode));
 	const canAdd = $derived(addable && !have && !saved);
 

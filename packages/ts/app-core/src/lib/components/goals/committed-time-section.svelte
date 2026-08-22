@@ -1,38 +1,19 @@
 <script lang="ts">
 	/**
-	 * Life › You › Your world — "What your committed time goes to".
+	 * Life › You › Your world — "What your committed time goes to". The middle
+	 * layer of the timeline, between "a nine-hour workday" and "the task I am
+	 * doing at 11am": it only SUBDIVIDES hours already committed, and its days can
+	 * narrow the commitment's own but never widen them (docs/PROJECTS.md). Where
+	 * this and a project's own daily time describe the same project, this is the
+	 * finer statement and wins on the days it covers.
 	 *
-	 * The middle layer of the timeline, between "a nine-hour workday" and "the
-	 * task I am doing at 11am". A person has already given those hours; this is
-	 * where they say what happens inside them.
+	 * **Declared, persisted and editable, but not yet read by the fill.**
+	 * `capacityFill` does not act on a split (docs/PROJECTS.md, "Time slices"), so
+	 * no surface here promises a mechanism — someone who declares one and watches
+	 * nothing change has been misled by our silence rather than by a bug.
 	 *
-	 * **Net-zero on the calendar by construction.** Nothing declared here invents
-	 * an evening hour for work someone is already sitting in a building for: it
-	 * only subdivides time they already committed, and the days it runs can narrow
-	 * the commitment's own days but never widen them (docs/PROJECTS.md).
-	 *
-	 * Where this and a project's own daily time describe the same project, **this
-	 * is the finer statement and wins on the days it covers** — so the form says
-	 * that out loud rather than letting someone set two numbers and wonder which
-	 * one the plan used.
-	 *
-	 * **NOT IMPLEMENTED in the fill, and the interface says so.** Splits are
-	 * declared, persisted and editable here, but `capacityFill` does not read one
-	 * yet (docs/PROJECTS.md, "Time slices"). Every present-tense promise that the
-	 * plan follows these was removed and replaced with one quiet `Notice`: someone
-	 * who declares a split and watches nothing change has been misled by our
-	 * silence, not by a bug. Same standing, and the same treatment, as cadences.
-	 *
-	 * The `Notice` sits ABOVE the empty/populated branch, and the modal's own
-	 * description promises no mechanism either — because the failure mode worth
-	 * avoiding is not an unqualified list, it is an unqualified FORM. Guarding
-	 * only the list left a first-run person reading the invitation and filling
-	 * the fields with no caveat anywhere, meeting the retraction only after they
-	 * had already spent the effort. Promise at the point of commitment and
-	 * correction afterwards is the worst of the available orders.
-	 *
-	 * The internal words for all of this ("slice", "container", "target") appear
-	 * nowhere in the interface.
+	 * The internal words ("slice", "container", "target") appear nowhere in the
+	 * interface.
 	 */
 	import type { OnboardingProfile, TimeSlice, TimeSliceTarget } from '@pendi/types';
 	import { formatDuration, NatureTag, Weekday } from '@pendi/types';
@@ -90,9 +71,8 @@
 		}
 	}
 
-	/** Only commitments are offered as somewhere to split: a pursuit can hold one
-	 *  too, but a pursuit's time is already what it is for, so the question only
-	 *  reads as a question on committed hours. */
+	/** Only commitments are offered as somewhere to split. A pursuit can hold one
+	 *  too, but a pursuit's time is already what it is for. */
 	const mine = $derived(
 		slices
 			.filter((s) => !s.archived && s.container.kind === 'commitment')
@@ -107,26 +87,20 @@
 	/** Never raw day codes in front of a person. */
 	const sayDays = (days: readonly string[]) => days.map((d) => DAY_LABEL[d] ?? d).join(', ');
 
-	/** Whose time this is, and what character it has.
-	 *
-	 *  The container is the default, NOT a literal `obligation`. A commitment can
-	 *  be social and leisure as well as owed (the weekly team dinner, a standing
-	 *  volunteer shift), and stamping a split inside one as bare `obligation`
-	 *  would throw away tags the person themselves declared. That is not a
-	 *  harmless simplification: `obligation` is the single tag that satisfies
-	 *  `mayShowTally`, so an invented one is a key to a counter nobody agreed to.
-	 *  Inherited here and editable below, exactly as the type describes. */
+	/** The CONTAINER's tags are the default, not a literal `obligation`: a
+	 *  commitment can be social or leisure as well as owed, and `obligation` is
+	 *  the single tag that satisfies `mayShowTally` — inventing one hands out a
+	 *  key to a counter nobody agreed to. */
 	const naturesOfCommitment = (id: string): NatureTag[] => {
 		const declared = commitmentById.get(id)?.natures;
 		return declared?.length ? [...declared] : ['obligation'];
 	};
 
 	const ALL_DAYS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'] as const;
-	/** Labels are the type's own comments in plain English. `obligation` is
-	 *  deliberately NOT "owed to someone": the type says "owed — to self, career,
-	 *  family", and someone who owes it to themselves would read the narrower
-	 *  label as not applying and untick it — losing the one tag that drives the
-	 *  obligated-budget ceiling. */
+	/** `obligation` is deliberately NOT labelled "owed to someone": the type means
+	 *  owed to self, career or family too, and someone who owes it to themselves
+	 *  would read the narrower label as not applying and untick the one tag that
+	 *  drives the obligated-budget ceiling. */
 	const NATURES: { v: NatureTag; l: string }[] = [
 		{ v: 'obligation', l: 'Owed, even to yourself' },
 		{ v: 'personal', l: 'For me' },
@@ -134,43 +108,29 @@
 		{ v: 'leisure', l: 'Restorative' }
 	];
 
-	// ── The form ────────────────────────────────────────────────────────────
 	let editorOpen = $state(false);
 	let editing = $state<TimeSlice | null>(null);
 	let confirmRow = $state<TimeSlice | null>(null);
 	let confirmOpen = $state(false);
 
 	/**
-	 * The form's own flat schema.
-	 *
-	 * `CreateTimeSliceRequest`/`UpdateTimeSliceRequest` are the contract this
-	 * form and the LLM tool both have to speak, and its `target` is a
-	 * discriminated union — a shape no set of flat controls can bind to. So the
-	 * controls are collected flatly here and the union is assembled on submit by
-	 * `sliceBody` (the `hangout-form` pattern), with every bound taken from the
-	 * request — the name's read straight off it — so the server can refuse
-	 * nothing the field did not already say.
-	 *
-	 * What this replaces is a `valid` derived driving a disabled button: an empty
-	 * name, or a project arm with no project, left the only control in the form
-	 * dead and unexplained. The comment above `$effect` records where that ends
-	 * up — "the save was correctly rejected by the server and no control in the
-	 * form could undo it".
+	 * The form's own FLAT schema. `Create`/`UpdateTimeSliceRequest` — the contract
+	 * this form and the LLM tool both speak — carries a discriminated `target`, a
+	 * shape no set of flat controls can bind to, so the controls are collected
+	 * flatly here and `sliceBody` assembles the union on submit (the
+	 * `hangout-form` pattern). Every bound is read off the request rather than
+	 * restated, so the server can refuse nothing a field did not already say.
 	 */
 	const SliceForm = z
 		.object({
 			inside: z.string().min(1, 'Pick which commitment this time comes out of.'),
 			for: z.enum(['open', 'project']),
-			// Bounded by the schema rather than by a `maxlength` on the input: an
-			// attribute silently cuts a pasted name off and says nothing, which is
-			// the same quiet discarding this sweep exists to remove. The ceiling is
-			// read off `TimeSliceTarget` in `time-slice-payload`, never restated.
+			// Bounded by the schema rather than by a `maxlength` on the input, which
+			// would cut a pasted name off and say nothing.
 			label: SliceLabelField,
 			project: z.string(),
-			// Bounds AND their sentences in `time-slice-payload`, where a test can
-			// read them — including the whole-minutes one. `Stepper`'s clamp is pure
-			// min/max and rounds nothing, so a typed `37.5` reaches this schema on
-			// every path there is, blurred or not.
+			// `Stepper`'s clamp is pure min/max and rounds nothing, so a typed `37.5`
+			// reaches this schema on every path there is, blurred or not.
 			minutesPerDay: MinutesPerDayField,
 			days: z.array(Weekday),
 			natures: z.array(NatureTag)
@@ -215,11 +175,11 @@
 			const target = editing;
 			const days = sliceDays(d.days, target != null);
 			try {
-				// Split, rather than one body handed to both calls, so the compiler is
-				// what proves `null` never reaches CREATE (whose `days` is not nullable —
+				// Split, rather than one body handed to both calls, so the COMPILER
+				// proves `null` never reaches create (whose `days` is not nullable —
 				// there is nothing there to erase). `!== undefined` and never
-				// truthiness: `null` IS the payload that clears the day narrowing, and a
-				// truthy check would drop it on the floor and make the clear a no-op.
+				// truthiness: `null` IS the payload that clears the day narrowing, so a
+				// truthy check would silently make the clear a no-op.
 				if (target) {
 					await api.updateTimeSlice(target.id, {
 						...sliceBody(d),
@@ -231,8 +191,6 @@
 				editorOpen = false;
 				await load();
 			} catch (e) {
-				// In the form, where the fields are, and carrying the server's own
-				// reason when it wrote one.
 				setError(f, errorMessage(e, "Couldn't save that just now."));
 			}
 		}
@@ -241,22 +199,17 @@
 
 	const insideLabel = $derived(commitmentById.get($formData.inside)?.label ?? 'Pick one');
 	const projectLabel = $derived(projectById.get($formData.project)?.title ?? 'Pick one');
-	/** The commitment's own days. Anything outside them cannot be chosen, because
-	 *  this narrows and never widens. */
+	/** The commitment's own days — the ceiling this narrows inside. */
 	const allowedDays = $derived(commitmentById.get($formData.inside)?.days ?? []);
-	/** No short-circuit on an empty container: a commitment with no days runs on
-	 *  no days, so there is nothing to narrow and every button must be dead —
-	 *  the old `allowedDays.length > 0` guard disabled nothing in exactly that
-	 *  case, which is the one where widening is easiest. */
+	/** No `allowedDays.length` short-circuit: a commitment with no days runs on no
+	 *  days, so there is nothing to narrow and every button must be dead — the one
+	 *  case where widening is easiest. */
 	const disabledDays = $derived(ALL_DAYS.filter((d) => !allowedDays.includes(d)));
 	/**
 	 * Reconcile the picked days against the container whenever it changes.
-	 *
 	 * `WeekdayPicker`'s `disabled` blocks TOGGLING, not selection, so a day left
-	 * over from a previous commitment stays selected and can no longer be turned
-	 * off. Editing a slice and switching `Inside` used to leave every day the new
-	 * commitment does not run selected-and-disabled: the save was correctly
-	 * rejected by the server and no control in the form could undo it.
+	 * over from a previous commitment stays selected with no control in the form
+	 * able to turn it off.
 	 */
 	$effect(() => {
 		const allowed = allowedDays;
@@ -267,20 +220,17 @@
 	});
 	/** Whose time it is follows the container until the person says otherwise.
 	 *
-	 *  Guarded by a DIRTY FLAG, not by "is this the original container?". The
-	 *  latter asked the wrong question: switching Inside A → B → A made the
-	 *  condition true again on the way back, so the reseed declined and the form
-	 *  kept B's tags while reading "Inside: A". The question the guard means to
-	 *  ask is whether the person has hand-edited these, which only the toggle
-	 *  knows, so only the toggle sets it.
+	 *  Guarded by a DIRTY FLAG rather than by "is this the original container?" —
+	 *  switching Inside A → B → A makes that condition true again on the way back,
+	 *  so the reseed declines and the form keeps B's tags while reading "Inside:
+	 *  A". Only the toggle knows about a hand-edit, so only the toggle sets it.
 	 *
-	 *  The write is skipped when it would change nothing, and that is load-bearing
-	 *  now that the container and the tags are two fields of ONE store: writing
-	 *  any part of `$formData` invalidates the read of `$formData.inside` above,
-	 *  so an unconditional assignment of a freshly-built array would re-run this
-	 *  effect forever. Comparing first makes it idempotent, which is what stops
-	 *  it. (The day reconciliation above is already idempotent by its length
-	 *  check, for the same reason.) */
+	 *  Skipping a write that would change nothing is load-bearing: the container
+	 *  and the tags are two fields of ONE store, so writing any part of
+	 *  `$formData` invalidates the read of `$formData.inside` above and an
+	 *  unconditional assignment re-runs this effect forever. (The day
+	 *  reconciliation above is idempotent by its length check, for the same
+	 *  reason.) */
 	let naturesTouched = $state(false);
 	$effect(() => {
 		const id = $formData.inside;
@@ -292,8 +242,8 @@
 			$formData.natures = next;
 		});
 	});
-	/** Said out loud in the form: this and the project's own daily time are the
-	 *  same number from two directions, and only one of them is used. */
+	/** This and the project's own daily time are the same number from two
+	 *  directions, and only one of them is ever used. */
 	const projectHasBudget = $derived(
 		$formData.for === 'project'
 			? (projectById.get($formData.project)?.dailyBudgetMin ?? null)
@@ -325,17 +275,11 @@
 				project: row.target.kind === 'project' ? row.target.id : '',
 				minutesPerDay: row.minutesPerDay,
 				days: row.days ? [...row.days] : [],
-				// A row carrying its own tags is a hand-edit made earlier, so the reseed
-				// must not overwrite it when the container changes. A row without them is
-				// still following its container, and should keep following.
-				//
-				// A CLEARED set (`[]` on the row) is not visibly distinguishable here:
-				// this reseeds from the container, so the chips light up again. That is
-				// the correct READING of `[]` — it does follow the container now — but
-				// it means the stored state and the never-overridden state look the
-				// same in the form. They behave the same too, so nothing is lost; what
-				// matters is that the save no longer silently keeps tags the person
-				// removed (see `sliceBody`).
+				// Tags on the row are an earlier hand-edit and the reseed must not
+				// overwrite them; a row without any is still following its container.
+				// A CLEARED set (`[]`) reseeds and so looks identical to a
+				// never-overridden one, which is the correct reading of `[]` and
+				// behaves the same either way.
 				natures: row.natures?.length ? [...row.natures] : naturesOfCommitment(row.container.id)
 			}
 		});
@@ -388,16 +332,9 @@
 			description="Add a commitment above and you can say what happens inside it."
 		/>
 	{:else}
-		<!-- ABOVE the empty/populated branch, not inside the populated one — which
-		     is where the sibling surface (recurring work) puts it, and the reason
-		     matters. Guarding only the list meant a first-run person met the
-		     invitation and the form with no caveat anywhere, and read the
-		     retraction only after they had already entered something. The promise
-		     at the moment of commitment and the correction afterwards is the worst
-		     of the available orders.
-		     Says what IS true before what is not: the record is kept and will be
-		     used, which is why spending a minute on it is worth it. "Kept here for
-		     now" alone is a shrug. -->
+		<!-- ABOVE the empty/populated branch, so a first-run person meets the
+		     caveat with the invitation rather than after already entering
+		     something. Says what IS true before what is not. -->
 		<Notice>
 			<p class="text-xs text-muted-foreground">
 				Saved, and yours to edit. Pendi does not divide your day by these yet, so nothing here is
@@ -452,10 +389,9 @@
 	description="A part of hours you have already given, not extra time on top of them."
 >
 	<form method="POST" use:enhance class="space-y-4">
-		<!-- Repeated inside the form on purpose. `+ Add` lives in the section's
-		     COLLAPSED header, so this modal can be opened without the shelf's own
-		     notice ever having been on screen — which is precisely the first-run
-		     path, and the one where reading it matters most. -->
+		<!-- Repeated on purpose: `+ Add` lives in the section's COLLAPSED header,
+		     so this modal opens on the first-run path without the shelf's own
+		     notice ever having been on screen. -->
 		<Notice>
 			<p class="text-xs text-muted-foreground">
 				Pendi does not divide your day by these yet, so nothing you set here is taking time from it.
@@ -555,10 +491,9 @@
 			</Form.Control>
 			<Form.FieldErrors />
 			{#if projectHasBudget != null && $formData.minutesPerDay != null}
-				<!-- Conditional, not present tense. Naming a winner is right — two
-				     numbers for the same thing is a real question a person will ask —
-				     but claiming one of them is in force today would be worse than
-				     saying nothing, because neither is read yet. -->
+				<!-- Conditional, never present tense: two numbers for one thing is a
+				     real question, but neither is read yet, so claiming one is in force
+				     today would be worse than saying nothing. -->
 				<p class="text-xs text-muted-foreground">
 					This project already asks for {formatDuration(projectHasBudget)} a day on its own. On the days
 					you pick below, the {formatDuration($formData.minutesPerDay)} you set here is the one that would
@@ -599,9 +534,9 @@
 
 		<div class="space-y-1">
 			<span class="text-xs text-muted-foreground">Which days (optional)</span>
-			<!-- Not `bind:`: the picker speaks plain day codes and the form field is
-			     `Weekday[]`, so the narrowing happens here rather than by widening
-			     the form's own type to `string[]`. -->
+			<!-- Not `bind:`: the picker speaks plain day codes, so the narrowing to
+			     `Weekday[]` happens here rather than by widening the form's own
+			     field to `string[]`. -->
 			<WeekdayPicker
 				value={$formData.days}
 				onValueChange={(v) => ($formData.days = v as Weekday[])}
@@ -624,9 +559,8 @@
 			<p class="text-sm font-medium text-destructive">{$errors._errors[0]}</p>
 		{/if}
 		<div class="flex justify-end">
-			<!-- Live except while saving. A missing name or project is answered with
-			     a sentence under the field it belongs to, never with a button that
-			     will not say what is wrong with it. -->
+			<!-- Live except while saving: a missing name or project is answered by a
+			     sentence under the field, never by a dead button. -->
 			<Form.Button disabled={$submitting}>{editing ? 'Save' : 'Add it'}</Form.Button>
 		</div>
 	</form>

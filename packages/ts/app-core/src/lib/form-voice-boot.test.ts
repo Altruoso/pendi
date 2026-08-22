@@ -6,21 +6,11 @@ import { initRuntime } from './runtime.js';
 import { CreateCircleForm, EMOJI_TOO_BIG } from './components/circles/circle-form.js';
 
 /**
- * The boot seam, and what a person actually reads because of it.
+ * The four forms that hand `zod4Client` a request schema and render
+ * `Form.FieldErrors` under it with no error map of their own, and so answer a
+ * long paste in whatever voice `initRuntime` installed process-wide.
  *
- * Four forms in this package hand `zod4Client` a request schema and render
- * `Form.FieldErrors` under it, with no error map of their own — the Life tab's
- * bio, a project's description, a step's note, a circle's name. Every one of
- * them answered a long paste as a parser ("Too big: expected string to have
- * <=500 characters"), and not one of them was doing anything wrong: there was
- * nowhere to put the sentence that was not one form's private business.
- *
- * `initRuntime` is that place. Both shells call it at module scope before any
- * page mounts, and it is the one function the API never calls — which is the
- * whole design: the server keeps zod's operator and bound in its logs, and the
- * client asks for words instead.
- *
- * These run the REAL validator each form hands superforms rather than a
+ * They run the REAL validator each form hands superforms rather than a
  * re-implementation, because the claim is about composition: a global map is
  * only as true as the message that survives the adapter.
  */
@@ -57,11 +47,10 @@ const BIO_MAX = OnboardingProfile.shape.bio.unwrap().maxLength;
 const DESCRIPTION_MAX = CreateProjectRequest.shape.description.unwrap().maxLength;
 const NOTE_MAX = CreateProjectStepRequest.shape.note.unwrap().maxLength;
 
-// The sentences are written out in full rather than built with `tooLong`, and
-// only the ceiling is read off the schema. Asserting `tooLong('note', max)`
-// would move both sides of the comparison together: a mutant that changed the
-// shared sentence would leave every case here green while every form in the app
-// said something else.
+// Written out in full rather than built with `tooLong`, with only the ceiling
+// read off the schema: asserting `tooLong('note', max)` moves both sides of the
+// comparison together, so a change to the shared sentence stays green here while
+// every form in the app says something else.
 const CASES = [
 	{
 		what: 'a long paste into “About your life right now”',
@@ -101,9 +90,9 @@ describe('the forms whose hard stop came off', () => {
 	for (const c of CASES) {
 		describe(c.what, () => {
 			it('still has a ceiling behind it', () => {
-				// The `maxlength` attribute came off these inputs on purpose, so the
-				// schema's `.max()` is load-bearing UI. Relaxed while tidying a type,
-				// it would leave the form accepting whatever it was handed.
+				// These inputs carry no `maxlength` attribute, so the schema's `.max()`
+				// is load-bearing UI: relaxed while tidying a type, it leaves the form
+				// accepting whatever it is handed.
 				expect(c.max).toEqual(expect.any(Number));
 			});
 
@@ -133,12 +122,10 @@ describe('the forms whose hard stop came off', () => {
 	});
 
 	it('leaves the emoji box saying the one thing a count cannot say', async () => {
-		// The composition that had to be checked rather than assumed. This box's
-		// ceiling is 8 UTF-16 units against an input showing ONE GLYPH, so its
-		// sentence deliberately carries no number — and the shared one would put
-		// the count back. A message written onto the check outranks any global map
-		// in zod, which is what makes the app-wide install safe; here is the field
-		// that proves it.
+		// This box's ceiling is 8 UTF-16 units against an input showing ONE GLYPH, so
+		// its sentence carries no number where the shared one would put the count
+		// back. A message written onto the check outranks any global map in zod,
+		// which is what makes the app-wide install safe.
 		boot();
 		const said = await fieldError(CreateCircleForm, { name: 'Crew', emoji: '👨‍👩‍👧‍👦' }, 'emoji');
 		expect(said).toBe(EMOJI_TOO_BIG);

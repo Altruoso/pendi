@@ -28,8 +28,8 @@
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 
-	// Distinct URL param so this nested tab never collides with an outer
-	// useSyncedTab when hosted under the Life view's tabs.
+	// A distinct URL param, so this nested tab cannot collide with the outer
+	// useSyncedTab it is hosted under.
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'amenityTab');
 	import {
 		AMENITY_CATEGORIES,
@@ -40,12 +40,10 @@
 	import SuggestionChip from './suggestion-chip.svelte';
 	import ActivityResources, { MEDIA_SEEDS } from './activity-resources.svelte';
 
-	// `goals` (the "what you do" act) seeds per-activity resource ideas ("For your
-	// workouts…"). `title` makes the editor own a section header (the Life tab):
-	// your amenities show on their own, calm, and every way to ADD (quick-add,
-	// seeded ideas, the suggestions catalog) lives behind the header's `+ Add` in
-	// a platform sheet/dialog, so the page never opens on a wall of suggestions.
-	// Without `title` (onboarding) the add controls stay inline.
+	// `goals` seeds per-activity resource ideas ("For your workouts…"). `title`
+	// makes the editor own a section header (the Life tab), which puts every way
+	// to ADD behind that header's `+ Add`, so the page never opens on a wall of
+	// suggestions; without it (onboarding) the add controls stay inline.
 	let {
 		form,
 		goals = [],
@@ -61,8 +59,8 @@
 	} = $props();
 	const { form: formData } = form;
 
-	// Add surface (Life tab): the header's `+ Add` opens it; the quick-add field
-	// autofocuses so the keyboard path is one tap, one type, Enter.
+	// The quick-add field autofocuses, so the keyboard path is one tap, one type,
+	// Enter.
 	let addOpen = $state(false);
 	let sectionOpen = $state(false);
 	let inputEl = $state<HTMLInputElement | null>(null);
@@ -70,16 +68,15 @@
 		if (addOpen) void tick().then(() => inputEl?.focus());
 	});
 
-	// A chat "Edit in form" hand-off for an amenity: amenities edit inline in the
-	// list (category/tags on the row), so expand the section to surface the item
-	// the card named. Safe to consume directly — no intent exists in onboarding.
+	// Amenities edit INLINE in the list, so a chat "Edit in form" hand-off has
+	// nothing to open — expanding the section is the whole of it.
 	$effect(() => {
 		if (!lifeIntent.current) return;
 		if (consumeLifeIntent('amenity')) sectionOpen = true;
 	});
 
-	// Seeded suggestions grouped by the distinct activity kinds the user has,
-	// excluding what they already own. The link is never stored — re-derived here.
+	// The link between an activity and a resource idea is never stored; it is
+	// re-derived here.
 	const seededGroups = $derived(
 		seedResourceGroups(
 			goals.map((g) => g.category),
@@ -88,8 +85,8 @@
 	);
 	const goalIcon = (c: Goal['category']) =>
 		GOAL_CATEGORIES.find((x) => x.v === c)?.icon ?? GOAL_CATEGORIES[0].icon;
-	// First group open, the rest a tap away — bounds the scroll regardless of how
-	// many activities were declared.
+	// First group open, the rest a tap away, so the scroll is bounded however many
+	// activities were declared.
 	let collapsed = $state<Record<string, boolean>>({});
 	const isOpen = (cat: string, i: number) => collapsed[cat] ?? i === 0;
 
@@ -104,11 +101,10 @@
 		$formData.amenities = $formData.amenities.filter((a) => a.label !== label);
 	}
 
-	// Ambient capture, the SOLE explicit mark in the tracker system: an amenity has
-	// no interaction to derive use from, so "did I use this today" is a one-tap +1
-	// into the shared per-day counter (a Tracker over this amenity fills itself).
-	// Amenities have no id — keyed by `label` (renaming orphans history, acceptable).
-	// Only on the live Life tab (`title`), never onboarding. Additive by design.
+	// An amenity has no interaction to derive use from, so "did I use this today"
+	// is a one-tap +1 into the shared per-day counter. Amenities have no id, so it
+	// is keyed by `label` and renaming orphans the history — accepted. Offered only
+	// where amenities are already persisted, so never in onboarding.
 	const marking = new SvelteSet<string>();
 	const markedToday = new SvelteSet<string>();
 	async function markUsed(a: Amenity) {
@@ -126,7 +122,7 @@
 		}
 	}
 
-	// ── Free-text add: optimistic, then capability tags arrive async ──────────
+	// Optimistic: the capability tags arrive after the row does.
 	let draft = $state('');
 	function add() {
 		const v = draft.trim();
@@ -146,7 +142,6 @@
 			.catch(() => {});
 	}
 
-	// ── Suggestions: curated presets + optional AI "more ideas" ───────────────
 	const presetGroups = $derived.by(() => {
 		const open = filterAmenityPresets($formData.amenities);
 		return AMENITY_CATEGORIES.map((c) => ({
@@ -166,8 +161,8 @@
 	async function moreIdeas() {
 		aiLoading = true;
 		try {
-			// Pass the in-progress form so ideas work mid-onboarding (no saved
-			// profile yet) and build on the bio/self-description the user just gave.
+			// The IN-PROGRESS form, so ideas work mid-onboarding, where no saved
+			// profile exists yet to read the bio from.
 			const res = await api.suggest('amenities', $state.snapshot($formData));
 			if (!res.aiAvailable) {
 				aiHidden = true;
@@ -184,9 +179,8 @@
 	}
 </script>
 
-<!-- The add controls: a quick-add field, the seeded ideas for what you do, and
-     the full suggestions catalog. Rendered inline in onboarding, or inside the
-     `+ Add` sheet/dialog on the Life tab. -->
+<!-- Rendered inline in onboarding, or inside the `+ Add` sheet on the Life
+     tab. -->
 {#snippet addPanel()}
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
@@ -208,7 +202,6 @@
 			</div>
 
 			{#if seededGroups.length}
-				<!-- Resources as answers to the activities the user declared. -->
 				<div class="space-y-2.5">
 					{#each seededGroups as group, i (group.category)}
 						{@const copy = RESOURCE_GROUP_COPY[group.category]}
@@ -317,7 +310,7 @@
 	</Tabs.Root>
 {/snippet}
 
-<!-- What you actually have. The calm default view; adding never lives here. -->
+<!-- The calm default view; adding never lives here. -->
 {#snippet amenityList()}
 	{#if $formData.amenities.length}
 		<ul class="grid grid-cols-1 gap-2 sm:grid-cols-2">

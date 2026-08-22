@@ -20,8 +20,7 @@ export type * from './native-nav.js';
 export type * from './notifications-bridge.js';
 export { notifications } from './notifications.svelte';
 export { auth, isLoggedInOrLocal, type SignupInput, type LoginInput } from './auth.svelte';
-// Hosted-AI entitlement (the paywall). The store is the one source of truth for
-// `aiEntitled`; the helpers open Dodo checkout / portal.
+// The one source of truth for `aiEntitled`.
 export {
 	subscription,
 	startCheckout,
@@ -30,8 +29,8 @@ export {
 	billingIntervalLabel,
 	billingIntervalShort
 } from './subscription.svelte';
-// Store-IAP purchase flow (mobile clients with an IapBridge — #99/#100). The
-// shell calls initStorePurchaseSync() once after wiring the runtime.
+// Store-IAP purchase flow (#99/#100). The shell calls `initStorePurchaseSync()`
+// once, after wiring the runtime.
 export {
 	isIapAccountMismatch,
 	isStoreClient,
@@ -48,8 +47,8 @@ export {
 	type StorePurchaseOutcome,
 	type StoreRestoreResult
 } from './store-purchase.js';
-// The single-biller compliance matrix (Apple 3.1.1 / Play parity): one pure
-// function decides the ONE manage affordance a client may offer for a sub.
+// The single-biller compliance matrix (Apple 3.1.1 / Play parity): ONE manage
+// affordance per subscription, decided in one place.
 export {
 	manageAffordance,
 	storeDisplayName,
@@ -61,10 +60,9 @@ export {
 export { getAuthClient } from './auth-client.js';
 export { getToken, setToken, clearToken } from './token.js';
 // The one way to turn a caught error into copy: `PendiApiError.message` is wire
-// text, and its human half lives on `.detail`. See error-message.ts.
+// text, and its human half lives on `.detail`.
 export { errorMessage } from './error-message.js';
-// Live SSE control — the shells open ONE app-wide stream for the signed-in
-// session (not just the chat list) so live updates reach every page.
+// The shells open ONE app-wide stream per signed-in session, not one per page.
 export { connectLive, disconnectLive, onLiveReconnect } from './live.js';
 export * from './prefs.svelte';
 export {
@@ -76,9 +74,8 @@ export {
 	resetOnboardingStatus
 } from './profile.js';
 export { consentNow, hasPendingConsent, setPendingConsent, takePendingConsent } from './consent.js';
-// The onboarding resume draft — shared by the web onboarding page and native's
-// /welcome/profile: it carries the in-progress form and position across
-// reloads, the OAuth/verification round trips, and checkout redirects.
+// Carries the in-progress onboarding form and position across reloads, the
+// OAuth/verification round trips, and checkout redirects.
 export {
 	saveOnboardingDraft,
 	peekOnboardingDraft,
@@ -96,8 +93,8 @@ export { createNavTuck } from './nav-tuck.svelte';
 export { keyboard } from './keyboard.svelte';
 export { setSettingsCtx, getSettingsCtx, type SettingsCtx } from './components/settings/context.js';
 export * from './components/settings/labels.js';
-// The Tree Studio return trip — the native shell's deep-link handler places a
-// web-grown tree on THIS device's board (pendi://tree/planted).
+// The Tree Studio return trip: the `pendi://tree/planted` deep-link handler
+// places a web-grown tree on THIS device's board.
 export {
 	stashTreePlacement,
 	consumeStashedTreePlacement,

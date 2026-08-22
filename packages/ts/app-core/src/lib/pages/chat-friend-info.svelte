@@ -37,14 +37,12 @@
 
 	let { id }: { id: string } = $props();
 
-	// The DM conversation id is DERIVED (dm:<sorted ids>), so the ambient "messages
-	// with this person" signals need no setup — they read the same message history
-	// the thread already holds.
+	// DERIVED (`dm:<sorted ids>`), so the ambient "messages with this person"
+	// signals need no setup: they read the history the thread already holds.
 	const convId = $derived(auth.user ? dmConversationId(auth.user.id, id) : null);
 
-	// Both directions of the thread, per local day over the last 30 days: what I
-	// sent, and layered over it, what they sent me (the `received` metric of the
-	// same signal system). Same signal-keyed store cache the tracker widget uses.
+	// The `sent` and `received` metrics of one signal system, through the same
+	// signal-keyed store cache the tracker widget reads.
 	const CHART_DAYS = 30;
 	const chartEnd = localDateStr();
 	const chartFrom = parseDate(chartEnd)
@@ -96,17 +94,11 @@
 		}
 	}
 
-	// ── Propose a meetup ───────────────────────────────────────────────────────
-	// Every rule comes from `ProposeMeetupRequest` — `meetup-form.ts` judges the
-	// assembled invite against it, so nothing here restates a bound the wire
-	// already carries and the pair cannot drift. What that file adds is the
-	// WORDING: bound straight to the wire schema, a cleared date answered
-	// "Invalid ISO date". `friendUserId` comes from the route rather than from
-	// the person, so it is seeded rather than shown.
-	//
-	// It replaces a hand-rolled `!planDate` guard that returned silently, which
-	// made clearing the date leave a live "Send invite" button that did nothing
-	// and said nothing.
+	// Every rule comes from `ProposeMeetupRequest`, which `meetup-form.ts` judges
+	// the assembled invite against, so nothing here restates a bound the wire
+	// carries. What that file adds is the WORDING: bound straight to the wire
+	// schema, a cleared date is answered "Invalid ISO date". `friendUserId` comes
+	// from the route, so it is seeded rather than shown.
 	let planOpen = $state(false);
 
 	const planSeed = () => ({
@@ -124,10 +116,8 @@
 		async onUpdate({ form: f }) {
 			if (!f.valid || !friend) return;
 			// The wire shape gets the last word on the very object being sent, so
-			// what was checked and what is posted cannot be two different things.
-			// Nothing reachable fails here — the validators refused it already — so
-			// a failure is a bug in this file, and it says so rather than posting
-			// anyway and letting the server answer in its own words.
+			// what was checked and what is posted cannot be two things. Nothing
+			// reachable fails here, so a failure is a bug in this file and says so.
 			const checked = meetupRequestOf(f.data);
 			if (!checked.ok) {
 				toast.error("Couldn't send the invite.", { description: checked.issues[0]?.message });
@@ -155,26 +145,21 @@
 		planOpen = true;
 	}
 
-	// The hand-drawn availability graph refetches when either of us redraws.
 	let ganttVersion = $state(0);
-
-	// Removing a friend is one tap from irreversible — confirm it first.
 	let removeOpen = $state(false);
 
 	async function remove() {
 		try {
 			await api.removeFriend(id);
 			toast.success('Removed.');
-			// Replace, don't push: this page (and the thread under it) belong to a
-			// friendship that no longer exists — stacking /social on top would leave
-			// back leading straight back into them.
+			// Replace, don't push: this page and the thread under it belong to a
+			// friendship that no longer exists, so Back must not lead into them.
 			void goto(resolve('/social'), { replaceState: true });
 		} catch {
 			toast.error("Couldn't remove that.");
 		}
 	}
 
-	// ── Safety: report & block ─────────────────────────────────────────────────
 	let reportOpen = $state(false);
 	let blockOpen = $state(false);
 	let blocking = $state(false);
@@ -194,9 +179,8 @@
 		}
 	}
 
-	// Live: if this friendship changes — including the other side toggling whether
-	// they share their free time with me — refetch so iShare and the availability
-	// graph stay current without a manual refresh.
+	// Includes the other side toggling whether they share their free time with me,
+	// so `iShare` and the graph stay current without a manual refresh.
 	const liveUnsubs = [
 		onLive('friends.changed', () => {
 			if (!auth.isLoggedIn) return;
@@ -204,8 +188,6 @@
 			// Their sharing may have flipped — refetch the matrix's computed free.
 			ganttVersion++;
 		}),
-		// The friend I'm viewing reorganized their day or redrew a mark — refetch
-		// the availability graph.
 		onLive('availability.changed', (ev) => {
 			if (ev.userId !== id) return;
 			ganttVersion++;
@@ -280,7 +262,6 @@
 
 		<Separator class="my-6" />
 
-		<!-- Sharing -->
 		<section class="space-y-2">
 			<div class="flex items-center gap-2">
 				<Switch id="share-{id}" checked={friend.iShare} onCheckedChange={(v) => setSharing(v)} />
@@ -316,11 +297,10 @@
 
 			<Separator class="my-6" />
 
-			<!-- Metrics the two of you agreed to track side by side. Each PARTICIPANT
-			     puts in ONE tracker of their own — and one of you can simply watch
-			     instead — so nothing else of either list is visible here. ("track"
-			     for the arrangement, "watch" for the one role that puts nothing in:
-			     one word for both is what made this heading ambiguous.) -->
+			<!-- Each PARTICIPANT puts in ONE tracker of their own, and one of you can
+			     watch instead, so nothing else of either list is visible here.
+			     "Track" is the arrangement, "watch" the role that puts nothing in;
+			     one word for both is what makes the heading ambiguous. -->
 			<section class="space-y-3">
 				<h2 class="text-sm font-medium">Tracking together</h2>
 				<ComparisonsSection
@@ -333,13 +313,11 @@
 
 			<Separator class="my-6" />
 
-			<!-- Titles the two of you are somewhere in. A sibling of the section
-			     above and deliberately not folded into it: that one compares a METRIC
-			     each of you picked, this one follows ONE title you both have, and the
-			     only question it answers is how far along the other person is. It is
-			     also where the spoiler courtesy lives — a position past yours is
-			     covered until you ask for it — which has no meaning at all for a
-			     number of glasses of water. -->
+			<!-- A sibling of the section above, deliberately not folded into it: that
+			     one compares a METRIC each of you picked, this one follows ONE title
+			     you both have. It is also where the spoiler courtesy lives — a
+			     position past yours stays covered until you ask — which means nothing
+			     for a number of glasses of water. -->
 			<section class="space-y-3">
 				<h2 class="text-sm font-medium">Watching together</h2>
 				<WatchingTogetherSection
@@ -375,7 +353,6 @@
 		title="Report {firstName(friend.user.name)}"
 	/>
 
-	<!-- Remove-friend confirmation -->
 	<ConfirmDialog
 		bind:open={removeOpen}
 		destructive
@@ -387,7 +364,6 @@
 	/>
 {/if}
 
-<!-- Block confirmation -->
 <Dialog.Root open={blockOpen} onOpenChange={(v) => (blockOpen = v)}>
 	<Dialog.Content class="sm:max-w-md">
 		{#if friend}

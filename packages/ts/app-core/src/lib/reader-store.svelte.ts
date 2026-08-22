@@ -1,7 +1,6 @@
-// Server-backed reader state — subscriptions, folders, and read marks live on
-// the ACCOUNT (the api), so the reader follows the user across devices. The
-// store keeps an optimistic in-memory mirror with the same interface the
-// reader page has always used; every mutation syncs to the server.
+// Subscriptions, folders and read marks live on the ACCOUNT, so the reader follows
+// the user across devices. This is an optimistic in-memory mirror; every mutation
+// syncs to the server.
 import { SvelteSet } from 'svelte/reactivity';
 import { toast } from 'svelte-sonner';
 import type { FeedItem, FeedSubscription } from '@pendi/types';
@@ -35,7 +34,7 @@ function toSub(s: FeedSubscription): ReaderSub {
 	};
 }
 
-/** Background sync that surfaces failures without blocking the optimistic UI. */
+/** Surfaces a failure without blocking the optimistic UI. */
 function sync(p: Promise<unknown>): void {
 	void p.catch(() => toast.error("Couldn't sync that reader change."));
 }
@@ -47,7 +46,7 @@ class ReaderStore {
 	/** Read marks mirror — guids are global (per the server's ingest dedupe). */
 	#read = $state<Set<string>>(new Set());
 
-	/** Pull the account's reader organization. Call once per page open. */
+	/** Call once per page open. */
 	async load(force = false): Promise<void> {
 		if (this.loaded && !force) return;
 		const state = await api.getReaderState();
@@ -55,8 +54,6 @@ class ReaderStore {
 		this.subs = state.subs.map(toSub);
 		this.loaded = true;
 	}
-
-	// ── Subscriptions ──────────────────────────────────────────────────────────
 
 	isSubscribed(url: string): boolean {
 		return this.subs.some((s) => s.url === url);
@@ -66,7 +63,7 @@ class ReaderStore {
 		return this.subs.find((s) => s.url === url);
 	}
 
-	/** Server-validating subscribe: registers the feed and ingests its items. */
+	/** Server-validating: registers the feed and ingests its items. */
 	async subscribe(url: string, folderId?: string): Promise<ReaderSub> {
 		const created = toSub(await api.subscribeFeed({ url, folderId }));
 		if (!this.isSubscribed(created.url)) this.subs = [...this.subs, created];
@@ -85,12 +82,9 @@ class ReaderStore {
 		if (sub) sync(api.updateSubscription(sub.feedId, { folderId: folderId ?? null }));
 	}
 
-	/**
-	 * Drag-and-drop: set `urls` as the complete, ordered membership of a group
-	 * (a folder, or the top level when undefined). Rendering only depends on
-	 * relative order within a group, so the group is re-appended to the flat
-	 * array — other groups keep their internal order.
-	 */
+	/** `urls` is the complete, ordered membership of a group — a folder, or the top
+	 *  level when undefined. Rendering only depends on relative order WITHIN a group,
+	 *  so re-appending the group keeps every other group's order. */
 	reorderSubs(urls: string[], folderId: string | undefined): void {
 		const byUrl = new Map(this.subs.map((s) => [s.url, s]));
 		const moved = urls.flatMap((u) => {
@@ -116,8 +110,6 @@ class ReaderStore {
 		sync(api.reorderFolders(ids));
 	}
 
-	// ── Folders ────────────────────────────────────────────────────────────────
-
 	async addFolder(name: string): Promise<ReaderFolder> {
 		const created = await api.createFolder({ name: name.trim() });
 		const folder = { id: created.id, name: created.name };
@@ -137,9 +129,7 @@ class ReaderStore {
 		sync(api.deleteFolder(id));
 	}
 
-	// ── Read marks ─────────────────────────────────────────────────────────────
-
-	/** Seed the mirror from server-flagged items (read flags ride GET /items). */
+	/** Read flags ride `GET /items`. */
 	seedRead(items: Pick<FeedItem, 'guid' | 'read'>[]): void {
 		const next = new SvelteSet(this.#read);
 		for (const i of items) if (i.read) next.add(i.guid);

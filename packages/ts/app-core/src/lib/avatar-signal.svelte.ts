@@ -1,10 +1,8 @@
-// A version counter bumped whenever the signed-in user changes their own avatar
-// (upload or delete on the settings page). The nav bar — both the web `<img>`
-// and the native profile button — watches this so it re-fetches the fresh photo
-// immediately, instead of showing a stale one until a full reload.
-//
-// The avatar API hands back a fresh presigned GET (or a `data:` URL on-device)
-// on every call, so a plain re-fetch is all that's needed — no cache-busting.
+// Bumped whenever the signed-in user changes their own avatar, so the nav bar —
+// the web `<img>` and the native profile button alike — re-fetches instead of
+// showing a stale photo until a full reload. The avatar API hands back a fresh
+// presigned GET on every call, so a plain re-fetch is enough and nothing here
+// needs cache-busting.
 let version = $state(0);
 
 export const avatarSignal = {

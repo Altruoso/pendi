@@ -1,10 +1,8 @@
 <script lang="ts">
-	// The desktop/tablet sidebar nav — shown by AppShell when the active dashboard
-	// is a wide type (web only). Same three destinations as the bottom NavPill
-	// (Today · Life · Social). The footer is a nav-user button (avatar + name +
-	// email) that opens the SAME AccountMenu the bottom NavPill uses on mobile, so
-	// Settings / To-dos / Reader / Log out stay at permanent parity across chromes
-	// instead of the desktop sidebar carrying a lone Settings link.
+	// The desktop/tablet nav, shown by AppShell on a wide dashboard. Its footer
+	// opens the SAME AccountMenu the bottom NavPill opens on mobile, so the two
+	// chromes stay at permanent parity rather than this one carrying a lone
+	// Settings link.
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import { resolvePath } from '$lib/resolve.js';
@@ -28,25 +26,20 @@
 	const isActive = (t: (typeof tabs)[number]) =>
 		t.exact ? page.url.pathname === t.href : page.url.pathname.startsWith(t.href);
 
-	// The account menu's open state + the values its trigger needs. The rich menu
-	// (Settings, To-dos, Reader, Recreate, Log out) lives in AccountMenu — shared
-	// with the bottom NavPill — so this footer can never drift from mobile.
 	let accountOpen = $state(false);
-	// Quick capture, the same sheet the bottom pill's "+" opens. NavPill doesn't
-	// mount in this layout, so without this the whole sidebar chrome (desktop web
-	// and native desktop alike) has no quick-add door.
+	// The same sheet the bottom pill's "+" opens. NavPill does not mount in this
+	// layout, so without this the sidebar chrome has no quick-add door at all.
 	let quickOpen = $state(false);
 	let accountAvatarUrl = $state<string | null>(null);
 	let accountReminders = $state(0);
 	const initials = $derived(initialsFromName(auth.user?.name));
-	// Settings lives inside the account menu now; light up the nav-user while the
-	// menu is open OR the user is on a settings route, mirroring the pill avatar.
+	// Settings lives inside the account menu, so the nav-user lights up on a
+	// settings route as well as while the menu is open.
 	const onSettings = $derived(page.url.pathname.startsWith('/settings'));
 
-	// Unread-chat badge on the Social row — the same count the bottom NavPill shows
-	// (conversations with unread messages). NavPill doesn't mount in this layout,
-	// so the sidebar owns starting the conversation store on login here too; it's
-	// idempotent and self-refreshes over the app-wide SSE channel (no polling).
+	// NavPill does not mount in this layout, so the sidebar starts the
+	// conversation store on login too. It is idempotent, and self-refreshes over
+	// the app-wide SSE channel rather than by polling.
 	const chatUnread = $derived(conversations.summaries.filter((s) => s.unread > 0).length);
 	$effect(() => {
 		if (!auth.isLoggedIn) return;
@@ -71,8 +64,8 @@
 	<a href={resolve('/')} class="mb-6 px-2 font-display text-xl font-semibold tracking-tight"
 		>Pendi</a
 	>
-	<!-- Quick capture sits above the destinations, not among them: it opens a
-	     sheet rather than going anywhere, so it never carries a selected state. -->
+	<!-- Above the destinations rather than among them: it opens a sheet instead of
+	     going anywhere, so it never carries a selected state. -->
 	<button
 		type="button"
 		onclick={() => (quickOpen = true)}
@@ -100,7 +93,6 @@
 		{/each}
 	</nav>
 
-	<!-- Footer nav-user: avatar + name + email, opening the shared account menu. -->
 	<button
 		type="button"
 		aria-label="Account menu"

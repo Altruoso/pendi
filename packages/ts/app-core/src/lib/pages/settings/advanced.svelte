@@ -1,9 +1,7 @@
 <script lang="ts">
-	// Advanced settings — shared across web and native. The cross-platform piece
-	// is the device App lock (biometric gate), driven by the runtime `lock`
-	// bridge (native-only; web/desktop show it as unavailable). Shells inject
-	// platform-specific extras (e.g. native on-device BYOK keys) as children.
-	// Session & device management will live here too.
+	// Advanced settings, shared across web and native. The App lock is driven by
+	// the runtime `lock` bridge, which is native-only, so web/desktop show it as
+	// unavailable; shells inject platform-specific extras as children.
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
 	import { ShieldCheck, Fingerprint, Mic, Sparkles } from '@lucide/svelte';
@@ -23,10 +21,8 @@
 
 	const onDevice = runtime.mode() === 'on-device';
 
-	// Pendi chat behavior: by default the chat previews every change and waits
-	// for the user's yes; this flips the standing default to "act without
-	// asking". Persisted on the profile (assist.autoConfirm), read by the chat
-	// context block. Removals still confirm regardless.
+	// Flips the standing default from "preview every change and wait for a yes" to
+	// "act without asking". Removals still confirm regardless.
 	const settings = getSettingsCtx();
 	let autoConfirm = $state(settings.profile.assist?.autoConfirm ?? false);
 	let autoConfirmBusy = $state(false);
@@ -92,7 +88,6 @@
 </header>
 
 <div class="space-y-6">
-	<!-- Pendi chat — how much the assistant confirms before changing things. -->
 	<section class="space-y-4 rounded-xl border p-4">
 		<div class="flex items-center gap-3">
 			<Sparkles class="size-5 shrink-0 text-muted-foreground" />
@@ -125,7 +120,6 @@
 		</div>
 	</section>
 
-	<!-- App lock — opt-in biometric gate, off by default. -->
 	<section class="space-y-4 rounded-xl border p-4">
 		<div class="flex items-center gap-3">
 			<Fingerprint class="size-5 shrink-0 text-muted-foreground" />
@@ -167,7 +161,6 @@
 	</section>
 
 	{#if !onDevice}
-		<!-- Voice messages — recording quality (bitrate), capped to the server limit. -->
 		<section class="space-y-4 rounded-xl border p-4">
 			<div class="flex items-center gap-3">
 				<Mic class="size-5 shrink-0 text-muted-foreground" />

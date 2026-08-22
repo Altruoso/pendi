@@ -1,7 +1,6 @@
 <script lang="ts">
-	// The official multi-colour Google "G" (Google branding guidelines). The four
-	// brand colours are fixed by Google's rules, so unlike the Discord mark this
-	// does NOT inherit `currentColor` — only the size is caller-controlled.
+	// Google's branding guidelines fix all four colours, so unlike the Discord mark
+	// this does NOT inherit `currentColor`; only the size is the caller's.
 	let { class: className = 'size-5' }: { class?: string } = $props();
 </script>
 

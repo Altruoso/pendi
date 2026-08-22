@@ -49,47 +49,39 @@
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
-	// Requests inbox sources (kept here; summaries live in the store).
 	let invites = $state<IncomingInvite[]>([]);
 	let friends = $state<FriendEdge[]>([]);
 	let meetups = $state<Meetup[]>([]);
 
-	// Compose.
 	let composeOpen = $state(false);
 	let showCreate = $state(false);
 	let showInvite = $state(false);
 	let showPlan = $state(false);
 	let friendEmails = $state<string[]>([]);
 	let inviting = $state(false);
-	// Whether the browser exposes the Web Share API (phones in a normal browser). Set
-	// in onMount so SSR + first client render agree (false), then it updates — no
-	// hydration mismatch on the share button below.
+	// Set in onMount so SSR and the first client render agree (false): probing it
+	// during render is a hydration mismatch on the share button below.
 	let webShareAvailable = $state(false);
 
-	// "Mobile" by viewport (mirrors ResponsiveModal's own breakpoint). Drives whether the
-	// web-share fallback is offered, so a desktop browser that happens to support
-	// navigator.share still stays email-only.
+	// "Mobile" by viewport, mirroring ResponsiveModal's own breakpoint, so a desktop
+	// browser that happens to support navigator.share still stays email-only.
 	const isMobileViewport = new MediaQuery('(max-width: 639px)');
-	// Offer the "not on Pendi yet" share affordance when EITHER the native sharekit
-	// bridge exists (native app) OR we're on a phone-sized browser with Web Share.
 	const canInviteByShare = $derived(
 		!!runtime.share() || (isMobileViewport.current && webShareAvailable)
 	);
 
 	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
-	// Defensive filter: older self-hosted servers may still emit the pinned AI
-	// summary — drop it so the Social tab stays people-only (the AI lives in the
-	// Life tab now).
+	// Older self-hosted servers may still emit the pinned AI summary; drop it so the
+	// Social tab stays people-only.
 	const threads = $derived(conversations.summaries.filter((s) => s.kind !== 'ai'));
 
 	const pendingIn = $derived(friends.filter((f) => f.status === 'pending-in'));
 	const pendingMeetups = $derived(
 		meetups.filter((m) => m.status === 'pending' && m.direction === 'in')
 	);
-	// Comparison offers live in the same inbox as every other "someone is asking
-	// you something": the store owns their loading and their live refresh, so
-	// there is nothing to add to loadRequests().
+	// The store owns these offers' loading and their live refresh, so there is
+	// nothing to add to loadRequests().
 	const pendingComparisons = $derived(
 		serverBacked() && auth.user ? pendingFor(comparisons.list() ?? [], auth.user.id) : []
 	);
@@ -133,9 +125,8 @@
 	onMount(async () => {
 		webShareAvailable = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 		await auth.restore();
-		// On-device has no account; friend/circle rows are serverBacked()-gated
-		// below, so it just sees the on-device note. Only a signed-out remote
-		// session falls to the guest "Log in" state.
+		// On-device has no account, and friend/circle rows are serverBacked()-gated
+		// below, so only a signed-out remote session falls to the guest state.
 		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
@@ -163,8 +154,6 @@
 		for (const u of liveUnsubs) u();
 		if (reqTimer) clearTimeout(reqTimer);
 	});
-
-	// ── Requests inbox actions (lifted from the old Circle tab) ─────────────────
 
 	async function respondInvite(inv: IncomingInvite, accept: boolean) {
 		try {
@@ -209,13 +198,9 @@
 		}
 	}
 
-	// How a comparison offer is answered depends on what it OFFERED, and the row
-	// has to know that before it renders a control. Invited to take part, the
-	// choice of which of your trackers goes in IS the consent, so accepting opens
-	// the picker rather than being a bare yes. Invited to WATCH, there is nothing
-	// of yours to name and saying yes to receiving somebody's days is the whole of
-	// it — so the button itself is the answer. Declining needs nothing either way,
-	// and asks nothing.
+	// Invited to take part, the choice of which tracker goes in IS the consent, so
+	// accepting opens the picker rather than being a bare yes. Invited to WATCH,
+	// there is nothing of yours to name, so the button itself is the answer.
 	let acceptTarget = $state<TrackerComparison | null>(null);
 	let acceptOpen = $state(false);
 	let acceptBusy = $state(false);
@@ -272,16 +257,13 @@
 		showPlan = false;
 		await conversations.refreshSummaries();
 		toast.success('Hangout planned — it lands on calendars as people RSVP.');
-		// Land in the circle it belongs to (freshly created or chosen).
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		void goto(`/social/c/${circleId}`);
 	}
 
-	// The "not on Pendi yet" path inside the invite sheet: hand a warm invite link to a
-	// share sheet so the user picks a contact/app. Two providers, in order: the native
-	// sharekit bridge (native app), then the browser's Web Share API (phone browsers).
-	// Desktop surfaces neither (PC users email instead), so the button stays hidden there.
-	// No contacts permission — the OS surfaces contacts itself.
+	// Hand a warm invite link to a share sheet — the native sharekit bridge first,
+	// then the browser's Web Share API. No contacts permission is asked for anywhere:
+	// the OS surfaces contacts itself.
 	async function inviteToPendi() {
 		const who = auth.user?.name?.trim();
 		const msg = who
@@ -295,8 +277,8 @@
 				await navigator.share({ text: msg });
 			}
 		} catch (e) {
-			// Dismissing the OS share sheet rejects with AbortError — a normal cancel,
-			// not a failure, so stay quiet; surface anything else.
+			// Dismissing the OS share sheet rejects with AbortError, which is a cancel
+			// rather than a failure.
 			if (e instanceof DOMException && e.name === 'AbortError') return;
 			toast.error("Couldn't open the share sheet.");
 		}
@@ -391,7 +373,6 @@
 			{/if}
 		</header>
 
-		<!-- Story rings (hosted only) -->
 		{#if serverBacked()}
 			<StoryRings />
 		{/if}
@@ -401,7 +382,6 @@
 				Friends &amp; circles live on a Pendi server — on-device, Pendi is with you in the Life tab.
 			</p>
 		{:else}
-			<!-- Requests inbox -->
 			{#if hasRequests}
 				<section class="mt-5 space-y-2">
 					<h2 class="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -478,15 +458,10 @@
 					{/each}
 
 					{#each pendingComparisons as c (c.id)}
-						<!-- Named from the ACCEPTED members, never from `owner`: `owner` is
-						     the historical creator and is never reassigned, so "X invited
-						     you" off that field can credit someone who has already left.
-						     Who you'd be tracking with is what this row actually needs to
-						     say — it answers "who will see my numbers", which is the
-						     question being consented to — and membership is where that
-						     truthfully lives. The leading glyph is an icon rather than a
-						     face for the same reason (and matches the meetup row above,
-						     which is also not about one person). -->
+						<!-- Named from the ACCEPTED members, never from `owner` — see
+						     `withWhomLabel`. The row answers "who will see my numbers", which is
+						     the question being consented to, and its leading glyph is an icon
+						     rather than a face for the same reason: it is not about one person. -->
 						{@const withWhom = withWhomLabel(c, auth.user?.id ?? '')}
 						{@const asWatcher = invitedAs(c, auth.user?.id ?? '') === 'watcher'}
 						<div class="flex items-center gap-3 rounded-xl border p-3">
@@ -497,12 +472,9 @@
 								</p>
 								<p class="truncate text-xs text-muted-foreground">
 									{#if asWatcher}
-										<!-- Verb-free around the label on purpose. `withWhomLabel`
-										     returns a LIST for a circle ("Ada and Sam", "Ada, Sam and
-										     2 others"), so any sentence that conjugates against it
-										     reads "Ada and Sam is doing" the moment a circle
-										     comparison has two accepted members. "how it's going for"
-										     agrees with one name and with five. -->
+										<!-- Verb-free around the label on purpose: `withWhomLabel` returns
+										     a LIST for a circle, so any sentence conjugating against it
+										     reads "Ada and Sam is doing". -->
 										{withWhom
 											? `Follow along with how it's going for ${withWhom}`
 											: 'An invitation to follow along'}
@@ -547,16 +519,14 @@
 				</section>
 			{/if}
 
-			<!-- Conversations -->
 			<section class="mt-5 space-y-0.5">
 				{#if threads.length}
 					{#each threads as s (s.conversationId)}
 						<ConversationRow summary={s} />
 					{/each}
 				{:else if !conversations.attempted}
-					<!-- First load still pending — skeleton rows (shaped like ConversationRow)
-					     so the list settles in place instead of flashing blank. Once the
-					     fetch settles (even on failure) `attempted` flips and this stops. -->
+					<!-- Skeleton rows so the list settles in place instead of flashing blank.
+					     `attempted` flips once the fetch settles, even on failure. -->
 					{#each [0, 1, 2, 3, 4] as i (i)}
 						<div class="flex items-center gap-3 rounded-xl p-2.5" aria-hidden="true">
 							<div class="size-11 shrink-0 animate-pulse rounded-full bg-muted"></div>
@@ -584,7 +554,6 @@
 				{/if}
 			</section>
 
-			<!-- My availability -->
 			<ListRow
 				href={resolve('/social/availability')}
 				title="My availability"
@@ -600,8 +569,6 @@
 	{/if}
 </main>
 
-<!-- Plan a hangout (pick a circle, or some people → an existing/new circle).
-     Both of these wrap a form, so both take the platform-aware shell (AI.md). -->
 <ResponsiveModal
 	open={showPlan}
 	onOpenChange={(v) => (showPlan = v)}
@@ -614,7 +581,6 @@
 	{/if}
 </ResponsiveModal>
 
-<!-- New circle -->
 <ResponsiveModal
 	open={showCreate}
 	onOpenChange={(v) => (showCreate = v)}
@@ -627,10 +593,8 @@
 	{/if}
 </ResponsiveModal>
 
-<!-- Answering a comparison offer: the picker IS the acceptance, so there is no
-     separate yes to press — which makes it a consent surface, and the picker
-     says what saying yes shares (its daily numbers, its unit and its goal, never
-     its name) under the list itself, on every door into contributing. -->
+<!-- The picker IS the acceptance: there is no separate yes to press, which is
+     what makes it a consent surface. -->
 {#if acceptTarget}
 	<BindTrackerModal
 		bind:open={acceptOpen}
@@ -642,9 +606,8 @@
 	/>
 {/if}
 
-<!-- Invite a friend — one surface that merges the email invite (desktop + anyone you
-     have an address for) with the native share sheet for people not on Pendi yet.
-     A ResponsiveModal: a centered dialog on desktop, a bottom sheet on phone/native. -->
+<!-- One surface that merges the email invite with the native share sheet for
+     people not on Pendi yet. -->
 <ResponsiveModal
 	bind:open={showInvite}
 	title="Add friends"
@@ -661,10 +624,6 @@
 		</div>
 
 		{#if canInviteByShare}
-			<!-- When you already know they're not on Pendi, skip the email field and hand a
-			     warm invite to the OS share sheet (Messages, WhatsApp, etc.) — via the
-			     native sharekit bridge in the app, or the Web Share API on phone browsers.
-			     Hidden on desktop, where non-users are emailed instead. -->
 			<div class="border-t pt-3">
 				<ListRow
 					onclick={inviteToPendi}

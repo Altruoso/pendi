@@ -7,13 +7,9 @@
 	import BackButton from '$lib/components/back-button.svelte';
 	import PlateSection from '$lib/components/goals/plate-section.svelte';
 
-	// The plate — errands, promises to yourself, and reminders. Reached from the
-	// account sheet alongside Reminders and Reader (it's a utility surface, not
-	// part of the aspirational Goals view).
-	//
-	// The whole load is one promise: restore the session, then (if signed in) pull
-	// the profile. A missing profile is non-fatal — folded to null so PlateSection
-	// shows its own skeleton — so this never rejects and needs no {:catch}.
+	// One promise for the whole load, and it never rejects — a missing profile folds
+	// to null and PlateSection shows its own skeleton — so the `{#await}` below
+	// needs no `{:catch}`.
 	type Plate = { kind: 'guest' } | { kind: 'ready'; profile: OnboardingProfile | null };
 	async function loadPlate(): Promise<Plate> {
 		try {
@@ -21,8 +17,8 @@
 		} catch {
 			/* offline — fall through; an unrestored session reads as guest */
 		}
-		// On-device has no session (isLoggedIn is false) but todos/reminders run
-		// fully locally, so treat a local profile as "in" — never a guest state.
+		// On-device has no session at all, yet to-dos and reminders run fully
+		// locally, so a local profile counts as "in" and never reads as a guest.
 		if (!isLoggedInOrLocal()) return { kind: 'guest' };
 		return { kind: 'ready', profile: await loadProfile().catch(() => null) };
 	}

@@ -1,9 +1,5 @@
-/**
- * Native push bridge contract. The native (Tauri) shell implements this over
- * the choochmeque notifications plugin (FCM token on Android, APNs token on
- * iOS); web/desktop leave it undefined and the app falls back to Web Push (web)
- * or shows notifications as unavailable.
- */
+/** Native push bridge contract. Web/desktop leave it undefined and the app falls
+ *  back to Web Push, or shows notifications as unavailable. */
 
 export interface NativePushRegistration {
 	/** The device push token (FCM on Android, APNs on iOS). */
@@ -24,15 +20,11 @@ export interface NativeNotificationTap {
 }
 
 export interface NotificationsBridge {
-	/** Ensure notification permission (requesting if needed). */
 	requestPermission(): Promise<boolean>;
-	/** Register for push; returns the device token + platform, or null. */
 	registerForPush(): Promise<NativePushRegistration | null>;
-	/** Listen for push delivered while the app is foregrounded. Returns an
-	 *  unsubscribe function. */
+	/** Push delivered while the app is FOREGROUNDED. Returns an unsubscribe fn. */
 	onForeground(handler: (n: NativeForegroundNotification) => void): Promise<() => void>;
-	/** Listen for the user TAPPING a notification — fires for a warm tap and for
-	 *  a cold start (the app launched by the tap). Returns an unsubscribe
-	 *  function. Use the data bag to deep-link to the relevant content. */
+	/** The user TAPPING a notification — a warm tap and a cold start (the app
+	 *  launched by the tap) alike. Returns an unsubscribe fn. */
 	onNotificationTapped(handler: (n: NativeNotificationTap) => void): Promise<() => void>;
 }

@@ -22,7 +22,6 @@
 
 	const MAX_RECIPIENTS = 5;
 
-	// The native share bridge; undefined on web/desktop -> unsupported state.
 	const bridge = runtime.share();
 	const supported = !!bridge?.getPendingShares;
 
@@ -51,7 +50,8 @@
 		}
 	}
 
-	// Circles + accepted friends, fetched together (errors fold to empty lists).
+	// Errors fold to empty lists: a picker with nothing in it is a truer answer here
+	// than a failure banner.
 	async function loadAudience(): Promise<{ circles: Circle[]; friends: FriendEdge[] }> {
 		try {
 			const [c, f] = await Promise.all([api.getCircles(), api.getFriends()]);
@@ -66,9 +66,8 @@
 		if (!bridge?.getPendingShares) return;
 		try {
 			const payload = await bridge.getPendingShares();
-			// Dedup by id, preserving order (keep first) — the queue is the source of
-			// truth and the onShare nudge may overlap with the launch read. The list is
-			// capped tiny, so a plain findIndex pass beats pulling in a reactive Set.
+			// The `onShare` nudge may overlap with the launch read, so dedup by id keeping
+			// the first. The list is capped tiny, so a findIndex pass beats a reactive Set.
 			items = payload.items.filter((i, idx, arr) => arr.findIndex((o) => o.id === i.id) === idx);
 		} catch {
 			toast.error('Could not read the shared content.');
@@ -82,8 +81,7 @@
 			loading = false;
 			return;
 		}
-		// Refresh the live upload cap so oversize items are gated against the same
-		// limit the server enforces (cached/idempotent).
+		// Gate oversize items against the same limit the server enforces.
 		void loadUploadLimit();
 		void (async () => {
 			await loadPending();
@@ -120,9 +118,9 @@
 		if (!bridge || !canSend) return;
 		sending = true;
 		try {
-			// Read each shared file's bytes ONCE (reused across recipients). Skip clearly
-			// oversize items before pulling a big blob into memory; isAttachmentAccepted
-			// (live cap + accepted MIME) is the final gate.
+			// Each shared file's bytes are read ONCE and reused across recipients, and the
+			// clearly oversize are skipped before a big blob reaches memory.
+			// `isAttachmentAccepted` is still the final gate.
 			const cap = getMaxUploadBytes();
 			const files: File[] = [];
 			let skipped = 0;
@@ -152,10 +150,9 @@
 				return;
 			}
 
-			// Fan out with a fresh clientMsgId per target; tolerate per-target failure.
-			// Upload a SEPARATE copy of each file per recipient so every message owns its
-			// own attachment key: the server hard-deletes an upload when its message is
-			// deleted, so a key shared across messages would 404 the other recipients.
+			// A SEPARATE copy per recipient, so every message owns its own attachment key:
+			// the server hard-deletes an upload when its message is deleted, and a shared
+			// key would 404 for everyone else.
 			let ok = 0;
 			let failed = 0;
 			await Promise.all(
@@ -185,8 +182,7 @@
 			}
 
 			if (ok > 0) {
-				// Only drain the queue once at least one send landed; keep it on total
-				// failure so the user can retry next launch.
+				// Kept on TOTAL failure, so the user can retry next launch.
 				try {
 					await bridge.clearPendingShares?.();
 				} catch {
@@ -207,8 +203,8 @@
 	}
 
 	async function cancel() {
-		// Explicit dismissal: drain the queue so the share doesn't re-surface on the
-		// next launch. A failed send keeps the queue and stays on this page for retry.
+		// An explicit dismissal drains the queue, so the share does not re-surface next
+		// launch. A failed send keeps it, and stays on this page to retry.
 		try {
 			await bridge?.clearPendingShares?.();
 		} catch {
@@ -218,12 +214,10 @@
 	}
 </script>
 
-<!-- Viewport-fit column: a scrolling middle between a fixed header and the send
-     bar, so it subtracts --app-chrome-top like every other one. The native shell
-     hides its chrome here (the share target is its route), but the web shell's
-     authRoutes list does NOT cover /share, so the verify banner can ride above
-     this and push the column into a spurious page scroll. The var is 0 or unset
-     everywhere else, which is the old min-h-dvh to the pixel. -->
+<!-- Viewport-fit, so it subtracts `--app-chrome-top` like every other one. The
+     native shell hides its chrome on this route, but the web shell's `authRoutes`
+     list does NOT cover /share, so the verify banner can ride above this and push
+     the column into a spurious page scroll. -->
 <div class="mx-auto flex min-h-[calc(100dvh-var(--app-chrome-top,0px))] w-full max-w-xl flex-col">
 	<header
 		class="flex items-center gap-2 border-b px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
@@ -242,7 +236,6 @@
 			<Button variant="outline" onclick={cancel}>Back to Pendi</Button>
 		</div>
 	{:else if loading}
-		<!-- Skeletons shaped like the settled page (preview block + recipient rows). -->
 		<div class="flex-1 space-y-5 p-4" aria-busy="true">
 			<div class="space-y-2">
 				<Skeleton class="h-4 w-20" />
@@ -262,7 +255,6 @@
 		</div>
 	{:else}
 		<div class="flex-1 space-y-5 overflow-y-auto p-4">
-			<!-- Preview of what's being shared -->
 			<section class="space-y-2">
 				<p class="text-sm font-medium">Sharing</p>
 				{#if composedText}
@@ -289,7 +281,6 @@
 				{/if}
 			</section>
 
-			<!-- Recipient picker (<= 5 friends/circles) -->
 			<section class="space-y-2">
 				<div class="flex items-center justify-between">
 					<p class="text-sm font-medium">Send to</p>
@@ -365,11 +356,8 @@
 			</section>
 		</div>
 
-		<!-- Send bar. It only exists where the share bridge does (the native shell),
-		     and that shell hides the nav pill on this route, so clearing the home
-		     indicator is enough. The web shell DOES show the pill on /share, but it
-		     never reaches this branch: without a bridge the page stops at the
-		     "only in the app" fallback above. -->
+		<!-- This branch is reachable only where the share bridge is, and that shell hides
+		     the nav pill on this route, so clearing the home indicator is enough. -->
 		<footer
 			class="border-t px-3 pt-3 pb-[max(0.75rem,var(--safe-area-inset-bottom,env(safe-area-inset-bottom)))]"
 		>

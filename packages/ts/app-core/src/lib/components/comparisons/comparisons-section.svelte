@@ -1,23 +1,12 @@
 <script lang="ts">
-	// The comparisons you share with one friend, or inside one circle — the body
-	// of a section whose heading each host page writes in its own grammar, so
-	// this component never imposes typography on a page it is a guest on.
+	// The comparisons shared with one friend or inside one circle — the BODY only:
+	// each host page writes the heading in its own grammar, so this never imposes
+	// typography on a page it is a guest on.
 	//
-	// Sharing does not have to be a trade: the create form offers "both of us put
-	// one in" and "just let them see mine", so the copy here promises neither.
-	//
-	// It renders the cards and the one way in. When there are none it is just the
-	// invitation: no empty toolbar, no "0 comparisons".
-	//
-	// A WATCHER's offer to put a tracker in belongs on the CARD, not here, and
-	// that is a decision rather than an omission. This component holds N
-	// comparisons; the offer acts on exactly one, so at this level it could only
-	// be a second picker asking which — two questions where the card asks none —
-	// or one button per comparison, detached from the comparison it names. Worse,
-	// a list-level line has no subject and so has no way to stay neutral: with
-	// nothing to point at, "you could put yours in" can only be addressed at the
-	// person, which is the nag this feature refuses to be. The card already shows
-	// it once, next to the numbers it would join.
+	// A watcher's offer to put a tracker in is on the CARD, not here, and that is a
+	// decision rather than an omission: this component holds N comparisons and the
+	// offer acts on exactly one, so a list-level line has no subject to point at
+	// and can only be addressed at the person.
 	import { onMount } from 'svelte';
 	import type { ComparisonScope } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';

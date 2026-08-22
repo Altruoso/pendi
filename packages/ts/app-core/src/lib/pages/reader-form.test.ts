@@ -1,12 +1,8 @@
 /**
- * The reader's two write shapes, and the thing that was wrong with them after
- * the parse moved into the shared submits: the SENTENCE was not shared.
- *
- * A web user typing "example" got zod's "Invalid URL" under the field, because
- * the superform validated the wire schema directly, while an iOS user making the
- * identical mistake got Pendi's written answer in a toast, because the shared
- * submit worded it by hand. Both now come from `reader-form.ts`, and these cases
- * assert the two paths are word for word the same.
+ * The reader's two write shapes, and the property that a superform validating the
+ * wire schema directly quietly breaks: one mistake gets ONE answer, whichever
+ * surface caught it. Both paths word it from `reader-form.ts`, and these cases
+ * assert they are word for word the same.
  */
 import { describe, expect, it } from 'vitest';
 import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
@@ -45,9 +41,6 @@ describe('subscribeRequestOf', () => {
 
 describe('the add-feed form the web renders', () => {
 	it('puts the SAME sentence under the field that the shared submit toasts', async () => {
-		// This is the whole finding: one mistake, one answer, whichever surface
-		// caught it. Before, this was "Invalid URL" on the left and the sentence on
-		// the right.
 		const web = await zod4Client(SubscribeForm).validate({ url: 'example' } as never);
 		expect(web.success).toBe(false);
 		expect(web.success ? [] : web.issues.map((i) => i.message)).toEqual([ADDRESS]);
@@ -62,8 +55,8 @@ describe('the add-feed form the web renders', () => {
 	});
 
 	// A schema carrying a check has to survive superforms' JSON-Schema
-	// introspection, and that failure is a THROW at component setup — invisible
-	// to `svelte-check`, and it takes the whole reader page with it.
+	// introspection, and that failure is a THROW at component setup: invisible to
+	// `svelte-check`, and it takes the whole reader page with it.
 	it('survives the superforms adapters the page hands it to', () => {
 		expect(zod4(SubscribeForm).defaults).toMatchObject({ url: '' });
 	});
@@ -94,10 +87,8 @@ describe('folderRequestOf', () => {
 	});
 
 	it('says a name is too long in the words every other long name gets', () => {
-		// Neither the sentence nor the number is written here: a folder's name is
-		// the same kind of field as a comparison's or an exam's, so it must get the
-		// same sentence, and the ceiling comes off the request rather than out of
-		// this file — otherwise a bound that moves on the wire leaves a green test
+		// Neither the sentence nor the number is written here: the ceiling comes off
+		// the request, so a bound that moves on the wire cannot leave a green test
 		// asserting a number nothing enforces any more.
 		const max = CreateReaderFolderRequest.shape.name.maxLength ?? 0;
 		expect(max).toBeGreaterThan(0);

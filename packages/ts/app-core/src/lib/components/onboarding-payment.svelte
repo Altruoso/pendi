@@ -44,35 +44,27 @@
 	import type { ManageClientKind } from '$lib/manage-routing.js';
 	import SubscriptionBlock from './billing/subscription-block.svelte';
 
-	// The Pendi AI trial screen. Two roads in, both post-value: onboarding's ONE
-	// post-setup slot — after every act and the account, right before the
-	// finishing save; never before the work, never mid-wizard — and the
-	// chat-fill banner's "Start the free trial" tap. Offers the trial with the
-	// legally-required charge disclosure, plus an access-code bypass
-	// (reviewers/testers) and a "Maybe later" that continues on Free. AI is a
-	// feature, never a gate: skipping loses no core capability.
+	// The Pendi AI trial screen, reached from onboarding's post-setup slot and from
+	// the chat-fill banner's tap.
 	//
 	// TWO checkout paths, split by capability (#97): a mobile client with an IAP
-	// bridge purchases through ITS STORE (StoreKit / Play payment sheet, store
-	// price, no card form, no external checkout — Apple 3.1.1 / Play parity);
-	// everything else goes to Dodo hosted checkout. A store client NEVER falls
-	// back to Dodo, even when the store is unreachable — that would be a
-	// guideline violation, so it retries instead.
+	// bridge purchases through ITS STORE (Apple 3.1.1 / Play parity), everything
+	// else through Dodo hosted checkout. A store client NEVER falls back to Dodo,
+	// even when the store is unreachable — that would be a guideline violation, so
+	// it retries instead.
 	let {
 		onDone,
 		onBeforeCheckout
 	}: {
-		/** Continue past the trial screen — called on skip and on a successful code
-		 *  redeem. (Starting the trial navigates out to hosted checkout instead.) */
+		/** NOT called when the trial starts: that navigates out to hosted checkout. */
 		onDone: () => void;
-		/** Called right before the checkout redirect, so the host can persist the
-		 *  in-progress onboarding to survive the full-page navigation. */
+		/** Fires right before the checkout redirect, so the host can persist state
+		 *  that has to survive a full-page navigation. */
 		onBeforeCheckout?: () => void;
 	} = $props();
 
-	// `onDone` must fire at most ONCE: the loading-branch escape ("Maybe later")
-	// can race the un-cancelled onMount self-skip continuation, and a double
-	// fire would run the host's finalize twice (double save, spurious errors).
+	// At most ONCE: the loading-branch escape can race the un-cancelled onMount
+	// self-skip, and a double fire runs the host's finalize twice.
 	let doneFired = false;
 	function fireDone() {
 		if (doneFired) return;
@@ -82,21 +74,14 @@
 
 	let config = $state<PublicBillingConfig | null>(null);
 	let starting = $state(false);
-	// Checkout is running OUTSIDE this screen: the native shell opened Dodo in
-	// the SYSTEM browser and the app never navigated. The screen must not sit
-	// offering a trial the user is mid-purchase on — it waits, watches the
-	// entitlement, and continues on its own the moment it lands.
+	// Checkout running OUTSIDE this screen, in the system browser, so this one must
+	// not sit offering a trial the user is mid-purchase on.
 	let awaitingExternal = $state(false);
 
-	// Continue automatically when the entitlement arrives while waiting. The
-	// stores are already wired to notice: the `subscription.changed` SSE, the
-	// focus/visibility re-hydrate (returning from the browser focuses the app),
-	// and the poll below for the window-never-refocused corner. Gated to the
-	// external wait so the mount-time self-skip stays the one silent path.
+	// Gated to the external wait, so the mount-time self-skip stays silent.
 	$effect(() => {
 		if (!awaitingExternal || !subscription.aiEntitled) return;
-		// An in-place redeem, or trial()'s own pre-flight, owns its feedback —
-		// never a second toast on top of theirs.
+		// An in-place redeem, or trial()'s own pre-flight, owns its feedback.
 		if (redeeming || doneFired) return;
 		toast.success('Pendi AI is on.');
 		subscription.celebrateOnEntitlement();
@@ -113,26 +98,19 @@
 	let skipping = $state(false);
 	let restoring = $state(false);
 
-	// Store path (mobile IAP bridge). The offer carries the STORE's localized
-	// price + intro-offer eligibility — on this path the store, not our config,
-	// is the source of truth for what the user sees and is charged.
+	// On the store path the STORE, not our config, owns price and eligibility.
 	const storeClient = isStoreClient();
 	let offer = $state<StoreOffer | null>(null);
 	let offerFailed = $state(false);
-	// The store client's store can't sell here at all (e.g. Android before Play
-	// Billing ships): an honest steady state, not a transient failure — no retry,
-	// no web-checkout fallback, and the free path continues untrapped.
+	// The store cannot sell here at all: a steady state, not a transient failure —
+	// no retry and no web-checkout fallback.
 	let storeUnavailable = $state(false);
-	// Which store THIS device buys through (probed on mount when storeClient) —
-	// the client half of the manage-affordance matrix for the block state.
 	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
 	const clientKind = $derived<ManageClientKind | undefined>(storeClient ? devicePlatform : 'web');
 
 	// Single-biller exclusivity: an unentitled user whose subscription is STILL
-	// owned by a billing method (a withheld repeat-identity trial keeps billing;
-	// a scheduled cancel keeps its period) buys nothing new here — render the
-	// block state with the one compliant manage affordance and let them continue
-	// on Free. Entitled users never reach this step (onMount → onDone).
+	// owned by a billing method (a withheld repeat-identity trial keeps billing, a
+	// scheduled cancel keeps its period) buys nothing new here.
 	const blocked = $derived(!subscription.aiEntitled && subscription.hasActivePaidSource);
 
 	const df = new DateFormatter('en', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -145,36 +123,25 @@
 				: ''
 	);
 	const interval = $derived(config ? billingIntervalShort(config.price) : 'mo');
-	// The honest low anchor beside the exact recurring price (web path only: a
-	// store's localized display price can't be decomposed).
+	// Web path only: a store's localized display price cannot be decomposed.
 	const perDay = $derived(!storeClient && config ? formatPerDayPrice(config.price) : '');
 	const billedEvery = $derived(
 		config?.price.interval === 'year' ? 'billed yearly' : 'billed monthly'
 	);
 	const fullTrialDays = $derived(config?.trialDays ?? 7);
 
-	// One trial per identity, EVER (server-enforced): `trialEligible` says
-	// whether this identity may still start — or resume — its single 7-day
-	// window. On the STORE path the store's intro-offer rule must ALSO pass:
-	// Apple/Google would happily run their own "free" period, but a spent
-	// identity gets no free access from us during it, so the copy must never
-	// promise one. `exhausted` → a plain subscribe disclosure, decided BEFORE
-	// any payment sheet ever opens — and only asserted once the verdict is
-	// actually KNOWN (offer loaded on the store path, entitlement hydrated on
-	// web), mirroring ai-upsell's trialSpent guard: a loading offer must never
-	// flash "your trial's been used" at a genuine first-timer.
+	// One trial per identity, EVER, server-enforced. On the STORE path the store's
+	// intro-offer rule must ALSO pass: Apple/Google would run their own free period
+	// while a spent identity gets no free access from us, so the copy must never
+	// promise one. Asserted only once the verdict is KNOWN, or a loading offer
+	// flashes "your trial's been used" at a genuine first-timer.
 	const eligible = $derived(subscription.trialEligible);
 	const exhausted = $derived(
 		storeClient ? !!offer && !(offer.introEligible && eligible) : subscription.loaded && !eligible
 	);
-	// Store path, verdict still unknown (offer not loaded, store not ruled out):
-	// render a neutral state — no "back on"/"been used" claim, no trial-day
-	// promise, no empty "/mo" price — until the store answers (or fails, which
-	// shows the retry card alone).
 	const offerPending = $derived(storeClient && !offer && !storeUnavailable && !blocked);
-	// A returning identity still inside its window resumes the ORIGINAL end —
-	// every date/day below derives from it: "runs until {date}", never a fresh
-	// 7 days.
+	// A returning identity resumes the ORIGINAL end, and every date below derives
+	// from it rather than from a fresh 7.
 	const windowEndsAt = $derived.by(() => {
 		if (exhausted) return undefined;
 		const iso = subscription.trialEndsAt;
@@ -196,7 +163,6 @@
 		return df.format(d.toDate(getLocalTimeZone()));
 	});
 
-	// What Pendi AI does — the "why" before the "how".
 	const benefits = [
 		{
 			icon: CalendarClock,
@@ -217,10 +183,8 @@
 
 	const storeName = $derived(offer?.platform === 'android' ? 'Google Play' : 'the App Store');
 
-	// The trial timeline, doubling as the required charge disclosure: what unlocks
-	// now, the reminder before any charge, and exactly when/what you're charged.
-	// Store path: billing runs through the store (no card on file with us), and
-	// the store owns the trial-ending reminder cadence.
+	// The required charge disclosure. On the store path billing runs through the
+	// store — no card on file with us — and the store owns the reminder cadence.
 	const milestones = $derived([
 		{
 			icon: Unlock,
@@ -245,25 +209,20 @@
 
 	onMount(async () => {
 		try {
-			// Resolve pricing and the true entitlement together, so we never show
-			// "start a trial" to someone who already has AI (a fresh onboarding hasn't
-			// hydrated the subscription yet).
+			// Together, so this never offers a trial to someone who already has AI: a
+			// fresh onboarding has not hydrated the subscription yet.
 			const [cfg] = await Promise.all([
 				api.getPublicBillingConfig(),
 				subscription.hydrate().catch(() => undefined)
 			]);
 			config = cfg;
-			// Nothing to sell → continue past the step: paywall disabled (self-hosted /
-			// off), or the user is already entitled (subscribed on ANY platform, or
-			// redeemed a code earlier) — per #97 §C an entitled user is never shown a
-			// paywall or a second purchase.
+			// Nothing to sell, so continue past the step: per #97 §C an entitled user
+			// is never shown a paywall or a second purchase.
 			if (!config.enabled || subscription.aiEntitled) {
 				fireDone();
 				return;
 			}
 			if (storeClient) {
-				// An unavailable store is a steady state (Android pre-Play-Billing) —
-				// render the honest note instead of an offer that can never load.
 				if ((await storeAvailability()) === 'ready') {
 					devicePlatform = await storeDevicePlatform();
 					await loadOffer();
@@ -272,7 +231,7 @@
 				}
 			}
 		} catch {
-			// If we can't resolve pricing, don't trap onboarding — let them through.
+			// Pricing we cannot resolve must not trap onboarding.
 			fireDone();
 		}
 	});
@@ -290,10 +249,8 @@
 	async function trial() {
 		starting = true;
 		try {
-			// Pre-flight: the entitlement may have landed from somewhere this screen
-			// didn't watch (another device, an admin grant, a browser checkout it
-			// missed). Never open a payment surface for someone already subscribed —
-			// say so and move on to their day.
+			// The entitlement may have landed somewhere this screen doesn't watch, and a
+			// payment surface must never open for someone already subscribed.
 			await subscription.hydrate();
 			if (subscription.aiEntitled) {
 				if (!doneFired) {
@@ -304,14 +261,11 @@
 				return;
 			}
 			if (storeClient) {
-				// Store payment sheet, in place — no navigation, no card form.
 				if (!offer) return;
 				const res = await purchaseFromStore(offer);
 				if (res.outcome === 'purchased') {
-					// Celebrate only when the SERVER agrees; a charge the entitlement
-					// hasn't caught up with gets the honest "finishing setup" (the
-					// receipt retries in the background). Either way the wizard moves
-					// on — onboarding is never trapped behind billing.
+					// Celebrate only when the SERVER agrees. The wizard moves on either way:
+					// onboarding is never trapped behind billing.
 					if (res.conflict === 'account-mismatch')
 						toast.error(
 							'This purchase is linked to a different Pendi account. Sign in with that account to use it.'
@@ -320,51 +274,42 @@
 						toast.success('You’re all set. Pendi AI is on.');
 						subscription.celebrateOnEntitlement();
 					} else if (res.synced && !subscription.trialEligible && subscription.hasActivePaidSource)
-						// The WITHHELD-TRIAL state, not sync lag: the store ran its own
-						// free period, but this identity's one trial is spent — the server
-						// withholds AI until the store's free period ends and billing
-						// starts, so never promise "in a moment" for a week-long wait. No
-						// celebration: AI stays off for the whole free period.
+						// The WITHHELD-TRIAL state, not sync lag: the store ran its own free
+						// period but this identity's one trial is spent, so AI stays off for
+						// the whole of it. Never promise "in a moment" for a week-long wait,
+						// and never celebrate.
 						toast.info(
 							`Subscription confirmed. Your one free trial was already used, so Pendi AI turns on when the store's free period ends and billing starts. Cancel before then in your ${storeName} subscriptions if you don't want that.`
 						);
 					else {
-						// Paid but the grant trails the charge — arm the celebration so it
-						// fires when the subscription.changed SSE re-hydrates entitlement.
+						// The grant trails the charge, so arm the celebration for the re-hydrate.
 						subscription.celebrateOnEntitlement();
 						toast.info("Payment received – we're finishing setup. Pendi AI unlocks in a moment.");
 					}
 					fireDone();
 				} else if (res.outcome === 'pending') {
-					// Ask to Buy: the approval lands later via the purchase-updated
-					// listener; onboarding continues on Free in the meantime.
+					// Ask to Buy: the approval lands later, via the purchase-updated listener.
 					toast.info('Waiting for approval. Pendi AI unlocks as soon as it lands.');
 					fireDone();
 				} else if (res.outcome === 'already-subscribed') {
-					// Same store, still owning the sub — its manage sheet is the one
-					// compliant affordance; never a second charge. Continue on.
+					// The store's manage sheet is the one compliant affordance here.
 					toast.info(`You already have a subscription through ${storeName}.`);
 					await manageStoreSubscriptions();
 				}
 				// 'cancelled' — the user closed the sheet; stay right here.
 				return;
 			}
-			// Persist the in-progress wizard BEFORE the redirect wipes the page, so the
-			// return lands the user back at step 2 with their identity intact.
 			onBeforeCheckout?.();
-			// `onboarding` origin → the return screen celebrates, then re-enters the
-			// wizard, never yanking a first-time user off to the Pendi tab.
+			// The `onboarding` origin makes the return screen re-enter the wizard.
 			await startCheckout('pendi', 'onboarding');
-			// On web, startCheckout navigates this tab to hosted checkout — nothing
-			// runs past here. On native it opened the SYSTEM browser and we're
-			// still on screen: switch to the waiting state so the CTA can't go
-			// stale (or mint a second checkout) while the purchase completes.
+			// On native the SYSTEM browser opened and we are still on screen, so the CTA
+			// must not stay live to mint a second checkout. On web, nothing runs past
+			// here.
 			if (runtime.openExternal()) awaitingExternal = true;
 		} catch (e) {
 			if (e instanceof StorePurchaseBlockedError) {
-				// A DIFFERENT method owns the sub: purchaseFromStore hydrated before
-				// throwing, so `blocked` re-renders this step into the block state
-				// with the right affordance — the toast just explains the click.
+				// purchaseFromStore hydrated before throwing, so `blocked` has already
+				// re-rendered this step and the toast only explains the click.
 				toast.info("You already have a subscription. Manage it where it's billed.");
 				return;
 			}
@@ -374,8 +319,7 @@
 		}
 	}
 
-	/** Mandatory store affordance: reattach a sub this store account already has
-	 *  (reinstall, new device) — never a fresh charge. */
+	/** The mandatory store affordance: reattach, never a fresh charge. */
 	async function restore() {
 		restoring = true;
 		try {
@@ -385,9 +329,7 @@
 				subscription.celebrateOnEntitlement();
 				fireDone();
 			} else if (res.found) {
-				// The store has a purchase the server couldn't confirm just now —
-				// honest copy + arm the celebration for when it lands, rather than the
-				// misleading "nothing to restore". The wizard still moves on.
+				// A purchase the server couldn't confirm is not "nothing to restore".
 				subscription.celebrateOnEntitlement();
 				toast.info(
 					"We found your subscription but couldn't confirm it just now. Give it a moment, then tap Restore again."
@@ -429,13 +371,11 @@
 	}
 </script>
 
-<!-- Only ever paint the paywall once we KNOW it's enabled. While the config is
-     loading (null) or disabled (self-hosted / payments unconfigured → onMount
-     continues past this step), show a neutral loader so no upsell flashes. -->
+<!-- Only paint the paywall once we KNOW it is enabled: a null config is loading, a
+     disabled one is about to self-skip, and neither may flash an upsell. -->
 {#if config?.enabled}
 	<div class="space-y-8">
 		<header class="space-y-3">
-			<!-- Visual proof over abstract art: a glimpse of an actual Pendi day. -->
 			<PlanGlimpse />
 			{#if resuming && !offerPending}
 				<p class="text-sm font-medium text-primary">Welcome back</p>
@@ -478,7 +418,6 @@
 			</p>
 		</header>
 
-		<!-- What you get. A plain list, not a card grid: icon chip + a warm line each. -->
 		<ul class="space-y-3.5">
 			{#each benefits as b (b.label)}
 				{@const Icon = b.icon}
@@ -496,19 +435,13 @@
 			{/each}
 		</ul>
 
-		<!-- How the trial works: a timeline rail (chip + 1px connector), which IS the
-		     required charge disclosure — what unlocks now, the reminder, the charge.
-		     An exhausted returning user has no free window, so they get a plain
-		     subscribe disclosure instead of a trial timeline. With no working store
-		     there is nothing to disclose (or sell) — the honest note below stands in.
-		     A blocked user (another billing method still owns the sub) gets the
-		     single-biller block card with its one compliant manage affordance. -->
+		<!-- The charge disclosure, in the shape the state allows: an exhausted user gets
+		     a plain subscribe line, and a dead store has nothing to disclose. -->
 		{#if blocked && clientKind}
 			<SubscriptionBlock client={clientKind} />
 		{:else if offerPending}
-			<!-- Verdict unknown while the store answers: a neutral placeholder, never
-			     the exhausted claim or an empty "/mo" price. On a failed load the
-			     retry card below stands alone. -->
+			<!-- A neutral placeholder while the store answers, never the exhausted claim
+			     or an empty "/mo" price. A failed load leaves the retry card alone. -->
 			{#if !offerFailed}
 				<div
 					class="flex min-h-24 items-center justify-center rounded-xl border p-4 sm:p-5"
@@ -548,8 +481,7 @@
 					</div>
 				{/if}
 				{#if auth.user?.email}
-					<!-- OAuth signups may not know which email their provider handed us;
-				     receipts and reminders go there, so say it plainly. -->
+					<!-- OAuth signups may not know which email their provider handed us. -->
 					<p class="mt-1 border-t pt-3 text-xs text-muted-foreground">
 						Receipts and reminders go to
 						<span class="font-medium text-foreground">{auth.user.email}</span>.
@@ -560,12 +492,11 @@
 
 		<div class="space-y-2.5">
 			{#if blocked}
-				<!-- No buy CTA while another method owns the sub; the block card above
-				     carries the manage affordance, and skip/code keep working. -->
+				<!-- Deliberately no buy CTA: the block card above carries the one manage
+				     affordance, and skip/code keep working. -->
 			{:else if storeUnavailable}
-				<!-- The honest no-store state: nothing transient to retry, and a store
-				     client never falls back to web checkout (anti-steering). Skip and
-				     the access code (reviewers/testers) remain. -->
+				<!-- Nothing transient to retry, and a store client never falls back to web
+				     checkout (anti-steering). Skip and the access code remain. -->
 				<div class="rounded-xl border p-4 text-center">
 					<p class="text-sm text-muted-foreground">
 						Subscriptions aren't available in this version of the app yet.
@@ -573,17 +504,13 @@
 				</div>
 			{:else}
 				{#if storeClient && offerFailed}
-					<!-- A store client NEVER falls back to web checkout (anti-steering) —
-					     the store being unreachable gets a retry, and skip/code remain. -->
+					<!-- A retry, never a web-checkout fallback (anti-steering). -->
 					<Notice variant="warning">
 						<p>We couldn't reach {storeName} just now.</p>
 						<Button variant="outline" size="sm" onclick={loadOffer}>Try again</Button>
 					</Notice>
 				{/if}
 				{#if awaitingExternal}
-					<!-- Checkout continues in the system browser; this screen follows
-					     the entitlement (SSE / focus re-hydrate / poll) and moves on
-					     by itself. "Maybe later" below stays live the whole time. -->
 					<div role="status" class="space-y-2 rounded-lg border p-4 text-center">
 						<div class="flex items-center justify-center gap-2.5">
 							<Loader size="sm" />
@@ -684,8 +611,8 @@
 		</div>
 	</div>
 {:else}
-	<!-- Loading (or about to self-skip). The escape must exist HERE too: a slow
-	     config fetch would otherwise trap the user with no back and no skip. -->
+	<!-- The escape must exist HERE too: a slow config fetch would otherwise trap the
+	     user with no back and no skip. -->
 	<div class="flex min-h-40 flex-col items-center justify-center gap-6" aria-live="polite">
 		<Loader size="md" />
 		<Button type="button" variant="ghost" onclick={later} disabled={skipping}>

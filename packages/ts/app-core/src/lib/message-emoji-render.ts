@@ -1,14 +1,10 @@
-// Read-path renderer for message text: turns `:shortcode:` / `::shortcode::`
-// into inline emoji / block sticker tokens (resolved against the catalog) and
-// runs the surrounding text through Markdown (bold/italic/code/links/lists via
-// `marked`) sanitized with DOMPurify. Returns a token list (not one HTML blob)
-// so the bubble can render emoji/stickers as interactive elements (the
-// click-to-add tooltip) while still emitting rich text for the prose runs.
+// Read-path renderer for message text. A token LIST rather than one HTML blob,
+// so the bubble can render emoji and stickers as interactive elements while the
+// prose runs still carry rich text. Stickers match first, an overlapping emoji
+// match is dropped, and an unknown shortcode survives as literal text.
 //
-// The tokenizer is ported near-verbatim from syren's emoji-render.ts: stickers
-// match first, overlapping emoji matches are dropped, unknown shortcodes are
-// preserved as literal text. Markdown + sanitization run browser-side only
-// (DOMPurify needs a DOM); during SSR the prose runs fall back to escaped text.
+// Markdown and sanitization are browser-only — DOMPurify needs a DOM — so during
+// SSR the prose runs fall back to escaped text.
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import type { EmojiCatalogEntry } from '@pendi/types';

@@ -1,8 +1,6 @@
-// The chat's "Edit in form" hand-off. A card's Edit button files an intent
-// here; the Life page flips to the owning sub-tab and the owning section
-// consumes it (opening its editor prefilled). The chat never imports an
-// editor — this store is the only coupling, so the manual forms stay the
-// independent door AI.md requires.
+// The chat's "Edit in form" hand-off: a card files an intent here and the owning
+// Life section consumes it. The chat never imports an editor — this store is the
+// only coupling, so the manual forms stay the independent door AI.md requires.
 import type { ChatCardAnchor } from '@pendi/types';
 
 export type LifeEditRequest = {
@@ -19,8 +17,8 @@ export function requestLifeEdit(req: LifeEditRequest): void {
 	lifeIntent.current = req;
 }
 
-/** One-shot: returns and clears the pending intent if it matches. Sections
- *  call this from an $effect so an intent filed before mount still lands. */
+/** One-shot: returns and CLEARS a matching intent. Called from an `$effect`, so
+ *  an intent filed before the section mounted still lands. */
 export function consumeLifeIntent(
 	anchor: ChatCardAnchor | readonly ChatCardAnchor[]
 ): LifeEditRequest | null {

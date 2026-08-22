@@ -1,10 +1,8 @@
 <script lang="ts">
-	// "Continue with Google" — Google's guidelines call for a neutral surface with
-	// the colour "G" mark and dark text. We render it on the design system's own
-	// surface tokens (so it stays legible in dawn/dusk/light/dark) with the
-	// undistorted multi-colour mark for instant recognition. Sizing, radius, and
-	// focus ring mirror the shadcn Button so it sits naturally beside Discord and
-	// the email/password form.
+	// Google's guidelines call for a neutral surface with the colour "G" mark and
+	// dark text; this uses the design system's own surface tokens so it stays
+	// legible in every theme, and keeps the mark undistorted. Sizing, radius and
+	// focus ring mirror the shadcn Button.
 	import GoogleMark from './google-mark.svelte';
 
 	let {
@@ -17,7 +15,7 @@
 		label?: string;
 		loading?: boolean;
 		disabled?: boolean;
-		/** Below `sm`, render as a round logo-only button (login pages); full label from `sm` up. */
+		/** Below `sm`, a round logo-only button; the full label from `sm` up. */
 		iconOnMobile?: boolean;
 		onclick: () => void;
 	} = $props();
@@ -32,7 +30,7 @@
 		? 'size-12 rounded-full sm:h-10 sm:w-full sm:gap-2.5 sm:rounded-md sm:px-4'
 		: 'h-10 w-full gap-2.5 rounded-md px-4'}"
 >
-	<!-- Official Google "G" (about.google/brand-resource-center). Kept undistorted. -->
+	<!-- Official Google "G" (about.google/brand-resource-center), undistorted. -->
 	<GoogleMark class="shrink-0 {iconOnMobile ? 'size-6 sm:size-5' : 'size-5'}" />
 	<span class={iconOnMobile ? 'hidden sm:inline' : undefined}
 		>{loading ? 'Connecting…' : label}</span

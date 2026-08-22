@@ -53,8 +53,7 @@
 		onSaved: (p: Pursuit) => void;
 	} = $props();
 
-	// Combinable nature tags — a funeral is social+obligation; a work meetup
-	// adds leisure on top. The user's labels, never assumed.
+	// Combinable: a funeral is social+obligation, a work meetup adds leisure on top.
 	const NATURES: { v: NatureTag; l: string; d: string }[] = [
 		{ v: 'personal', l: 'For me', d: 'your own time' },
 		{ v: 'social', l: 'With people', d: 'counts as social time' },
@@ -81,17 +80,13 @@
 	];
 
 	// The seed and both payloads live in `pursuit-payload.ts`, where they can be
-	// tested without mounting a modal — including the part that only an EDIT can
-	// say: an emptied target date, an unlinked practice and a deselected appeal
-	// chip travel as `null`, because absent means "unchanged" on a merge.
+	// tested without mounting a modal.
 	const seed = () => pursuitFormSeed(pursuit, prefill);
 
-	// ── Cover (a LINK to an image library item, over any provider art) ─────
-	// "Change" opens the shared picker (source alternatives + library +
-	// upload). On an existing pursuit a choice commits immediately - it is
-	// just a link. A NEW pursuit has no id yet, so the picked library item is
-	// staged and linked right after the save creates it; the upload itself
-	// already lives in the library either way, so Cancel loses nothing.
+	// The cover is a LINK to an image library item, over any provider art. On an
+	// existing pursuit a choice commits immediately; a NEW pursuit has no id yet, so
+	// the picked item is staged and linked right after the save creates it. The
+	// upload lives in the library either way, so Cancel loses nothing.
 	let pickerOpen = $state(false);
 	let coverUrl = $state<string | null>(null);
 	let hasCustomCover = $state(false);
@@ -215,8 +210,6 @@
 			<Form.FieldErrors />
 		</Form.Field>
 
-		<!-- Cover: a link to an image in the user's library, over any provider
-		     art. Choosing opens the shared picker; unlinking keeps the image. -->
 		<div class="space-y-2">
 			<Label>Cover <span class="text-muted-foreground">(optional)</span></Label>
 			<div class="flex items-center gap-3">
@@ -444,8 +437,8 @@
 		</div>
 
 		{#if $formData.kind !== 'eternal' && $formData.progress.total}
-			<!-- The endowed-progress lever (docs/GOALS.md): the bar IS the control.
-			     Dragging it edits `current`; the steppers above stay the typed door. -->
+			<!-- The endowed-progress lever (docs/GOALS.md): the bar IS the control, and
+			     the steppers above stay the typed door. -->
 			<div class="space-y-1">
 				<Slider
 					min={0}

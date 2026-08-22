@@ -1,9 +1,6 @@
 <script lang="ts">
-	// Health connection settings — native mobile only (the hub hides the entry
-	// elsewhere). Connect/re-check permissions, see what's granted (Android),
-	// refresh the snapshot, or stop reading. Honest about iOS opacity:
-	// HealthKit never reveals read denials, so "no data" gets a settings hint
-	// instead of a false "denied".
+	// Health connection settings, native mobile only. HealthKit never reveals a read
+	// denial, so on iOS "no data" gets a settings hint rather than a false "denied".
 	import { HeartPulse, RefreshCw, ExternalLink } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '@pendi/ui/button';
@@ -13,12 +10,11 @@
 	import { runtime } from '$lib/runtime.js';
 	import { formatClock } from '$lib/time-format.js';
 
-	// Hosted/self-hosted mirror a compact daily summary to the server (so other
-	// devices can plan too); on-device nothing ever leaves the phone. The privacy
-	// line below must tell the truth for whichever mode this is.
+	// Hosted and self-hosted mirror a compact daily summary to the server so other
+	// devices can plan too; on-device, nothing leaves the phone. The privacy line
+	// below must tell the truth for whichever mode this is.
 	const onDevice = runtime.mode() === 'on-device';
 
-	// Friendly names for the raw metric keys the plugin reports.
 	const METRIC_LABELS: Record<string, string> = {
 		sleep: 'Sleep',
 		workouts: 'Workouts',
@@ -86,7 +82,6 @@
 
 <div class="space-y-6">
 	{#if health.remote}
-		<!-- Web/desktop: the snapshot is read on the phone — this device just shows it. -->
 		<section class="space-y-3 rounded-xl border p-4">
 			<div class="flex items-start gap-3">
 				<HeartPulse class="mt-0.5 size-5 shrink-0 text-primary" />

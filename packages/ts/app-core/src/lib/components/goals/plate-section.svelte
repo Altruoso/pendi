@@ -17,12 +17,10 @@
 	import { formatClock } from '$lib/time-format.js';
 	import { todoRequest, type TodoDraftField } from './todo-draft.js';
 
-	// The plate: to-dos in two honest piles (commitments & errands vs promises to
-	// yourself, linked to a hobby) plus reminders — which are just a to-do with a
-	// "remind me" time. Adding one with a time spawns the nudge server-side; the
-	// other nudges here come from flows (exams, meetups, releases). "Find a slot"
-	// hands the todo to chat — a concrete when/where roughly doubles follow-through
-	// (Gollwitzer & Sheeran 2006), and the engine knows where the room is.
+	// The plate: to-dos in two piles (commitments & errands vs promises to
+	// yourself, linked to a hobby) plus reminders, which are a to-do with a "remind
+	// me" time. "Find a slot" hands the to-do to chat — a concrete when/where
+	// roughly doubles follow-through (Gollwitzer & Sheeran 2006).
 	let { profile }: { profile: OnboardingProfile } = $props();
 
 	let todos = $state<Todo[] | null>(null);
@@ -30,15 +28,13 @@
 	let newTitle = $state('');
 	let adding = $state(false);
 
-	// Optional "remind me" on a new to-do (datetime-local + email) — this is how
-	// you create a reminder now (no separate reminder concept).
+	// The only door to a reminder: there is no separate reminder concept.
 	let remindOpen = $state(false);
 	let remindAt = $state('');
 	let remindEmail = $state(false);
-	/** What is stopping this line from being added, said out loud under it, and
-	 *  which control it is about. A quick-capture row has one rule worth enforcing
-	 *  beyond a non-empty title — an open bell means a reminder was asked for —
-	 *  and it is stated here rather than resolved by adding the to-do without it. */
+	/** What is stopping this line from being added, and which control it is about.
+	 *  An open bell means a reminder was ASKED FOR, so it is refused here rather
+	 *  than resolved by adding the to-do without one. */
 	let addError = $state<{ field: TodoDraftField; message: string } | null>(null);
 
 	const open = $derived((todos ?? []).filter((t) => t.status === 'open'));
@@ -51,9 +47,8 @@
 			.slice(0, 5)
 	);
 
-	// Nudges shown here exclude to-do-derived reminders (the to-do already shows
-	// its remind time) — so these are the flow nudges: exams, meetups, releases,
-	// and any legacy standalone reminders.
+	// To-do-derived reminders are excluded — the to-do row already shows its remind
+	// time — leaving the flow nudges: exams, meetups, releases.
 	const nudges = $derived(reminders.filter((r) => r.entityRef?.kind !== 'todo'));
 	const deliveredNudges = $derived(nudges.filter((r) => r.status === 'sent'));
 	const upcomingNudges = $derived(
@@ -87,11 +82,9 @@
 
 	async function add() {
 		if (adding) return;
-		// All of what was asked for, or none of it. The old path built the request
-		// WITHOUT `remindAt` when the bell was open and the time was blank, created
-		// the to-do anyway, and cleared the row as though the reminder had been set
-		// too — so somebody who opened the bell walked away trusting a nudge that
-		// was never scheduled. `todoRequest` returns the reason instead.
+		// All of what was asked for, or none of it: creating the to-do without the
+		// reminder and clearing the row leaves somebody trusting a nudge that was
+		// never scheduled. `todoRequest` returns the reason instead.
 		const draft = todoRequest({ title: newTitle, remindOpen, remindAt, remindEmail });
 		if (!draft.ok) {
 			addError = { field: draft.field, message: draft.message };
@@ -125,14 +118,10 @@
 	}
 
 	/**
-	 * Point a to-do at a practice, or take it off one — `null` is the unlink.
-	 *
-	 * `undefined` was, and it removed nothing: the patch is a MERGE, `undefined`
-	 * is dropped by `JSON.stringify` before it ever leaves the browser, and the
-	 * server was asked to change nothing at all. The menu said "Unlink", the
-	 * request said nothing, the row came back with its goal intact and the line
-	 * below faithfully painted it. `UpdateTodoRequest.goalLabel` was made nullable
-	 * citing this exact menu; this is the caller finally saying it.
+	 * Point a to-do at a practice, or take it off one — `null` is the unlink, and
+	 * `undefined` removes nothing: the patch is a MERGE and `JSON.stringify` drops
+	 * `undefined` before it leaves the browser, so the server is asked to change
+	 * nothing at all.
 	 *
 	 * The row is REPLACED with the server's answer rather than merged into, so an
 	 * unlinked to-do comes back with no `goalLabel` key and needs no local repair.
@@ -146,7 +135,6 @@
 		}
 	}
 
-	/** Explicit deletion — yours to clear, open or done. */
 	async function removeTodo(t: Todo) {
 		try {
 			await api.deleteTodo(t.id);
@@ -157,7 +145,6 @@
 	}
 
 	let clearing = $state(false);
-	/** Sweep everything in "Done lately" away in one go. */
 	async function clearDone() {
 		if (clearing) return;
 		clearing = true;

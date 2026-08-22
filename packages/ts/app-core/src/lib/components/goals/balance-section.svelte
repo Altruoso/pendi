@@ -16,13 +16,11 @@
 	import QuotasForm from './quotas-form.svelte';
 	import QuotaDayDialog, { type QuotaMetric } from './quota-day-dialog.svelte';
 
-	// The targets header, then a span of past cycles as charts over a range you
-	// pick. Two principles run through everything here:
-	// 1. Reality over allotment — where the device measured something (sleep),
-	//    the measured number speaks, not the plan.
-	// 2. The user's definitions are canonical — their targets widen the bands,
-	//    their schedule defines what a "free day" is (never the calendar), and
-	//    social is its own category, never folded into you-time.
+	// Two principles run through all of this. Reality over allotment: where the
+	// device MEASURED something, the measured number speaks and not the plan. And
+	// the user's definitions are canonical — their targets widen the bands, their
+	// schedule decides what a "free day" is rather than the calendar, and social
+	// is its own category, never folded into you-time.
 	let {
 		profile,
 		onProfileSaved
@@ -40,21 +38,19 @@
 	const addDays = (iso: string, n: number): string =>
 		new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
-	// The selected cycle to highlight across the charts. The date-nav lives on
-	// the home page now, so here it's simply today.
+	// The cycle highlighted across the charts: the date-nav lives on the home
+	// page, so here it is simply today.
 	const todayMarked = today;
 
-	// How far back the charts reach. Year buckets the cycles into months (the API
-	// serves up to ~366 days).
+	// How far back the charts reach; the API serves up to ~366 days.
 	type Range = 'week' | 'month' | 'year';
 	let range = $state<Range>('month');
 	const rangeStart = (r: Range): string =>
 		r === 'week' ? addDays(today, -6) : r === 'year' ? addDays(today, -364) : addDays(today, -29);
 
 	$effect(() => {
-		// Past cycles carry overrides (what actually happened). Refetch whenever
-		// the chosen range changes (Year pulls ~a year, bucketed into months below)
-		// or a new actual is logged (reloadTick).
+		// A read taken for its dependency alone: a newly logged actual has to
+		// refetch the history the same way a changed range does.
 		void reloadTick;
 		const from = rangeStart(range);
 		let cancelled = false;
@@ -87,7 +83,6 @@
 		return h === Math.floor(h) ? `${h}h` : `${Math.floor(h)}½h`;
 	};
 
-	// ── Tap a column → how that day holds the quota ──────────────────────────
 	let quotaDialog = $state<{ metric: QuotaMetric; date: string } | null>(null);
 	const openQuota = (metric: QuotaMetric) => (date: string) => {
 		quotaDialog = { metric, date };
@@ -150,15 +145,13 @@
 		}
 	});
 
-	// ── The range charts ─────────────────────────────────────────────────────
-	// Sleep actuals come from the phone-synced health snapshot (≤14 nights).
-	// Full night objects — the stage breakdown rides along where the device
-	// recorded stages (deep/core/REM + the awake cap).
+	// Whole night objects, so the stage breakdown rides along wherever the device
+	// recorded stages.
 	const sleepNights = $derived(health.snapshot?.nights ?? []);
 	const pastAndToday = $derived((history ?? []).filter((d) => d.date <= today));
 
-	// Year view: bucket daily rows into monthly averages so a long span stays
-	// readable (≤~12 bars instead of 365). Other ranges pass through unchanged.
+	// Monthly averages for the year view, so a long span stays readable at ~12
+	// bars instead of 365.
 	function bucketMonthly(
 		rows: { date: string; value: number }[]
 	): { date: string; value: number }[] {
@@ -207,13 +200,11 @@
 		target: socialTarget
 	});
 
-	// Body movement: the device's measured workout minutes beat the plan
-	// (reality over allotment), same as measured sleep.
 	const workedOutFor = (date: string): number | null =>
 		health.snapshot?.workoutHistory?.find((w) => w.date === date)?.minutes ?? null;
-	// Movement is the two-source chart: bars carry what the device RECORDED
-	// (nothing recorded → the resting dash), dots carry what the plan
-	// COMMITTED — each at its own height, no verdict drawn between them.
+	// The two-source chart: bars carry what the device RECORDED (nothing recorded
+	// draws the resting dash), dots what the plan COMMITTED — each at its own
+	// height, with no verdict drawn between them.
 	const movementRecorded = $derived(
 		pastAndToday.map((d) => ({ date: d.date, value: workedOutFor(d.date) ?? 0 }))
 	);
@@ -270,7 +261,6 @@
 		<span class="text-muted-foreground"> per cycle ({profile.quotas ? 'yours' : 'suggested'})</span>
 	</p>
 
-	<!-- ── How far back the charts reach ───────────────────────────────────── -->
 	<div class="flex items-center justify-between gap-3">
 		<p class="text-xs text-muted-foreground">Last</p>
 		<Tabs.Root bind:value={range} class="w-auto">
@@ -282,14 +272,12 @@
 		</Tabs.Root>
 	</div>
 
-	<!-- ── The cycles over the chosen range ────────────────────────────────── -->
 	{#if history?.length || sleepNights.length}
 		<p class="text-xs text-muted-foreground">
 			Solid bars sit inside a comfort band; hollow ones drifted out. Dotted lines are targets.
 		</p>
 	{/if}
 
-	<!-- Sleep — device actuals, when the phone has synced them. -->
 	<div class="space-y-1.5">
 		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Sleep</p>
 		{#if sleepNights.length}
@@ -305,9 +293,9 @@
 				Measured by your device against your {hoursish(sleepTarget)} target, with an hour of grace.
 			</p>
 		{:else}
-			<!-- No device data: the schedule ring still gives a sleep picture from
-			     the two stored times alone — never a dead end. Read-only here; the
-			     editable ring lives in Life › You. -->
+			<!-- No device data is never a dead end: the ring draws a night from the
+			     two stored times alone. Read-only here — the editable one lives in
+			     Life › You. -->
 			<SleepScheduleRing
 				sleep={profile.sleep}
 				wake={profile.wake}
@@ -324,7 +312,6 @@
 		{/if}
 	</div>
 
-	<!-- You-time, social & obligations, from the planned cycles. -->
 	{#if history == null}
 		<div class="h-28 animate-pulse rounded-xl bg-muted"></div>
 	{:else if history.length}

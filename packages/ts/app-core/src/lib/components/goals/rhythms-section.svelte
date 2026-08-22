@@ -24,9 +24,8 @@
 	import { trackerState } from '$lib/tracker-state.svelte.js';
 
 	// The Rhythms shelf: things you like coming back to, tracked by when you last
-	// did them. The "Suggest" button ranks what's gone quiet (deterministic —
-	// works with no AI key) and seeds from amenities/practices you already have.
-	// Warm and optional: never a chore list, never guilt.
+	// did them. "Suggest" ranks what has gone quiet deterministically, so it works
+	// with no AI key. Never a chore list, never guilt.
 	let { profile }: { profile: OnboardingProfile } = $props();
 
 	let rhythms = $state<Rhythm[]>([]);
@@ -41,8 +40,8 @@
 	let pursuitPrefill = $state<Partial<CreatePursuitRequest> | null>(null);
 
 	// LOCAL calendar day, never a UTC slice: the "Did it" counter and the tracker
-	// heatmap both bucket by the user's local day, so `toISOString()` would drop an
-	// evening tick onto tomorrow's cell (or hide it) for anyone west of UTC.
+	// heatmap bucket by the user's local day, so `toISOString()` drops an evening
+	// tick onto tomorrow's cell for anyone west of UTC.
 	const today = (): string => {
 		const d = new Date();
 		const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
@@ -84,8 +83,7 @@
 
 	onMount(load);
 
-	// AI mutations land without a reload: the chat bumps the life-signal once
-	// per turn naming the anchors it touched.
+	// AI mutations land without a reload — see `life-signal.svelte.ts`.
 	let seenSignal = lifeSignal.version;
 	$effect(() => {
 		const v = lifeSignal.version;
@@ -94,9 +92,8 @@
 		if (lifeSignal.kinds.includes('rhythm')) void load();
 	});
 
-	// A chat card's "Edit in form" files a life-intent; consume it once the
-	// list is in (not before — consuming is one-shot) and open the same editor
-	// the row's pencil does. A stale id/label just swallows the intent.
+	// A chat card's "Edit in form" files a life-intent. Consumed once the list is in
+	// and not before, because consuming is one-shot; a stale id just swallows it.
 	$effect(() => {
 		if (!lifeIntent.current || !loaded) return;
 		const req = consumeLifeIntent('rhythm');
@@ -122,17 +119,15 @@
 			: [...rhythms, r];
 	}
 
-	// An explicit "Did it" tick, not a metadata edit: it always adds one to today's
-	// count, so a rhythm you do several times in a day is logged each time (the
-	// heatmap shows the real count). `updateRhythm` would only move the date and a
-	// same-day re-mark wouldn't register.
+	// A tick and not a metadata edit: it ADDS one to today's count, so a rhythm done
+	// several times in a day is logged each time. `updateRhythm` would only move the
+	// date, and a same-day re-mark would not register.
 	async function markDone(r: Rhythm) {
 		try {
 			const updated = await api.tickRhythm(r.id, today());
 			onSaved(updated);
 			suggestions = suggestions.filter((s) => s.rhythmId !== r.id);
-			// Drop just THIS rhythm's cached ambient series so its streak mini shows the
-			// fresh tick; other rows' minis keep their cache (no blanket refetch).
+			// Just THIS rhythm's cached series, so other rows' minis keep theirs.
 			trackerState.invalidateSignal('rhythm', r.id);
 			toast.success(`Nice, ${r.label} marked done.`);
 		} catch {
@@ -164,8 +159,8 @@
 		}
 	}
 
-	/** A seeded amenity/practice suggestion has no Rhythm yet — create it so
-	 *  "Did it" can reset the clock later. */
+	/** A seeded amenity/practice suggestion has no Rhythm yet, so "Did it" would
+	 *  have no clock to reset. */
 	async function ensureRhythm(s: RhythmSuggestion): Promise<Rhythm | null> {
 		if (s.rhythmId) return rhythms.find((r) => r.id === s.rhythmId) ?? null;
 		try {
@@ -241,7 +236,6 @@
 	{/snippet}
 
 	<div class="space-y-4">
-		<!-- Suggestions -->
 		{#if suggestions.length}
 			<div class="space-y-2">
 				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -285,7 +279,6 @@
 			</p>
 		{/if}
 
-		<!-- The tracked list -->
 		{#if !loaded}
 			<div class="space-y-2">
 				<div class="h-14 animate-pulse rounded-xl bg-muted"></div>

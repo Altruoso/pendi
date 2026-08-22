@@ -5,10 +5,8 @@
 	import * as Collapsible from '@pendi/ui/collapsible';
 
 	// A Life-tab section that opens collapsed. The header keeps the SectionHeader
-	// vocabulary (primary icon, display-serif title) but doubles as the collapse
-	// trigger, with a count so the shape of your world is legible at a glance and a
-	// trailing actions slot (the + Add) that stays reachable without expanding. The
-	// list lives in the body, one tap away, so the page never opens on a wall.
+	// vocabulary but doubles as the collapse trigger, and the actions slot stays
+	// reachable without expanding, so the page never opens on a wall.
 	let {
 		icon: Icon,
 		title,
@@ -22,8 +20,7 @@
 		icon?: typeof LucideIcon;
 		title: string;
 		subtitle?: string;
-		/** One glanceable data line shown under the header while collapsed
-		 *  (e.g. "3 to continue") — omit for no preview. */
+		/** One glanceable line under the header while collapsed; omit for none. */
 		summary?: string;
 		count?: number;
 		open?: boolean;
@@ -55,7 +52,6 @@
 		{/if}
 	</div>
 	{#if !open && summary}
-		<!-- Glanceable preview while collapsed; the expanded body carries the detail. -->
 		<p class="truncate pb-1 pl-[52px] text-xs text-muted-foreground">{summary}</p>
 	{/if}
 	<Collapsible.Content class="pt-2">

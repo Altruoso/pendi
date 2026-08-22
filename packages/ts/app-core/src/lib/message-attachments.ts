@@ -1,8 +1,6 @@
-// Client helper for user-uploaded message attachments: validate → probe
-// dimensions → presign → direct PUT to S3 (with progress) → return both the
-// server input (a `key` reference) and a local preview (object URL) so the
-// optimistic bubble renders instantly before the presigned GET arrives.
-// Mirrors the Stories upload pipeline (stories.svelte.ts putWithProgress).
+// User-uploaded message attachments: validate, probe, presign, then PUT straight
+// to S3. The caller gets back a `key` reference for the server and builds its own
+// object URL, so the optimistic bubble renders before the presigned GET arrives.
 import {
 	DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES,
 	LIBRARY_MAX_BYTES,
@@ -23,8 +21,8 @@ export const MESSAGE_ATTACH_MIME = [
 	'video/mp4',
 	'video/webm',
 	'application/pdf',
-	// Voice notes + uploaded audio. Recorder output is normalized to a bare mime
-	// (no `;codecs=…`) before presigning so it matches the server allowlist.
+	// Recorder output is normalized to a bare mime (no `;codecs=…`) before
+	// presigning, so it matches this allowlist on the server too.
 	'audio/webm',
 	'audio/ogg',
 	'audio/mp4',
@@ -32,12 +30,12 @@ export const MESSAGE_ATTACH_MIME = [
 	'audio/mpeg',
 	'audio/wav'
 ] as const;
-/** Default client-side guard until the real cap is fetched from the API. The
- *  server enforces the authoritative MESSAGE_ATTACHMENT_MAX_BYTES regardless. */
+/** The guard until the real cap is fetched. The server enforces the authoritative
+ *  one regardless. */
 export const MESSAGE_ATTACH_MAX_BYTES = DEFAULT_MESSAGE_ATTACHMENT_MAX_BYTES;
 
-// The live cap, fetched once from GET /config/media so the client gates uploads
-// (and sizes voice recordings) against the SAME limit the server enforces.
+// The live cap, so the client gates uploads — and sizes voice recordings — against
+// the SAME limit the server enforces.
 let maxUploadBytes = MESSAGE_ATTACH_MAX_BYTES;
 let limitLoaded = false;
 
@@ -47,7 +45,6 @@ export function getMaxUploadBytes(): number {
 export function setMaxUploadBytes(n: number): void {
 	if (Number.isFinite(n) && n > 0) maxUploadBytes = n;
 }
-/** Fetch the server's upload cap once (cached); falls back to the default. */
 export async function loadUploadLimit(): Promise<number> {
 	if (limitLoaded) return maxUploadBytes;
 	try {
@@ -60,7 +57,6 @@ export async function loadUploadLimit(): Promise<number> {
 	return maxUploadBytes;
 }
 
-/** Human-readable size, e.g. "25 MB" / "1.5 MB" — for limit messaging. */
 export function formatBytes(n: number): string {
 	if (n >= 1024 * 1024) {
 		const mb = n / (1024 * 1024);
@@ -78,10 +74,10 @@ export function attachmentKind(mime: string): AttachmentKind {
 	return 'file';
 }
 
-/** Voice-note metadata sampled at record time, carried through to the player. */
+/** Sampled at record time, carried through to the player. */
 export interface VoiceMeta {
 	durationMs: number;
-	/** Precomputed amplitude peaks (recorded notes only; uploads have none). */
+	/** Precomputed amplitude peaks. Recorded notes only; an upload has none. */
 	waveform?: number[];
 }
 
@@ -95,9 +91,8 @@ export function isAttachmentAccepted(file: File): string | null {
 	return null;
 }
 
-/** Validate → probe dims → presign → PUT. Returns the server send-input (a
- *  `key` reference); the caller builds the local preview from the File itself.
- *  `voice` carries a recorded note's duration + waveform peaks (audio only). */
+/** Returns the server send-input, a `key` reference; the caller builds the local
+ *  preview from the File itself. `voice` is audio-only. */
 export async function uploadAttachment(
 	file: File,
 	onProgress?: (fraction: number) => void,
@@ -108,7 +103,7 @@ export async function uploadAttachment(
 
 	const kind = attachmentKind(file.type);
 	const dims = await probeDimensions(file, kind);
-	// A recorded note brings its own duration + peaks; a paperclip-uploaded audio
+	// A recorded note brings its own duration and peaks; a paperclip-uploaded audio
 	// file has neither, so probe at least the duration for the player.
 	let durationMs = voice?.durationMs;
 	const waveform = voice?.waveform;
@@ -137,7 +132,6 @@ export async function uploadAttachment(
 	};
 }
 
-/** Allowed source types for an emoji/sticker/gif library upload (pre-transcode). */
 export function isLibraryAssetAccepted(file: File): string | null {
 	if (!LIBRARY_UPLOAD_MIME.has(file.type)) {
 		return 'Use a PNG, JPEG, GIF, or WebP image.';
@@ -148,8 +142,7 @@ export function isLibraryAssetAccepted(file: File): string | null {
 	return null;
 }
 
-/** Validate → presign → PUT a raw library asset. Returns the temp `rawKey` the
- *  server transcodes to WebP in `createLibraryItem`. */
+/** Returns the TEMP `rawKey`, which `createLibraryItem` transcodes to WebP. */
 export async function uploadLibraryRaw(
 	file: File,
 	onProgress?: (fraction: number) => void
@@ -164,8 +157,8 @@ export async function uploadLibraryRaw(
 	return presign.rawKey;
 }
 
-/** Allowed source types for a Showcase-widget `media` upload (stored as-is — no
- *  transcode, so animated/alpha formats and video survive). Larger 25 MB cap. */
+/** A Showcase `media` upload is stored as-is, with no transcode, so animated and
+ *  alpha formats and video survive — and it carries its own larger cap. */
 export function isLibraryMediaAccepted(file: File): string | null {
 	if (!LIBRARY_MEDIA_UPLOAD_MIME.has(file.type)) {
 		return 'Use an image (PNG, JPEG, GIF, WebP) or a video (MP4, WebM).';
@@ -176,9 +169,8 @@ export function isLibraryMediaAccepted(file: File): string | null {
 	return null;
 }
 
-/** What a finished `media` upload hands back: the final S3 `rawKey` (already the
- *  permanent key — media isn't transcoded), plus the metadata `createLibraryItem`
- *  needs since the server never decodes the bytes. */
+/** `rawKey` is already the PERMANENT key here, since media is not transcoded. The
+ *  metadata rides along because the server never decodes the bytes. */
 export interface LibraryMediaUpload {
 	rawKey: string;
 	mimeType: string;
@@ -187,7 +179,6 @@ export interface LibraryMediaUpload {
 	durationMs?: number;
 }
 
-/** Validate → probe (dims + video duration) → presign(kind:"media") → PUT. */
 export async function uploadLibraryMedia(
 	file: File,
 	onProgress?: (fraction: number) => void
@@ -210,11 +201,8 @@ export async function uploadLibraryMedia(
 	};
 }
 
-/** Mode-agnostic Showcase `media` save so the widget works in every mode. On
- *  hosted/self-hosted it keeps the exact streaming presign → PUT-with-progress →
- *  finalize path (real upload progress preserved). On-device there is no S3, so it
- *  probes, reads the bytes, and hands them to `api.saveMedia`, which stores them
- *  inline in the embedded DB. Returns the finalized `media` LibraryItem. */
+/** The mode-agnostic Showcase `media` save. On-device has no S3, so the bytes go
+ *  inline to `api.saveMedia` instead of through a presigned PUT. */
 export async function saveLibraryMediaItem(
 	file: File,
 	onProgress?: (fraction: number) => void
@@ -235,7 +223,6 @@ export async function saveLibraryMediaItem(
 		onProgress?.(1);
 		return item;
 	}
-	// Hosted/self-hosted: unchanged two-step upload, keeping the streaming progress.
 	const up = await uploadLibraryMedia(file, onProgress);
 	return api.createLibraryItem({
 		rawKey: up.rawKey,
@@ -249,8 +236,7 @@ export async function saveLibraryMediaItem(
 	});
 }
 
-/** Probe an image's dimensions, or a video's dimensions + duration, for the
- *  widget's aspect ratio (best-effort; resolves empty on failure/timeout). */
+/** Best-effort: resolves EMPTY on failure or timeout rather than rejecting. */
 function probeMedia(file: File): Promise<{ width?: number; height?: number; durationMs?: number }> {
 	if (!file.type.startsWith('video/')) return probeDimensions(file, 'image');
 	return new Promise((resolve) => {
@@ -316,8 +302,8 @@ function probeDimensions(
 	return Promise.resolve({});
 }
 
-/** Best-effort clip length (ms) for an uploaded audio file; undefined if the
- *  browser can't report a finite duration (e.g. a header-less WebM). */
+/** Clip length in ms, or `undefined` where the browser reports no finite duration
+ *  — a header-less WebM, typically. */
 function probeAudioDuration(file: File): Promise<number | undefined> {
 	return new Promise((resolve) => {
 		const url = URL.createObjectURL(file);

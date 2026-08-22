@@ -1,14 +1,12 @@
 <script lang="ts" module>
 	// Whether this SPA session has an in-app page behind the current one. Every
-	// mounted BackButton registers afterNavigate, which also fires for the very
-	// navigation that mounted it — so any client-side arrival at a back-carrying
-	// page flips this before the button can be pressed. A direct load / hard
-	// refresh ('enter', from: null) leaves it false, and the button falls back
-	// to a forward goto instead of backing out of the app.
+	// mounted BackButton registers afterNavigate, which fires for the very
+	// navigation that mounted it, so a client-side arrival flips this before the
+	// button can be pressed. A direct load or hard refresh ('enter', from: null)
+	// leaves it false.
 	let hasInAppHistory = false;
-	// The page we arrived FROM (client-side), so a hierarchical back can pop
-	// history when that page already IS the parent (native/browser back agrees,
-	// no history growth) and otherwise navigate straight to the parent.
+	// The page we arrived FROM, so a hierarchical back can pop history when that
+	// page already IS the parent.
 	let prevPath: string | null = null;
 </script>
 
@@ -20,10 +18,9 @@
 	import { resolvePath } from '$lib/resolve.js';
 
 	/**
-	 * The shared back affordance. Real back semantics: when the user navigated
-	 * here inside the app, this pops history (so Android hardware-back agrees
-	 * with it instead of re-entering the screen); only a cold entry with nothing
-	 * behind it navigates forward to `fallback`.
+	 * The shared back affordance, with real back semantics: it POPS history when
+	 * the user navigated here inside the app, so Android hardware-back agrees with
+	 * it rather than re-entering the screen. Only a cold entry navigates forward.
 	 */
 	let {
 		fallback = '/',
@@ -34,17 +31,13 @@
 	}: {
 		/** Where to go when there is no in-app page behind this one. */
 		fallback?: Pathname;
-		/** Accessible name (and tooltip). Defaults to "Back". */
 		label?: string;
-		/** Optional visible text beside the chevron (icon-only when omitted). */
+		/** Icon-only when omitted. */
 		text?: string;
 		/**
-		 * Deterministic hierarchical back: ALWAYS land on `fallback` (the route's
-		 * parent), regardless of how the user got here. Pops history when the
-		 * previous page already is the parent — so browser/Android back agrees and
-		 * history doesn't grow — and navigates straight there otherwise. Use for
-		 * fixed parent/child chrome (a detail page whose back is always its list)
-		 * so back can never bounce or get stuck on a sibling.
+		 * Deterministic hierarchical back: ALWAYS land on `fallback`, however the
+		 * user got here. For fixed parent/child chrome — a detail page whose back is
+		 * always its list — so back can never bounce or get stuck on a sibling.
 		 */
 		hierarchical?: boolean;
 		class?: string;
@@ -60,9 +53,8 @@
 	function back() {
 		const target = resolvePath(fallback);
 		if (hierarchical) {
-			// Prefer a real pop when the page behind us already IS the parent
-			// (keeps native back in sync, no forward-stack litter); otherwise go
-			// straight to the parent so back is deterministic, never a bounce.
+			// A pop when the page behind us already IS the parent keeps native back in
+			// sync and leaves no forward-stack litter.
 			if (hasInAppHistory && prevPath === target) history.back();
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
 			else void goto(target);

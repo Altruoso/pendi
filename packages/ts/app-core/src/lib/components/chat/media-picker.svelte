@@ -14,13 +14,11 @@
 	import { KLIPY_POWERED_BY } from '$lib/klipy-brand.js';
 	import type { EmojiInsert } from './editor/emoji-node.js';
 
-	// A composer-anchored picker for GIFs / stickers / clips / memes (Klipy). Tap
-	// a result → it bubbles up via `onpick` to be staged on the composer (the user
-	// can add a caption, then send). The Klipy key never reaches the browser — all
-	// search/feed/track calls go through the /clips proxy; only resolved CDN media
-	// is loaded directly here. Ads Klipy injects inline (≈2 per page) render as
-	// sandboxed iframes in their original slots — that's the monetization path.
-	// Built as a tabbed shell so an Emoji / Upload tab slots in later unchanged.
+	// A composer-anchored picker for GIFs / stickers / clips / memes. The Klipy key
+	// never reaches the browser: every search/feed/track call goes through the
+	// /clips proxy, and only resolved CDN media is loaded directly here. The ads
+	// Klipy injects inline (≈2 per page) render as sandboxed iframes in their
+	// original slots — that is the monetization path.
 
 	let {
 		onpick,
@@ -57,9 +55,8 @@
 	let scroller = $state<HTMLElement | null>(null);
 	let reqSeq = 0;
 
-	// Library-backed tabs (custom emoji + saved gifs) sit alongside the Klipy
-	// kinds. `activeTab` selects which section renders; `kind` still drives the
-	// Klipy feed for the clip tabs.
+	// `activeTab` selects which section renders; `kind` still drives the Klipy feed
+	// for the clip tabs, so the two are not the same question.
 	let activeTab = $state<ClipKind | 'emoji' | 'saved'>('gif');
 	let emojiQuery = $state('');
 	let savedGifs = $state<LibraryItem[]>([]);
@@ -81,15 +78,14 @@
 		emojiQuery.trim() ? emojiCatalog.search(emojiQuery, 64) : myEmoji.entries
 	);
 
-	// Masonry: a CSS-columns grid; we measure its width to scale ad iframes (which
-	// have fixed creative dimensions) down into a column without distortion.
+	// The masonry grid's width is measured so an ad iframe, which has fixed
+	// creative dimensions, scales into a column without distortion.
 	const COLS = 3;
 	const GAP = 8;
-	// Fallback ≈ a 3-column split of the popover (min(92vw,420) − padding) so ads
-	// mount close to their final size instead of jumping when gridW measures.
+	// The fallback is a 3-column split of the popover (min(92vw,420) − padding), so
+	// an ad mounts close to its final size instead of jumping when `gridW` lands.
 	const colW = $derived(gridW ? Math.floor((gridW - GAP * (COLS - 1)) / COLS) : 130);
 
-	// (Re)load page 1 whenever the kind or the (debounced) query changes while open.
 	$effect(() => {
 		if (!open) return;
 		const k = kind;
@@ -101,7 +97,6 @@
 		return () => clearTimeout(t);
 	});
 
-	// Category chips for the active kind (shown when not searching).
 	$effect(() => {
 		if (!open) return;
 		const k = kind;
@@ -110,15 +105,15 @@
 		});
 	});
 
-	// If Klipy reports the active kind unhealthy, snap to the first available tab
-	// so the picker never sits on a hidden kind with no highlighted tab.
+	// Klipy can report a kind unhealthy, and the tab for it is then hidden — so
+	// snap off it, or the picker sits on a kind with no highlighted tab.
 	$effect(() => {
 		const alive = clips.aliveKinds;
 		if (alive && !alive.includes(kind) && visibleKinds[0]) kind = visibleKinds[0].kind;
 	});
 
-	// Reset to a fresh trending view when the picker closes, so reopening never
-	// flashes the previous query/results before the new load resolves.
+	// On close rather than on open, so reopening never flashes the previous
+	// results before the new load resolves.
 	$effect(() => {
 		if (!open) {
 			query = '';
@@ -149,14 +144,11 @@
 		void ensureFilled(mine);
 	}
 
-	// Bootstrap the infinite scroll: `onScroll` → `more()` can only ever fire once
-	// the results container overflows, but a first page of wide/short trending
-	// tiles frequently doesn't fill the tall 46vh box on desktop — leaving the
-	// feed frozen at page 1 with no way to load more (the reported "scroll doesn't
-	// work until you search" bug). Keep paging until the container is actually
-	// scrollable, there's nothing more, or the request was superseded. Capped so a
-	// feed that never overflows can't loop forever. On phones the first page
-	// already overflows, so this is a no-op (no wasted fetches).
+	// Bootstraps the infinite scroll, which cannot start on its own: `more()` fires
+	// from `onScroll`, and a first page of wide, short tiles often does not fill the
+	// 46vh box on desktop, so the feed freezes at page 1 with nothing to scroll.
+	// Capped, so a feed that never overflows cannot loop forever; a no-op on phones,
+	// where the first page already overflows.
 	async function ensureFilled(mine: number) {
 		for (let i = 0; i < 8; i++) {
 			await tick();
@@ -193,7 +185,7 @@
 	}
 
 	function choose(item: ClipItem) {
-		// Klipy 'view' engagement signal on pick; 'share' fires server-side on send.
+		// The matching 'share' signal fires server-side on send.
 		if (item.slug) clips.track({ kind: item.kind, slug: item.slug, action: 'view' });
 		onpick(item);
 		open = false;
@@ -203,7 +195,6 @@
 		query = c.query;
 	}
 
-	// ── Library tabs (emoji + saved gifs) ──────────────────────────────────────
 	$effect(() => {
 		if (open && activeTab === 'emoji') emojiCatalog.self();
 	});
@@ -232,8 +223,8 @@
 	}
 
 	function chooseEmoji(e: { shortcode: string; url: string; isSticker: boolean }) {
-		// Keep the picker open so several emoji can be inserted in a row; click
-		// outside to dismiss (gifs/attachments still close — one per message).
+		// Stays open, so several emoji can go in a row; a gif or attachment still
+		// closes it, because a message takes one of those.
 		oninsertemoji?.({ shortcode: e.shortcode, url: e.url, isSticker: e.isSticker });
 	}
 

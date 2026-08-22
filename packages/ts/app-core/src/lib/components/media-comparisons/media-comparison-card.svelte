@@ -1,21 +1,15 @@
 <script lang="ts">
-	// One title being watched together, compact: the shared art and name, and in
-	// a few rows where everyone has got to. It lives on the pages where the
+	// One title being watched together, compact. It lives on the pages where the
 	// relationship already lives — a friend's page, a circle's page — so a
-	// comparison is found where you would look for it rather than in a list of
-	// its own.
+	// comparison is found where you would look for it.
 	//
-	// Two states, exactly as the tracker comparison's card has. An offer waiting
-	// on you carries its own buttons and no link at all; once you are in, the
-	// HEADER is the link and the body is not, because the body holds controls
-	// (the reveal on a covered row, a watcher's offer to put their copy in) and
-	// an anchor wrapped around a button is broken for the pointer and the
-	// keyboard alike.
+	// Two states. An offer waiting on you carries its own buttons and no link at
+	// all; once you are in, the HEADER is the link and the body is not, because the
+	// body holds controls and an anchor wrapped around a button is broken for the
+	// pointer and the keyboard alike.
 	//
-	// Nothing is fetched while an offer is unanswered. Reading how far other
-	// people have got is what a comparison IS, and it is accepted before it is
-	// read — asking for it first would hand out the feature to somebody who has
-	// not agreed to be in it.
+	// Nothing is fetched while an offer is unanswered: reading how far other people
+	// have got is what a comparison IS, and it is accepted before it is read.
 	import { toast } from 'svelte-sonner';
 	import type { MediaComparison } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -40,29 +34,24 @@
 	let { comparison, currentUserId }: { comparison: MediaComparison; currentUserId: string } =
 		$props();
 
-	/** How many people the compact list draws before it stops and says how many
-	 *  more are inside. A card is a glance; the full view is the list. */
 	const ROWS = 4;
 
 	const pending = $derived(isPendingFor(comparison, currentUserId));
 	// `!hasBound` alone would be true for a WATCHER forever — they bound nothing
-	// because there was never anything for them to bind — and would sit an
-	// "add this" prompt in front of somebody who asked for none.
-	// NOT joined with `pending` into one "needs me" any more: one of them is not
-	// in yet and the other is already in with a broken pointer, and folding them
-	// together is what cost a dangling member the positions and the way through
-	// to the full view.
+	// because there was never anything for them to bind — and would sit an "add
+	// this" prompt in front of somebody who asked for none. Kept apart from
+	// `pending` as well: one of them is not in yet and the other is already in with
+	// a broken pointer, and folding them together costs a dangling member the
+	// positions and the way through to the full view.
 	const dangling = $derived(needsTheirCopy(comparison, currentUserId));
-	/** In, and following along without showing any of their own — the one state
-	 *  putting a copy in is an upgrade from. */
+	/** In, and following along without showing any of their own. */
 	const watchingOnly = $derived(isWatchingOnly(comparison, currentUserId));
-	/** What the pending offer actually offered. Read before the surface renders,
-	 *  because a watcher's answer names nothing at all. */
+	/** What the pending offer actually offered: a watcher's answer names nothing
+	 *  at all. */
 	const asWatcher = $derived(pending && invitedAs(comparison, currentUserId) === 'watcher');
 	const waiting = $derived(notInYet(comparison).filter((m) => m.user.id !== currentUserId));
 
-	/** The shared snapshot, falling back to whatever the viewer's own row shows —
-	 *  `imageUrl: null` on the comparison means it has no art of its own, and the
+	/** `imageUrl: null` on the comparison means it has no art of its own, and the
 	 *  viewer's own cover is the right answer then. */
 	const ownRow = $derived(
 		media.tracked.find(
@@ -93,8 +82,6 @@
 		}
 	}
 
-	/** Accepting an invitation to follow along. No copy of the title, because
-	 *  there is nothing of yours in this one — the yes is the whole of it. */
 	async function followAlong() {
 		busy = true;
 		try {
@@ -143,28 +130,25 @@
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 <div class="space-y-2.5 rounded-xl border p-3">
 	<!-- **PENDING replaces the card; a DANGLING binding adds a line to it.** An
-	     unanswered offer has no business showing anybody's progress. A member
-	     whose copy came loose is already in, and hiding the positions and the link
-	     to the full view from them took away everything the comparison is over a
-	     broken pointer. Same split as the full view's, for the same reason. -->
+	     unanswered offer has no business showing anybody's progress, while a member
+	     whose copy came loose is already in — hiding the positions and the link to
+	     the full view from them takes away everything the comparison is, over a
+	     broken pointer. Same split as the full view's. -->
 	{#if pending}
 		{@render head()}
 		<p class="text-xs text-muted-foreground">
 			{#if asWatcher}
-				<!-- One-way, and said plainly: following along is agreeing to receive
-				     how far somebody has got, so the offer names what they get and what
-				     they give. Nothing here reads as a lesser way to be in it — and the
-				     last clause is the mirror of the door a PARTICIPANT invitee already
-				     gets ("Just follow along" in the bind modal). The upgrade is theirs
-				     to make, so the offer has to say the arrangement is not final; a
-				     watcher who never takes it is in this exactly as much as anybody. -->
+				<!-- Following along is agreeing to receive how far somebody has got, so
+				     the offer names what they get and what they give. The last clause
+				     mirrors the door a PARTICIPANT invitee gets ("Just follow along" in
+				     the bind modal): the upgrade is theirs to make, and a watcher who
+				     never takes it is in this exactly as much as anybody. -->
 				An invitation to follow along. You'd see how far they've got and show none of your own — and you
 				can put your own copy in whenever you like.
 			{:else}
-				<!-- Deliberately names nobody. The only field that looks like an author
-				     is `owner`, the historical CREATOR, which happily names somebody who
-				     has since left. This card also already sits on the friend's or
-				     circle's page, which says who it is with better than a name would. -->
+				<!-- Deliberately names nobody: the only field that looks like an author is
+				     `owner`, the historical CREATOR, which happily names somebody who has
+				     since left. -->
 				An invitation to watch this one side by side.
 			{/if}
 		</p>
@@ -219,16 +203,12 @@
 			</p>
 		{/if}
 		{#if watchingOnly}
-			<!-- The one direction that moves, offered where the comparison actually
-			     lives. Outside the header anchor, which navigates — a button inside it
-			     never gets to act. It is an OFFER: a watcher who never takes it is in
-			     this exactly as much as anybody else, so it brings no badge, no count
-			     and no sentence about anything being unfinished.
-			     There is deliberately no control for the reverse. Everybody else
-			     agreed to an arrangement with a known set of people showing their
-			     progress, and quietly stopping while carrying on reading changes that
-			     for all of them; stepping out is the honest exit, and it lives in the
-			     full view next to everything else that ends something. -->
+			<!-- Outside the header anchor, which navigates — a button inside it never
+			     gets to act. An OFFER, so it brings no badge, no count and no sentence
+			     about anything being unfinished.
+			     There is deliberately no control for the REVERSE: everybody else agreed
+			     to an arrangement with a known set of people showing their progress, so
+			     stepping out is the honest exit and it lives in the full view. -->
 			<Button
 				size="sm"
 				variant="ghost"

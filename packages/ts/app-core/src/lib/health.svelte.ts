@@ -1,8 +1,7 @@
-// Device-health service: owns the connect/permission state, reads the
-// plugin through the runtime bridge (native mobile only), reduces raw
-// readings to the compact HealthSnapshot via @pendi/engine, and caches the
-// result so the avatar menu and Today render instantly offline. Raw samples
-// never leave this module — only the snapshot does.
+// Device-health service: owns the connect/permission state, reads the plugin
+// through the runtime bridge (native mobile only), reduces raw readings to a
+// HealthSnapshot via @pendi/engine, and caches the result. Raw samples never
+// leave this module — only the snapshot does.
 
 import { SvelteDate } from 'svelte/reactivity';
 import type { HealthInsight, HealthSnapshot, OnboardingProfile } from '@pendi/types';
@@ -61,22 +60,19 @@ class HealthStore {
 	snapshot = $state<HealthSnapshot | null>(null);
 	lastFetchedAt = $state<number | null>(null);
 	refreshing = $state(false);
-	/** Bumps whenever a refresh lands a *different* snapshot — pages watch
-	 *  this to quietly regenerate the day (a finished workout/nap appears
-	 *  without a manual reload). */
+	/** Bumps whenever a refresh lands a *different* snapshot, so pages can quietly
+	 *  regenerate the day. */
 	revision = $state(0);
 	/** Android reports the real grant set; iOS hides it ('unknown'). */
 	permissionState = $state<'exact' | 'unknown' | null>(null);
 	grantedMetrics = $state<HealthMetric[]>([]);
-	/** Read-only mode (web): the snapshot is synced from the user's phone —
-	 *  no device access here, but the same bands, markers, and insights. */
+	/** Read-only mode (web): the snapshot is synced from the user's phone. */
 	remote = $state(false);
 
 	private enabled = false;
 	private reqId = 0;
 	private initialized = false;
 
-	/** Whether any health UI should render at all. */
 	get visible(): boolean {
 		return (
 			this.status === 'available' || this.status === 'connected' || this.status === 'setup-required'
@@ -126,8 +122,6 @@ class HealthStore {
 		this.listenForeground();
 	}
 
-	/** Coming back to the app (e.g. right after a run logged on the watch)
-	 *  re-reads promptly so the day reshapes on its own. */
 	private listenForeground(): void {
 		if (typeof document === 'undefined') return;
 		document.addEventListener('visibilitychange', () => {
@@ -158,8 +152,8 @@ class HealthStore {
 		}
 	}
 
-	/** Stop reading, drop the cached snapshot, and remove the server copy.
-	 *  Nothing is deleted from the device's health store. */
+	/** Stop reading, drop the cached snapshot, and remove the server copy. Nothing
+	 *  is deleted from the device's own health store. */
 	disconnect(): void {
 		this.enabled = false;
 		this.snapshot = null;
@@ -183,11 +177,8 @@ class HealthStore {
 		}
 	}
 
-	/**
-	 * Re-read the device and rebuild the snapshot. Throttled (15 min default,
-	 * 3 min on foreground, none when forced); every metric is fetched
-	 * independently so a missing grant only degrades that metric.
-	 */
+	/** Re-read the device and rebuild the snapshot. Every metric is fetched
+	 *  independently, so a missing grant only degrades that metric. */
 	async refresh(opts: { force?: boolean; maxAgeMs?: number } = {}): Promise<void> {
 		const bridge = runtime.health();
 		if (!bridge) {
@@ -262,8 +253,7 @@ class HealthStore {
 			);
 			this.setSnapshot(snapshot, now);
 			this.persist();
-			// Mirror to the server (hosted/self-hosted) so the web shows the
-			// same guidance and server-side plans use it. Best-effort.
+			// Best-effort mirror, so the web shows the same guidance.
 			if (runtime.mode() !== 'on-device') {
 				void api.saveHealthSnapshot(snapshot).catch(() => {});
 			}
@@ -274,8 +264,8 @@ class HealthStore {
 		}
 	}
 
-	/** Swap the snapshot in, bumping `revision` only on real content change
-	 *  (capturedAt moves every refresh — compare the content underneath). */
+	/** Swap the snapshot in, bumping `revision` only on real content change —
+	 *  `capturedAt` moves every refresh, so compare the content underneath. */
 	private setSnapshot(snapshot: HealthSnapshot, fetchedAt: number): void {
 		const stable = (s: HealthSnapshot | null) => (s ? JSON.stringify({ ...s, capturedAt: 0 }) : '');
 		const changed = stable(snapshot) !== stable(this.snapshot);
@@ -315,7 +305,7 @@ class HealthStore {
 		return this.snapshot;
 	}
 
-	/** Deterministic insight lines for the avatar menu (≤3, engine rules). */
+	/** Deterministic insight lines (≤3, engine rules). */
 	insightsFor(profile: OnboardingProfile): HealthInsight[] {
 		if (!this.snapshot) return [];
 		try {

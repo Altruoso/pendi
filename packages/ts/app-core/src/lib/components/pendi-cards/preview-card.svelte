@@ -1,11 +1,7 @@
 <script lang="ts">
-	// Pre-commit PREVIEW card: the filled-out form a chat tool WILL write, shown
-	// pending with Confirm / Edit in form / Ask Pendi / Cancel. Nothing is saved
-	// until the user confirms; "Edit in form" hands the thing to its manual
-	// editor (settling the proposal), "Ask Pendi" stages a conversational tweak.
-	// Only the latest, still-unanswered preview is `live` (interactive) —
-	// historical/answered previews render read-only so a reload can't
-	// double-commit.
+	// Pre-commit PREVIEW card: the filled-out form a chat tool WILL write, saved
+	// only once the user confirms. Only the latest, still-unanswered preview is
+	// `live`; answered ones render read-only so a reload cannot double-commit.
 	import type { ChatCard } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
 	import { Check, Clapperboard, MessageCircle, Pencil, X } from '@lucide/svelte';
@@ -36,13 +32,11 @@
 	const actionLabel = $derived(
 		card.action === 'create' ? 'Add' : card.action === 'remove' ? 'Remove' : 'Update'
 	);
-	// `dismissed` is the DURABLE decline (persisted on the card), so it forces the
-	// card read-only even after a re-mount clears the in-session `live` hint —
-	// once declined, the buttons never come back.
+	// `dismissed` is the DURABLE decline, so it outlives a re-mount clearing the
+	// in-session `live` hint: once declined, the buttons never come back.
 	const interactive = $derived(live && !card.dismissed);
-	// "Edit in form" only where a manual surface can receive the hand-off: the
-	// thing must already exist (update/remove) and its anchor must have a
-	// consuming section. Create previews stay conversational — there is no
+	// Only where a manual surface can receive the hand-off: the thing must already
+	// exist and its anchor must have a consuming section. A create preview has no
 	// entity to open yet, so the chat is the door that holds the draft.
 	const formEdit = $derived.by((): LifeEditRequest | null => {
 		if (card.action === 'create' || !FORM_EDIT_ANCHORS.has(card.anchor)) return null;

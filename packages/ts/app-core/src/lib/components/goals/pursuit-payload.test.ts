@@ -1,16 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { zod4 } from 'sveltekit-superforms/adapters';
-// Parsed with the real request schemas rather than eyeballed: the point of these
-// builders is that what they hand the client is something the API will accept,
-// and the requests are the only authority on that.
+// Parsed with the real request schemas rather than eyeballed: these builders
+// exist to hand the client something the API will accept, and the requests are
+// the only authority on that.
 import { CreatePursuitRequest, UpdatePursuitRequest, type Pursuit } from '@pendi/types';
 import { pursuitCreatePayload, pursuitFormSeed, pursuitUpdatePayload } from './pursuit-payload.js';
 
-/**
- * A pursuit with all three clearable fields SET, so that "the box is empty" and
- * "the row has nothing" are never the same starting point.
- */
+/** All three clearable fields SET, so "the box is empty" and "the row has
+ *  nothing" are never the same starting point. */
 const SAVED: Pursuit = {
 	id: 'p1',
 	title: 'Red Dead Redemption 2',
@@ -25,20 +23,18 @@ const SAVED: Pursuit = {
 	createdAt: '2026-08-01T00:00:00.000Z'
 };
 
-/** The form as it stands after opening the editor on `SAVED` and touching
- *  nothing — the real starting point for every "emptied" case below. */
 const untouched = (): CreatePursuitRequest => pursuitFormSeed(SAVED, null);
 
 describe('the seeding, which is what makes an empty box mean anything', () => {
 	/**
-	 * The trap, stated as the fact it is. `sveltekit-superforms` defaults every
-	 * NULLABLE field to `null`, so a form built on the UPDATE request would open
-	 * holding three clears and submit them for a pursuit nobody edited.
+	 * `sveltekit-superforms` defaults every NULLABLE field to `null`, so a form
+	 * built on the UPDATE request opens holding three clears and submits them for
+	 * a pursuit nobody edited — which is why the editor validates the CREATE
+	 * shape and assembles the patch afterwards.
 	 *
-	 * This is why the editor validates the CREATE shape and assembles the patch
-	 * afterwards. If the first three expectations ever stop being `null` the
-	 * clears went away; if the last three start being null, the form schema was
-	 * swapped for the update side and every untouched save now erases.
+	 * If the first three stop being `null` the clears went away; if the last
+	 * three start being null, the form was swapped onto the update side and every
+	 * untouched save now erases.
 	 */
 	it('is why the form is built on the create request, not the update one', () => {
 		const trap = zod4(UpdatePursuitRequest).defaults;
@@ -61,12 +57,11 @@ describe('the seeding, which is what makes an empty box mean anything', () => {
 	});
 
 	/**
-	 * The whole seeding claim, end to end and through the shape superforms
-	 * actually starts a form on: `defaults(seed, adapter)` is the adapter's own
-	 * defaults with the seed laid over them. Modelled here rather than called,
-	 * because `sveltekit-superforms`'s root entry pulls in a `.svelte` file that
-	 * this package's plugin-free vitest cannot load; the adapter half is the real
-	 * one, and it is the half that would carry a null.
+	 * Through the shape superforms actually starts a form on: `defaults(seed,
+	 * adapter)` is the adapter's own defaults with the seed laid over them.
+	 * Modelled rather than called, because the root entry pulls in a `.svelte`
+	 * file this package's plugin-free vitest cannot load — the adapter half is
+	 * real, and it is the half that would carry a null.
 	 */
 	it('submits no clear at all for a pursuit nobody edited', () => {
 		const opened: CreatePursuitRequest = {
@@ -81,16 +76,10 @@ describe('the seeding, which is what makes an empty box mean anything', () => {
 	});
 });
 
-/**
- * The three fields, each read through its own lens so the assertions stay typed
- * rather than indexing the patch by a string.
- *
- * `empty` is what the CONTROL actually produces when somebody clears it: the
- * DateField's clear button sets `undefined` by its own documented contract, the
- * practice picker maps its "None" option to `undefined`, and deselecting an
- * appeal chip does the same. Every one of those used to travel as an absent key,
- * which a merge reads as "I didn't touch this".
- */
+/** `empty` is what the CONTROL actually produces on a clear — `undefined` from
+ *  the DateField's clear button, from the practice picker's "None", and from
+ *  deselecting an appeal chip — which a merge would otherwise read as "I didn't
+ *  touch this". */
 const CLEARABLE: {
 	name: string;
 	was: unknown;
@@ -128,8 +117,7 @@ const CLEARABLE: {
 describe('pursuitUpdatePayload — the three fields the editor lets you empty', () => {
 	it.each(CLEARABLE)('$name: untouched leaves it alone', (f) => {
 		// Restating the stored value IS leaving it alone under a merge, and it is
-		// what a seeded form has to hand: the box is not empty, so there is nothing
-		// to say beyond what is in it.
+		// all a seeded form has to hand.
 		expect(f.read(pursuitUpdatePayload(untouched()))).toBe(f.was);
 	});
 
@@ -158,20 +146,17 @@ describe('pursuitUpdatePayload — the three fields the editor lets you empty', 
 	});
 
 	it('never writes the cover back — that link belongs to the cover endpoints', () => {
-		// The wire `imageUrl` on an edit is a derived presigned url; round-tripping
-		// it would poison the stored provider art.
+		// On an edit the wire `imageUrl` is a derived presigned url, so
+		// round-tripping it poisons the stored provider art.
 		expect(pursuitUpdatePayload(untouched()).imageUrl).toBeUndefined();
 	});
 });
 
 /**
- * THE regression the eternal branch carried.
- *
- * "A lifelong practice: log time, watch it grow. No finish line, no target date,
- * ever." — the dialog's own words, on screen, while the save stripped the target
- * date as `undefined` and the stored one survived untouched. The field stops
- * being rendered, so nobody could see it, and the engine went on pacing to a day
- * the pursuit had officially stopped having.
+ * "No finish line, no target date, ever" is the dialog's own promise, and the
+ * switch stops RENDERING the field — so a stored date that survives as
+ * `undefined` is one nobody can see, on a pursuit the engine goes on pacing to a
+ * day it officially no longer has.
  */
 describe('switching a pursuit to eternal', () => {
 	const eternal = (): CreatePursuitRequest => ({ ...untouched(), kind: 'eternal' });
@@ -201,8 +186,8 @@ describe('pursuitCreatePayload — a new pursuit has nothing to remove', () => {
 		expect(payload.linkedGoalLabel).toBeUndefined();
 		expect(payload.appeal).toBeUndefined();
 		expect(CreatePursuitRequest.safeParse(payload).success).toBe(true);
-		// And the create request would refuse a null anyway — the other half of the
-		// same rule (see `clearable-fields.test.ts`).
+		// The create request refuses a null anyway — the other half of the same
+		// rule (see `clearable-fields.test.ts`).
 		expect(
 			CreatePursuitRequest.safeParse({ ...payload, targetDate: null }).success,
 			'CreatePursuitRequest.targetDate must not be nullable'
@@ -257,18 +242,16 @@ describe('pursuitFormSeed', () => {
 	});
 
 	it('never seeds the cover url', () => {
-		// Same reason it is never sent: on an edit it is a derived presigned url.
+		// The same reason it is never sent.
 		expect(
 			pursuitFormSeed({ ...SAVED, imageUrl: 'https://example.test/art.png' }, null).imageUrl
 		).toBeUndefined();
 	});
 });
 
-/**
- * The wiring, scanned rather than mounted — the `plate-section-unlink` idiom.
- * This package has no component harness, the call lives in an `onUpdate` inside
- * a `.svelte` file, and the way it regresses is somebody posting `f.data` again.
- */
+/** Scanned rather than mounted (the `plate-section-unlink` idiom): this package
+ *  has no component harness, the call lives in an `onUpdate` inside a `.svelte`
+ *  file, and the way it regresses is somebody posting `f.data` again. */
 describe('the editor posts the assembled payloads', () => {
 	const src = () => readFileSync('src/lib/components/goals/pursuit-editor.svelte', 'utf8');
 

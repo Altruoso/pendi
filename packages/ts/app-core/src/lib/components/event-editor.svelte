@@ -59,27 +59,22 @@
 		date: string;
 		block?: PlanBlock | null;
 		defaultStartMin?: number;
-		/** Seed a fresh add (e.g. "Plan it today" from a rhythm) — title + kind. */
 		prefill?: {
 			title?: string;
 			kind?: TimeKind;
 			activityType?: ActivityType;
 			natures?: NatureTag[];
 		} | null;
-		/** The user's usual sleep time ("HH:mm") — powers the gentle past-wind-down note. */
 		sleep?: string | null;
-		/** The user's usual wake ("HH:mm") — powers the honest "that lands before
-		 *  your usual start" note on a nudge. Never a block, only a heads-up. */
+		/** The user's usual wake ("HH:mm"). Never blocks a nudge, only heads it up. */
 		wake?: string | null;
-		/** Today's other blocks, so the nudge control can say how many already
-		 *  ask for one. Self-regulation the user does, not a ceiling Pendi imposes. */
+		/** Today's other blocks, so the nudge control can say how many already ask for
+		 *  one — self-regulation the user does, not a ceiling Pendi imposes. */
 		dayBlocks?: PlanBlock[];
 		onsaved: () => void;
-		/** After a this-day edit of an existing block, before the refresh —
-		 *  the page mirrors project-block minutes back onto the step's pin. */
 		onEdited?: (block: PlanBlock, fields: EventFields) => Promise<void> | void;
-		/** Route a this-day remove through the page's Undo-toast path (the same
-		 *  one the timeline × uses) so it's reversible from here too. */
+		/** Route a this-day remove through the page's Undo-toast path, the same one the
+		 *  timeline × uses, so it is reversible from here too. */
 		onRemove?: (block: PlanBlock) => Promise<void> | void;
 	} = $props();
 
@@ -92,8 +87,7 @@
 		goal: z.string().optional()
 	});
 
-	// Warm labels over enum dumps (DESIGN.md → Forms): the select speaks
-	// Pendi, the value stays the engine's.
+	// Warm labels over enum dumps (DESIGN.md → Forms).
 	const KINDS: { v: TimeKind; l: string }[] = [
 		{ v: 'work', l: 'Work & obligations' },
 		{ v: 'personal', l: 'Personal time' },
@@ -120,8 +114,8 @@
 	function toggleNature(tag: NatureTag) {
 		natures = natures.includes(tag) ? natures.filter((t) => t !== tag) : [...natures, tag];
 	}
-	// How THIS task sits with them — per-task, their call, never assumed from
-	// the category (docs/ATTENTION_STYLE.md). Tap again to clear.
+	// How THIS task sits with them — per-task, their call, never assumed from the
+	// category (docs/ATTENTION_STYLE.md).
 	const APPEALS: { v: TaskAppeal; l: string; d: string }[] = [
 		{ v: 'dread', l: 'Not my thing', d: 'gets a tiny first step and honest padding' },
 		{ v: 'love', l: 'Love it', d: 'gets landing room after it, never a start-small nudge' }
@@ -130,10 +124,9 @@
 	function toggleAppeal(v: TaskAppeal) {
 		appeal = appeal === v ? undefined : v;
 	}
-	// A nudge shortly before this one starts. Per-block on purpose: the
-	// notification category is off by default AND every block starts unmarked,
-	// so Pendi only ever speaks up about the handful of things the person
-	// actually asked it to hold for them. Never a default, never all of them.
+	// Per-block on purpose: the notification category is off by default AND every
+	// block starts unmarked, so Pendi only ever speaks up about the handful of things
+	// the person actually asked it to hold for them.
 	const LEADS = [
 		{ v: 5, l: '5 min' },
 		{ v: 10, l: '10 min' },
@@ -143,10 +136,9 @@
 	];
 	let notifyAtStart = $state(false);
 	let notifyLeadMin = $state(DEFAULT_NOTIFY_LEAD_MIN);
-	// Is the CATEGORY on? The nudge is per block, but the category gates all of
-	// them, so pointing at settings is only useful for someone who has not
-	// turned it on. Loaded lazily and never blocking: unknown reads as on, so a
-	// failed fetch cannot nag someone who is already set up.
+	// The category gates every per-block nudge, so pointing at settings is only
+	// useful for someone who has not turned it on. Unknown reads as ON, so a failed
+	// fetch cannot nag someone who is already set up.
 	let categoryOn = $state<boolean | null>(null);
 	$effect(() => {
 		if (!open || categoryOn !== null) return;
@@ -156,8 +148,8 @@
 			.catch(() => (categoryOn = true));
 	});
 
-	// Select speaks strings; the wire wants minutes. An unparseable value falls
-	// back to the default rather than writing NaN into the plan.
+	// An unparseable value falls back to the default rather than writing NaN into
+	// the plan.
 	function setLead(v: string) {
 		const n = Number(v);
 		notifyLeadMin = Number.isFinite(n) ? n : DEFAULT_NOTIFY_LEAD_MIN;
@@ -178,9 +170,8 @@
 	let days = $state<Weekday[]>(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']);
 	let busy = $state(false);
 
-	// The quick path is title → time → save; category, character, tags, appeal, and
-	// goal live one tap away in "More about this time" (the Life-tab collapsible
-	// pattern), with a compact readback on the trigger so what's set stays legible.
+	// The quick path is title → time → save, with a readback on the trigger so what
+	// is set one tap away stays legible.
 	let moreOpen = $state(false);
 	const moreSummary = $derived.by(() => {
 		const parts: string[] = [];
@@ -195,9 +186,8 @@
 		return parts.join(' · ');
 	});
 
-	// Do-the-math (issue #157): the form performs the start+duration arithmetic
-	// and surfaces it live — between the inputs and on the CTA — instead of
-	// leaving "when does this end?" to mental reconstruction.
+	// Do-the-math (#157): the form surfaces start+duration live, between the inputs
+	// and on the CTA, rather than leaving "when does this end?" to the reader.
 	const DURATION_PICKS = [
 		{ value: '15', label: '15m' },
 		{ value: '30', label: '30m' },
@@ -211,16 +201,14 @@
 	};
 	const hour12 = $derived(isHour12());
 
-	// How many OTHER blocks today already ask for a nudge. Purely informational:
-	// per-block consent IS the design, so Pendi never caps this. It just makes
-	// the running total visible so the person can self-regulate rather than
-	// having a ceiling imposed on a choice they keep making deliberately.
+	// Purely informational: per-block consent IS the design, so Pendi never caps
+	// this — it only makes the running total visible to self-regulate against.
 	const otherNudges = $derived(
 		dayBlocks.filter((b) => b.notifyAtStart && b.uid !== block?.uid).length
 	);
 
-	/** Is this minute-of-day inside the user's usual night? The complement of
-	 *  the waking band, wrapping midnight for a past-midnight bedtime. */
+	/** The complement of the waking band, wrapping midnight for a past-midnight
+	 *  bedtime. */
 	function inUsualNight(min: number): boolean {
 		const w = toMin(wake);
 		const s = toMin(sleep);
@@ -228,11 +216,9 @@
 		return w < s ? min < w || min >= s : min < w && min >= s;
 	}
 
-	// Where the nudge actually lands. This is the honest replacement for the
-	// server-side waking-band filter that used to DROP such nudges: reaching
-	// that queue takes three deliberate acts, so the consequence belongs here
-	// at the point of consent, as a heads-up that never blocks, rather than in
-	// a queue nobody can see.
+	// Reaching this queue takes three deliberate acts, so a nudge landing inside the
+	// usual night belongs here at the point of consent, as a heads-up that never
+	// blocks — never a silent server-side drop.
 	const nudgeAt = $derived.by(() => {
 		const startMin = toMin($formData.start);
 		if (startMin == null) return null;
@@ -301,7 +287,6 @@
 	});
 	const { form: formData, enhance, submitting } = form;
 
-	// Repopulate whenever the dialog opens (for a block or a fresh add).
 	$effect(() => {
 		if (!open) return;
 		const f = block
@@ -310,9 +295,8 @@
 					title: prefill?.title ?? '',
 					kind: prefill?.kind ?? ('personal' as TimeKind),
 					activityType: prefill?.activityType ?? ('leisure' as ActivityType),
-					// Seeded from whatever proposed this block. The register is the
-					// person's declaration, so a session proposed for a project they
-					// called leisure must arrive tagged that way — otherwise the
+					// Seeded from whatever proposed this block: a session proposed for a
+					// project the person called leisure must arrive tagged that way, or the
 					// saved block reads as unstated and picks up a clock time.
 					natures: prefill?.natures,
 					start: hhmm(defaultStartMin),
@@ -341,8 +325,7 @@
 
 	let confirmAllOpen = $state(false);
 
-	// This-day removes ride the page's Undo-toast path when it's provided, so
-	// deleting from the editor is exactly as reversible as the timeline ×.
+	// Deleting from the editor is exactly as reversible as the timeline ×.
 	async function removeThis() {
 		if (!block) return;
 		if (onRemove) {
@@ -363,8 +346,7 @@
 		}
 	}
 
-	// The all-days wipe is the one irreversible remove here — it goes through
-	// the loss-framed confirm, never a single silent tap.
+	// The one irreversible remove here, hence the loss-framed confirm.
 	async function removeEverywhere() {
 		if (!block) return;
 		busy = true;

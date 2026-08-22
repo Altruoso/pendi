@@ -1,11 +1,8 @@
 import { tick } from 'svelte';
 
-/**
- * Run a state mutation inside a View Transition — the cell → detail/page morph
- * pattern used across the home (day timeline, wellbeing donut) and the widget
- * board. Falls back to an instant apply when the API is missing or the user
- * prefers reduced motion. Shared so every surface morphs the same way.
- */
+/** Run a state mutation inside a View Transition, falling back to an instant
+ *  apply when the API is missing or the user prefers reduced motion. Shared so
+ *  every surface morphs the same way. */
 export function withViewTransition(apply: () => void): void {
 	const doc = document as Document & {
 		startViewTransition?: (cb: () => Promise<void> | void) => unknown;

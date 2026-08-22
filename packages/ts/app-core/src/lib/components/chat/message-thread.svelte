@@ -20,8 +20,8 @@
 	import { setActiveMessageRow } from './active-message-row.svelte.js';
 	import { emojiCatalog } from '$lib/emoji-catalog.svelte.js';
 
-	// Warm the viewer's own catalog for the composer's picker + autocomplete.
-	// Bubbles resolve each message's SENDER catalog on demand (the store de-dupes).
+	// The viewer's own catalog, for the composer. Bubbles resolve each message's
+	// SENDER catalog on demand instead.
 	$effect(() => {
 		emojiCatalog.self();
 	});
@@ -41,7 +41,6 @@
 	const meId = $derived(auth.user?.id ?? '');
 	const messages = $derived(conversations.thread);
 
-	// Per-message reporting (other people's messages only).
 	let reportOpen = $state(false);
 	let reportMessageId = $state('');
 	function reportMessage(id: string) {
@@ -66,14 +65,12 @@
 				new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < GROUP_WINDOW_MS;
 			// A reply breaks grouping so its quotes are readable.
 			const hasReply = (m.replyTos?.length ?? 0) > 0;
-			// `grouped` = continues the previous message's bubble run.
 			out.push({ msg: m, grouped: sameSender && within && !hasReply, lastInGroup: false });
 			prev = m;
 		}
-		// The clock sits on the last message of each 5-minute run. Walk backwards
-		// and anchor it on the last NON-deleted message of the group: a deleted
-		// message renders a tombstone with no time line, so a trailing deletion
-		// must fall through to the previous bubble or the whole run loses its time.
+		// The clock sits on the last NON-deleted message of each run: a tombstone
+		// renders no time line, so a trailing deletion has to fall through to the
+		// previous bubble or the run loses its time altogether.
 		let anchored = false;
 		for (let i = out.length - 1; i >= 0; i--) {
 			if (i === out.length - 1 || !out[i + 1].grouped) anchored = false; // new run, from its end
@@ -96,13 +93,12 @@
 		if (container) container.scrollTop = container.scrollHeight;
 	}
 
-	/** Short text for a reply quote (media-aware). */
 	function quoteText(m: Message, max = 200): string {
 		const base = m.text || (m.attachments?.[0] ? mediaPreviewLabel(m.attachments[0].kind) : '');
 		return base.slice(0, max);
 	}
 
-	// Multi-reply: the messages being replied to (empty = composing normally).
+	// Empty means composing normally.
 	let replyingTo = $state<Message[]>([]);
 	function startReply(m: Message) {
 		if (m.id.startsWith('tmp-') || m.deleted) return; // no server id / nothing to quote
@@ -125,7 +121,6 @@
 		setTimeout(() => el.classList.remove('ring-2', 'ring-primary/50'), 1200);
 	}
 
-	// Open (and switch) the thread. Re-runs whenever conversationId changes.
 	$effect(() => {
 		const id = conversationId;
 		stickToBottom = true;
@@ -137,10 +132,9 @@
 	});
 	onDestroy(() => conversations.closeThread());
 
-	// Auto-scroll on new messages while pinned to the bottom; while scrolled up,
-	// count the messages that land at the tail into the jump-to-latest pill.
-	// (A prepend from loadOlder grows the count without changing the tail id, so
-	// it never inflates the pill.)
+	// While scrolled up, only messages landing at the TAIL count into the
+	// jump-to-latest pill — a prepend from loadOlder grows the count without
+	// changing the tail id, so it cannot inflate it.
 	let unseenCount = $state(0);
 	let farFromBottom = $state(false);
 	let prevCount = 0;
@@ -156,7 +150,6 @@
 		prevLastId = lastId;
 	});
 
-	// Back at the bottom (by scrolling or by jumping) — nothing is unseen anymore.
 	$effect(() => {
 		if (stickToBottom) unseenCount = 0;
 	});
@@ -169,7 +162,7 @@
 		container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
 	}
 
-	// Stay pinned while content height grows (wrapping text, media decoding).
+	// Stay pinned while content height grows: wrapping text, media decoding.
 	$effect(() => {
 		if (!inner || !container) return;
 		const ro = new ResizeObserver(() => {
@@ -245,14 +238,13 @@
 					? await api.sendDirectMessage(targetId, body)
 					: await api.sendCircleMessage(targetId, body);
 			conversations.reconcile(conversationId, real);
-			// The optimistic bubble has been replaced — free the local object URLs
-			// the previews held.
+			// The optimistic bubble has been replaced, so its object URLs are free.
 			for (const p of previews) {
 				if (p.url.startsWith('blob:')) URL.revokeObjectURL(p.url);
 			}
 		} catch {
-			// Keep the bubble (and the typed message) — flip it to a retryable
-			// failed state. The store frees the preview URLs on retry or discard.
+			// Keep the bubble, and the typed message with it; the store frees the
+			// preview URLs on retry or discard.
 			conversations.markFailed({ conversationId, kind, targetId, body, previews });
 			toast.error("That message didn't send. It's kept here so you can try again.");
 		}

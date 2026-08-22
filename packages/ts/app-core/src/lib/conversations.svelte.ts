@@ -26,11 +26,8 @@ export interface FailedSend {
 }
 
 /**
- * The unified chat state: the conversation list (summaries) plus the currently
- * open thread's messages. Mirrors syren's per-channel message store — a cache
- * cleared on switch, optimistic send with id/clientMsgId dedup, and live append
- * — but over Pendi's aggregate SSE channel (`live.ts`) and warm, simpler model
- * (no reactions/replies/edits in v1).
+ * The unified chat state: the conversation list plus the open thread's messages,
+ * over Pendi's aggregate SSE channel (`live.ts`).
  *
  * Server-only: on standalone/on-device `connectLive()` is a no-op and
  * `getConversations()` returns [] — the list page synthesizes the pinned AI row
@@ -45,36 +42,31 @@ class Conversations {
 	 *  forever when a server-backed fetch keeps failing. */
 	attempted = $state(false);
 
-	/** The open thread (a `dm:`/`circle:` id), its messages, and pagination. */
+	/** A `dm:` or `circle:` id. */
 	activeId = $state<string | null>(null);
 	thread = $state<Message[]>([]);
 	threadHasMore = $state(false);
 	threadLoading = $state(false);
 
 	#cache = new Map<string, Message[]>();
-	/** Failed optimistic sends by clientMsgId — their bubbles offer retry/discard. */
 	#failed = new SvelteMap<string, FailedSend>();
-	/** clientMsgIds with a retry in flight (renders those bubbles as pending again). */
+	/** Rendered as pending again while they are in here. */
 	#retrying = new SvelteSet<string>();
 	#started = false;
 	#unsubs: (() => void)[] = [];
 	#refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-	/** Wire live updates (idempotent). No-op transport on standalone. */
+	/** Idempotent, and a no-op transport on standalone. */
 	start(): void {
 		if (this.#started) return;
 		this.#started = true;
 		connectLive();
 		this.#unsubs.push(
 			onLive('message.created', (ev) => this.#onMessage(ev.conversationId)),
-			// Edited / soft-deleted / embed-resolved — fetch that one message and
-			// patch the open thread by id; refresh the list preview too.
 			onLive('message.updated', (ev) => void this.#applyUpdate(ev.conversationId, ev.messageId)),
-			// A reaction was added/removed — refetch that message's authoritative
-			// grouped summary (no list refresh; reactions don't change the preview).
 			onLive('message.reaction', (ev) => void this.#applyReaction(ev.conversationId, ev.messageId)),
-			// SSE has no replay: on every (re)connect, resync the list + open thread
-			// so messages sent while disconnected aren't lost to pure live-append.
+			// SSE has no replay, so every (re)connect resyncs the list and the open
+			// thread — messages sent while disconnected are lost to live-append alone.
 			onLive('ready', () => this.#onReady()),
 			onLive('friends.changed', () => this.#scheduleRefresh()),
 			onLive('circle.changed', () => this.#scheduleRefresh()),
@@ -89,18 +81,15 @@ class Conversations {
 		if (this.#refreshTimer) clearTimeout(this.#refreshTimer);
 		this.#refreshTimer = null;
 		// NB: do NOT disconnectLive() here — the SSE stream is owned app-wide by the
-		// shell layout (so it stays open on the contact/circle info pages, not just
-		// while the chat list is mounted). This store only drops its own listeners.
+		// shell layout, so it stays open on the pages this store is not mounted on.
 	}
-
-	// ── Conversation list ──────────────────────────────────────────────────────
 
 	async refreshSummaries(): Promise<void> {
 		try {
 			this.summaries = await api.getConversations();
 			this.loaded = true;
 		} catch {
-			// Standalone / no server — the page renders the AI row on its own.
+			// Standalone: the page renders the AI row on its own.
 		} finally {
 			this.attempted = true;
 		}
@@ -115,10 +104,9 @@ class Conversations {
 	}
 
 	#onMessage(conversationId: string): void {
-		// Coarse, like the rest of the realtime model: refetch the list (unread,
-		// preview, ordering, brand-new conversations all come back correct).
+		// Coarse, like the rest of the realtime model: one refetch brings unread,
+		// preview, ordering and brand-new conversations back correct together.
 		this.#scheduleRefresh();
-		// If the affected thread is open, pull its authoritative tail.
 		if (conversationId === this.activeId) void this.#refreshTail(conversationId);
 	}
 
@@ -127,7 +115,6 @@ class Conversations {
 		if (this.activeId) void this.#refreshTail(this.activeId);
 	}
 
-	/** A message changed — refetch it and patch wherever it's loaded. */
 	async #applyUpdate(conversationId: string, messageId: string): Promise<void> {
 		this.#scheduleRefresh();
 		if (!this.#cache.has(conversationId)) return; // not loaded — patched on reopen
@@ -139,14 +126,11 @@ class Conversations {
 		}
 	}
 
-	// ── Per-message actions (optimistic patch from the API response) ────────────
-
-	/** Edit a message and patch it in place. */
 	async editMessage(messageId: string, text: string): Promise<void> {
 		this.patchMessage(await api.editMessage(messageId, text));
 	}
 
-	/** Soft-delete a message; patch the masked tombstone in. */
+	/** Soft-delete: the message stays, masked as a tombstone. */
 	async deleteMessage(messageId: string): Promise<void> {
 		await api.deleteMessage(messageId);
 		try {
@@ -156,15 +140,12 @@ class Conversations {
 		}
 	}
 
-	/** Remove link previews from a message and patch it in place. */
 	async clearEmbeds(messageId: string): Promise<void> {
 		this.patchMessage(await api.clearMessageEmbeds(messageId));
 	}
 
-	// ── Reactions ────────────────────────────────────────────────────────────────
-
-	/** Toggle a reaction on a message, optimistically. The server's
-	 *  `message.reaction` SSE event then reconciles to the authoritative summary. */
+	/** Toggle a reaction optimistically. The server's `message.reaction` event
+	 *  then reconciles to the authoritative summary. */
 	async react(
 		messageId: string,
 		p: { value: string; kind: ReactionKind; imageUrl?: string; remove?: boolean }
@@ -179,7 +160,6 @@ class Conversations {
 				await api.addReaction(messageId, { value: p.value, kind: p.kind });
 			}
 		} catch {
-			// Revert to the server's truth on failure.
 			try {
 				this.#patchNoRefresh(await api.getMessage(messageId));
 			} catch {
@@ -188,7 +168,7 @@ class Conversations {
 		}
 	}
 
-	/** Refetch one message's reactions on a live event (no list refresh). */
+	/** No list refresh: a reaction does not change the preview. */
 	async #applyReaction(conversationId: string, messageId: string): Promise<void> {
 		if (!this.#cache.has(conversationId)) return;
 		try {
@@ -198,7 +178,6 @@ class Conversations {
 		}
 	}
 
-	/** Optimistically toggle the viewer's reaction on a cached message. */
 	#patchReactions(
 		messageId: string,
 		p: { value: string; kind: ReactionKind; imageUrl?: string; remove?: boolean }
@@ -249,7 +228,6 @@ class Conversations {
 		return out;
 	}
 
-	/** Like patchMessage but without scheduling a conversation-list refresh. */
 	#patchNoRefresh(message: Message): void {
 		const cached = this.#cache.get(message.conversationId);
 		if (cached) {
@@ -260,7 +238,7 @@ class Conversations {
 		}
 	}
 
-	/** Replace a message by id wherever it's cached, and refresh the list. */
+	/** Wherever it is cached, not just in the open thread. */
 	patchMessage(message: Message): void {
 		const cid = message.conversationId;
 		const cached = this.#cache.get(cid);
@@ -273,8 +251,6 @@ class Conversations {
 		this.#scheduleRefresh();
 	}
 
-	// ── Thread ─────────────────────────────────────────────────────────────────
-
 	/** Open a thread: show any cache instantly, then fetch a fresh first page. */
 	async openThread(conversationId: string): Promise<void> {
 		this.activeId = conversationId;
@@ -284,7 +260,7 @@ class Conversations {
 		try {
 			const page = await api.getMessages(conversationId, undefined, PAGE);
 			if (this.activeId !== conversationId) return; // switched away mid-fetch
-			// Failed optimistic sends live only on this client — carry their bubbles
+			// Failed sends live only on this client, so their bubbles are carried
 			// over when the fresh first page replaces the cache.
 			const kept = (this.#cache.get(conversationId) ?? []).filter(
 				(m) => m.clientMsgId && this.#failed.has(m.clientMsgId)
@@ -304,7 +280,7 @@ class Conversations {
 		this.thread = [];
 	}
 
-	/** Prepend an older page (scroll-up). Returns how many were added. */
+	/** Returns how many were added. */
 	async loadOlder(): Promise<number> {
 		const id = this.activeId;
 		if (!id || !this.threadHasMore || this.thread.length === 0) return 0;
@@ -317,7 +293,6 @@ class Conversations {
 		return page.messages.length;
 	}
 
-	/** Optimistically show a just-sent message (temp id) before the POST returns. */
 	appendOptimistic(conversationId: string, msg: Message): void {
 		if (conversationId !== this.activeId) return;
 		this.#commit(conversationId, [...this.thread, msg]);
@@ -332,7 +307,6 @@ class Conversations {
 		this.#commit(conversationId, this.#merge(base, [real]));
 	}
 
-	/** Drop a failed optimistic message by its clientMsgId. */
 	dropOptimistic(conversationId: string, clientMsgId: string): void {
 		const base = this.#cache.get(conversationId);
 		if (!base) return;
@@ -342,9 +316,6 @@ class Conversations {
 		);
 	}
 
-	// ── Failed sends (kept in memory so the typed message is never lost) ────────
-
-	/** Flip an optimistic send to failed — its bubble stays, offering retry/discard. */
 	markFailed(entry: FailedSend): void {
 		this.#failed.set(entry.body.clientMsgId, entry);
 	}
@@ -377,7 +348,7 @@ class Conversations {
 		}
 	}
 
-	/** Let a failed send go for good (drops the bubble, frees its preview URLs). */
+	/** Drops the bubble and frees its preview URLs. */
 	discardFailed(clientMsgId?: string): void {
 		if (!clientMsgId) return;
 		const f = this.#failed.get(clientMsgId);
@@ -404,8 +375,6 @@ class Conversations {
 		);
 	}
 
-	// ── internals ──────────────────────────────────────────────────────────────
-
 	async #refreshTail(conversationId: string): Promise<void> {
 		try {
 			const page = await api.getMessages(conversationId, undefined, PAGE);
@@ -420,8 +389,8 @@ class Conversations {
 	#commit(conversationId: string, messages: Message[]): void {
 		this.#cache.set(conversationId, messages);
 		if (this.activeId === conversationId) this.thread = messages;
-		// If a "failed" send's confirmed counterpart shows up via any path (the
-		// first attempt actually landed server-side), settle the failed entry.
+		// A "failed" send whose confirmed counterpart turns up by any path did land
+		// server-side after all, so settle it rather than offering retry.
 		if (this.#failed.size) {
 			for (const m of messages) {
 				if (m.id.startsWith(TMP) || !m.clientMsgId) continue;
@@ -433,14 +402,13 @@ class Conversations {
 		}
 	}
 
-	/** Union two batches by id, reconciling optimistic temps via clientMsgId. */
+	/** Union by id, reconciling optimistic temps through `clientMsgId`. */
 	#merge(a: Message[], b: Message[]): Message[] {
 		const confirmedClientIds = new Set(
 			[...a, ...b].filter((m) => !m.id.startsWith(TMP) && m.clientMsgId).map((m) => m.clientMsgId)
 		);
 		const byId = new SvelteMap<string, Message>();
 		for (const m of [...a, ...b]) {
-			// Skip an optimistic temp once its real counterpart is present.
 			if (m.id.startsWith(TMP) && m.clientMsgId && confirmedClientIds.has(m.clientMsgId)) {
 				continue;
 			}
@@ -454,7 +422,6 @@ class Conversations {
 
 export const conversations = new Conversations();
 
-/** A stable temp id for an optimistic message, paired with its clientMsgId. */
 export function optimisticId(clientMsgId: string): string {
 	return `${TMP}${clientMsgId}`;
 }

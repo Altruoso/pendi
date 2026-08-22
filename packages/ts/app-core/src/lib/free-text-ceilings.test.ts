@@ -7,26 +7,16 @@ import {
 } from '@pendi/types';
 
 /**
- * The precondition under every `maxlength` this package took off a free-text
- * input.
+ * The precondition under every `maxlength` this package took off a free-text input:
+ * with no hard stop on the input, the schema's `.max()` is the only ceiling left,
+ * so the whole paste survives and the person is told rather than trimmed.
  *
- * A hard stop on the input is not feedback — while typing, the character that
- * never appears is an absence, and on a paste it is silent truncation, the
- * machine keeping the first N characters and discarding the rest without a word.
- * So the attributes came off, everywhere the field is a name, a note, a title or
- * a description. What makes that safe is that the ceiling did NOT come off: the
- * schema each form validates against still refuses an over-long value, so the
- * whole paste survives and the person is told rather than trimmed.
+ * That makes it load-bearing UI rather than wire hygiene — and it is one line in
+ * another package, easy to relax while tidying a type, after which these fields
+ * would accept whatever they were handed with nothing to notice.
  *
- * Which makes the schema's `.max()` load-bearing UI, not just wire hygiene. It
- * is also one line in another package, easy to relax while tidying a type, and
- * relaxing it would leave these fields with no ceiling anywhere and no way to
- * notice — the form would simply start accepting whatever it was handed. This is
- * the test that goes red instead.
- *
- * Asserted against the FULL request schema rather than the field, because the
- * full schema is what `zod4Client(...)` hands the form, and the field alone
- * cannot show that the form's own validator is what refuses.
+ * Asserted against the FULL request schema rather than the field, because that is
+ * what `zod4Client(...)` hands the form.
  */
 
 /** The smallest profile that parses, so `bio` is the only thing under test. */

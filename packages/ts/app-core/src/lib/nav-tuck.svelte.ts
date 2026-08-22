@@ -3,34 +3,21 @@
  * nav pill.
  *
  * Reading down tucks the pill out of the way; scrolling up (or pausing, or
- * nearing either end of the page) brings it back. Both shells mount the pill
- * themselves — the web/desktop `app-shell` and the native MOBILE branch of the
- * native `+layout.svelte`, which deliberately bypasses `app-shell` to keep the
- * platform nav — so the behaviour lives here rather than in either of them, and
- * the two can never drift apart.
+ * nearing either end of the page) brings it back. It lives here because BOTH
+ * shells mount the pill themselves — the native mobile branch deliberately
+ * bypasses `app-shell` to keep the platform nav — so the two cannot drift.
  *
- * The pill stays dumb: it just receives `tucked` and slides, while STILL
- * publishing `--sysnav-inset-bottom` (a tucked pill returns any moment, so page
- * padding must not jump). Under `prefers-reduced-motion` it never tucks.
+ * A tucked pill still publishes `--sysnav-inset-bottom`, because it returns at
+ * any moment and page padding must not jump. Under `prefers-reduced-motion` it
+ * never tucks.
  *
- * The scroller is the window in both shells: the native shell's `body` is the
- * scroll container (see the native `layout.css` — safe-area padding plus
- * `min-height: 100dvh`, no inner viewport-height overflow wrapper), exactly like
- * the web. That covers the phone surfaces, including Reader, whose inner-scroller
- * layout is `md:`-gated and so is a plain window scroller wherever the pill shows.
+ * **The scroller is the WINDOW in both shells**, the native shell's `body`
+ * included. A viewport-fit surface with the nav shown degrades rather than
+ * breaks: the window emits no scroll events and `max` is ~0, so the
+ * bottom-of-page branch pins `tucked` false.
  *
- * Two surfaces are at rest, for different reasons. `/share` never tucks because
- * the shells drop `showNav` there, which disables this outright. Life's Pendi
- * sub-tab is a genuine `overflow-hidden` viewport-fit surface WITH the nav shown;
- * it degrades correctly rather than by design — the window emits no scroll events,
- * and `max` is ~0, so the bottom-of-page branch pins `tucked` false.
- *
- * Call it once during component init and read `.tucked`; the `$effect` it
- * registers is owned by the calling component, so teardown is automatic.
- *
- * @param enabled Whether tucking should be active at all (e.g. the nav is shown
- *   and the shell isn't in sidebar mode). Reactive: read inside the effect, so
- *   turning it off immediately unsticks the pill.
+ * @param enabled Reactive, and read inside the effect, so turning it off
+ *   immediately unsticks the pill.
  */
 export function createNavTuck(enabled: () => boolean): { readonly tucked: boolean } {
 	let tucked = $state(false);
@@ -51,8 +38,8 @@ export function createNavTuck(enabled: () => boolean): { readonly tucked: boolea
 			const y = window.scrollY;
 			const dy = y - lastY;
 			lastY = y;
-			// Idle reveal keeps the nav reachable for keyboard/switch users too
-			// (the tucked pill is inert until it returns).
+			// The idle reveal is what keeps the nav reachable for keyboard and switch
+			// users: a tucked pill is inert until it returns.
 			if (idle) clearTimeout(idle);
 			idle = setTimeout(() => (tucked = false), 1500);
 			const max = document.documentElement.scrollHeight - window.innerHeight;

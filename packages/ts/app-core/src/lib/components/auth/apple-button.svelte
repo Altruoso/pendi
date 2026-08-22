@@ -1,8 +1,7 @@
 <script lang="ts">
-	// "Continue with Apple" — rendered on the design system's own surface tokens
-	// (so it stays legible in dawn/dusk/light/dark) with the Apple mark in
-	// currentColor. Sizing, radius, and focus ring mirror the shadcn Button so
-	// it sits naturally beside Discord/Google/GitHub and the email form.
+	// "Continue with Apple", drawn on the design system's own surface tokens with
+	// the Apple mark in currentColor, so it stays legible on every theme. Sizing,
+	// radius and focus ring mirror the shadcn Button.
 	import AppleMark from './apple-mark.svelte';
 
 	let {

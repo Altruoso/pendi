@@ -1,34 +1,13 @@
 <script lang="ts">
-	// One comparison, with room — and it is two questions, not one.
+	// One comparison, with room: Today (how everyone is doing right now, each
+	// measured against their OWN criterion) and Looking back (the chart over a
+	// chosen window), stacked — the compact CARD is where a segmented control
+	// chooses between them instead. docs/COMPARISONS.md is the doc of record.
 	//
-	//  - **Today** is "how are we all doing right now": a face, a name, and how
-	//    far along each person is — measured against their OWN criterion, which
-	//    is the goal on their own tracker where they set one, the group's shared
-	//    default where it honestly applies, and an ordinary day among the people
-	//    counting in their unit otherwise. So "8 of 12 cups" sits above "3 of 8
-	//    litres" and both are true. A logged day draws a bar in every case; what
-	//    changes is only what it is a fraction OF, and the fixed headroom keeps
-	//    every reference at the same place on the track so the column still lines
-	//    up. A day with nothing logged draws none, because absence is absence and
-	//    not a zero. The qualifier matters: a goal of ZERO is a real thing to have
-	//    set and still falls to the ordinary day, since no bar can be a fraction
-	//    of nothing — so the thing to read the row from is `todayReference`'s
-	//    answer, never `target` and never `unit`.
-	//  - **Looking back** is the chart at a size you can actually read, a window
-	//    control, and everyone's real numbers over it.
-	//
-	// Both are on this page, stacked, and the segmented control that chooses
-	// between them lives on the compact CARD instead — a card has room for one of
-	// them well, a page has room for both, and hiding half of a page behind a
-	// control is chrome for its own sake.
-	//
-	// The one rule this page exists to keep: nobody is ranked. Members render in
-	// the order the server sent them — never sorted by total — and a person who
-	// logs more than the others is described exactly that way, once, with their
-	// number, and never with a badge. The wire carries `aboveAxis` and carries no
-	// low-side flag on purpose; nothing here invents one. A WATCHER is described
-	// as watching along, never as a participant with nothing in — they are doing
-	// something generous, and the surface says so.
+	// Nobody is ranked. Members render in the order the server sent them, never
+	// sorted by total; the wire carries `aboveAxis` and no low-side flag, and
+	// nothing here invents one. A WATCHER is described as watching along, never as
+	// a participant with nothing in.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -83,10 +62,6 @@
 	let { id }: { id: string } = $props();
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
-	/** How far back Looking back looks, as the window control's own value. Only
-	 *  ever one of its three options — the control hands back '' when the lit
-	 *  chip is tapped again, and it is guarded there rather than only here, so
-	 *  the chart and the chips can never disagree about which window is showing. */
 	let days = $state('30');
 
 	const windowDays = $derived(Number(days) || 30);
@@ -100,37 +75,25 @@
 	const currentUserId = $derived(auth.user?.id ?? '');
 	const comparison = $derived(view === 'ready' ? comparisons.get(id) : undefined);
 
-	// Stewardship, not authorship: `isOwnedBy` reads the viewer's own member row,
-	// because `comparison.owner` is the historical creator and may name somebody who
-	// has since left. Named for what it gates so it cannot drift back.
 	const canManage = $derived(!!comparison && isOwnedBy(comparison, currentUserId));
-	/** Whether stepping out is offered at all. The server refuses it to the
-	 *  CREATOR alone, who ends it instead, so `canStepOut` reads `owner` — the one
-	 *  question on this page that field is the right answer to, and deliberately
-	 *  not `canManage` above, which an heir steward also has. */
+	/** Whether stepping out is offered at all. Deliberately not `canManage`: the
+	 *  server refuses the exit to the CREATOR alone, so this reads `owner` — the
+	 *  one question on this page that field is the right answer to — while
+	 *  managing is the viewer's own stewardship, which an heir also has. */
 	const canLeave = $derived(!!comparison && canStepOut(comparison, currentUserId));
 	const mine = $derived(comparison ? viewerRow(comparison, currentUserId) : undefined);
 	const pending = $derived(!!comparison && isPendingFor(comparison, currentUserId));
-	/** In, and reading without contributing — the one state binding a tracker is
-	 *  an upgrade from. A participant who has not bound one is mid-join instead. */
 	const watchingOnly = $derived(!!comparison && isWatchingOnly(comparison, currentUserId));
-	/** The server refuses the chart to anyone who has not answered yet, so a
-	 *  pending viewer is offered the answer rather than two spinners. */
 	const joined = $derived(!!comparison && mine?.status === 'accepted');
 
 	const res = $derived(
 		view === 'ready' && comparison && joined ? comparisons.series(id, from, to) : undefined
 	);
 
-	/**
-	 * The chart's read is OVER and there is nothing to draw — a failure, as
-	 * opposed to a load still in flight, which `res` alone cannot tell apart
-	 * because both are `undefined`.
-	 *
-	 * `null` is deliberately not this. That is the settled "no comparison backend
-	 * in this mode", and the answer to it is to draw nothing at all rather than to
-	 * report a failure — the same distinction the member list below already draws.
-	 */
+	/** The chart's read is OVER with nothing to draw, which `res` alone cannot tell
+	 *  from a load still in flight — both are `undefined`. `null` is deliberately
+	 *  not this: that is the settled "no comparison backend in this mode", and it
+	 *  draws nothing at all rather than reporting a failure. */
 	const seriesFailed = $derived(res === undefined && comparisons.seriesSettled(id, from, to));
 
 	const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
@@ -149,28 +112,17 @@
 			: {}
 	);
 
-	// Faces for the chart's own labels, resolved once each. Absence is ordinary —
-	// somebody with no photo, and somebody the viewer may not resolve, both come
-	// back empty and both simply draw without one.
 	const avatars = memberAvatars(() => comparison?.members.map((m) => m.user) ?? []);
 
-	// `unit` and `goal` are this member's own completion criterion, resolved
-	// server-side and passed through untouched — the chart needs both to draw a
-	// fraction-mode axis where 8 of 12 cups sits at the height 3 of 8 litres does.
-	// Passed as the pair they are: a goal without its unit is a number nobody can
-	// read, and splitting them here is how one person's twelve ends up labelled
-	// with somebody else's litres.
+	// `unit` and `goal` are this member's own completion criterion, passed through
+	// as the pair they are: a goal without its unit is a number nobody can read.
 	//
-	// The RETURN TYPE is annotated, and it has to be on the callback rather than on
-	// `chartSeries`. Left inferred, this object is only structurally assignable to
-	// the prop, so a field the chart renamed, dropped or re-typed would be silently
-	// discarded here with nothing at all to see — fraction mode would simply stop
-	// engaging and every line would quietly fall back to raw values. Annotating the
-	// variable does NOT close that: `$derived` infers its own generic first, which
-	// costs the literal the freshness excess-property checking needs. Annotating the
-	// callback's return keeps the literal fresh against `ComparisonChartSeries`, so
-	// a rename on the chart side becomes a compiler error here instead of a chart
-	// that quietly stops normalising.
+	// The return type is annotated ON THE CALLBACK, not on `chartSeries`. Left
+	// inferred the object is only structurally assignable, so a field the chart
+	// renamed or re-typed would be discarded here silently and fraction mode would
+	// just stop engaging. Annotating the variable does NOT close that: `$derived`
+	// infers its own generic first, which costs the literal the freshness that
+	// excess-property checking needs.
 	const chartSeries = $derived(
 		(res?.series ?? []).map(
 			(s): ComparisonChartSeries => ({
@@ -193,12 +145,10 @@
 
 	const withUnit = (n: number, unit: string | undefined) => `${n}${unit ? ` ${unit}` : ''}`;
 
-	/** One member's numbers, said plainly and IN THEIR OWN UNIT. `typical` is the
-	 *  median of their POSITIVE days, so a 0 there means "nothing to say" and must
-	 *  never be printed as "0 on an ordinary day". The unit is `memberUnit`'s
-	 *  answer rather than the comparison's label, for the same reason the Today
-	 *  rows use it: three litres printed as three cups is a false sentence in the
-	 *  product's own voice, and these are the same numbers said a longer way. */
+	/** One member's numbers, in THEIR OWN unit — `memberUnit`'s answer, never the
+	 *  comparison's label, because three litres printed as three cups is a false
+	 *  sentence. `typical` is the median of their POSITIVE days, so a 0 there means
+	 *  "nothing to say" and must never print as "0 on an ordinary day". */
 	function memberLine(userId: string): string {
 		const s = seriesFor(userId);
 		if (!s) return '';
@@ -217,25 +167,18 @@
 		view = 'ready';
 	});
 
-	// ── Owner: rename, re-emoji, re-unit, move or REMOVE the shared goal ───────
-	//
-	// `EditComparisonForm` and the merge it is sent as both live in
-	// `comparison-forms.ts`, beside the create form's schema — they are the same
-	// fields twice, and a form that validates one way while its sibling validates
-	// another is how two surfaces for one thing drift apart. What a save MEANS
-	// (absent leaves, `null` clears, `0` is a goal of zero) is argued there too,
-	// where it can be tested.
+	// Rename, re-emoji, re-unit, move or REMOVE the shared goal. `EditComparisonForm`
+	// and the merge it is sent as live in `comparison-forms.ts` beside the create
+	// form's schema, and what a save MEANS (absent leaves, `null` clears, `0` is a
+	// goal of zero) is argued and tested there.
 	let editOpen = $state(false);
 
 	function editSeed() {
 		return {
 			name: comparison?.name ?? '',
 			unit: comparison?.unit ?? '',
-			// `undefined` is this field's one spelling of "there isn't one", both
-			// for a comparison that never had a goal and for a box the steward has
-			// just emptied. It used to be `null` on the way in and `undefined` on
-			// the way out, which left "Clear the default" offering to clear a field
-			// that was already clear.
+			// `undefined` is this field's one spelling of "there isn't one" — for a
+			// comparison that never had a goal and for a box just emptied alike.
 			emoji: comparison?.emoji,
 			target: comparison?.target
 		};
@@ -265,45 +208,25 @@
 
 	function openEdit() {
 		if (!comparison) return;
-		// A form that remembers an abandoned draft offers it back as if it were a
-		// decision, so every opening starts from what is actually stored.
 		resetEdit({ data: editSeed() });
 		editOpen = true;
 	}
 
-	// ── Owner: invite more of the circle in ────────────────────────────────────
 	let inviteOpen = $state(false);
 	let inviting = $state(false);
 	let candidates = $state<PublicUser[] | undefined>(undefined);
 	let chosen = $state<string[]>([]);
-	/** What the people being invited join as. One kind per invitation, because an
-	 *  invitation is one act; invite twice to add some of each. */
 	let inviteKind = $state('in');
 	const inviteAs = $derived<ComparisonMemberKind>(
 		inviteKind === 'watch' ? 'watcher' : 'participant'
 	);
 
-	/**
-	 * The list stops at the ceiling one invitation may name (`INVITE_MAX`, read
-	 * off the request in `comparison-forms.ts`). `userIds` is `.min(1).max(50)`:
-	 * the minimum is kept by the Send button, and the maximum was kept nowhere,
-	 * so in a circle with more than fifty uninvited members a steward could tick
-	 * fifty-one and meet a plain refusal.
-	 *
-	 * It gets a bounded list rather than a form harness, and that is a judgement
-	 * about where the answer belongs. Nothing in this modal is typed: the ids
-	 * come from the candidate list and the kind comes from a two-item control, so
-	 * the only invalid thing here is a COUNT, and a count has no input under
-	 * which a field error could sit. Putting the ceiling on the checkboxes says
-	 * it at the moment somebody is choosing, which is the only moment they are
-	 * looking — and it is not silent repair, because nothing they picked is
-	 * discarded or altered; the list simply stops, in the sentence below, and
-	 * says what to do about it.
-	 *
-	 * `undefined` means no ceiling is known, and is read as no ceiling: a page
-	 * that could not reflect the number lets the server do the refusing rather
-	 * than inventing a limit of its own.
-	 */
+	/** The list stops at the ceiling one invitation may name (`INVITE_MAX`, read
+	 *  off the request in `comparison-forms.ts`), said on the checkboxes rather
+	 *  than through a form harness because the only invalid thing in this modal is
+	 *  a COUNT, and a count has no input for a field error to sit under.
+	 *  `undefined` means no ceiling is known and is read as no ceiling — the server
+	 *  does the refusing rather than the page inventing a limit of its own. */
 	const inviteAtCap = $derived(INVITE_MAX !== undefined && chosen.length >= INVITE_MAX);
 
 	async function openInvite() {
@@ -331,11 +254,6 @@
 		}
 	}
 
-	// ── Answering an offer, when this page is where you met it ─────────────────
-	//
-	// Which form to render is decided BEFORE it renders, from the kind on the
-	// viewer's own pending row: somebody invited to watch has nothing of theirs
-	// to name, and a tracker picker is a question they cannot answer.
 	let acceptOpen = $state(false);
 	let accepting = $state(false);
 	const offeredAs = $derived(comparison ? invitedAs(comparison, currentUserId) : 'participant');
@@ -362,19 +280,17 @@
 		}
 	}
 
-	// ── Everyone: change your own series, or step out ──────────────────────────
 	let rebindOpen = $state(false);
 	let rebinding = $state(false);
 	let leaveOpen = $state(false);
 	let deleteOpen = $state(false);
 
-	/** Binding is one act with two moments: swapping the tracker you already put
-	 *  in, and — for a watcher — putting one in for the first time, which makes
-	 *  them a participant from that instant with no promotion step. */
+	/** For a WATCHER this is the first tracker in, which makes them a participant
+	 *  from that instant, with no promotion step. */
 	async function rebind(trackerId: string) {
 		// Captured BEFORE the await: the store absorbs the answer, so by the time
-		// this resolves the viewer is already a participant and the state that
-		// decides which sentence to say has moved on.
+		// this resolves the viewer is already a participant and the state deciding
+		// which sentence to say has moved on.
 		const wasWatching = watchingOnly;
 		rebinding = true;
 		try {
@@ -433,10 +349,8 @@
 		</div>
 	{:else if comparison}
 		{#if comparison.target !== undefined}
-			<!-- The SHARED metric, so the shared unit is the right label here — this
-			     is the one number that belongs to the comparison rather than to a
-			     person. It is a default, and the sentence says so: anybody whose own
-			     tracker sets a goal is measured against theirs, in their own unit. -->
+			<!-- The one number belonging to the comparison rather than to a person, so the
+			     shared unit is the right label here. -->
 			<p class="text-sm text-muted-foreground">
 				A shared goal of {withUnit(comparison.target, comparison.unit)} a day — where somebody's own tracker
 				sets one, theirs counts.
@@ -444,10 +358,9 @@
 		{/if}
 
 		{#if pending}
-			<!-- You met this one before answering it. Which form appears is decided by
-			     what you were invited AS, read off your own pending row — putting a
-			     tracker picker in front of somebody invited to watch asks a question
-			     they have no answer to, and the server would refuse it anyway. -->
+			<!-- Which form appears is decided by what you were invited AS, read off your
+			     own pending row: a tracker picker asks somebody invited to watch a
+			     question they have no answer to, and the server would refuse it. -->
 			<section class="mt-4 space-y-2.5 rounded-xl border p-4">
 				<p class="text-sm font-medium">
 					{offeredAs === 'watcher'
@@ -471,31 +384,19 @@
 				</div>
 			</section>
 		{:else}
-			<!-- Today: everyone, right now. In the order the server sent them, never
-			     sorted by value, and every bar against its own person's criterion —
-			     their resolved goal, or an ordinary day among the people counting in
-			     their unit (a goal of zero falls through to that, because every day
-			     already clears it). The denominators are personal because they have
-			     to be: one imposed number would print somebody's litres against the
-			     group's twelve cups. What keeps this a scale and not a ranking is the
-			     shared GEOMETRY — a fixed headroom puts every reference at the same
-			     place on every track, so the row still means "how far through your
-			     own day are you" and never "who is ahead". Scaling a row to whoever
-			     logged most is the thing that would flip it. -->
+			<!-- What keeps this a scale and not a ranking is the shared GEOMETRY: a fixed
+			     headroom puts every reference at the same place on every track, and
+			     scaling a row to whoever logged most is what would flip it. -->
 			<section class="mt-4 space-y-2.5">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Today</h2>
 				<ComparisonToday {comparison} {currentUserId}>
 					{#snippet mineAction()}
 						{#if watchingOnly}
-							<!-- The one direction that moves. There is deliberately no control
-							     for the reverse: everybody else agreed to an arrangement with a
-							     known set of people contributing, and quietly stopping while
-							     carrying on reading changes that for all of them. Leaving is
-							     the honest exit, and it is right below.
-							     The compact CARD carries this same offer, because that is where
-							     most people meet a comparison and this should never be a tap
-							     deeper than the thing it changes. Same words, same modal copy,
-							     same toast — keep the two in step. -->
+							<!-- The one direction that moves: there is deliberately no control
+							     for the reverse, because everybody else agreed to an arrangement
+							     with a known set of people contributing. Leaving is the honest
+							     exit, and it is right below. The compact card carries this same
+							     offer in the same words — keep the two in step. -->
 							<Button size="sm" variant="ghost" class="gap-1.5" onclick={() => (rebindOpen = true)}>
 								<Plus class="size-3.5" /> Put one in too
 							</Button>
@@ -514,8 +415,6 @@
 				</ComparisonToday>
 			</section>
 
-			<!-- Looking back: the chart, with room to read a trend, and the numbers
-			     underneath it that a chart cannot print. -->
 			<section class="mt-7 space-y-3">
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 					Looking back
@@ -524,10 +423,9 @@
 				<SegmentedControl
 					bind:value={days}
 					onValueChange={(v) => {
-						// Deselecting is allowed by the control and means nothing here:
-						// there is no fourth window. Without this, tapping the lit chip
-						// empties the value, `windowDays` falls back to 30, and the chart
-						// silently changes window with no chip lit to say which one it is.
+						// Deselecting is allowed by the control and means nothing here.
+						// Without it, tapping the lit chip empties the value, `windowDays`
+						// falls back to 30, and the chart changes window with no chip lit.
 						if (!v) days = '30';
 					}}
 					items={[
@@ -540,13 +438,9 @@
 				/>
 
 				{#if res}
-					<!-- The label names who is actually PLOTTED, which is the people
-					     contributing a series — a watcher has none, so "everyone watching"
-					     named precisely the members absent from this chart, and a screen
-					     reader got the membership exactly inverted. "Putting one in" is the
-					     phrase the rest of the feature already uses for contributing. The
-					     member list right below is where every member appears, watchers
-					     included, and it says so in its own words. -->
+					<!-- The label names who is actually PLOTTED. A watcher has no series, so
+					     "everyone watching" would hand a screen reader the membership
+					     exactly inverted. -->
 					<ComparisonChart
 						series={chartSeries}
 						band={res.band}
@@ -559,15 +453,14 @@
 						class="h-56"
 					/>
 				{:else if seriesFailed}
-					<!-- Ordered ahead of the skeleton on purpose: both states read
-					     `undefined` off `res`, and the skeleton is only honest while
-					     something is still on its way. -->
+					<!-- Ahead of the skeleton on purpose: both states read `undefined` off
+					     `res`, and the skeleton is only honest while something is on its
+					     way. -->
 					<SeriesTrouble comparisonId={id} what={`the last ${windowDays} days`} />
 				{:else if res === undefined}
 					<div class="h-56 animate-pulse rounded-xl bg-muted"></div>
 				{/if}
 
-				<!-- Everyone in it, in the order the server sent them. Never sorted. -->
 				<ul class="space-y-1.5">
 					{#each comparison.members as m (m.user.id)}
 						{@const watching = isComparisonWatcher(m.kind)}
@@ -601,9 +494,6 @@
 			</section>
 		{/if}
 
-		<!-- A component renders only when it has something to do: a viewer who has
-		     not answered yet manages nothing and has nothing to step out of, so this
-		     is not an empty toolbar under their invitation. -->
 		{#if canManage || (mine && joined && canLeave)}
 			<section class="mt-7 flex flex-col items-start gap-1">
 				{#if canManage}
@@ -623,14 +513,8 @@
 						<Trash2 class="size-4" /> End this for everyone
 					</Button>
 				{/if}
-				<!-- Leaving is always one tap away, and it never asks why — including for
-				     an HEIR steward, who can edit this one but never asked to look after
-				     it. `canStepOut` reads `owner`, which is legitimate here and nowhere
-				     else on this page: the server refuses the exit to the CREATOR alone
-				     (they delete instead), and that field is exactly who the creator is.
-				     Management stays gated on the viewer's own role, which is stewardship
-				     and a different fact. The predicate is shared with the
-				     watching-together page, which had the same rule and no gate at all. -->
+				<!-- Leaving is one tap away and never asks why, an HEIR steward included:
+				     they can edit this one but never asked to look after it. -->
 				{#if mine && joined && canLeave}
 					<Button
 						variant="ghost"
@@ -647,10 +531,8 @@
 </main>
 
 {#if comparison}
-	<!-- Owner edit — an input surface, so a ResponsiveModal, never a bare Dialog.
-	     The same fields as the create form in `start-comparison-modal.svelte`, in
-	     the same words: they are one form met twice, and any wording that lands on
-	     one belongs on the other. -->
+	<!-- The same fields as the create form in `start-comparison-modal.svelte`, in the
+	     same words: one form met twice. -->
 	<ResponsiveModal
 		bind:open={editOpen}
 		title="Edit what you're tracking"
@@ -668,8 +550,7 @@
 								onSelect={(e) => ($editData.emoji = e)}
 								title="Pick an emoji for this"
 							/>
-							<!-- No `maxlength` on any free-text field here, for the reason
-							     spelled out on the create form's name input: a hard stop is
+							<!-- No `maxlength` on any free-text field here: a hard stop is
 							     invisible while typing and silent truncation on a paste. The
 							     schema takes the whole paste and says it is a little long. -->
 							<Input {...props} bind:value={$editData.name} />
@@ -694,11 +575,10 @@
 							<Form.Label class="text-xs">Shared daily goal</Form.Label>
 							<!-- An emptied number input hands back `null`, which is neither a
 							     goal nor the absence of one; `undefined` is how this field
-							     spells "no shared default", on the way in and on the way out
-							     alike. Nothing else is normalised — a typed negative reaches
-							     the validator and comes back as a field error, because
-							     clamping it to 0 would silently swap it for a goal OF zero,
-							     which is a real and different statement. -->
+							     spells "no shared default". Nothing else is normalised — a
+							     typed negative goes to the validator, because clamping it to 0
+							     would swap it for a goal OF zero, a real and different
+							     statement. -->
 							<Input
 								{...props}
 								type="number"
@@ -715,12 +595,9 @@
 					<Form.FieldErrors />
 				</Form.Field>
 			</div>
-			<!-- What clearing this actually removes is the DEFAULT, and this form must
-			     not promise more. A member measured against a goal on their own
-			     tracker keeps it and keeps their "8 of 12" — a goal somebody set for
-			     themselves is not a thing another member gets to delete — so in a
-			     group where everyone has one, clearing this changes nothing anybody
-			     can see. "Removes the goal line" was the sentence to avoid. -->
+			<!-- What clearing this removes is the DEFAULT, and the copy must not promise
+			     more: a member measured against a goal on their own tracker keeps it, so
+			     in a group where everyone has one this changes nothing anybody sees. -->
 			<div class="flex items-center justify-between gap-2">
 				<p class="text-xs text-muted-foreground">
 					A default for anyone whose own tracker sets no goal — where somebody has one, theirs
@@ -748,7 +625,6 @@
 		</form>
 	</ResponsiveModal>
 
-	<!-- Invite more of the circle (owner, circle scope) -->
 	<ResponsiveModal
 		bind:open={inviteOpen}
 		title="Invite more of the circle"
@@ -802,14 +678,11 @@
 					{/each}
 				</div>
 				{#if inviteAtCap}
-					<!-- Said where the choosing happens, and said as a next step rather
-					     than a refusal: nothing already ticked is touched, and the rest
-					     of the circle is one more invitation away.
-					     `role="status"` because for somebody who cannot see the rows dim,
-					     this sentence is the ONLY cue: the unticked checkboxes go
-					     disabled at the same moment, which takes them out of the tab
-					     order, so without an announcement the list simply stops answering
-					     and never says why. -->
+					<!-- `role="status"` because for somebody who cannot see the rows dim
+					     this sentence is the ONLY cue: the unticked checkboxes go disabled
+					     at the same moment, which takes them out of the tab order, so
+					     without an announcement the list stops answering and never says
+					     why. -->
 					<p role="status" class="text-xs text-muted-foreground">
 						That's {INVITE_MAX} — as many as one invitation can name. Send these, then invite the rest.
 					</p>
@@ -830,13 +703,8 @@
 		</div>
 	</ResponsiveModal>
 
-	<!-- One modal for both moments, because binding is one act: swapping the
-	     tracker you already put in, and putting one in for the first time.
-	     What binding SHARES is said by the picker, once, under the list — see
-	     tracker-pick-list.svelte. These describe the moment only; the sentence
-	     that used to live here ("only this tracker's daily numbers are shared")
-	     stopped being true when a tracker's unit and target started travelling
-	     with them. -->
+	<!-- What binding SHARES is said by the picker, once, under the list — see
+	     tracker-pick-list.svelte; these props describe the moment only. -->
 	<BindTrackerModal
 		bind:open={rebindOpen}
 		title={watchingOnly
@@ -851,8 +719,6 @@
 		onPick={rebind}
 	/>
 
-	<!-- Answering an offer that was to take part. A watcher's answer has no
-	     tracker in it and is the button on the page itself. -->
 	<BindTrackerModal
 		bind:open={acceptOpen}
 		title={`Join “${comparison.name}”`}
@@ -862,7 +728,6 @@
 		onPick={(trackerId) => void acceptWith(trackerId)}
 	/>
 
-	<!-- Stepping out is always right here, and it never asks why. -->
 	<ConfirmDialog
 		bind:open={leaveOpen}
 		title={watchingOnly ? `Stop watching ${comparison.name}?` : `Step out of ${comparison.name}?`}

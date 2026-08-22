@@ -35,21 +35,12 @@
 		getPendingVerification as peekPendingVerification
 	} from '$lib/verification-claim.js';
 
-	// Build first, save later. A fresh visitor walks the narrative acts (who you
-	// are → what you do → what you have → a first look at a REAL generated day)
-	// with everything held client-side; the account step is the LAST step, framed
-	// as saving work they already own — never a wall in front of it. Once the
-	// account exists (email signup, or the OAuth / verified-email round trip),
-	// the flow runs the ONE post-setup trial screen — after the timeline and the
-	// account, never before the work and never mid-wizard — then finishes under
-	// a "setting up" beat into the app. The trial is an offer, not a gate:
-	// skippable, and it self-skips when billing is off or the user is already
-	// entitled. A signed-in arrival (logged in before onboarding) walks the same
-	// acts and meets the same single end-of-flow trial at Finish. The acts
-	// themselves are the shared <OnboardingWizard> (also mounted by native's
-	// /welcome/profile, which has no account step).
+	// Build first, save later: a fresh visitor walks the four acts entirely
+	// client-side and the account step comes LAST, framed as giving work they
+	// already own a home. The trial is one skippable offer after it, never a gate.
+	// The acts are the shared <OnboardingWizard>, which native's /welcome/profile
+	// also mounts without an account step.
 	const ACT_COUNT = 4;
-	// Fresh visitors: the four acts, then the account save.
 	const GUEST_STEPS = [
 		'Who you are',
 		'What you do',
@@ -57,64 +48,45 @@
 		'A first look',
 		'Save your days'
 	];
-	// Signed-in arrivals: the same acts, no save step.
 	const MEMBER_STEPS = ['Who you are', 'What you do', 'What you have', 'A first look'];
 
-	// True once an account exists (signed up or already signed in).
 	let accountDone = $state(false);
-	// The guest reached the save step (all acts done, account form on screen).
 	let atAccount = $state(false);
-	// The trial screen opened by the user's own tap on the chat-fill banner.
 	let showTrial = $state(false);
-	// The chat-fill banner is where this journey began: a GUEST's tap detours
-	// through the account save (chat needs somewhere to write) and the trial,
-	// then RESUMES the act they left and opens the chat — never the finishing
-	// save; the acts aren't done. Persisted in the draft so the OAuth /
-	// verification round trip remembers why it left.
+	// A guest's chat-fill tap detours through the account save and the trial, then
+	// RESUMES the act they left — never the finishing save, since the acts aren't
+	// done. In the draft, so the OAuth / verification round trip remembers why it
+	// left.
 	let chatIntent = $state(false);
-	// Open the chat right after the mount restore (a chat-intent return whose
-	// trial was already decided on the way, e.g. the checkout round trip).
 	let autoChat = false;
-	// The POST-SETUP trial slot: after every act and the account, right before
-	// the finishing save — the one place the flow itself offers the trial
-	// (skippable; self-skips when billing is off or the user is entitled).
+	// The trial slot the flow itself runs: after every act AND the account, right
+	// before the finishing save.
 	let postAccountTrial = $state(false);
-	// A trial decision was made somewhere (started, redeemed, or skipped) —
-	// remembered across redirects via the draft so it's never asked twice.
+	// In the draft too, so a redirect never causes the trial to be asked twice.
 	let trialSettled = $state(false);
-	// Everything was built and the account exists — the flow may run its
-	// post-setup trial + finishing save on its own (the OAuth / verification
-	// return, or right after email signup). Sticky across reloads via the
-	// draft, so a failed save retries.
+	// Built, with an account: the flow may run its own post-setup trial and
+	// finishing save. Sticky across reloads via the draft, so a failed save retries.
 	let readyToSave = $state(false);
 	let finalizing = $state(false);
-	// Where the wizard (re)mounts, kept fresh by onActChange + the resume paths.
 	let resumeAct = $state(1);
 	let currentAct = $state(1);
-	// Act 1's micro-step position, same lifecycle: reported by the wizard,
-	// stashed in the draft, restored on remount (the wizard clamps out-of-range).
 	let resumeSub = $state(1);
 	let currentSub = $state(1);
-	// Flips once the mount restore has decided where to resume. It re-keys the
-	// wizard, because for a GUEST nothing else in the key changes: the wizard
-	// mounts at act 1 before the async restore lands, and `initialAct` is read
-	// exactly once — without this remount a mid-act reload would dump the guest
-	// back to act 1 (and the draft writer would then clobber the stored act).
+	// Re-keys the wizard once the mount restore lands: `initialAct` is read exactly
+	// once, and for a GUEST nothing else in the key changes, so without the remount
+	// a mid-act reload strands them on act 1 and the draft writer stores it.
 	let restored = $state(false);
 	// Guards: no draft writes until the mount restore settled / after the save.
 	let hydrated = $state(false);
 	let finished = false;
-	// Acts 2-3 offer an AI chat-fill accelerator (signed-in trial users only).
 	let chatOpen = $state(false);
 	let profileSaved = $state(false);
 	let enteringChat = $state(false);
 
 	const initialData = {
-		// Pre-fill from the signed-in account's name — for an OAuth sign-up that's
-		// the provider's display name, so the field arrives populated.
 		name: auth.user?.name ?? '',
-		// No age/dob default — the user picks a date of birth in the first act, which
-		// derives the (schema-required) age. See PersonalFields.
+		// No dob default: the first act collects it and derives the schema-required
+		// age from it (PersonalFields).
 		sex: 'prefer_not_to_say' as Sex,
 		wake: '07:00',
 		sleep: '23:00',
@@ -128,8 +100,8 @@
 
 	const form = superForm(defaults(initialData, zod4(OnboardingProfile)), {
 		SPA: true,
-		// Keep what the user typed — never snap back to the seed, even on a
-		// failed save (superforms SPA resets to defaults otherwise).
+		// Superforms SPA resets to the defaults otherwise, so a failed save would
+		// snap the whole build back to the seed.
 		resetForm: false,
 		dataType: 'json',
 		validators: zod4Client(OnboardingProfile),
@@ -145,11 +117,8 @@
 
 	const { form: formData } = form;
 
-	// The ONE completing save: attach the consent captured at signup (email or
-	// OAuth) and flip the gate open. onboardingComplete:true is the ONLY thing
-	// that opens the app gate — reaching the end is what makes onboarding done
-	// (the chat-fill early save left it false). A failed save puts the consent
-	// back so a retry isn't rejected for arriving consent-less.
+	// `onboardingComplete: true` is the only thing that opens the app gate, and the
+	// consent goes back on failure so the retry isn't rejected consent-less.
 	async function persistProfile(data: OnboardingProfile) {
 		const consent = takePendingConsent();
 		finished = true;
@@ -169,18 +138,13 @@
 
 	onMount(async () => {
 		await auth.restore();
-		// Already signed in (e.g. finishing setup) → the account step is done.
 		if (auth.isLoggedIn) accountDone = true;
-		// If a profile row already exists — a reload part-way through AI chat-fill
-		// (which saved the row early), or an account already set up — the server is
-		// the source of truth. Reseed from it and resume past the trial, so a later
-		// manual finish can never overwrite what the chat already saved.
+		// Once a row exists — chat-fill saves early — the SERVER is the source of
+		// truth, or a later manual finish overwrites what the chat already saved.
 		if (auth.isLoggedIn) {
 			try {
 				const existing = await loadProfile();
 				if (existing) {
-					// Onboarding already finished (a post-setup checkout hop landing
-					// back here, or a manual visit) → the app, not the wizard.
 					if (existing.onboardingComplete !== false) {
 						clearOnboardingDraft();
 						await goto(resolve('/'));
@@ -201,28 +165,17 @@
 				/* no profile yet, or offline — fall through to the draft path */
 			}
 		}
-		// Entitlement powers the chat-fill banner's variant; hydrate it whenever
-		// a session exists (it no-ops for guests).
 		if (auth.isLoggedIn) void subscription.hydrate();
-		// A draft survives every full-page departure: the guest's own reload, the
-		// OAuth signup hand-off, the email-verification round trip, and the Dodo
-		// checkout redirect. Peeked, not consumed — a browser Back to the return
-		// page and forward again still restores; it's cleared only when onboarding
-		// finishes (and on logout).
+		// Peeked, not consumed: a browser Back to the return page and forward again
+		// must still restore.
 		const draft = peekOnboardingDraft();
 		if (draft) {
 			$formData = { ...$formData, ...(draft.data as Partial<typeof $formData>) };
 			resumeSub = draft.sub ?? 1;
 			trialSettled = draft.trialDone ?? false;
-			// The chatIntent branches come FIRST: a draft can carry BOTH intents
-			// (a failed finish, then a banner tap kept readyToSave in memory), and
-			// the chat tap is the later-expressed one — resume their act with the
-			// chat journey; Finish is still one act away, nothing is lost.
+			// The chatIntent branches come FIRST: a draft can carry BOTH intents, and the
+			// chat tap is the later-expressed one.
 			if (auth.isLoggedIn && draft.chatIntent && hasPendingConsent()) {
-				// The account hop began at the chat-fill banner mid-acts: resume the
-				// act they left and pick the journey back up — the trial screen if
-				// it wasn't decided on the way, else straight to opening the chat
-				// (entitlement permitting) once the restore settles.
 				resumeAct = clampAct(draft.act ?? 2);
 				if (trialSettled) autoChat = true;
 				else {
@@ -230,44 +183,35 @@
 					showTrial = true;
 				}
 			} else if (auth.isLoggedIn && draft.chatIntent) {
-				// Chat intent but a plain log in (no consent for THIS account): the
-				// consent micro-step first — the chat's early save would be
-				// rejected consent-less. The banner is one tap away after.
+				// Chat intent but a plain log in, so no consent for THIS account: the
+				// chat's early save would be rejected consent-less, and act 1's last
+				// micro-step is where the inline consent lives.
 				resumeAct = 1;
 				resumeSub = 99;
 			} else if (auth.isLoggedIn && draft.readyToSave && hasPendingConsent()) {
-				// They built everything as a guest, then account CREATION took them
-				// away (OAuth hand-off, or the email-verification round trip) — the
-				// pending consent stamped at the save step is the signup-in-progress
-				// marker. The work is done and the account exists: run the ONE
-				// post-setup trial screen (skippable; self-skips when already
-				// decided, entitled, or billing-off), then finish under a "setting
-				// up" beat into the app. No re-asked questions, no timeline
-				// parking, no extra Continue.
+				// Built as a guest, then account CREATION took them away — the pending
+				// consent stamped at the save step is the signup-in-progress marker, so
+				// the flow finishes itself rather than re-asking anything.
 				readyToSave = true;
 				restored = true;
 				hydrated = true;
 				runEndTrial();
 				return;
 			} else if (auth.isLoggedIn && draft.readyToSave) {
-				// A built draft, but a plain LOG IN (the "Already have an account?"
-				// path) — no consent was ever captured for THIS account, and a
-				// consent-less save would be rejected anyway. Resume at act 1's
-				// LAST micro-step, where the inline consent checkboxes live; from
-				// there they re-walk (and review) the built acts to Finish. Also
-				// the honest path when the account isn't the person who built the
-				// draft: nothing commits sight-unseen.
+				// A built draft, but a plain LOG IN: no consent was captured for THIS
+				// account and a consent-less save is rejected, so they re-walk from the
+				// consent micro-step. Also the honest path when the account is not the
+				// person who built the draft — nothing commits sight-unseen.
 				resumeAct = 1;
 				resumeSub = 99; // clamped by the wizard to the last micro-step
 			} else if (auth.isLoggedIn) {
 				resumeAct = clampAct(draft.act ?? 1);
 			} else if (draft.readyToSave && peekPendingVerification()) {
-				// A reload while waiting on the verification link. WITHOUT this the
-				// guest falls through to the account form and signs up again with
-				// the same address — which, by design, returns a synthetic user and
-				// mints a DECOY claim, while clearing the good one. They would then
-				// watch a live spinner against a claim that can never resolve. So
-				// restore the wait instead and let the poll below pick it up.
+				// A reload while waiting on the verification link. Without this the guest
+				// falls through to the account form and signs up again with the same
+				// address, which by design returns a synthetic user and mints a DECOY
+				// claim while clearing the good one — a live spinner against a claim that
+				// can never resolve.
 				resumeAct = clampAct(draft.act ?? 1);
 				signupEmail = peekPendingVerification()?.email ?? '';
 				awaitingVerification = true;
@@ -275,25 +219,19 @@
 				resumeAct = clampAct(draft.act ?? 1);
 				if (draft.readyToSave) atAccount = true;
 				else if (draft.chatIntent) {
-					// A reload at the chat-detour account step: keep the detour, same
-					// as the end-of-flow save step keeps its.
 					chatIntent = true;
 					atAccount = true;
 				}
 			}
-			// Keep the writer honest from the first debounce: the wizard reports
-			// its act only after the remount, and while the SAVE step is showing
-			// (wizard unmounted) nothing reports at all — without this a reload
-			// there would persist act 1 over the draft's real position.
+			// The wizard reports its act only after the remount, and while the SAVE
+			// step is showing it is unmounted and reports nothing — so without this the
+			// first debounce persists act 1 over the draft's real position.
 			currentAct = resumeAct;
 			currentSub = resumeSub;
 		}
 		restored = true;
 		hydrated = true;
-		// A chat-intent return whose trial was decided on the way: re-read the
-		// entitlement (the checkout's webhook may have just landed) and open the
-		// chat they left to get. Not entitled (they skipped) → the resumed act's
-		// banner carries on; nothing is owed.
+		// Re-read the entitlement: the checkout's webhook may have only just landed.
 		if (autoChat) {
 			autoChat = false;
 			await subscription.hydrate();
@@ -301,9 +239,8 @@
 		}
 	});
 
-	// The restore above awaits network (session, profile) with no timeout of its
-	// own — a hung request must degrade to a usable act 1, never an endless
-	// spinner. The real restore still wins whenever it lands first.
+	// The restore above awaits the network with no timeout of its own, and a hung
+	// request must degrade to a usable act 1 rather than an endless spinner.
 	$effect(() => {
 		const t = setTimeout(() => {
 			if (!restored) {
@@ -316,12 +253,9 @@
 
 	const clampAct = (a: number) => Math.min(Math.max(a, 1), ACT_COUNT);
 
-	// Continuous draft: while onboarding is in progress AND the server holds no
-	// row yet, keep the form + position stashed so nothing typed is lost to a
-	// redirect or reload. After a chat-fill early save (`profileSaved`) the
-	// SERVER is the source of truth and the writer stops — a reload then reseeds
-	// from the server, so manual edits made after that point ride only as far as
-	// the next chat entry or Finish. Debounced; guarded until the restore settled.
+	// The continuous draft, which is what survives a redirect or reload. It stops
+	// once a chat-fill early save exists (`profileSaved`), because from then on the
+	// SERVER is the source of truth and a reload reseeds from it.
 	let draftTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
 		const data = $formData;
@@ -343,11 +277,6 @@
 		return () => clearTimeout(draftTimer);
 	});
 
-	// ── The trial screen from the chat-fill banner (mid-wizard, by choice) ───
-	// On a decision without a redirect (skip / code) the wizard re-mounts where
-	// the user was (`resumeAct`/`resumeSub` stay fresh via onActChange); the
-	// decision settles the trial so the end-of-flow slot never asks again. A
-	// chat-intent decision that ends ENTITLED opens the chat the tap asked for.
 	function resumeAfterTrial() {
 		showTrial = false;
 		trialSettled = true;
@@ -356,7 +285,6 @@
 			if (subscription.aiEntitled) void enterChatFill();
 		}
 	}
-	// Persist the in-progress form before the checkout redirect wipes the page.
 	function saveDraftBeforeCheckout() {
 		saveOnboardingDraft($formData, {
 			act: currentAct,
@@ -367,16 +295,13 @@
 		});
 	}
 
-	// ── Guest flow: acts first, account last ─────────────────────────────────
 	function goToAccount() {
 		resumeAct = ACT_COUNT;
 		atAccount = true;
 		saveOnboardingDraft($formData, { act: ACT_COUNT, trialDone: trialSettled, readyToSave: true });
 	}
-	// A guest's chat-fill tap: the chat needs an account to write to, so stop at
-	// the account step FIRST — framed as a mid-flow detour (the progress bar
-	// stays on their act), never the end-of-flow save. The draft remembers the
-	// act and the why, so even an OAuth round trip comes back to the chat.
+	// A mid-flow DETOUR, not the end-of-flow save: the draft remembers the why, so
+	// even an OAuth round trip comes back to the chat.
 	function goToAccountForChat() {
 		chatIntent = true;
 		atAccount = true;
@@ -388,16 +313,9 @@
 		});
 	}
 	function backToWizard() {
-		// In-memory answers live in the shell's superForm — nothing is lost.
 		atAccount = false;
 		chatIntent = false;
 	}
-	// ── The post-setup trial, then the one finishing save ────────────────────
-	// Runs the moment the built setup and the account coexist: right after email
-	// signup, on the OAuth / verification return, and at a signed-in member's
-	// Finish. The trial sits HERE — after the timeline act and the account,
-	// never before the work — as a skippable offer (OnboardingPayment self-skips
-	// when billing is off or the user is already entitled, so it never traps).
 	function runEndTrial() {
 		if (subscription.aiEntitled || trialSettled) {
 			void finalize();
@@ -413,23 +331,19 @@
 			readyToSave: true
 		});
 	}
-	// The finishing save. Shows the "setting up" beat, then lands in the app.
-	// Failure paths drop back into the wizard: field errors at the start, a
-	// transient save error at the first-look act with one Finish to retry.
 	async function finalize() {
-		// Re-entrancy: a double Finish click, or a stray second onDone, must not
-		// run two concurrent saves (the second would arrive consent-less).
+		// A double Finish click, or a stray second onDone, must not run two
+		// concurrent saves — the second would arrive consent-less.
 		if (finalizing) return;
 		postAccountTrial = false;
 		trialSettled = true;
-		// Finishing supersedes any in-flight chat detour.
 		chatIntent = false;
 		finalizing = true;
 		try {
 			const result = await form.validateForm({ update: true });
 			if (!result.valid) {
-				// Back into the wizard, where the field errors show. Not sticky —
-				// a reload mid-fix must resume in the acts, not re-run this save.
+				// Not sticky: a reload mid-fix must resume in the acts where the field
+				// errors show, not re-run this save.
 				readyToSave = false;
 				resumeAct = 1;
 				currentAct = 1;
@@ -448,9 +362,6 @@
 		}
 	}
 
-	// ── AI chat-fill (acts 2-3) ──────────────────────────────────────────────
-	// Onboarding prompts for the chat's empty state: a hint that poses the three
-	// things the form collects, plus tappable example answers.
 	const ONBOARDING_SUGGESTIONS = [
 		'I work Monday to Friday, 9 to 5',
 		'Add my Tuesday and Thursday class, 6 to 8pm',
@@ -461,16 +372,13 @@
 	const ONBOARDING_HINT =
 		"Tell me about your week and I'll fill it in as we go: your fixed commitments, the things you want to make time for, and what you have to work with. Tap a starter or just type.";
 
-	// Persist the current form so the AI chat — which needs a saved profile — has
-	// the latest to work from. Runs on EVERY chat entry (saveProfile is an upsert),
-	// so manual edits made before opening the chat are carried in. Consent is only
-	// needed to CREATE the row, and is consumed only AFTER the save succeeds, so a
-	// failed save can be retried (a premature take would strand the user).
+	// Runs on EVERY chat entry, since `saveProfile` upserts, so manual edits made
+	// before opening it come along. The consent is consumed only AFTER the save
+	// succeeds, so a failure is retryable.
 	async function ensureProfileSaved() {
 		const consent = profileSaved ? undefined : peekPendingConsent();
-		// onboardingComplete:false — this early save gives the chat a profile row to
-		// write to WITHOUT counting as finished onboarding; only the wizard's Finish
-		// flips it true, so the app gate keeps the user here until they complete.
+		// `false`, so this early row does not count as finished onboarding: only the
+		// wizard's Finish flips the app gate open.
 		await saveProfile({
 			...(consent ? { ...$formData, consent } : $formData),
 			onboardingComplete: false
@@ -479,11 +387,6 @@
 		profileSaved = true;
 	}
 
-	// Open the docked chat. A GUEST detours through the account save first (the
-	// chat needs somewhere to write); a Free member is routed to the trial
-	// screen — both without losing anything ($formData is untouched), and both
-	// come back HERE once entitled. An entitled member gets the floating chat
-	// the moment their profile row exists.
 	async function enterChatFill() {
 		if (!auth.isLoggedIn) {
 			goToAccountForChat();
@@ -505,21 +408,16 @@
 		}
 	}
 
-	// Close the pane. Pull the final server state FIRST so $formData carries every
-	// write the chat made — otherwise the wizard's own Finish (saveProfile) or a
-	// re-open (ensureProfileSaved) would push a stale form back and clobber the
-	// chat's last writes. The tool card the user acted on renders only after the
-	// server committed, so by the time they hit Done the write is there to pull.
+	// Pull the final server state FIRST: otherwise the wizard's own Finish, or a
+	// re-open through `ensureProfileSaved`, pushes a stale form back over the
+	// chat's last writes.
 	async function closeChatFill() {
 		await reseedFromServer();
 		chatOpen = false;
 	}
 
-	// Live form: while the chat pane is open, reflect Pendi's writes into the
-	// wizard's editors so commitments/practices/amenities appear as the user
-	// answers. The chat writes the server profile and bumps lifeSignal once per
-	// turn; we re-pull and reset the form. Onboarding has no autosave, so there's
-	// no writer to race — the chat is the only mutator while the pane is open.
+	// While the pane is open the chat is the only mutator — onboarding has no
+	// autosave — so its `lifeSignal` bump is safe to answer with a full re-pull.
 	let seenLifeSignal = lifeSignal.version;
 	$effect(() => {
 		const v = lifeSignal.version;
@@ -542,52 +440,29 @@
 		}
 	}
 
-	// When email verification is required (prod), signup creates no session, so
-	// we can't finish the save yet — gate on a verify-email screen instead. The
-	// draft keeps everything built either way.
-	//
-	// That screen used to be the end of the road: verify, come back, log in, and
-	// only then finish — three context switches and a re-auth at the moment
-	// someone has just built their whole setup. So while it's up we quietly poll
-	// the claim the signup handed back (see verification-claim.ts). The moment
-	// the link is opened, on this device or their phone, the session lands here
-	// and the finishing save runs itself. Nothing is retyped.
-	//
-	// The manual path is untouched and always visible: verifying and logging in
-	// resumes at the finish exactly as before. If polling times out or can't
-	// reach the server we say so plainly and hand it back.
+	// Where verification is required, signup creates no session and the finishing
+	// save cannot run yet. The verify screen polls the claim signup handed back
+	// (verification-claim.ts), so opening the link on any device lands the session
+	// here and finishes by itself, and the manual path stays on screen throughout.
 	let awaitingVerification = $state(false);
 	let signupEmail = $state('');
 	let resending = $state(false);
 	let resent = $state(false);
-	// How the wait is going, for copy only — the manual path is on screen in
-	// every one of these states.
-	//  - 'waiting' : polling.
-	//  - 'stopped' : the budget ran out or the claim lapsed. Say so.
-	//  - 'off'     : there was never a claim to poll (an API too old to issue
-	//                one, a proxy stripping the header, unreadable storage).
-	//                Renders the ORIGINAL pre-poll copy verbatim: promising a
-	//                wait and then reporting it ended would be a lie about
-	//                something that never happened.
+	// Copy only. 'off' — there was never a claim to poll — renders the pre-poll copy
+	// verbatim: promising a wait and then reporting it ended would be a lie about
+	// something that never happened.
 	let verificationWait = $state<'waiting' | 'stopped' | 'off'>('waiting');
 	// Bumping this re-runs the poll effect (Resend restarts a dead wait).
 	let pollAttempt = $state(0);
 
-	// The account now exists and a session is in hand — from a signup that signed
-	// us straight in, or from the verification poll landing. Same continuation
-	// either way, so both callers share it.
 	function onAccountEstablished() {
 		accountDone = true;
 		atAccount = false;
 		if (chatIntent) {
-			// A chat-fill detour: the trial next (chat rides the entitlement),
-			// then back to the act they left — the acts aren't done, so never
-			// the finishing save.
+			// The acts aren't done, so never the finishing save.
 			showTrial = true;
 		} else {
 			readyToSave = true;
-			// Account made → the post-setup trial slot (skippable,
-			// self-skipping), then the finishing save and the app.
 			runEndTrial();
 		}
 	}
@@ -604,9 +479,6 @@
 		}
 	}
 
-	// Wait for the verification click. Cancelled on unmount (or if the screen is
-	// left any other way) so a departed page never keeps polling. Re-runs when
-	// pollAttempt is bumped, which is how Resend revives a stopped wait.
 	$effect(() => {
 		if (!awaitingVerification) return;
 		void pollAttempt;
@@ -621,9 +493,8 @@
 				awaitingVerification = false;
 				onAccountEstablished();
 			} else {
-				// 'no-claim' means we never had anything to wait on, so there is
-				// nothing to tell the user about — degrade silently to the copy
-				// they would have seen before any of this existed.
+				// Nothing was ever waited on, so there is nothing to report: degrade
+				// silently to the copy shown when no poll exists.
 				verificationWait = outcome === 'no-claim' ? 'off' : 'stopped';
 			}
 		})();
@@ -633,8 +504,6 @@
 	});
 
 	// A tab that was asleep or offline can have burned its budget doing nothing.
-	// Coming back to it is the clearest possible "I am still here", so treat it
-	// as a reason to look again rather than making the user find a button.
 	$effect(() => {
 		if (!awaitingVerification || verificationWait !== 'stopped') return;
 		const revive = () => {
@@ -657,55 +526,41 @@
 		try {
 			await auth.resendVerification(signupEmail);
 			resent = true;
-			// Tapping Resend is the strongest statement of intent in this flow, so
-			// it must not land in a state where nothing can happen. Restart the
-			// wait. If the claim is genuinely dead the restarted poll learns that
-			// within seconds and returns here, and it costs no extra email: the
-			// redeem endpoint never sends one.
+			// Resend must never land in a state where nothing can happen. Restarting
+			// costs no extra email — the redeem endpoint never sends one.
 			if (verificationWait === 'stopped') {
 				verificationWait = 'waiting';
 				pollAttempt += 1;
 			}
 		} catch {
-			// Visible failure: with the original email lost, this button is the
-			// user's one sure path to a fresh link.
 			toast.error("Couldn't send it just now. Please try again.");
 		} finally {
 			resending = false;
 		}
 	}
 
-	// Bail out of setup to sign in as someone else. A signed-in account with no
-	// profile (OAuth, or a resumed signup) otherwise gets trapped in the wizard —
-	// drop the session and hand them back to the login screen.
+	// The way out for a signed-in account with no profile (OAuth, or a resumed
+	// signup), which is otherwise trapped in the wizard.
 	async function switchAccount() {
 		await auth.logout();
 		await goto(resolve('/login'));
 	}
-	// A guest who already has an account heads to login instead (their draft
-	// stays on this device; a finished account clears it on return).
 	async function goLogin() {
 		await goto(resolve('/login'));
 	}
 </script>
 
-<!-- While the chat pane is open the COLUMN NEVER MOVES: below 2xl the chat
-     is a bottom sheet (cleared by padding), and from 2xl the side pane lives
-     entirely in the right gutter beside the centered column - the one width
-     range where it truly fits without occluding or displacing anything. -->
+<!-- While the chat pane is open the COLUMN NEVER MOVES: below 2xl the chat is a
+     bottom sheet cleared by padding, and from 2xl it lives in the right gutter. -->
 <main class="mx-auto max-w-2xl px-5 pt-12 {chatOpen ? 'pb-[62dvh] 2xl:pb-28' : 'pb-28'}">
 	{#if awaitingVerification}
 		<div class="space-y-3">
 			<h1 class="font-display text-3xl font-semibold tracking-tight">Check your inbox</h1>
-			<!-- "We sent an email", not "we sent a verification link": if this address
-			     already has an account, no verification link exists to send and the
-			     API mails a "you already have an account" notice instead (see
-			     duplicate-signup-notice.plugin.ts). The old copy promised a link that
-			     for that person never arrives, and the wait below can never resolve.
-			     The wording covers BOTH outcomes without telling this client which
-			     one happened — saying so would make signup an oracle for whether an
-			     address is registered. Whoever opens the inbox learns the truth from
-			     the email itself, which is the one place it is safe to say. -->
+			<!-- "An email", never "a verification link": an address that already has an
+			     account gets a "you already have an account" notice instead
+			     (duplicate-signup-notice.plugin.ts). The wording has to cover both
+			     outcomes without telling this client which one happened, or signup
+			     becomes an oracle for whether an address is registered. -->
 			<p class="text-muted-foreground">
 				We sent an email to <span class="font-medium text-foreground">{signupEmail}</span>.
 				{#if verificationWait === 'off'}
@@ -718,8 +573,8 @@
 				Signed up before? The email will say so, and you can log in with your existing account
 				instead.
 			</p>
-			<!-- One live region for the whole wait, so a screen reader is told when
-			     it ends and not only when it starts. -->
+			<!-- One live region for the whole wait, so a screen reader is told when it
+			     ends and not only when it starts. -->
 			<div role="status">
 				{#if verificationWait === 'waiting'}
 					<p class="flex items-center gap-2 text-sm text-muted-foreground">
@@ -728,8 +583,7 @@
 					</p>
 				{:else if verificationWait === 'stopped'}
 					<!-- Covers BOTH "hasn't verified yet" and "verified while this tab
-					     slept", because we cannot tell which, and guessing wrong reads
-					     as the app not knowing what happened. -->
+					     slept", because we cannot tell which. -->
 					<p class="text-sm text-muted-foreground">
 						Verified already? Log in and your setup will be waiting. Not yet? The link still works.
 					</p>
@@ -738,10 +592,9 @@
 			<p class="text-sm text-muted-foreground">
 				Everything you built is kept safe on this device either way.
 			</p>
-			<!-- The log-in button keeps ONE weight throughout. Demoting it while
-			     waiting would quietly bury the only working path for the person who
-			     already has an account: their signup returned a decoy claim by
-			     design, so their wait can never resolve and we cannot detect that. -->
+			<!-- The log-in button keeps ONE weight throughout: demoting it while waiting
+			     buries the only working path for the person who already has an account,
+			     whose decoy claim means their wait can never resolve. -->
 			<div class="flex flex-wrap items-center gap-3 pt-2">
 				<Button href={resolve('/login')}>Go to log in</Button>
 				<Button variant="ghost" onclick={resend} disabled={resending}>
@@ -760,15 +613,8 @@
 			</p>
 		</div>
 	{:else if postAccountTrial}
-		<!-- The post-setup trial: every act done, the account exists — the one
-		     place the flow offers Pendi AI. Skippable ("Maybe later"), self-skips
-		     when billing is off or the user is entitled. Deciding leads into the
-		     one finishing save below. -->
 		<OnboardingPayment onDone={finalize} onBeforeCheckout={saveDraftBeforeEndCheckout} />
 	{:else if finalizing}
-		<!-- The "setting up" beat: the built profile is being saved to the fresh
-		     account (also shown for the OAuth / verified-email return, which runs
-		     this the moment it lands). Ends in the app. -->
 		<div
 			role="status"
 			class="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center"
@@ -777,19 +623,16 @@
 			<p class="text-sm text-muted-foreground">Setting up your account…</p>
 		</div>
 	{:else if !restored}
-		<!-- Until the mount restore decides where to resume, paint nothing but a
-		     quiet beat — never a flash of act 1 (or of the wrong step). The beat
-		     itself fades in late, so the common instant path shows nothing. -->
+		<!-- Paint nothing but a quiet beat until the restore decides where to resume:
+		     a flash of act 1 is a flash of the wrong step. -->
 		<div role="status" class="quiet-loader flex min-h-[50vh] items-center justify-center">
 			<Loader size="md" />
 			<span class="sr-only">Loading your setup</span>
 		</div>
 	{:else if atAccount && !accountDone}
-		<!-- The save step. Normally the LAST step (the user has built everything;
-		     this just gives it a home) — or a mid-flow DETOUR when the chat-fill
-		     banner sent them (chat needs an account to write to): the progress
-		     bar then stays on their act, and the return goes back into it.
-		     Consent (13+ / Terms) is captured here, before the account exists. -->
+		<!-- The save step, or a mid-flow DETOUR when the chat-fill banner sent them —
+		     the progress bar then stays on their act. Consent (13+ / Terms) is
+		     captured here, before the account exists. -->
 		<header class="mb-8 space-y-4">
 			<StepProgress
 				steps={GUEST_STEPS}
@@ -829,11 +672,10 @@
 		</div>
 	{:else}
 		{#if accountDone && !showTrial && auth.user?.email && currentAct === 1 && currentSub === 1}
-			<!-- OAuth signups often never see the email their provider gave us; show
-			     it up front so they know their account email (it's what support and
-			     receipts key on). ONCE, on the very first screen — repeating it on
-			     every micro-step would give each "one question" page a second topic.
-			     The trial screen shows the same email itself. -->
+			<!-- OAuth signups often never see the email their provider gave us, and it
+			     is what support and receipts key on. ONCE, on the first screen — on
+			     every micro-step it would give each "one question" page a second
+			     topic. -->
 			<p class="mb-5 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
 				You're signed in as
 				<span class="font-medium text-foreground">{auth.user.email}</span>. That's your Pendi
@@ -841,17 +683,10 @@
 			</p>
 		{/if}
 		{#if accountDone && showTrial}
-			<!-- The trial screen, reached ONLY by the user's own tap on the
-			     chat-fill banner. Skippable and self-skips when billing is off;
-			     deciding returns to the act they were on. -->
 			<OnboardingPayment onDone={resumeAfterTrial} onBeforeCheckout={saveDraftBeforeCheckout} />
 		{:else}
-			<!-- `restored` re-keys the wizard once the mount restore lands, and
-			     `accountDone` re-keys it when the account state flips (props alone
-			     wouldn't reset the internal act state — without `restored` a
-			     mid-act reload would stay on act 1). The chat-fill runs as a
-			     floating pane OVER this form (below), so the user always sees
-			     what's recorded. -->
+			<!-- The key is what resets the wizard's internal act state; props alone do
+			     not, so without `restored` a mid-act reload stays on act 1. -->
 			{#key `${accountDone}-${restored}`}
 				<OnboardingWizard
 					{form}
@@ -882,11 +717,7 @@
 </main>
 
 {#if chatOpen}
-	<!-- The chat docks WITHOUT ever moving the layout: a bottom sheet by
-	     default (full-width on phones, a centered width-capped dock on wider
-	     screens), and a true side pane only from 2xl - the width where the
-	     right gutter beside the centered column can hold it whole, occluding
-	     nothing. Non-modal on purpose: the user watches details land. -->
+	<!-- Non-modal on purpose: the user watches details land in the form behind it. -->
 	<section
 		class="fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[58dvh] w-full flex-col overflow-hidden rounded-t-2xl border bg-background shadow-2xl sm:max-w-xl 2xl:right-4 2xl:bottom-4 2xl:mr-0 2xl:h-[70vh] 2xl:max-h-[640px] 2xl:w-[400px] 2xl:max-w-none 2xl:rounded-2xl 2xl:inset-x-auto"
 		aria-label="Set up with Pendi"
@@ -912,13 +743,9 @@
 {/if}
 
 {#snippet chatFillBanner()}
-	<!-- Sits atop acts 2-3, for GUESTS too. Entitled → open the chat; guest /
-	     Free → a locked teaser that routes through the account save and the
-	     trial, then comes back to this act with the chat open (manual progress
-	     is never lost). AI is an accelerator on the same fields, never the only
-	     door. For members it's held until entitlement is known, so a just-paid
-	     user never flashes the locked variant; a guest has no entitlement to
-	     wait on. Hidden while the chat pane is open (the offer is taken). -->
+	<!-- Sits atop acts 2-3, for GUESTS too — AI is an accelerator on the same
+	     fields, never the only door. Held until entitlement is known so a just-paid
+	     member never flashes the locked variant; a guest has none to wait on. -->
 	{#if (subscription.loaded || !accountDone) && !chatOpen}
 		<div class="rounded-xl border bg-primary/[0.04] p-4">
 			<div class="flex items-start gap-3">
@@ -960,8 +787,7 @@
 						{/if}
 					</Button>
 					{#if !subscription.aiEntitled && !accountDone}
-						<!-- Honest about the detour BEFORE the tap: the guest path runs
-						     through account creation and the AI trial offer. -->
+						<!-- Honest about the detour BEFORE the tap. -->
 						<p class="mt-2 text-xs text-muted-foreground">
 							Takes a free account and the AI trial. Your answers so far come along.
 						</p>
@@ -973,8 +799,8 @@
 {/snippet}
 
 <style>
-	/* The pre-restore beat reveals late: the common instant restore never shows
-	   a spinner blink at all. Opacity-only, so reduced-motion is respected. */
+	/* Reveals late, so the common instant restore never blinks a spinner at all.
+	   Opacity-only, so reduced-motion is respected. */
 	.quiet-loader {
 		opacity: 0;
 		animation: quiet-loader-in 200ms ease 250ms forwards;

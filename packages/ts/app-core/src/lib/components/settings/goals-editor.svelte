@@ -31,20 +31,15 @@
 	import { useSyncedTab } from '$lib/use-synced-tab.svelte.js';
 	import { consumeLifeIntent, lifeIntent } from '$lib/life-intent.svelte.js';
 
-	// Distinct URL param so this nested tab never collides with an outer
-	// useSyncedTab when hosted under the Life view's tabs.
+	// A distinct param, so this nested tab never collides with an outer `useSyncedTab`
+	// under the Life view's.
 	const tab = useSyncedTab(['yours', 'suggestions'] as const, 'yours', 'hobbyTab');
 	import { GOAL_CATEGORIES, GOAL_LABEL, WINDOWS, WINDOW_LABEL, WEEKDAY_LABEL } from './labels.js';
 	import SuggestionChip from './suggestion-chip.svelte';
 
-	// 'onboarding' = the narrative "what you do" act: capture label, category,
-	// a coarse cadence and an OPTIONAL preferred time (+ nature chips); the
-	// engine fills sensible defaults and the deep scheduling (days, minutes,
-	// commute) is deferred to the Life tab ('manage', the full editor).
-	// `title` makes the editor own a collapsible section header (the Life tab):
-	// your practices show on their own, and every way to ADD (quick-add, the
-	// suggestions catalog) lives behind the header's `+ Add` in a sheet/dialog.
-	// Without `title` (onboarding) the add controls stay inline.
+	// 'onboarding' captures a label, a category and a coarse cadence, leaving the deep
+	// scheduling to 'manage'. `title` makes the editor own a collapsible section
+	// header, which moves every way to ADD behind it; without one they stay inline.
 	let {
 		form,
 		variant = 'manage',
@@ -64,8 +59,7 @@
 	let draft = $state('');
 	let draftCat = $state<GoalCategory>('exercise');
 
-	// Add surface (Life tab): the header's `+ Add` opens it; the quick-add field
-	// autofocuses so the keyboard path is one tap, one type, Enter.
+	// Autofocused, so the keyboard path is one tap, one type, Enter.
 	let addOpen = $state(false);
 	let sectionOpen = $state(false);
 	let inputEl = $state<HTMLInputElement | null>(null);
@@ -73,9 +67,8 @@
 		if (addOpen) void tick().then(() => inputEl?.focus());
 	});
 
-	// A chat "Edit in form" hand-off for a recurring practice: practices edit
-	// inline in the list, so expand the section to surface the item the card
-	// named. Safe to consume directly — no intent exists in onboarding.
+	// Practices edit inline, so a chat "Edit in form" hand-off only has to expand the
+	// section. Safe to consume directly: no intent exists in onboarding.
 	$effect(() => {
 		if (!lifeIntent.current) return;
 		if (consumeLifeIntent('practice')) sectionOpen = true;
@@ -102,9 +95,7 @@
 		draft = '';
 	}
 
-	// ── Suggestions: curated presets (age/region aware) + AI "more ideas" ─────
-	// Exams live on the Life tab as OBLIGATION PURSUITS now — an exam is
-	// never a hobby, so this page only offers genuine practices.
+	// An exam is never a hobby: those are OBLIGATION PURSUITS on the Life tab.
 	const presets = $derived(
 		filterGoalPresets({
 			age: $formData.age,
@@ -115,8 +106,7 @@
 	const workoutPresets = $derived(presets.filter((p) => !p.exam && p.id.startsWith('workout-')));
 	const hobbyPresets = $derived(presets.filter((p) => !p.exam && p.id.startsWith('hobby-')));
 
-	// Nature tags — the user's reading of each practice; combinable (a board
-	// game night is social+leisure; volunteering social+obligation).
+	// The user's own reading, and combinable: a board game night is social+leisure.
 	const NATURE_CHIPS: { v: NatureTag; l: string; d: string }[] = [
 		{ v: 'personal', l: 'For me', d: 'your own time' },
 		{ v: 'social', l: 'With people', d: 'counts as social time' },
@@ -131,8 +121,7 @@
 		);
 	}
 
-	// Per-practice appeal — the person's own call on THIS practice; tap again
-	// to clear (docs/ATTENTION_STYLE.md: never assumed from the category).
+	// Never assumed from the category (docs/ATTENTION_STYLE.md); tapping again clears.
 	function toggleAppeal(g: Goal, v: TaskAppeal) {
 		const next = g.appeal === v ? undefined : v;
 		$formData.goals = $formData.goals.map((x) =>
@@ -166,8 +155,7 @@
 	async function moreIdeas() {
 		aiLoading = true;
 		try {
-			// Pass the in-progress form so ideas work mid-onboarding (no saved
-			// profile yet) and build on the bio/self-description the user just gave.
+			// The in-progress form, so ideas work mid-onboarding with no saved profile yet.
 			const res = await api.suggest('goals', $state.snapshot($formData));
 			if (!res.aiAvailable) {
 				aiHidden = true;
@@ -202,17 +190,14 @@
 		$formData.goals = $formData.goals.map((g) => (g.label === label ? { ...g, commuteMin: n } : g));
 	}
 
-	// ── How often + preferred days, one legible model: a frequency means "let
-	// Pendi spread it"; pinning exact days means the days ARE the cadence (the
-	// engine honors byDays outright when set). The two can't contradict: the
-	// frequency segment always derives from the same number the days drive. ──
+	// A frequency means "let Pendi spread it"; pinning days means the days ARE the
+	// cadence (the engine honors `byDays` outright). The two cannot contradict,
+	// because the frequency segment derives from the number the days drive.
 	const FREQUENCIES = [
 		{ value: '7', label: 'Daily' },
 		{ value: '3', label: 'A few a week' },
 		{ value: '1', label: 'Weekly' }
 	];
-	// Bucket thresholds: 7 days is daily, 2+ reads as "a few a week", 1 weekly —
-	// so pinning e.g. Mon+Wed never highlights a frequency that contradicts it.
 	const cadenceBucket = (n: number) => (n >= 7 ? '7' : n >= 2 ? '3' : '1');
 	function setDays(label: string, days: Weekday[]) {
 		// Picked days ARE the cadence; clearing them returns to auto-spread.
@@ -230,9 +215,8 @@
 			g.label === label ? { ...g, cadencePerWeek: n, byDays: undefined } : g
 		);
 	}
-	// Spread-vs-pin is a UI choice until days are actually picked (no days yet
-	// = still auto-spread in the data), so it rides local state seeded from
-	// whether the goal has pinned days.
+	// Spread-vs-pin is a UI choice until days are actually picked — no days yet is
+	// still auto-spread in the data — so it rides local state.
 	let pinned = $state<Record<string, boolean>>({});
 	const isPinned = (g: Goal) => pinned[g.label] ?? Boolean(g.byDays?.length);
 	function setPinned(g: Goal, on: boolean) {
@@ -248,8 +232,7 @@
 	const catIcon = (c: GoalCategory) =>
 		GOAL_CATEGORIES.find((x) => x.v === c)?.icon ?? GOAL_CATEGORIES[0].icon;
 
-	// Live "didn't fit" advisory — the pure engine tells us exactly what won't fit
-	// the current week, so the warning matches what the schedule will actually do.
+	// Asked of the pure engine, so the advisory matches what the schedule will do.
 	const unfit = $derived.by(() => {
 		try {
 			return unplacedGoals($state.snapshot($formData) as OnboardingProfile);
@@ -259,8 +242,6 @@
 	});
 </script>
 
-<!-- Add controls: a quick-add row and the suggestions catalog. Rendered inline in
-     onboarding, or inside the `+ Add` sheet/dialog on the Life tab. -->
 {#snippet addPanel()}
 	<Tabs.Root bind:value={tab.value} class="w-full">
 		<Tabs.List class="grid w-full grid-cols-2">
@@ -372,8 +353,6 @@
 	</Tabs.Root>
 {/snippet}
 
-<!-- Your practices: the rich per-goal editor. The calm default view; adding lives
-     behind + Add, never here. -->
 {#snippet goalList()}
 	{#if $formData.goals.length}
 		<ul class="space-y-2">
@@ -396,8 +375,8 @@
 							<Trash2 class="size-4" />
 						</Button>
 					</div>
-					<!-- Onboarding shows exactly 3 cells → a clean 3-up from sm; the deep
-					     editor's 5 cells keep the 2-then-3 responsive wrap. -->
+					<!-- Onboarding's 3 cells go 3-up from sm; the deep editor's 5 keep the
+					     2-then-3 wrap. -->
 					<div
 						class={deep
 							? 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
@@ -420,9 +399,8 @@
 								</Select.Content>
 							</Select.Root>
 						</div>
-						<!-- Shown in BOTH variants: auto-placement without ever asking "when
-						     do you prefer this?" reads as the engine deciding for you. It
-						     defaults to "anytime" so it stays optional, never a question. -->
+						<!-- In BOTH variants: auto-placement without ever asking reads as the engine
+						     deciding for you. It defaults to "anytime", so it stays optional. -->
 						<div class="space-y-1">
 							<Label class="text-xs">Preferred time</Label>
 							<Select.Root
@@ -441,12 +419,10 @@
 							</Select.Root>
 						</div>
 						{#if deep}
-							<!-- These two write straight into the shared profile form, and the
-							     stepper's centre is typeable, so "12.5" reaches a `.int()` field
-							     and the whole Life tab stops saving. The tab's notice names this
-							     section either way; the field says which one it was. DurationField
-							     carries no formsnap control props, so its field wraps only the
-							     errors — the same split breaks-fields and commitments use. -->
+							<!-- The stepper's centre is typeable and these write straight into the shared
+							     profile form, so "12.5" reaches a `.int()` field and the whole Life tab
+							     stops saving. `DurationField` carries no formsnap control props, so its
+							     field wraps only the errors. -->
 							<div class="space-y-1">
 								<Label class="text-xs" for="dur-{g.label}">Minutes per session</Label>
 								<DurationField
@@ -523,8 +499,8 @@
 								{g.natures?.length ? '· yours' : '· default, your call to change'}
 							</span>
 						</Label>
-						<!-- Never auto-labelled: leetcode is work for most, leisure for
-						     some. Unset shows the category's mechanical default. -->
+						<!-- Never auto-labelled: leetcode is work for most and leisure for some.
+						     Unset shows the category's mechanical default. -->
 						<ToggleGroup
 							type="multiple"
 							value={[...(g.natures ?? natureDefaultsForCategory(g.category))]}

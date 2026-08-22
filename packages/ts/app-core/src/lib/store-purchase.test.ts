@@ -2,13 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PENDI_IAP_NAMESPACE, uuidV5 } from '@pendi/types';
 import type { IapPurchase } from './iap-bridge.js';
 
-// Unit tests for the purchase-flow hardening (billing review findings): the
-// logout buffer reset, the cross-account flush guard, the definitive-409
-// handling, and the fail-closed exclusivity check. The singleton modules
-// (auth / subscription / api / runtime) are mocked so the pure buffer/flush
-// logic in store-purchase.ts is what's under test; module-level state
-// (pendingPurchases, healAttempted, the support probe) is reset per test via
-// vi.resetModules() + a fresh dynamic import.
+// The purchase-flow hardening: the logout buffer reset, the cross-account flush
+// guard, the definitive-409 handling and the fail-closed exclusivity check. The
+// singleton modules are mocked so the pure buffer/flush logic is what is under
+// test, and module-level state (pendingPurchases, healAttempted, the support
+// probe) is reset per test with `vi.resetModules()` plus a fresh dynamic import.
 
 const h = vi.hoisted(() => ({
 	auth: { isLoggedIn: false, user: null as { id: string } | null },
@@ -26,7 +24,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./auth.svelte.js', () => ({ auth: h.auth }));
 vi.mock('./subscription.svelte.js', () => ({ subscription: h.subscription }));
-// Delegate at CALL time — tests swap h.validateIap after the module loaded.
+// Delegated at CALL time: tests swap `h.validateIap` after the module loaded.
 vi.mock('./api.js', () => ({
 	api: { validateIap: (p: string, b?: unknown) => h.validateIap(p, b) }
 }));
@@ -51,7 +49,6 @@ function purchase(over: Partial<IapPurchase> = {}): IapPurchase {
 	} as IapPurchase;
 }
 
-/** A minimal working iOS bridge whose purchase-updated listener we capture. */
 function makeBridge() {
 	let listener: ((p: IapPurchase) => void) | null = null;
 	const bridge = {
@@ -107,13 +104,9 @@ describe('resetStorePurchases (logout / account switch)', () => {
 		mod.initStorePurchaseSync();
 		await tick(); // listener registration is async (support probe)
 
-		// A renewal lands while nobody is signed in → buffered by design.
 		fire(purchase({ transactionId: 'tx-a', jws: 'jws-a' }));
-
-		// User A logs out → the buffer must be dropped with the session.
 		mod.resetStorePurchases();
 
-		// User B signs in and the post-login flush runs: nothing may be sent.
 		h.auth.isLoggedIn = true;
 		h.auth.user = { id: 'user-b' };
 		await mod.flushStorePurchases();
@@ -131,8 +124,8 @@ describe('flushStorePurchases cross-account guard', () => {
 
 		const tokenA = await uuidV5('user-a', PENDI_IAP_NAMESPACE);
 		const tokenB = await uuidV5('user-b', PENDI_IAP_NAMESPACE);
-		// Signed out: both buffer. A's receipt is the FRESHER one — without the
-		// guard, freshest-wins would post A's receipt under B's session.
+		// Signed out, both buffer, and A's receipt is the FRESHER one — without the
+		// guard, freshest-wins would post it under B's session.
 		fire(
 			purchase({
 				transactionId: 'tx-a',
@@ -170,8 +163,8 @@ describe('definitive 409 IAP_ACCOUNT_MISMATCH handling', () => {
 		mod.initStorePurchaseSync();
 		await tick();
 
-		// Two TOKENLESS receipts (the server guard can only 409 after the fact);
-		// the poisoned one is freshest and 409s deterministically.
+		// Two TOKENLESS receipts, since the server guard can only 409 after the fact,
+		// and the poisoned one is freshest.
 		fire(
 			purchase({
 				transactionId: 'tx-poison',
@@ -195,14 +188,12 @@ describe('definitive 409 IAP_ACCOUNT_MISMATCH handling', () => {
 		h.auth.isLoggedIn = true;
 		h.auth.user = { id: 'user-b' };
 		await mod.flushStorePurchases();
-		// First flush tried the poisoned receipt and dropped it — not re-buffered.
 		expect(h.validateIap).toHaveBeenCalledWith('ios', {
 			fetchToken: 'jws-poison',
 			productId: 'app.pendi.ai.monthly'
 		});
 
 		await mod.flushStorePurchases();
-		// The legitimate receipt is no longer starved behind the poisoned one.
 		expect(h.validateIap).toHaveBeenCalledWith('ios', {
 			fetchToken: 'jws-ok',
 			productId: 'app.pendi.ai.monthly'
@@ -226,8 +217,8 @@ describe('definitive 409 IAP_ACCOUNT_MISMATCH handling', () => {
 		await tick();
 		expect(h.validateIap).toHaveBeenCalledTimes(1);
 
-		// A later flush must find an EMPTY buffer (the definitive rejection was
-		// not re-buffered) — only the transparent heal may talk to the server.
+		// A later flush finds an EMPTY buffer: only the transparent heal may still
+		// talk to the server.
 		h.validateIap = vi.fn(async () => ({}));
 		await mod.flushStorePurchases();
 		expect(h.validateIap).not.toHaveBeenCalledWith(

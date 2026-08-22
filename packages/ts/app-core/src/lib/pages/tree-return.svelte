@@ -1,9 +1,7 @@
 <script lang="ts">
-	// The landing page the mobile Tree Studio handoff returns to (in the SYSTEM
-	// browser) instead of the full dashboard. The studio bakes but stays API-free,
-	// so SOMETHING in the browser must upload the tree — that happens here — and
-	// then we hand control straight back to the native app via a `pendi://` deep
-	// link. Kept deliberately minimal: no dashboard, just "saved → back to Pendi".
+	// Where the mobile Tree Studio handoff returns, in the SYSTEM browser. The
+	// studio bakes but stays API-free, so something in the browser must upload the
+	// tree; this does, then hands control back to the native app.
 	import { onMount } from 'svelte';
 	import { Sprout } from '@lucide/svelte';
 	import { Button } from '@pendi/ui/button';

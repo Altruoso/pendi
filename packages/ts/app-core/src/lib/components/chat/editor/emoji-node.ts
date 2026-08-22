@@ -1,9 +1,7 @@
-// A TipTap inline atom node for a custom emoji / sticker. It renders an <img>
-// inside the editor (so the composer shows the art live as you type) and
-// serializes back to `:shortcode:` / `::shortcode::` in the message Markdown
-// (via @tiptap/markdown's `renderMarkdown` hook), so the stored text agrees with
-// what the bubble renderer resolves on the read side. `sticker` drives both the
-// render size and the `:` vs `::` serialization.
+// A TipTap inline atom node for a custom emoji / sticker: an <img> inside the
+// editor, serialized back to `:shortcode:` / `::shortcode::` in the message
+// Markdown so the stored text agrees with what the bubble renderer resolves on the
+// read side. `sticker` drives both the render size and which spelling is written.
 import { Node, mergeAttributes } from '@tiptap/core';
 
 export interface EmojiInsert {

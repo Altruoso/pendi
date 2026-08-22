@@ -11,12 +11,10 @@
 	import AvatarField from './avatar-field.svelte';
 	import LocationField from './location-field.svelte';
 
-	// `only` scopes what renders: 'identity' (avatar/name/dob/sex/location all at
-	// once, the settings layout), or the onboarding micro-steps' finer slices —
-	// 'name', 'birth' (dob + sex), 'location' — one topic per screen, plus
-	// 'cycle' (the opt-in block) for the optional extras. Settings omits `only`
-	// and keeps everything inline. `avatar` hides the photo uploader where
-	// there's no account to upload to yet (the build-first guest flow).
+	// `only` scopes what renders: 'identity' is the settings layout (everything at
+	// once), and 'name' / 'birth' / 'location' / 'cycle' are the onboarding
+	// micro-steps, one topic per screen. Settings omits it entirely. `avatar` hides
+	// the photo uploader where there is no account to upload to yet.
 	let {
 		form,
 		only,
@@ -31,15 +29,14 @@
 	const wants = (slice: 'name' | 'birth' | 'location') =>
 		only == null || only === 'identity' || only === slice;
 
-	// Date of birth is the source of truth; bound the picker to plausible ages.
+	// Date of birth is the source of truth; `age` mirrors it.
 	const todayDate = today(getLocalTimeZone());
 	const todayStr = todayDate.toString();
 	const maxDob = todayDate.subtract({ years: MIN_AGE }).toString(); // youngest allowed
 	const minDob = todayDate.subtract({ years: MAX_AGE }).toString(); // oldest allowed
 	const derivedAge = $derived($formData.dob ? computeAge($formData.dob) : null);
 
-	// Keep the (schema-required, engine-read) `age` a fresh mirror of `dob`, and
-	// never let an empty date input persist as "" (which would fail the date type).
+	// An empty date input must never persist as "", which would fail the date type.
 	$effect(() => {
 		if ($formData.dob === '') {
 			$formData.dob = undefined;
@@ -55,8 +52,8 @@
 		other: 'Other',
 		prefer_not_to_say: 'Prefer not to say'
 	};
-	// Wake/sleep, social battery and bio moved to Life > You (about-you-fields);
-	// only identity the user alone defines lives here.
+	// Only identity the user alone defines lives here; wake/sleep, social battery
+	// and bio are in Life › You (about-you-fields).
 </script>
 
 {#if only !== 'cycle'}
@@ -103,8 +100,6 @@
 					{/snippet}
 				</Form.Control>
 				{#if derivedAge !== null}
-					<!-- Show, don't tell: the derived age simply appears — no line
-					     explaining what the date is for. -->
 					<Form.Description>You're {derivedAge}.</Form.Description>
 				{/if}
 				<Form.FieldErrors />
@@ -135,10 +130,8 @@
 {/if}
 
 {#if only == null || only === 'cycle'}
-	<!-- Cycle (opt-in). Renders ONLY on the settings surface (no `only`) and on
-	     onboarding's late "a bit more" screen (only='cycle') — never alongside
-	     the identity micro-slices, where a period question would be the first
-	     thing a stranger gets asked. -->
+	<!-- Never alongside the identity micro-slices, where a period question would be
+	     the first thing a stranger gets asked. -->
 	<div class={only === 'cycle' ? 'space-y-3' : 'mt-6 space-y-3 rounded-xl border p-4'}>
 		{#if $formData.cycle}
 			<Form.Field {form} name="cycle.enabled">

@@ -1,6 +1,6 @@
-// Friendly labels for the settings editors. The engine owns the *science*
-// (energy demand, default window) per GoalCategory; these are just the words and
-// glyphs the user sees. Kept here so onboarding and the settings sub-pages agree.
+// Only the words and glyphs. The engine owns the science behind a GoalCategory —
+// energy demand, default window — and this exists so onboarding and the settings
+// sub-pages cannot name the same category differently.
 import type {
 	GoalCategory,
 	TimeWindow,
@@ -43,10 +43,8 @@ export const GOAL_LABEL: Record<GoalCategory, string> = Object.fromEntries(
 	GOAL_CATEGORIES.map((c) => [c.v, c.l])
 ) as Record<GoalCategory, string>;
 
-// Act 3 ("what you have to do what you do") — the warm per-activity title and
-// the "you do X, got a Y?" prompt that thread the narrative from the practices
-// the user just named. Only categories with a resource seeding appear; chores /
-// other have none and fall back to the manual add.
+// Partial on purpose: a category with no resource seeding has no entry, and falls
+// back to the manual add.
 export const RESOURCE_GROUP_COPY: Partial<Record<GoalCategory, { title: string; prompt: string }>> =
 	{
 		exercise: { title: 'For your workouts', prompt: 'You do workouts — a gym, or gear at home?' },

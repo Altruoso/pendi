@@ -15,19 +15,13 @@
 	import { withSearch } from '$lib/resolve.js';
 	import { destinationOf, isPast, QuickCaptureForm } from './quick-capture-form.js';
 
-	// Quick capture — the ambient "+" on the nav pill. One line in, one tap out:
-	// a to-do or a reminder saves through the same api the plate uses
-	// (a reminder IS a to-do with a remind time, mirroring plate-section), and an
-	// event hands off to the Today page's existing ?plan= add flow instead of
-	// duplicating the event editor. Manual-first: no AI anywhere in this path.
-	//
-	// The fields and their one conversion live in `quick-capture-form.ts`, where
-	// they can be tested — including the reminder time, whose unreadable case
-	// used to `return` with the modal still open and nothing said.
+	// Quick capture — the ambient "+" on the nav pill. A reminder IS a to-do with a
+	// remind time, and an event hands off to the Today page's own `?plan=` add flow
+	// rather than duplicating the event editor. The fields and their one conversion
+	// live in `quick-capture-form.ts`, where they can be tested.
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
-	// A friendly default for the reminder time: the next full hour, in the local
-	// datetime-local shape (same conversion the plate applies on save).
+	/** The next full hour, in the local `datetime-local` shape. */
 	function nextHourLocal(): string {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity
 		const d = new Date(Date.now() + 60 * 60 * 1000);
@@ -46,15 +40,14 @@
 				if (!f.valid) return;
 				const to = destinationOf(f.data);
 				if (to.kind === 'refused') {
-					// The validators refused every reachable one of these already, so
-					// reaching here is a bug — and a bug that says nothing is the one this
-					// whole file is fixing.
+					// The validators refuse every reachable one of these already, so
+					// arriving here is a bug — and one that must not be silent.
 					toast.error(to.reason);
 					return;
 				}
 				if (to.kind === 'today') {
-					// Same param shape the rhythm "Plan it today" deep link uses; Today
-					// opens its Add-Event editor prefilled and strips the param after.
+					// The param shape the rhythm "Plan it today" deep link uses: Today opens
+					// its Add-Event editor prefilled and strips the param after.
 					open = false;
 					$formData.title = '';
 					void goto(withSearch(resolve('/'), `?plan=${encodeURIComponent(to.title)}`));
@@ -62,7 +55,7 @@
 				}
 				try {
 					await api.createTodo(to.request);
-					// Keep any mounted to-dos widget / plate in step with the new item.
+					// Keeps any mounted to-dos widget or plate in step with the new item.
 					void todosData.load();
 					const wasReminder = f.data.kind === 'reminder';
 					$formData.title = '';
@@ -98,13 +91,11 @@
 				: 'Plan it today'
 	);
 
-	/** A reminder set for a time already gone by is allowed — the server's sweep
+	/** A reminder set for a time already gone by is ALLOWED — the server's sweep
 	 *  delivers anything due at or before now — so this says what will happen
-	 *  rather than moving the time or blocking the save.
-	 *
-	 *  It re-reads the clock whenever the field changes, which is exactly when
-	 *  the answer can change for the person: it is a note about what they just
-	 *  typed, not a countdown. */
+	 *  rather than moving the time or blocking the save. The clock is re-read only
+	 *  when the field changes: it is a note about what was just typed, not a
+	 *  countdown. */
 	const remindingInThePast = $derived(
 		$formData.kind === 'reminder' && isPast($formData.remindAt, new Date())
 	);

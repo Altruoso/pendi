@@ -1,11 +1,8 @@
 <script lang="ts">
 	/**
-	 * The full attention-style editor (docs/ATTENTION_STYLE.md): five paired
-	 * dials plus the optional peak-focus window. Each dial is a two-way
-	 * segmented control; picking a side tunes the engine, tapping it again
-	 * clears it, and anything left unpicked means Pendi plans exactly the usual
-	 * way. Never a diagnosis, never named back; the copy describes ways of
-	 * working, not conditions.
+	 * The full attention-style editor (docs/ATTENTION_STYLE.md). Anything left
+	 * unpicked means Pendi plans exactly the usual way. Never a diagnosis, never
+	 * named back: the copy describes ways of working, not conditions.
 	 */
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { FocusStyle, OnboardingProfile } from '@pendi/types';
@@ -82,15 +79,14 @@
 	function normalize(next: FocusStyle): FocusStyle | undefined {
 		return Object.values(next).some((v) => v !== undefined) ? next : undefined;
 	}
-	// The segmented control reports deselection as '' — that's the "tap again
-	// to clear" path, mapped back to an absent dial.
+	// The segmented control reports deselection as '' — the "tap again to clear"
+	// path, mapped back to an absent dial.
 	function setDial(key: DialKey, value: string) {
 		const cur = styleOf();
 		const next = { ...cur, [key]: value || undefined };
 		$formData.focusStyle = normalize(next) as FocusStyle | undefined;
 	}
 
-	// Peak focus window: an opt-in box, mirroring the cycle group's pattern.
 	const windowOn = $derived(Boolean($formData.focusStyle?.focusWindow));
 	function toggleWindow(on: boolean) {
 		const cur = styleOf();
@@ -99,8 +95,8 @@
 			focusWindow: on ? (cur.focusWindow ?? { start: '09:00', durationMin: 120 }) : undefined
 		}) as FocusStyle | undefined;
 	}
-	// The window is stored as start+durationMin; the range field speaks
-	// start+end, so the end edits back into a duration (overnight-aware).
+	// Stored as start+durationMin; the range field speaks start+end, so the end
+	// edits back into a duration (overnight-aware).
 	const toMin = (v: string) => {
 		const [h, m] = v.split(':').map(Number);
 		return h * 60 + m;
@@ -127,8 +123,8 @@
 	}
 </script>
 
-<!-- Tighter on a phone: five dials, each with a label, a control and a
-     consequence line, is a long scroll before the spacing is counted. -->
+<!-- Tighter on a phone: five dials with a label, a control and a consequence line
+     each is a long scroll before the spacing is counted. -->
 <div class="space-y-6 sm:space-y-8">
 	{#each DIALS as dial (dial.key)}
 		{@const selected = $formData.focusStyle?.[dial.key]}
@@ -153,7 +149,6 @@
 		</Form.Field>
 	{/each}
 
-	<!-- Peak focus window (opt-in) -->
 	<div class="space-y-3 rounded-xl border p-4">
 		<div class="flex items-center gap-2">
 			<Checkbox id="focus-window-on" checked={windowOn} onCheckedChange={toggleWindow} />

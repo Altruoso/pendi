@@ -1,6 +1,6 @@
-// Bearer-token accessors, delegating to the runtime so each shell decides
-// where tokens live (web: localStorage default; native: the Tauri-persisted
-// connection store). Kept as named functions so call-sites stay unchanged.
+// Bearer-token accessors, delegating to the runtime so each shell decides where
+// tokens live: localStorage on web, the Tauri-persisted connection store on
+// native.
 import { runtime } from './runtime.js';
 
 export function getToken(): string | undefined {

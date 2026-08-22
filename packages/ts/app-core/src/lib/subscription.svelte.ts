@@ -14,20 +14,9 @@ import { auth } from './auth.svelte.js';
 import { getAuthClient } from './auth-client.js';
 import { celebrate } from './confetti.js';
 
-/**
- * Reactive entitlement state for the hosted-AI paywall. ONE source of truth the
- * whole app reads to decide whether Pendi AI is available to this user.
- *
- * The paywall gates ONLY Pendi-hosted AI. BYOK / on-device (local) mode is
- * exempt by construction — `runtime.mode() === 'on-device'` short-circuits every
- * read to fully-entitled, so a local profile is never sent to a paywall (and the
- * fetch is skipped entirely). A signed-out hosted user is NOT entitled (fail
- * closed) so an upsell never flashes as "available".
- *
- * Hydrated on `auth.restore()` / login (see auth.svelte.ts) and refetched on the
- * coarse `subscription.changed` SSE — the client never trusts the event payload,
- * it always re-reads `GET /subscription`.
- */
+/** The stand-in for standalone mode, which the paywall never gates. A signed-out
+ *  HOSTED user is not entitled — fail closed, so an upsell never flashes as
+ *  "available". */
 const LOCAL_ENTITLED: EntitlementDTO = {
 	aiEntitled: true,
 	tier: 'comp',
@@ -35,50 +24,38 @@ const LOCAL_ENTITLED: EntitlementDTO = {
 	manageOn: 'none'
 };
 
-/** How long a store grant may lag its charge — the confetti stays armed this
- *  long AND won't re-fire within it, so one grant yields exactly one burst even
- *  when the SSE hydrate and a follow-up Restore tap both see it. */
+/** How long a store grant may lag its charge. The confetti stays armed this long AND
+ *  won't re-fire within it, so one grant yields exactly one burst. */
 const CELEBRATE_WINDOW_MS = 5 * 60_000;
 
 class SubscriptionStore {
-	/** The last authoritative view fetched from the server (hosted mode only). */
 	private dto = $state<EntitlementDTO | null>(null);
-	/** True once a hydrate has settled (or was skipped for local / signed-out). */
+	/** True once a hydrate has settled, or was SKIPPED for local / signed-out. */
 	loaded = $state(false);
-	/** Coalesces concurrent hydrates — awaiting always resolves after the current
-	 *  fetch settles, so a caller that awaits reads the freshest state. */
+	/** Coalesces concurrent hydrates, so a caller that awaits reads the freshest. */
 	private inflight: Promise<void> | null = null;
-	/** Bumped on every reset (logout/account switch); an in-flight hydrate that
-	 *  started under an older epoch discards its result, so a slow fetch for the
-	 *  previous account can never write its entitlement over the new one. */
+	/** A hydrate that started under an older epoch discards its result, so a slow
+	 *  fetch for the previous account cannot write over the new one. */
 	private epoch = 0;
-	/** While `> Date.now()`, the next false→true `aiEntitled` transition fires
-	 *  the AI-unlocked confetti exactly once. Armed by the store purchase/restore
-	 *  surfaces (see {@link celebrateOnEntitlement}) because a store grant can lag
-	 *  the charge — the server-side `subscription.changed` SSE re-hydrates and the
-	 *  celebration lands then. Default 0 → NEVER fires unless a purchase armed it,
-	 *  so an ordinary cold-start hydrate of an already-entitled user is silent. */
+	/** While `> Date.now()`, the next false→true `aiEntitled` transition rains
+	 *  confetti. Default 0 → it NEVER fires unless a purchase armed it, so a
+	 *  cold-start hydrate of an already-entitled user is silent. */
 	private celebrateArmedUntil = 0;
-	/** When the last confetti burst fired. The arm path, the immediate path, and
-	 *  a following "tap Restore again" can all observe the SAME grant, so a shared
-	 *  cooldown collapses them to one burst per {@link CELEBRATE_WINDOW_MS}. */
+	/** Several paths can observe the SAME grant, so a shared cooldown collapses them
+	 *  to one burst per {@link CELEBRATE_WINDOW_MS}. */
 	private lastCelebratedAt = 0;
 
-	/** Standalone (BYOK / on-device) — never paywalled, no hosted server to ask.
-	 *  The paywall gates ONLY Pendi-hosted AI. */
 	private get local(): boolean {
 		const mode = runtime.mode();
 		return mode === 'on-device' || mode === 'byok';
 	}
 
-	/** The effective entitlement view: a fully-entitled stand-in in local mode,
-	 *  else the last fetched DTO (null until the first hosted hydrate). */
+	/** `null` until the first hosted hydrate. */
 	get current(): EntitlementDTO | null {
 		return this.local ? LOCAL_ENTITLED : this.dto;
 	}
 
-	/** Whether Pendi AI is available to this user. Local → always true; hosted
-	 *  signed-out / pre-hydrate → false (fail closed). */
+	/** Hosted signed-out and pre-hydrate are both false — fail closed. */
 	get aiEntitled(): boolean {
 		return this.local ? true : (this.dto?.aiEntitled ?? false);
 	}
@@ -101,9 +78,8 @@ class SubscriptionStore {
 	get billingWarning(): string | undefined {
 		return this.current?.billingWarning;
 	}
-	/** While trialing: when the free window ends (provider-agnostic). For a FREE
-	 *  user still inside their one identity window (a returning delete →
-	 *  re-signup), the ORIGINAL window end. */
+	/** When the free window ends — and for a FREE user still inside the one window
+	 *  their identity ever gets, the ORIGINAL end. */
 	get trialEndsAt(): string | undefined {
 		return this.current?.trialEndsAt;
 	}
@@ -116,32 +92,22 @@ class SubscriptionStore {
 	get duplicateBilling(): boolean {
 		return this.current?.duplicateBilling ?? false;
 	}
-	/** Whether this identity may still START — or resume — its ONE free trial:
-	 *  never trialed, or still inside the single 7-day window its first
-	 *  activation opened (one trial per identity, EVER; no cumulative budget).
-	 *  Drives the upsell CTA copy so a spent identity is never promised a trial.
-	 *  Only meaningful while unentitled; defaults true when unknown (local, or
-	 *  pre-hydrate). A returning eligible user's window end arrives as
-	 *  `trialEndsAt` — render "runs until {date}", never a fresh 7 days. */
+	/** Whether this identity may still start — or resume — its ONE free trial, ever.
+	 *  Defaults TRUE when unknown. A returning eligible user's window end arrives as
+	 *  `trialEndsAt`: render "runs until {date}", never a fresh 7 days. */
 	get trialEligible(): boolean {
 		return this.local ? true : (this.dto?.trialEligible ?? true);
 	}
 
-	/** True while the user has AI, but a card/dunning issue needs attention. */
 	get hasBillingWarning(): boolean {
 		return !!this.billingWarning;
 	}
 
 	/**
-	 * Single-biller exclusivity: whether ANY paid billing method (web Dodo or a
-	 * store) still OWNS this account's subscription — even one granting no
-	 * access right now. Two shapes count: the DTO's live paid source (see
-	 * `entitlementHasActivePaidSource`), and the withheld repeat-identity trial —
-	 * a `noFreeTrial` source bills but grants nothing, so the server surfaces NO
-	 * source/status for it, yet still routes management to it (`manageOn` stays
-	 * non-'none' while unentitled). While true, every OTHER method's purchase
-	 * surface must refuse up front; only after the old method fully ends may a
-	 * new one start.
+	 * Whether ANY paid method still OWNS this subscription, INCLUDING one granting no
+	 * access right now: a withheld repeat-identity trial bills but grants nothing, so
+	 * the server surfaces no source or status for it and only `manageOn` gives it
+	 * away. While true, every OTHER method's purchase surface must refuse up front.
 	 */
 	get hasActivePaidSource(): boolean {
 		if (this.local) return false;
@@ -151,12 +117,8 @@ class SubscriptionStore {
 		return !dto.aiEntitled && dto.manageOn !== 'none';
 	}
 
-	/**
-	 * Load the entitlement view. Local mode skips the fetch (entitled by
-	 * construction); a signed-out hosted user clears to not-entitled (fail
-	 * closed). A transient fetch failure keeps the last-known view so a network
-	 * blip never suddenly paywalls an entitled user.
-	 */
+	/** A transient fetch failure keeps the last-known view, so a network blip never
+	 *  suddenly paywalls an entitled user. Only an explicit signed-out clears it. */
 	async hydrate(): Promise<void> {
 		if (this.local) {
 			this.loaded = true;
@@ -173,15 +135,11 @@ class SubscriptionStore {
 		this.inflight = (async () => {
 			try {
 				const dto = await api.getEntitlement();
-				// A reset (logout/account switch) during the fetch bumped the epoch —
-				// drop this now-stale result so it can't grant the OLD account's
-				// entitlement to whoever is signed in now.
+				// A reset bumped the epoch mid-fetch: dropping this keeps the OLD account's
+				// entitlement off whoever is signed in now.
 				if (startedEpoch === this.epoch) {
 					this.dto = dto;
-					// AI just turned on and a purchase armed a celebration → rain
-					// confetti once (the server-agreed moment, not the charge). Guarded
-					// on the false→true edge so re-hydrates on an already-entitled user
-					// never re-fire it.
+					// The server-agreed moment, not the charge.
 					if (this.celebrateArmedUntil > Date.now() && !wasEntitled && this.aiEntitled) {
 						this.fireCelebration();
 					}
@@ -189,8 +147,8 @@ class SubscriptionStore {
 			} catch {
 				// Keep the last-known DTO on a blip; only an explicit signed-out clears.
 			} finally {
-				// Only clear these if no reset landed mid-flight; after a reset a newer
-				// hydrate owns `inflight`/`loaded` and this stale one must not clobber it.
+				// After a reset a newer hydrate owns these, and this stale one must not
+				// clobber it.
 				if (startedEpoch === this.epoch) {
 					this.inflight = null;
 					this.loaded = true;
@@ -200,8 +158,6 @@ class SubscriptionStore {
 		return this.inflight;
 	}
 
-	/** Clear on logout so the next account starts from a fresh (fail-closed) read.
-	 *  Bumps the epoch so any in-flight hydrate for the old account is discarded. */
 	reset(): void {
 		this.epoch += 1;
 		this.inflight = null;
@@ -212,14 +168,10 @@ class SubscriptionStore {
 	}
 
 	/**
-	 * Celebrate the moment Pendi AI turns on. Fires the confetti NOW when the
-	 * server already agrees the user is entitled; otherwise ARMS it so the next
-	 * entitlement gain (via the `subscription.changed` SSE re-hydrate) celebrates
-	 * exactly once, within a 5-minute window. Called by the store purchase/restore
-	 * surfaces — a store grant can trail the charge, so we celebrate when the
-	 * server confirms, never on the raw receipt. Do NOT call it for the
-	 * withheld-repeat-trial state (AI stays off for the store's whole free period,
-	 * so there is nothing imminent to celebrate).
+	 * Now if the server already agrees, otherwise ARMED so the next entitlement gain
+	 * celebrates once: a store grant can trail its charge, so this never fires off a
+	 * raw receipt. Do NOT call it for the withheld-repeat-trial state, where AI stays
+	 * off for the store's whole free period.
 	 */
 	celebrateOnEntitlement(): void {
 		if (this.aiEntitled) {
@@ -229,10 +181,7 @@ class SubscriptionStore {
 		this.celebrateArmedUntil = Date.now() + CELEBRATE_WINDOW_MS;
 	}
 
-	/** Rain the confetti, at most once per {@link CELEBRATE_WINDOW_MS}. Both the
-	 *  immediate path and the armed hydrate-transition path route through here, so
-	 *  a single grant seen by several code paths (SSE hydrate, then a Restore tap)
-	 *  yields exactly one burst. Also disarms — the grant has been celebrated. */
+	/** At most once per {@link CELEBRATE_WINDOW_MS}; every path routes through here. */
 	private fireCelebration(): void {
 		const now = Date.now();
 		this.celebrateArmedUntil = 0;
@@ -244,18 +193,14 @@ class SubscriptionStore {
 
 export const subscription = new SubscriptionStore();
 
-// Refetch on any entitlement change (trial started, charged, cancelled, comp
-// granted/revoked, …). The event is payload-less on purpose — we re-read the
-// authoritative `GET /subscription` rather than trust anything in the event.
+// The event is payload-less on purpose: this re-reads the authoritative
+// `GET /subscription` rather than trusting anything in it.
 onLive('subscription.changed', () => void subscription.hydrate());
 
-// A dropped SSE stream can silently miss a `subscription.changed` (a checkout
-// finishing in another tab, a store purchase confirming from another device,
-// an admin grant). Two safety nets keep the view fresh — they are what make
-// openBillingUrl's "returning to the app flips entitlement" promise true:
-//  1. re-hydrate when the live stream RECONNECTS after a drop;
-//  2. re-hydrate when the app regains focus/visibility, throttled to one per
-//     5s and guarded to a visible, signed-in, server-backed session.
+// A dropped SSE stream can silently miss a `subscription.changed` — a checkout
+// finishing in another tab, a store purchase confirming from another device, an
+// admin grant. The reconnect and focus/visibility re-hydrates below are what make
+// openBillingUrl's "returning to the app flips entitlement" promise true.
 onLiveReconnect(() => void subscription.hydrate());
 
 if (typeof document !== 'undefined' && typeof window !== 'undefined') {
@@ -274,16 +219,13 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
 	window.addEventListener('focus', rehydrate);
 }
 
-// ── Dodo hosted checkout / portal (better-auth dodopaymentsClient plugin) ──────
-// The published client plugin only infers server endpoints (`$InferServerPlugin`),
-// so the `dodopayments.*` actions aren't in the auth client's static type. We
-// narrow them here in ONE place with a typed cast, and expose clean helpers.
+// The dodopayments client plugin only infers SERVER endpoints, so `dodopayments.*`
+// is absent from the auth client's static type. Narrowed here with a typed cast.
 
 interface DodoAuthActions {
-	// The hosted-checkout SESSION endpoint (`/dodopayments/checkout-session`):
-	// derives the customer from the logged-in session and lets Dodo's page collect
-	// billing. NOT `checkout` (`/dodopayments/checkout`), which is the dynamic flow
-	// that requires `billing` + `customer` in the body (400s with just a slug).
+	// The SESSION endpoint, which derives the customer from the logged-in session.
+	// NOT `checkout`, the dynamic flow that wants `billing` + `customer` in the body
+	// and 400s with just a slug.
 	checkoutSession: (opts: { slug?: string; productId?: string; referenceId?: string }) => Promise<{
 		data?: { url?: string; redirect?: boolean } | null;
 		error?: { message?: string; status?: number; code?: string } | null;
@@ -301,13 +243,9 @@ function dodo(): DodoAuthActions {
 }
 
 /**
- * Send the user to a Dodo billing URL (checkout or portal). The native shell
- * opens it in the SYSTEM browser: an in-WebView payment page traps the user with
- * no browser chrome (no address bar to verify, no back), and store anti-steering
- * aside, card entry belongs in a real browser. Web just redirects the tab. After
- * paying/cancelling the user returns to the app and the `subscription.changed`
- * SSE, the reconnect re-hydrate, and the throttled focus/visibility re-hydrate
- * (all wired above) flip their entitlement — no deep-link needed.
+ * The native shell opens this in the SYSTEM browser: an in-WebView payment page
+ * traps the user with no address bar to verify against and no back. Nothing
+ * deep-links back — the re-hydrates wired above flip the entitlement on return.
  */
 async function openBillingUrl(url: string): Promise<void> {
 	if (typeof window === 'undefined') return;
@@ -319,50 +257,34 @@ async function openBillingUrl(url: string): Promise<void> {
 	window.location.href = url;
 }
 
-/**
- * Open Dodo hosted checkout for the plan `slug` (default `pendi`). The endpoint
- * answers with the hosted-checkout URL; we navigate the tab to it. Throws on a
- * provider error so the caller can surface it. (Web only — a native shell should
- * open this in the system browser via a one-time-token handoff instead.)
- */
+/** Throws on a provider error, so the caller can surface it. */
 export async function startCheckout(
 	slug = 'pendi',
 	origin: 'onboarding' | 'resub' = 'resub'
 ): Promise<void> {
-	// One subscription per user — and ONE BILLING METHOD at a time: if the
-	// caller is already entitled, or ANY paid method still owns the sub (even
-	// one granting no access yet — a withheld repeat-identity trial, a paused
-	// store sub), never open a second checkout (that would mint the duplicate
-	// the server then has to cancel). A web/Dodo-managed subscriber goes to the
-	// portal to self-manage; a store-managed sub is handled on its own platform
-	// (the purchase surfaces render the compliant affordance), so just no-op.
+	// ONE BILLING METHOD at a time: a second checkout opened while any paid method
+	// still owns the sub mints the duplicate the server then has to cancel. A
+	// store-managed sub is managed on its own platform, so only a web-managed one has
+	// anywhere to go from here.
 	if (subscription.aiEntitled || subscription.hasActivePaidSource) {
 		if (subscription.manageOn === 'web') await openBillingPortal();
 		return;
 	}
-	// Remember WHERE checkout began so the return page reacts correctly: a
-	// re-subscription lands on (and celebrates in) the Pendi tab; onboarding
-	// celebrates on the return screen and stays in its own flow. sessionStorage
-	// survives the full-page hop out to Dodo and back (same tab, same origin).
+	// sessionStorage survives the full-page hop out to Dodo and back — same tab, same
+	// origin — so the return page knows which flow it is completing.
 	try {
 		if (typeof sessionStorage !== 'undefined')
 			sessionStorage.setItem('pendi_checkout_origin', origin);
 	} catch {
 		// Private mode / storage blocked: the return page falls back to the safe
-		// (onboarding-style) path, so this is non-fatal.
+		// onboarding-style path, so this is non-fatal.
 	}
-	// Pass our userId as referenceId so the confirming webhook maps back to THIS
-	// user via `metadata.referenceId` (see dodo.provider resolveUserId) — works even
-	// for accounts created before Dodo existed (no dodoCustomerId yet), instead of
-	// relying on customer-id matching alone.
+	// `referenceId` maps the confirming webhook back to THIS user, and works for
+	// accounts predating Dodo, which have no customer id to match on.
 	const res = await dodo().checkoutSession({ slug, referenceId: auth.user?.id });
 	if (res?.error) {
-		// The server 409s when an active paid source already exists — e.g. a repeat
-		// signup still inside a `noFreeTrial` trial (active sub, but no AI access
-		// yet) this client's view had missed. Re-read the truth, then only a
-		// WEB-managed sub may open the Dodo portal from here — a store-managed sub
-		// is managed on its own platform, and the refreshed DTO flips the purchase
-		// surfaces into their block state with the compliant affordance.
+		// A 409 means an active paid source this client's view had missed. Re-read the
+		// truth; the refreshed DTO flips the purchase surfaces into their block state.
 		if (res.error.status === 409 || res.error.code === 'ALREADY_SUBSCRIBED') {
 			await subscription.hydrate();
 			if (subscription.manageOn === 'web') await openBillingPortal();
@@ -375,13 +297,11 @@ export async function startCheckout(
 		await openBillingUrl(url);
 		return;
 	}
-	// No URL and no error means the plugin already redirected (or isn't wired);
-	// nothing more to do here.
+	// No URL and no error means the plugin already redirected, or isn't wired.
 }
 
-/** Open the Dodo customer portal (self-manage: update card, cancel). The single
- *  self-serve cancel path — surfaced from Settings so cancelling is always one
- *  tap away (fair to the customer). Native opens it in the system browser. */
+/** The single self-serve cancel path, surfaced from Settings so cancelling is always
+ *  one tap away. */
 export async function openBillingPortal(): Promise<void> {
 	const res = await dodo().customer.portal();
 	if (res?.error) throw new Error(res.error.message ?? 'Could not open the billing portal.');
@@ -389,10 +309,7 @@ export async function openBillingPortal(): Promise<void> {
 	if (url) await openBillingUrl(url);
 }
 
-// ── Price formatting (shared by the upsell + onboarding disclosure) ────────────
-
-/** Format a price (minor units, e.g. 1000 → "$10") for display. Drops cents when
- *  the amount is whole so a flat $10/mo reads clean. */
+/** Minor units in (1000 → "$10"), cents dropped when the amount is whole. */
 export function formatBillingPrice(price: BillingPrice): string {
 	const major = price.amount / 100;
 	try {
@@ -403,15 +320,13 @@ export function formatBillingPrice(price: BillingPrice): string {
 			maximumFractionDigits: 2
 		}).format(major);
 	} catch {
-		// Unknown currency code → a plain amount + code.
+		// Unknown currency code.
 		return `${major} ${price.currency || 'USD'}`;
 	}
 }
 
-/** The recurring price decomposed to a per-day figure (month / 30.4, year /
- *  365) — the honest low anchor beside the exact recurring amount, never a
- *  replacement for it and never applied to the free-trial period. Sub-$1
- *  amounts keep their cents via the same Intl formatting. */
+/** Goes BESIDE the exact recurring amount, never in place of it, and never on the
+ *  free-trial period. */
 export function formatPerDayPrice(price: BillingPrice): string {
 	const days = price.interval === 'year' ? 365 : 30.4;
 	const perDay = price.amount / 100 / days;
@@ -427,12 +342,10 @@ export function formatPerDayPrice(price: BillingPrice): string {
 	}
 }
 
-/** "month" | "year" for the billing interval (used after the price: "$10/mo"). */
 export function billingIntervalLabel(price: BillingPrice): 'month' | 'year' {
 	return price.interval === 'year' ? 'year' : 'month';
 }
 
-/** Short interval suffix: "mo" | "yr". */
 export function billingIntervalShort(price: BillingPrice): 'mo' | 'yr' {
 	return price.interval === 'year' ? 'yr' : 'mo';
 }

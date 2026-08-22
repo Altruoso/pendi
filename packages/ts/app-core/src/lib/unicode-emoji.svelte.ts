@@ -1,8 +1,6 @@
-// Lazy-loaded, MAINTAINED unicode emoji dataset for the emoji pickers. Uses
-// `unicode-emoji-json` (auto-generated from Unicode CLDR), so new emoji arrive
-// with a `pnpm update` — no hand-maintained list. The ~400 KB grouped data is
-// dynamically imported only when a picker first opens, so it never weighs down
-// the main bundle.
+// `unicode-emoji-json` is generated from Unicode CLDR, so new emoji arrive with a
+// `pnpm update` rather than by hand. Its ~400 KB is imported dynamically, only
+// once a picker actually opens.
 
 export interface UnicodeEmoji {
 	emoji: string;
@@ -21,7 +19,7 @@ class UnicodeEmojiStore {
 	loaded = $state(false);
 	#loading = false;
 
-	/** Load the dataset once, on first picker open (idempotent, browser-only). */
+	/** Idempotent, and a no-op off the browser. */
 	ensure(): void {
 		if (this.loaded || this.#loading || typeof window === 'undefined') return;
 		this.#loading = true;
@@ -38,7 +36,7 @@ class UnicodeEmojiStore {
 			});
 	}
 
-	/** Flat search by emoji name OR slug (e.g. "fire" → 🔥, "joy" → 😂). */
+	/** Name OR slug, flattened across the groups. */
 	search(query: string, limit = 60): UnicodeEmoji[] {
 		const q = query.trim().toLowerCase();
 		if (!q) return [];

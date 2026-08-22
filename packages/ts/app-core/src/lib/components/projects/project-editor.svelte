@@ -1,9 +1,8 @@
 <script lang="ts">
 	/**
 	 * Create/edit a project (docs/PROJECTS.md) — the manual form the
-	 * create_project chat tool mirrors 1:1. Steps are managed on the project
-	 * itself; this form owns the frame: what it is, when it's due, whose time
-	 * it draws from, and how much of a day it may take.
+	 * `create_project` chat tool mirrors 1:1. It owns the FRAME; steps are managed
+	 * on the project itself.
 	 */
 	import {
 		CreateProjectRequest,
@@ -118,17 +117,13 @@
 				open = false;
 			} catch (e) {
 				// One sentence, not a title over a description: `errorMessage` always
-				// returns a string, so a two-part toast would print the same save twice —
-				// and the only thing the description ever actually held was the wire line,
-				// `"Pendi API 403 Forbidden for /projects/p1: …"`. The server's own reason
-				// ("Only the project owner can change this.") now takes the whole toast.
+				// returns a string, so a two-part toast prints the same thing twice.
 				toast.error(errorMessage(e, EDITOR_ERROR.saveProject));
 			}
 		}
 	});
 	const { form: formData, enhance, submitting, reset, errors, allErrors } = form;
 
-	// Re-seed whenever the modal opens for a (different) project.
 	let seededFor: string | null = null;
 	$effect(() => {
 		if (!open) {
@@ -162,16 +157,14 @@
 		$formData.workingDays = next.length === 0 || next.length === 7 ? undefined : next;
 	}
 
-	// ── Pairing to a commitment ────────────────────────────────────────────────
-	// A project can belong to the work, school, or class that generates it: the
-	// engine then runs it on that commitment's days, and (when the timing is
-	// `during`) inside its hours. Personal is the default and always available.
+	// A project can belong to the work, school or class that generates it: the
+	// engine then runs it on that commitment's days, and — where the timing is
+	// `during` — inside its hours.
 	const PERSONAL = '__personal__';
 
 	let commitments = $state<Commitment[]>([]);
 	let commitmentsReady = $state(false);
-	/** The recurring things they already do — what a project can say it is a
-	 *  kind of. Same profile read as the commitments above, one request. */
+	/** The same profile read as the commitments above, in one request. */
 	let goals = $state<Goal[]>([]);
 	$effect(() => {
 		if (!open || commitmentsReady) return;
@@ -184,24 +177,18 @@
 			});
 	});
 
-	// ── What kind of activity this is ─────────────────────────────────────────
-	// Naming the recurring thing this project belongs to lets its sessions sit
-	// INSIDE that block instead of carving a second slot for the same activity
-	// somewhere else in the day. Placement is otherwise blind to what a block
-	// means, so without this a drawing project and the person's own art hour
-	// are unrelated obstacles (docs/PROJECTS.md).
+	// Placement is blind to what a block MEANS, so without a link a drawing
+	// project and the person's own art hour are unrelated obstacles competing for
+	// two slots in one day (docs/PROJECTS.md).
 	const UNLINKED = '__unlinked__';
 	/** The engine matches a stored label to a block by SLUG (`goal-<slug>`), so
-	 *  the form has to ask the same question. On exact-label equality, renaming
-	 *  "Digital art" to "Digital Art" left the link working while this field
-	 *  announced "(no longer around)" — telling someone their setup is broken
-	 *  when it is fine is worse than saying nothing. */
+	 *  the form asks the same question: on exact-label equality, recapitalising
+	 *  "Digital art" leaves the link working while this field announces "(no
+	 *  longer around)". */
 	const sameGoal = (a?: string, b?: string) => !!a && !!b && blockSlug(a) === blockSlug(b);
 	const linkValue = $derived($formData.linkedGoalLabel ?? UNLINKED);
 	/** A label whose goal has since been renamed or removed still shows, because
-	 *  the stored value is what the engine will try to match — saying "not
-	 *  linked" while a dead label sits in the row would be a lie the user
-	 *  cannot act on. */
+	 *  the stored value is what the engine will try to match. */
 	const linkLabel = $derived(
 		!$formData.linkedGoalLabel
 			? 'Nothing in particular'
@@ -214,17 +201,14 @@
 	const showLink = $derived(goals.length > 0 || $formData.linkedGoalLabel != null);
 
 	/**
-	 * Obligated work about to claim restorative time.
+	 * Obligated work about to claim restorative time: a project defaults to
+	 * `obligation` and a practice like "Digital art" to `personal`, so the
+	 * neutral-looking pairing of the two spends an hour somebody keeps for
+	 * themselves.
 	 *
-	 * A project defaults to `obligation`; a practice like "Digital art" defaults
-	 * to `personal`. So the neutral-looking pairing of the two is work eating
-	 * the hour someone keeps for themselves — and nothing on the form said so.
-	 *
-	 * Said, not prevented. Whether a drawing project is obligated work or the
-	 * person's own creative time is theirs to declare, and Pendi's job is to
-	 * enable rather than to judge. What it must not do is present the clash as
-	 * unremarkable, so the note names it and points at the register toggle
-	 * lower down the same form, which is the one field that resolves it.
+	 * SAID, not prevented — which of the two a drawing project is belongs to the
+	 * person. The note only refuses to present the clash as unremarkable, and
+	 * points at the register toggle further down that resolves it.
 	 */
 	const linkedGoal = $derived(
 		goals.find((g) => sameGoal(g.label, $formData.linkedGoalLabel)) ?? null
@@ -237,19 +221,11 @@
 			: []
 	);
 	/**
-	 * Narrow on purpose, and this is the whole judgment.
-	 *
-	 * `natureDefaultsForCategory` returns `["personal"]` for its default arm, so
-	 * a bare personal-or-leisure test trips on `create` and `practice` — a
-	 * drawing project's "Digital art", a repertoire project's "Piano", the two
-	 * worked examples in the docs. That is a warning on the feature's most
-	 * likely first use, about a register nobody chose, and a note that fires
-	 * every time is one nobody reads by the second week.
-	 *
-	 * So it fires only where somebody actually said something: an EXPLICIT
-	 * register on the goal, or a category whose default is `leisure` outright
-	 * (play, read, relax, social) rather than the bare `personal` fallback.
-	 * A declared clash, never a derived one.
+	 * A DECLARED clash, never a derived one: an explicit register on the goal, or
+	 * a category defaulting to `leisure` outright, and not the bare `personal`
+	 * fallback `natureDefaultsForCategory` hands back for `create` and
+	 * `practice`. Those two are the feature's likeliest first use ("Digital art",
+	 * "Piano"), and a note that fires every time is one nobody reads.
 	 */
 	const goalDeclaredOwnRegister = $derived(!!linkedGoal?.natures?.length);
 	const registerClash = $derived(
@@ -260,9 +236,9 @@
 				: goalNatures.includes('leisure'))
 	);
 
-	/** The live commitment behind the pairing, or null when it's personal — or
-	 *  when the commitment was deleted out from under the project (the engine
-	 *  degrades that to unpaired, so the form says so rather than pretending). */
+	/** The live commitment behind the pairing; null when it is personal, and also
+	 *  when the commitment was deleted out from under the project — the engine
+	 *  degrades that to unpaired, so the form says so rather than pretending. */
 	const paired = $derived(commitments.find((c) => c.id === $formData.commitment?.id) ?? null);
 	const pairValue = $derived($formData.commitment?.id ?? PERSONAL);
 	const pairLabel = $derived(
@@ -273,25 +249,24 @@
 				: (paired?.label ?? 'No longer around')
 	);
 
-	// The picker only earns its place once there's something to pair TO, but a
-	// project already carrying a pairing keeps it so it can always be undone.
+	// A project already carrying a pairing keeps the picker even with nothing left
+	// to pair to, so the pairing can always be undone.
 	const showPairing = $derived(commitments.length > 0 || $formData.commitment != null);
 
 	function setPairing(id: string) {
-		// A fresh pairing carries no timing, which leaves the type-derived default
-		// live; picking one below pins it.
+		// No timing on a fresh pairing leaves the type-derived default live;
+		// picking one below pins it.
 		$formData.commitment = id === PERSONAL ? undefined : { id };
 	}
 
-	/** Timing the engine would use if the user never picks one. */
 	const timingDefault = $derived<ProjectPairTiming>(
 		paired ? defaultPairTiming(paired.type) : 'around'
 	);
 	const timing = $derived($formData.commitment?.timing ?? timingDefault);
-	/** A `during` pairing OVERRIDES the goal link on every day the commitment
-	 *  runs — the engine resolves no host at all in that case. Two selects
-	 *  sitting side by side with no hint that one silently wins is how a person
-	 *  ends up believing they set something they did not. */
+	/** A `during` pairing OVERRIDES the goal link on every day the commitment runs
+	 *  — the engine resolves no host at all — and two selects side by side with no
+	 *  hint that one wins is how somebody comes to believe they set something they
+	 *  did not. */
 	const duringPaired = $derived(!!$formData.commitment && timing === 'during');
 	const timingIsDefault = $derived($formData.commitment?.timing == null);
 
@@ -308,9 +283,9 @@
 		return (e <= s ? e + 1440 : e) - s;
 	});
 
-	// `during` work cannot outlast the thing that holds it: the engine caps the
-	// daily budget at the commitment's span. Say so where the budget is chosen,
-	// rather than letting a picked "three hours a day" quietly become one.
+	// `during` work cannot outlast the thing that holds it — the engine caps the
+	// daily budget at the commitment's span — so a picked "three hours a day"
+	// would otherwise quietly become one.
 	const budgetClamped = $derived(
 		timing === 'during' && pairedSpanMin != null && ($formData.dailyBudgetMin ?? 0) > pairedSpanMin
 	);
@@ -319,9 +294,8 @@
 	);
 
 	function setTiming(v: string) {
-		// SegmentedControl allows deselection, handing back ''. A pairing always
-		// has a timing (the type-derived default when unpicked), so an empty pick
-		// keeps the current one rather than clearing to nothing.
+		// SegmentedControl allows deselection and hands back ''. A pairing always
+		// has a timing, so an empty pick keeps the current one.
 		if (!$formData.commitment || (v !== 'during' && v !== 'around')) return;
 		$formData.commitment = { ...$formData.commitment, timing: v };
 	}
@@ -330,9 +304,9 @@
 	 *  both read right in "During X's hours". */
 	const possessive = (label: string) => `${label}${label.endsWith('s') ? "'" : "'s"}`;
 
-	// "✨ Draft steps": AI PREFILLS the same editable step list (create only);
-	// every drafted row is editable/removable before anything is saved, and the
-	// form works exactly the same with zero keys (docs/PROJECTS.md).
+	// AI PREFILLS the same editable step list; every drafted row is editable and
+	// removable before anything saves, and the form works identically with zero
+	// keys (docs/PROJECTS.md).
 	let drafting = $state(false);
 	let draftNote = $state<string | null>(null);
 	async function draftSteps() {
@@ -355,8 +329,6 @@
 			}
 		} catch (err) {
 			if (err instanceof PendiAiError) {
-				// Not entitled / over budget: stay warm and point at the manual path —
-				// steps by hand schedule exactly the same (docs/PROJECTS.md).
 				toast.info(
 					err.isQuota
 						? 'You’ve reached your Pendi AI limit for now. Add steps by hand; the schedule works the same.'
@@ -405,8 +377,7 @@
 					</Form.Label>
 					<!-- No `maxlength`: a hard stop is invisible while typing and silently
 					     truncates a paste. `CreateProjectRequest.description` owns the
-					     bound, the submit refuses while the form is invalid, and the field
-					     errors below (plus the line above the button) say so. -->
+					     bound and the errors below say so. -->
 					<Textarea
 						{...props}
 						bind:value={$formData.description}
@@ -418,8 +389,6 @@
 			<Form.FieldErrors />
 		</Form.Field>
 
-		<!-- Whose time it belongs to. Paired work rides its commitment's week, and
-		     `during` work rides its hours too; personal is the default. -->
 		{#if showPairing}
 			<div class="space-y-3">
 				<Form.Field {form} name="commitment.id">

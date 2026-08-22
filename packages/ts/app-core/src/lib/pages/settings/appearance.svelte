@@ -58,11 +58,10 @@
 	// tile tracks the live theme instead of hard-coding one palette's ink.
 	const NEO_INK = 'color-mix(in oklab, var(--foreground) 88%, var(--background))';
 
-	// Style previews draw themselves from the LIVE theme's own tokens, so each
-	// tile shows what that style would look like on whatever palette is active
-	// right now — the whole point of splitting the axes. Written inline rather
-	// than with utility classes because the tile must show the style it names,
-	// not the style currently applied to the page around it.
+	// Drawn from the LIVE theme's tokens, so each tile shows its style on whatever
+	// palette is active — the point of splitting the axes. Inline rather than in
+	// utility classes, because a tile must show the style it NAMES and not the one
+	// applied to the page around it.
 	const styles: { id: Style; box: string; hint: string }[] = [
 		{
 			id: 'default',
@@ -117,22 +116,20 @@
 		{ id: '12h', eg: '2:30 PM' }
 	];
 
-	// Simple first: it's the default, and reading the calm option first is the
-	// point of it. Switching costs nothing — the board arrangement is kept either
-	// way, so Advanced comes back exactly as it was left.
+	// Simple first: it is the default, and reading the calm option first is the
+	// point of it.
 	const todayViews: { id: TodayView; hint: string }[] = [
 		{ id: 'simple', hint: 'Just your day, on a timeline' },
 		{ id: 'advanced', hint: 'Widgets you arrange yourself' }
 	];
 
-	// ── Background ────────────────────────────────────────────────────────────
-	// The app behind this page IS the preview: every slider writes straight to
-	// the prefs store, and the backdrop behind the settings re-renders live.
+	// The app behind this page IS the preview: every slider writes straight to the
+	// prefs store, and the backdrop re-renders live.
 	const background = $derived(prefs.current.background);
 	const transitions: BackgroundTransition[] = ['fade', 'slide', 'zoom'];
 
-	// The same asset capability the Showcase picker runs on (list/upload/delete
-	// with cache coherence); the tree studio is never offered from here.
+	// The same asset capability the Showcase picker runs on; the tree studio is
+	// never offered from here.
 	const backgroundLibrary: WidgetLibrary = {
 		list: (kinds?: LibraryItemKind[]) => api.listLibraryItems(kinds),
 		uploadMedia: async (file, onProgress) => {
@@ -175,10 +172,10 @@
 		pickerOpen = false;
 	}
 
-	// Switching theme re-seeds the mask ONLY when it is still a shipped default
-	// (the user never tuned it) — Dawn's linen default over Dusk would fall to
-	// ~1.4:1 against the light foreground, and the AA guarantee only holds for
-	// the preset tuned to the active theme. A hand-tuned mask is theirs to keep.
+	// Re-seeded ONLY where the mask is still a shipped default: the AA guarantee
+	// holds only for the preset tuned to the active theme (Dawn's linen over Dusk
+	// falls to ~1.4:1 against the light foreground), and a hand-tuned mask is
+	// theirs to keep.
 	function pickTheme(id: Theme) {
 		prefs.set('theme', id);
 		const bg = prefs.current.background;
@@ -206,7 +203,6 @@
 </header>
 
 <div class="space-y-6">
-	<!-- Theme -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Theme</Label>
 		<div class="grid grid-cols-3 gap-3 sm:grid-cols-5">
@@ -248,7 +244,6 @@
 		</div>
 	</section>
 
-	<!-- Style — independent of theme: this is how surfaces are DRAWN, not their color -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<div class="space-y-0.5">
 			<Label class="text-sm font-medium">Style</Label>
@@ -272,8 +267,8 @@
 								: 'border-border group-hover:border-foreground/30 group-focus-visible:border-foreground/40'
 						)}
 					>
-						<!-- The tile inside is the actual preview; the frame around it is
-						     just the selection affordance, shared with the theme grid. -->
+						<!-- The tile inside is the preview; the frame around it is only the
+						     selection affordance, shared with the theme grid. -->
 						<span class="size-3/5 bg-card" style={s.box}></span>
 						{#if prefs.current.style === s.id}
 							<span
@@ -303,7 +298,6 @@
 		</div>
 	</section>
 
-	<!-- Accent -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Accent</Label>
 		<div class="flex flex-wrap gap-3">
@@ -315,12 +309,11 @@
 					title={ACCENT_LABELS[a.id]}
 					aria-label={ACCENT_LABELS[a.id]}
 					class={cn(
-						// Plain `border`, no color class: these swatches are hand-rolled, so
-						// the neobrutalist style has no data-slot to hook and they were the
-						// one edgeless thing on this page. Left uncolored so the base layer's
-						// `* { border-color: var(--border) }` supplies it — a hairline rim
-						// under the default style (matching the theme swatches' own border
-						// above) and the 2px ink edge under Neobrutalist, from one class.
+						// Plain `border` and no color class: these swatches are hand-rolled,
+						// so the neobrutalist style has no data-slot to hook. Left uncolored,
+						// the base layer's `* { border-color: var(--border) }` gives one class
+						// both a hairline rim under the default style and the 2px ink edge
+						// under Neobrutalist.
 						'flex size-9 items-center justify-center rounded-full border ring-offset-2 ring-offset-background transition focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
 						prefs.current.accent === a.id ? 'ring-2 ring-foreground' : 'hover:scale-110'
 					)}
@@ -334,7 +327,6 @@
 		</div>
 	</section>
 
-	<!-- Background -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<div class="flex items-center justify-between gap-4">
 			<div class="space-y-0.5">
@@ -498,7 +490,6 @@
 		{/if}
 	</section>
 
-	<!-- App font -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Typeface</Label>
 		<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -508,10 +499,9 @@
 					onclick={() => prefs.set('appFont', f.id)}
 					aria-pressed={prefs.current.appFont === f.id}
 					class={cn(
-						// rounded-xl, not -lg: these are option CARDS, not controls, and the
-						// radius tier is what tells the neobrutalist style which is which
-						// (see DESIGN.md). At -lg they were the one card-shaped surface on
-						// this page left with a flat, even edge.
+						// rounded-xl, not -lg: these are option CARDS and not controls, and
+						// the radius tier is what tells the neobrutalist style which is
+						// which (DESIGN.md).
 						'flex min-h-24 flex-col justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition',
 						prefs.current.appFont === f.id
 							? 'border-primary bg-primary/5'
@@ -528,7 +518,6 @@
 		</div>
 	</section>
 
-	<!-- Bionic reading -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<div class="flex items-center justify-between gap-4">
 			<div class="space-y-0.5">
@@ -553,7 +542,6 @@
 		</p>
 	</section>
 
-	<!-- Today's layout -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<div class="space-y-1">
 			<Label class="text-sm font-medium">Today screen</Label>
@@ -591,7 +579,6 @@
 		</div>
 	</section>
 
-	<!-- Clock format -->
 	<section class="space-y-3 rounded-xl border p-4">
 		<Label class="text-sm font-medium">Clock</Label>
 		<div class="grid grid-cols-2 gap-3 sm:max-w-xs">

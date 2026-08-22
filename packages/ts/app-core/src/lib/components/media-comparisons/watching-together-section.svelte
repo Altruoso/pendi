@@ -1,18 +1,12 @@
 <script lang="ts">
-	// The titles you're watching alongside one friend, or inside one circle — the
-	// body of a section whose heading each host page writes in its own grammar,
-	// so this component never imposes typography on a page it is a guest on.
+	// The titles you're watching alongside one friend, or inside one circle. The
+	// heading belongs to the host page, in its own grammar, so this component never
+	// imposes typography on a page it is a guest on.
 	//
-	// It renders the cards and the one way in. When there are none it is just the
-	// invitation: no empty toolbar, no "0 titles".
-	//
-	// A WATCHER's offer to put their copy in belongs on the CARD, not here. This
-	// component holds N comparisons; the offer acts on exactly one, so at this
-	// level it could only be a second picker asking which — or one button per
-	// comparison, detached from the title it names. A list-level line also has no
-	// subject and so no way to stay neutral: with nothing to point at, "you could
-	// put yours in" can only be addressed at the person, which is the nag this
-	// feature refuses to be.
+	// A WATCHER's offer to put their copy in belongs on the CARD, not here: the
+	// offer acts on exactly ONE comparison, and a list-level line has no subject to
+	// point at, so it could only be addressed at the person — the nag this feature
+	// refuses to be.
 	import { onMount } from 'svelte';
 	import type { ComparisonScope } from '@pendi/types';
 	import { Button } from '@pendi/ui/button';
@@ -36,8 +30,8 @@
 		currentUserId: string;
 	} = $props();
 
-	// Idempotent: opens the live wiring, so a card follows anybody marking an
-	// episode on a title it holds instead of waiting for the next mount.
+	// Idempotent: opens the live wiring, so a card follows anybody marking an episode
+	// on a title it holds rather than waiting for the next mount.
 	onMount(() => mediaComparisons.start());
 
 	const all = $derived(mediaComparisons.list());
@@ -60,9 +54,8 @@
 			<MediaComparisonCard comparison={c} {currentUserId} />
 		{/each}
 		{#if !mine.length}
-			<!-- Arrangement words, not role words. "Follow along" is this feature's
-			     name for the ONE-WAY arrangement, so using it for the ordinary mutual
-			     one made the same phrase mean both things two lines apart. -->
+			<!-- Arrangement words, not role words: "follow along" is this feature's name
+			     for the ONE-WAY arrangement and cannot also describe the mutual one. -->
 			<p class="text-xs text-muted-foreground">
 				{scope === 'friend'
 					? `A show or a book you're both somewhere in — see how far the other has got, without spoiling it.`

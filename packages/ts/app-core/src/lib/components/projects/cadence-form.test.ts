@@ -79,7 +79,6 @@ describe('cadenceIssues', () => {
 		expect(cadenceIssues(fields({ shape: 'interval' }))).toEqual([]);
 	});
 
-	// ── The holes the hand-rolled guard left open ────────────────────────────
 	it('refuses a negative interval, which `!everyNDays` waved through', () => {
 		expect(paths(fields({ shape: 'interval', everyNDays: -3 }))).toEqual(['everyNDays']);
 	});
@@ -101,8 +100,7 @@ describe('cadenceIssues', () => {
 	});
 
 	it('refuses a zero period, and says the volume no longer fits it either', () => {
-		// Both are true at once and both are shown: a period of nothing is out of
-		// bounds AND holds none of the 120 minutes still sitting in the other field.
+		// Both are true at once and both are shown.
 		expect(paths(fields({ shape: 'volume', periodDays: 0 }))).toEqual([
 			'periodDays',
 			'minutesPerPeriod'
@@ -124,7 +122,6 @@ describe('cadenceIssues', () => {
 		expect(paths(fields({ shape: 'weekdays', days: ['FUNDAY'] }))).toEqual(['days']);
 	});
 
-	// ── The rule that was duplicated, now read from the schema ───────────────
 	it("says a volume that does not fit its period, in the schema's own words", () => {
 		const d = fields({ shape: 'volume', minutesPerPeriod: 20_000, periodDays: 1 });
 		expect(messageAt(d, 'minutesPerPeriod')).toBe('That is more time than the period holds.');
@@ -136,21 +133,17 @@ describe('cadenceIssues', () => {
 		).toEqual([]);
 	});
 
-	// ── Only the arm on screen is judged ─────────────────────────────────────
 	it('ignores a bad value belonging to an arm the person is not filling in', () => {
-		// Typed under "every so many days", then switched to the volume form: the
-		// number is off screen, so refusing the submit over it would be a dead
+		// The number is off screen, so refusing the submit over it would be a dead
 		// button with its complaint two arms away.
 		expect(cadenceIssues(fields({ shape: 'volume', everyNDays: -3, days: [] }))).toEqual([]);
 	});
 
-	// ── The length ceiling the input used to hide ────────────────────────────
 	it('refuses a title past the ceiling, against the title field itself', () => {
-		// The input carries no `maxlength` any more, so the 161st character reaches
-		// the schema instead of vanishing as it is typed (and a long paste arrives
-		// whole rather than being silently cut). This is what has to catch it — and
-		// catch it AT `title`, because the `Form.FieldErrors` under that input is
-		// the only thing between a long paste and a submit that does nothing.
+		// The input carries no `maxlength`, so the 161st character reaches the schema
+		// instead of vanishing as it is typed. It has to be caught AT `title`: the
+		// `Form.FieldErrors` under that input is the only thing between a long paste
+		// and a submit that does nothing.
 		expect(paths(fields({ title: 'a'.repeat(161) }))).toEqual(['title']);
 		expect(cadenceIssues(fields({ title: 'a'.repeat(160) }))).toEqual([]);
 		// And judged on the TRIMMED title, because that is the one being sent: a
@@ -158,7 +151,6 @@ describe('cadenceIssues', () => {
 		expect(cadenceIssues(fields({ title: `${'a'.repeat(160)}    ` }))).toEqual([]);
 	});
 
-	// ── Copy for the refusals zod words as a parser ──────────────────────────
 	it('asks for a name rather than counting characters', () => {
 		expect(messageAt(fields({ title: '   ' }), 'title')).toBe('Give it a name.');
 	});
@@ -175,18 +167,10 @@ describe('cadenceIssues', () => {
 		);
 	});
 
-	// ── The five refusals that used to answer as a parser ────────────────────
-	//
-	// Every one of these is reachable by typing — the recurrence fields are plain
-	// number inputs with no clamp, and the title input carries no `maxlength` —
-	// so "Too big: expected number to be <=175200" was a sentence a person could
-	// actually meet here. This file used to say so in a comment above `COPY` and
-	// argue that the five should move together rather than one at a time. They
-	// did: the wording lives in `@pendi/types`' `form-voice.ts`, beside the rules,
-	// and `say()` reaches it for every form rather than only this one.
-	//
-	// The figures are read off the wire schema at every edge, so a bound that
-	// moves fails here rather than leaving prose that quietly lies.
+	// Every one of these is reachable by typing: the recurrence fields are plain
+	// number inputs with no clamp and the title input carries no `maxlength`. The
+	// figures are read off the wire schema at every edge, so a bound that moves
+	// fails here rather than leaving prose that quietly lies.
 	describe("the recurrence bounds, in Pendi's words", () => {
 		const STOCK_ZOD = /^Too (big|small)\b|^Invalid input\b/i;
 
@@ -279,11 +263,9 @@ describe('cadenceIssues', () => {
 		}
 
 		it('says a title past its ceiling in the same words every long name gets', () => {
-			// The fifth of the five. The 160 is not written here — it comes off the
-			// request rather than out of this file — but the sentence IS, rather than
-			// being built with `tooLong`: asserting the shared helper against itself
-			// would move both sides together, and a change to it would leave this
-			// green while the form said something else.
+			// The ceiling comes off the request, but the sentence is spelled out
+			// rather than built with `tooLong`: asserting the shared helper against
+			// itself would move both sides together.
 			const max = CreateProjectCadenceRequest.shape.title.maxLength ?? 0;
 			expect(max).toBeGreaterThan(0);
 			const said = messageAt(fields({ title: 'a'.repeat(max + 1) }), 'title');
@@ -296,8 +278,7 @@ describe('cadenceIssues', () => {
 
 		it('leaves the sentences this form owns where they are', () => {
 			// An EMPTY field is not a bound — it is a question this form is asking,
-			// in words that suit the thing being named. The house map has nothing to
-			// say about it and must not start.
+			// so the house map has nothing to say about it and must not start.
 			expect(messageAt(fields({ title: '   ' }), 'title')).toBe('Give it a name.');
 			expect(messageAt(fields({ shape: 'weekdays', days: [] }), 'days')).toBe(
 				'Pick at least one day.'
@@ -305,7 +286,6 @@ describe('cadenceIssues', () => {
 		});
 	});
 
-	// ── The window, which the schema cannot hold ─────────────────────────────
 	it('refuses a stop before the start', () => {
 		const d = fields({ from: '2026-08-10', to: '2026-08-01' });
 		expect(messageAt(d, 'to')).toBe('The stop date comes before the start.');

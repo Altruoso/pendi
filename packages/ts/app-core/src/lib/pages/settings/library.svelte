@@ -1,10 +1,7 @@
 <script lang="ts">
 	// Settings › Library — the shared upload/management panel for custom emoji,
-	// stickers, and saved gifs. An emoji and a sticker are the same asset (one
-	// upload, a kind that's only a size hint); the file is transcoded to WebP
-	// server-side. Keywords power the `:`-autocomplete in chat. Follows the
-	// project rule: superforms + shadcn Form for the metadata; the file + its
-	// presigned upload are handled imperatively alongside.
+	// stickers, and saved gifs. An emoji and a sticker are the SAME asset: one
+	// upload, and a kind that is only a size hint.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -36,10 +33,9 @@
 		isLibraryMediaAccepted
 	} from '$lib/message-attachments.js';
 
-	// On-device (native, no account/server) only the locally-persisted kinds
-	// exist — the local API stores trees + Showcase media inline and rejects the
-	// chat/server-bound emoji/sticker/gif kinds. So on-device we request just
-	// those kinds and hide the emoji/sticker/gif upload + sections entirely.
+	// On-device the local API stores trees + Showcase media inline and REJECTS the
+	// server-bound emoji/sticker/gif kinds, so those are neither requested nor
+	// offered there.
 	const onDevice = runtime.mode() === 'on-device';
 
 	const KINDS = [
@@ -92,11 +88,10 @@
 				$formData.keywords = [];
 				void emojiCatalog.refreshSelf();
 			} catch (e) {
-				// `errorMessage` rather than `e.message`: the upload's own refusals are
-				// the useful ones ("That shortcode is already taken", "File is too
-				// large") and they still show, but they used to arrive wrapped in the
-				// wire line, and this slot is inline — whatever lands here SITS under
-				// the form until the next attempt rather than passing like a toast.
+				// The upload's own refusals ("That shortcode is already taken") are the
+				// useful ones and still show. This slot is INLINE, so whatever lands
+				// here sits under the form until the next attempt rather than passing
+				// like a toast — which is why no wire line may reach it.
 				error = errorMessage(e, LIBRARY_ERROR.addItem);
 			} finally {
 				uploading = false;
@@ -125,17 +120,15 @@
 	const treeItems = $derived(items.filter((i) => i.kind === 'tree'));
 
 	onMount(async () => {
-		// Returning from the Tree Studio? Finish the save before listing. A handoff
-		// grown FOR the phone (the mobile web handoff's app=1 studio session) must
-		// not end here: route home, where Today offers the "Return to Pendi" card.
+		// Returning from the Tree Studio: finish the save before listing. A handoff
+		// grown FOR the phone must not end here — route home, where Today offers the
+		// "Return to Pendi" card.
 		const saved = await consumePendingTree().catch(() => null);
 		if (saved?.origin === 'app') {
 			offerTreeReturn(saved.item.id);
 			void goto(resolve('/'));
 		}
 		try {
-			// On-device: ask only for the kinds the local store keeps (trees +
-			// Showcase media) so we never hit the server-only path. Hosted: all kinds.
 			items = onDevice
 				? await api.listLibraryItems(['tree', 'media'])
 				: await api.listLibraryItems();
@@ -168,11 +161,10 @@
 		file = null;
 	}
 
-	// Export a library asset to a real file. A `tree` becomes a standard multi-stage
-	// .glb (decode the baked bundle, then GLTF-export via @pendi/florasynth, lazy so
-	// THREE stays off the main bundle); everything else downloads its stored bytes.
-	// The bytes come through runtime.assetBytes so the native shell's transport (not
-	// the CORS-bound WebView fetch) reads cross-origin objects.
+	// A `tree` becomes a standard multi-stage .glb; everything else downloads its
+	// stored bytes. `@pendi/florasynth` is imported lazily so THREE stays off the
+	// main bundle, and the bytes come through `runtime.assetBytes` because the
+	// native shell's WebView fetch is CORS-bound and cannot read the objects.
 	let exporting = $state<string | null>(null);
 	async function exportItem(item: LibraryItem) {
 		exporting = item.id;
@@ -210,8 +202,8 @@
 	async function remove(item: LibraryItem) {
 		const prev = items;
 		items = items.filter((i) => i.id !== item.id);
-		// Drop any cached Showcase resolution so a widget showing it flips to its
-		// "gone" placeholder instead of a dead presigned url (harmless otherwise).
+		// So a widget showing it flips to its "gone" placeholder rather than to a
+		// dead presigned url.
 		mediaLibrary.invalidate(item.id);
 		try {
 			await api.deleteLibraryItem(item.id);
@@ -221,8 +213,7 @@
 		}
 	}
 
-	// Showcase media (full-fidelity images + video for the home widget) — its own
-	// upload path: no shortcode, stored as-is (no transcode), 25 MB cap.
+	// Showcase media has its own upload path: no shortcode, no transcode, 25 MB.
 	async function onMediaFile(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const f = input.files?.[0];
@@ -268,7 +259,6 @@
 		</p>
 	</div>
 {:else}
-	<!-- Upload form (emoji/sticker/gif) — chat assets, hosted only -->
 	{#if !onDevice}
 		<form method="POST" use:enhance class="mb-8 space-y-4 rounded-xl border p-4">
 			<div class="flex items-start gap-4">
@@ -292,8 +282,7 @@
 				</label>
 
 				<div class="min-w-0 flex-1 space-y-3">
-					<!-- Kind toggle (emoji = small sticker, sticker = large emoji).
-					     Wraps on narrow phones so GIF never spills past the card edge. -->
+					<!-- Wraps on narrow phones so GIF never spills past the card edge. -->
 					<div class="flex flex-wrap gap-1.5">
 						{#each KINDS as k (k.value)}
 							<button
@@ -392,7 +381,6 @@
 	{/snippet}
 
 	{#if loading}
-		<!-- Skeletons shaped like the settled sections: a row list, then tile grids. -->
 		<div class="space-y-8" aria-busy="true">
 			{#if !onDevice}
 				<section class="space-y-3">
@@ -415,7 +403,7 @@
 		</div>
 	{:else}
 		<div class="space-y-8">
-			<!-- Emoji, stickers & gifs — chat assets, hosted only -->
+			<!-- Chat assets, hosted only. -->
 			{#if !onDevice}
 				{#if emojiItems.length}
 					<section class="space-y-3">
@@ -489,7 +477,6 @@
 				{/if}
 			{/if}
 
-			<!-- Showcase media (full-fidelity images + video for the home widget) -->
 			<section class="space-y-3">
 				<div class="space-y-1">
 					<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
@@ -550,7 +537,6 @@
 				</div>
 			</section>
 
-			<!-- Trees (3D trees you grow in the Tree Studio for the home widget) -->
 			<section class="space-y-3">
 				<div class="space-y-1">
 					<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Trees</h2>

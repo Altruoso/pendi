@@ -1,9 +1,8 @@
 <script lang="ts">
-	// TipTap-backed chat input: Markdown editing (bold/italic/code/links via
-	// StarterKit input rules), inline custom emoji/sticker nodes, and the
-	// `:`-autocomplete. Serializes to a Markdown string on send (the existing
-	// `Message.text` wire). The vanilla Editor is built in onMount so it never
-	// touches the DOM during SSR. Replaces the plain <Textarea> in the composer.
+	// TipTap-backed chat input: Markdown editing, inline custom emoji/sticker nodes,
+	// and the `:`-autocomplete. Serializes to a Markdown string on send (the
+	// `Message.text` wire). The Editor is built in onMount so it never touches the
+	// DOM during SSR.
 	import { onMount, onDestroy } from 'svelte';
 	import { Editor } from '@tiptap/core';
 	import StarterKit from '@tiptap/starter-kit';
@@ -46,9 +45,9 @@
 	export function insertEmoji(entry: EmojiInsert): void {
 		if (!editor) return;
 		const { from } = editor.state.selection;
-		// If the user is mid-typing a `:partial` / `::partial` right before the
-		// caret (e.g. they reached for the picker instead of the autocomplete),
-		// replace it so no leftover `:prayge` text remains. `::` forces sticker.
+		// A `:partial` right before the caret — they reached for the picker instead
+		// of the autocomplete — is replaced, so no leftover text remains. `::`
+		// forces sticker.
 		const blockStart = editor.state.doc.resolve(from).start();
 		const before = editor.state.doc.textBetween(blockStart, from, '\n', '');
 		const m = /(:{1,2})([a-z0-9_+-]*)$/i.exec(before);

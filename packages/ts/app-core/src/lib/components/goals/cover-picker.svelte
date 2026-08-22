@@ -1,8 +1,8 @@
 <script lang="ts" module>
 	import type { LibraryItem } from '@pendi/types';
 
-	/** What the user chose. Uploads resolve to a `library` choice: the file
-	 *  lands in their library first, then the item is handed back to link. */
+	/** What the user chose. An upload resolves to a `library` choice: the file lands
+	 *  in their library first, then the item is handed back to link. */
 	export type CoverSelection =
 		| { source: 'provider'; url: string }
 		| { source: 'library'; item: LibraryItem };
@@ -18,10 +18,8 @@
 	import { Upload } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 
-	// The one cover-choosing surface (watchlist dialog + pursuit editor):
-	// alternatives from the content's own source, the user's image library,
-	// and an upload door that lands in the library and links from there.
-	// Sections render only when they have something to offer - no empty chrome.
+	// The one cover-choosing surface, shared by the watchlist dialog and the pursuit
+	// editor. A section renders only when it has something to offer.
 	let {
 		open = $bindable(false),
 		currentUrl = null,
@@ -30,15 +28,13 @@
 		onPick
 	}: {
 		open?: boolean;
-		/** The art currently showing (rings the matching source option). */
 		currentUrl?: string | null;
-		/** The currently linked library item, if any (rings it in the grid). */
 		currentItemId?: string | null;
-		/** Source-alternatives loader; null when there is no source to ask
-		 *  (a standalone pursuit, a not-yet-created one). */
+		/** `null` when there is no source to ask — a standalone pursuit, or one not yet
+		 *  created. */
 		loadOptions?: (() => Promise<string[]>) | null;
-		/** Commits the choice. Resolve closes the picker; a throw keeps it
-		 *  open so the user can try again. */
+		/** Commits the choice. A resolve closes the picker; a THROW keeps it open so the
+		 *  user can try again. */
 		onPick: (choice: CoverSelection) => Promise<void>;
 	} = $props();
 
@@ -47,16 +43,15 @@
 	let busy = $state(false);
 	let fileInput = $state<HTMLInputElement | null>(null);
 
-	// The ring compares images, not urls: the same poster arrives at
-	// different CDN sizes (row art vs option grid), so strict equality would
-	// never match. First match only - size variants share an image key.
+	// The ring compares IMAGES, not urls: the same poster arrives at different CDN
+	// sizes, so strict equality would never match. First match only, since size
+	// variants share an image key.
 	const ringedSourceIndex = $derived.by(() => {
 		if (currentItemId || !currentUrl || !options?.length) return -1;
 		const cur = coverImageKey(currentUrl);
 		return options.findIndex((o) => coverImageKey(o) === cur);
 	});
 
-	// (Re)load both sections each time the picker opens.
 	$effect(() => {
 		if (!open) return;
 		options = loadOptions ? null : [];
@@ -100,8 +95,8 @@
 			return;
 		}
 		busy = true;
-		// The upload is the user's asset first: it joins their library, then
-		// the fresh item is linked as the cover.
+		// The upload is the user's asset first: it joins their library, and only then is
+		// the fresh item linked as a cover.
 		let item: LibraryItem;
 		try {
 			item = await api.saveMedia({
@@ -113,8 +108,8 @@
 			busy = false;
 			return;
 		}
-		// Show the new item in the grid right away (link success or not), so a
-		// retry is a tap on it - never a duplicate upload.
+		// In the grid right away whether or not the link landed, so a retry is a tap on
+		// it rather than a second upload.
 		libraryItems = [item, ...(libraryItems ?? []).filter((i) => i.id !== item.id)];
 		try {
 			await onPick({ source: 'library', item });
@@ -164,7 +159,6 @@
 >
 	<div class="space-y-5">
 		{#if loadOptions && options === null}
-			<!-- Skeleton shaped like the option row while the source answers. -->
 			<div class="space-y-2">
 				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 					From the source

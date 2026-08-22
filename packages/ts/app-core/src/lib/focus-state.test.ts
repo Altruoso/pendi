@@ -3,19 +3,14 @@ import type { LiveFocusSession } from '@pendi/types';
 
 /**
  * The live-timer store, at the seams where a cached row meets a server that has
- * moved on without it.
+ * moved on without it. `focus-transitions.test.ts` covers what an action MEANS;
+ * this covers whether the store ends up drawing the truth.
  *
- * `focus-transitions.test.ts` covers what an action MEANS; this file covers
- * whether the store ends up drawing the truth — which is the half that used to
- * be impossible, because the timer was a countdown inside one component and
- * there was no other truth to be wrong about.
- *
- * Two accommodations, both stated rather than hidden (the `todos-data.test.ts`
- * pattern). `vitest.config.ts` is deliberately plugin-free — no `$app`, no
- * component mounting — so `$state` is stubbed to the identity before the module
- * loads and the singleton modules it pulls in are mocked. That leaves a plain
- * class whose fields are plain values, which is exactly the subject. Fake timers
- * drive both the 1-second derivation clock and the promise flushing.
+ * Two accommodations, stated rather than hidden (the `todos-data.test.ts`
+ * pattern). `vitest.config.ts` is deliberately plugin-free, so `$state` is
+ * stubbed to the identity before the module loads and its singletons are mocked
+ * — leaving a plain class whose fields are plain values, which is the subject.
+ * Fake timers drive the 1-second derivation clock and the promise flushing both.
  */
 const h = vi.hoisted(() => {
 	(globalThis as Record<string, unknown>).$state = <T>(v: T): T => v;
@@ -32,15 +27,11 @@ const h = vi.hoisted(() => {
 });
 
 /**
- * Both error classes are declared HERE and injected through the mocks.
- *
- * That is not tidiness, it is the only thing that works: each test re-imports
- * the store through `vi.resetModules()`, which hands it a fresh copy of every
- * module it depends on — including a fresh `PendiApiError` class object. An
- * error built from a top-level import would fail `instanceof` against the class
- * the store actually holds, and every 409 branch would silently take the
- * "unexplained failure" path while the test looked like it was exercising the
- * conflict. Pinning the classes here keeps one identity on both sides.
+ * Both error classes are declared HERE and injected through the mocks, because
+ * `vi.resetModules()` hands each re-imported store a FRESH `PendiApiError` class
+ * object. An error built from a top-level import fails `instanceof` against the
+ * one the store holds, so every 409 branch silently takes the "unexplained
+ * failure" path while the test looks like it is exercising the conflict.
  */
 class ServerRequiredError extends Error {
 	constructor(feature: string) {
@@ -118,8 +109,8 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	vi.setSystemTime(T0);
 	// Implementations, not just call logs: `clearAllMocks` leaves a previous
-	// test's `mockResolvedValue` in place, which is how "abandon records nothing"
-	// once passed a recorded session back.
+	// test's `mockResolvedValue` in place, and "abandon records nothing" passes
+	// against a leftover recorded session.
 	h.getLiveFocus.mockResolvedValue(null);
 	h.stopFocus.mockResolvedValue({});
 	h.recordFocus.mockResolvedValue({});
@@ -183,8 +174,7 @@ describe('derived display', () => {
 		void store.session;
 		await settle();
 
-		// Nothing was watched for half an hour (a closed laptop); the row is simply
-		// read forward when the clock next moves.
+		// A closed laptop: the row is read forward when the clock next moves.
 		await vi.advanceTimersByTimeAsync(27 * MIN);
 		expect(store.phase).toBe('break');
 		expect(store.completedIntervals).toBe(1);
@@ -345,8 +335,8 @@ describe('losing a race', () => {
 		const pausing = store.pause();
 		const resuming = store.resume();
 
-		// The resume is answered first, then the pause — the reply order the
-		// network is free to choose and the press order the person did not.
+		// The reply order the network is free to choose, against the press order
+		// the person did not.
 		releaseResume(backAgain);
 		await settle();
 		releasePause(held);

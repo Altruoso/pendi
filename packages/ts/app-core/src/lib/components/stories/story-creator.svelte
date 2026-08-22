@@ -34,10 +34,9 @@
 	// The count is noise on a two-word caption and reassurance on a long one, so
 	// it arrives with the ceiling in sight rather than sitting there all along.
 	const showCount = $derived(len > STORY_CAPTION_MAX - 40);
-	// The caption is checked HERE rather than left to the server, because the
-	// server only sees it after the media has finished uploading — a 50 MB video
-	// spent on a refusal that arrives as a serialized validation array, which is
-	// no reason at all by the time it reaches a person.
+	// Checked HERE rather than left to the server, which only sees the caption
+	// after the media has finished uploading — a 50 MB video spent on a refusal
+	// that arrives as a serialized validation array.
 	const canPost = $derived(
 		!!file &&
 			!posting &&
@@ -96,14 +95,10 @@
 			{/if}
 		</div>
 
-		<!-- No `maxlength`: it would keep whatever prefix of a pasted caption fits
-		     and drop the rest, silently, with nothing on screen and nothing
-		     announced. The count appears as the ceiling comes into view and the
-		     sentence once it's passed, so the words stay whole and the PERSON picks
-		     which of them to cut.
-
-		     The status line is always in the DOM, empty until it has something to
-		     say: a live region added at the moment its text arrives is announced by
+		<!-- No `maxlength`: it would keep whatever prefix of a pasted caption fits and
+		     drop the rest silently, so the PERSON picks which words to cut instead.
+		     The status line is always in the DOM, empty until it has something to say:
+		     a live region added at the moment its text arrives is announced by
 		     nothing. -->
 		<div>
 			<Textarea

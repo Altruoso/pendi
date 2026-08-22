@@ -18,11 +18,10 @@
 	import ExamPlanDialog from './exam-plan-dialog.svelte';
 	import { formatClock } from '$lib/time-format.js';
 
-	// Exams are OBLIGATION PURSUITS — owed to self, parents, or career, never
-	// hobbies (Sheldon & Elliot 1999's self-concordance axis; docs/GOALS.md).
-	// Picking one creates the pursuit plus a standing practice block pinned to
-	// the exam's usual sitting time (train at the hour you must perform), with
-	// prep minutes counted under the obligations ceiling — never as leisure.
+	// Exams are OBLIGATION pursuits, never hobbies — docs/GOALS.md has the
+	// self-concordance argument. Picking one creates the pursuit plus a standing
+	// practice block pinned to the exam's usual sitting time, counted under the
+	// obligations ceiling and never as leisure.
 	let {
 		profile,
 		pursuits,
@@ -97,8 +96,6 @@
 	}
 	onMount(load);
 
-	// AI created/confirmed an exam plan → refetch (the pursuits shelf refetches
-	// separately, via the page's life-signal watcher).
 	let seenSignal = lifeSignal.version;
 	$effect(() => {
 		const v = lifeSignal.version;
@@ -107,9 +104,8 @@
 		if (lifeSignal.kinds.includes('exam')) void load();
 	});
 
-	// A chat "Edit in form" hand-off for an exam plan: open its edit dialog
-	// prefilled, matched by id then label. Waits for `loaded` so an intent
-	// filed before the fetch still lands.
+	// A chat "Edit in form" hand-off, matched by id then label. Waits for `loaded`,
+	// so an intent filed before the fetch still lands.
 	$effect(() => {
 		if (!lifeIntent.current || !loaded) return;
 		const req = consumeLifeIntent('exam');
@@ -120,7 +116,7 @@
 		if (target) openEdit(target);
 	});
 
-	// ── The manual form is the door; presets and AI only feed it ─────────────
+	// The manual form is the door; presets and AI only feed it.
 	let formOpen = $state(false);
 	let formPreset = $state<GoalPreset | null>(null);
 	let formPlan = $state<ExamPlan | null>(null);
@@ -140,12 +136,10 @@
 	}
 	let busy = $state(false);
 
-	// ── Confirm-slot modal (admit cards out → real sitting time) ─────────────
 	// `confirmPlan` drops to null the moment the modal reports closed, but the
-	// surface stays mounted for its whole exit animation, and ResponsiveModal owns
-	// the title so it must resolve while closed. Hold the last plan for both: the
-	// bottom sheet keeps its shape all the way off screen, and a reopen overwrites
-	// this before the browser paints, so no stale title ever shows.
+	// surface stays mounted for its whole exit animation and its title must still
+	// resolve. Holding the last plan keeps the sheet's shape all the way off screen;
+	// a reopen overwrites this before the browser paints.
 	let confirmPlan = $state<ExamPlan | null>(null);
 	let confirmShown = $state<ExamPlan | null>(null);
 	$effect(() => {
@@ -157,7 +151,6 @@
 	let confirmDate = $state('');
 	let confirmSlot = $state('');
 
-	// ── Remove dialog (tears down the pursuit + its standing blocks too) ─────
 	let removePlan = $state<ExamPlan | null>(null);
 	let removing = $state(false);
 
@@ -204,7 +197,6 @@
 		>
 			{#snippet actions()}
 				<div class="flex items-center gap-1.5">
-					<!-- AI is the optional fast path; the form is the door. -->
 					<Button
 						variant="ghost"
 						size="sm"
@@ -305,9 +297,6 @@
 	onSaved={onFormSaved}
 />
 
-<!-- Confirm-slot modal: lock practice to the real sitting time. An input surface
-     — a date and a slot — so it gets the platform-aware shell, not a bare
-     Dialog (AI.md). -->
 <ResponsiveModal
 	open={confirmPlan !== null}
 	onOpenChange={(v) => !v && (confirmPlan = null)}
@@ -350,9 +339,8 @@
 	{/if}
 </ResponsiveModal>
 
-<!-- Remove dialog: an exam is removable, and removing it cleans up everything
-     it created — the obligation pursuit and its standing practice/coaching
-     blocks — so nothing is left orphaned on the timeline. -->
+<!-- Removing an exam tears down everything it created — the pursuit and its
+     standing practice and coaching blocks — so nothing is orphaned. -->
 <Dialog.Root open={removePlan !== null} onOpenChange={(v) => !v && (removePlan = null)}>
 	<Dialog.Content class="sm:max-w-md">
 		{#if removePlan}

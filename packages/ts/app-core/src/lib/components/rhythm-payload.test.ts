@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { zod4 } from 'sveltekit-superforms/adapters';
-// Parsed with the real request schemas rather than eyeballed: what these
-// builders hand the client has to be something the API accepts, and the requests
-// are the only authority on that.
+// Parsed with the real request schemas rather than eyeballed: they are the only
+// authority on what the API accepts.
 import { CreateRhythmRequest, UpdateRhythmRequest, type Rhythm } from '@pendi/types';
 import { rhythmCreatePayload, rhythmFormSeed, rhythmUpdatePayload } from './rhythm-payload.js';
 
@@ -29,13 +28,10 @@ const SAVED: Rhythm = {
 const untouched = (): CreateRhythmRequest => rhythmFormSeed(SAVED, null);
 
 describe('the seeding, which is what makes an empty box mean anything', () => {
-	/**
-	 * The trap, stated as the fact it is. `sveltekit-superforms` defaults every
-	 * NULLABLE field to `null`, so a form built on the UPDATE request would open
-	 * holding three clears and submit them for a rhythm nobody edited — including
-	 * a `cadenceDays: null` that silently hands the category default back to
-	 * somebody who had deliberately chosen their own gap.
-	 */
+	/** `sveltekit-superforms` defaults every NULLABLE field to `null`, so a form
+	 *  built on the UPDATE request would open holding three clears and submit them
+	 *  for a rhythm nobody edited — including a `cadenceDays: null` that hands the
+	 *  category default back to somebody who chose their own gap. */
 	it('is why the form is built on the create request, not the update one', () => {
 		const trap = zod4(UpdateRhythmRequest).defaults;
 		expect(trap.lastDoneAt).toBeNull();
@@ -56,14 +52,10 @@ describe('the seeding, which is what makes an empty box mean anything', () => {
 		});
 	});
 
-	/**
-	 * The whole seeding claim, through the shape superforms actually starts a form
-	 * on: `defaults(seed, adapter)` is the adapter's own defaults with the seed
-	 * laid over them. Modelled rather than called, because `sveltekit-superforms`'s
-	 * root entry pulls in a `.svelte` file this package's plugin-free vitest cannot
-	 * load; the adapter half is the real one, and it is the half that would carry a
-	 * null.
-	 */
+	/** The shape superforms actually starts a form on — its own defaults with the
+	 *  seed laid over them. Modelled rather than called, because superforms' root
+	 *  entry pulls in a `.svelte` file this package's vitest cannot load; the
+	 *  adapter half is real, and it is the half that would carry a null. */
 	it('submits no clear at all for a rhythm nobody edited', () => {
 		const opened: CreateRhythmRequest = {
 			...zod4(CreateRhythmRequest).defaults,
@@ -89,11 +81,10 @@ describe('the seeding, which is what makes an empty box mean anything', () => {
  * The three fields, each read through its own lens so the assertions stay typed
  * rather than indexing the patch by a string.
  *
- * `empty` is what the CONTROL actually produces. The DateField's clear button
- * sets `undefined` by its own documented contract; the Stepper keeps an optional
- * number genuinely blank as `undefined` (`allowEmpty`, never coerced to 0); an
- * emptied textarea holds `''`. All three used to travel as an absent key, which
- * a merge reads as "I didn't touch this".
+ * `empty` is what the CONTROL actually produces: the DateField's clear button
+ * sets `undefined` by its own documented contract, the Stepper keeps an optional
+ * number blank as `undefined` (`allowEmpty`, never coerced to 0), and an emptied
+ * textarea holds `''`.
  */
 const CLEARABLE: {
 	name: string;
@@ -132,8 +123,7 @@ const CLEARABLE: {
 describe('rhythmUpdatePayload — the three fields the editor lets you empty', () => {
 	it.each(CLEARABLE)('$name: untouched leaves it alone', (f) => {
 		// Restating the stored value IS leaving it alone under a merge, and it is
-		// what a seeded form has to hand: the box is not empty, so there is nothing
-		// to say beyond what is in it.
+		// what a seeded form has to hand.
 		expect(f.read(rhythmUpdatePayload(untouched()))).toBe(f.was);
 	});
 
@@ -150,12 +140,9 @@ describe('rhythmUpdatePayload — the three fields the editor lets you empty', (
 		expect(f.read(parsed)).toBeNull();
 	});
 
-	/**
-	 * The one whose absence is not nothing. An absent `cadenceDays` means "use the
-	 * gentle per-category default", so removing a number is the ONLY way back to
-	 * that default — and while the clear could not travel, the default was
-	 * unreachable for good once anybody had set a gap.
-	 */
+	/** The one whose absence is not nothing: an absent `cadenceDays` means "use the
+	 *  gentle per-category default", so removing a number is the ONLY way back to
+	 *  it once anybody has set a gap. */
 	it('hands the category default back when the ideal gap is emptied', () => {
 		expect(rhythmUpdatePayload({ ...untouched(), cadenceDays: undefined }).cadenceDays).toBeNull();
 	});
@@ -165,8 +152,6 @@ describe('rhythmUpdatePayload — the three fields the editor lets you empty', (
 	});
 
 	it('reads a textarea of nothing but spaces as emptied', () => {
-		// The box looks empty and the person means it. `''` and `'   '` are one
-		// gesture typed two ways.
 		expect(rhythmUpdatePayload({ ...untouched(), notes: '   ' }).notes).toBeNull();
 	});
 
@@ -204,8 +189,7 @@ describe('rhythmCreatePayload — a new rhythm has nothing to remove', () => {
 	});
 
 	it('does not store an empty note as a note', () => {
-		// A textarea typed in and emptied again holds `''`, and a note that exists
-		// and says nothing is not a note.
+		// A textarea typed in and emptied again holds `''`.
 		expect(rhythmCreatePayload({ ...fresh(), label: 'Desk', notes: '   ' }).notes).toBeUndefined();
 	});
 
@@ -248,11 +232,9 @@ describe('rhythmFormSeed', () => {
 	});
 });
 
-/**
- * The wiring, scanned rather than mounted — the `plate-section-unlink` idiom.
- * This package has no component harness, the call lives in an `onUpdate` inside
- * a `.svelte` file, and the way it regresses is somebody posting `f.data` again.
- */
+/** The wiring, scanned rather than mounted — the `plate-section-unlink` idiom.
+ *  This package has no component harness, the call lives in an `onUpdate` inside
+ *  a `.svelte` file, and it regresses by somebody posting `f.data` again. */
 describe('the editor posts the assembled payloads', () => {
 	const src = () => readFileSync('src/lib/components/rhythm-editor.svelte', 'utf8');
 

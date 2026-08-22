@@ -1,11 +1,8 @@
 <script lang="ts">
-	// THE article view for a feed item — a ResponsiveModal (centered Dialog on
-	// desktop, bottom Sheet on mobile/iOS) showing the article's own content + an
-	// explicit "Open original" action that opens the publisher's site, so every
-	// surface reads here first instead of jumping straight out. Used by the Reader
-	// tab, the "This day" digest tile, and the journal page alike: this is the one
-	// copy on purpose — the Reader used to keep its own, and it silently drifted
-	// out of sync (it never grew the hero image). Bound `item` drives open/close.
+	// THE article view for a feed item: the article's own content plus an explicit
+	// "Open original", so every surface reads here first instead of jumping straight
+	// out. The Reader tab, the "This day" digest tile and the journal page all share
+	// this one copy on purpose. Bound `item` drives open/close.
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
 	import { ExternalLink } from '@lucide/svelte';
@@ -16,8 +13,8 @@
 
 	let { item = $bindable(null) }: { item?: FeedItem | null } = $props();
 
-	// Server-side sanitizer already restricts iframe hosts to known players; the
-	// client pass re-checks everything else but lets those media tags through.
+	// The server-side sanitizer already restricts iframe hosts to known players, so
+	// the client pass re-checks everything else and lets those media tags through.
 	const clean = (html: string): string =>
 		DOMPurify.sanitize(html, {
 			ADD_TAGS: ['iframe', 'video', 'audio', 'source'],
@@ -34,8 +31,8 @@
 		return `${Math.round(h / 24)}d`;
 	};
 
-	// Two image URLs are "the same asset" when they share origin+path (ignoring resize
-	// query params) or just the filename (same image off a CDN).
+	// Two image URLs are "the same asset" when they share origin+path, ignoring
+	// resize query params, or just the filename — the same image off a CDN.
 	function sameImage(a: string, b: string): boolean {
 		if (!a || !b) return false;
 		if (a === b) return true;
@@ -51,13 +48,12 @@
 		}
 	}
 
-	/** Whether the article HTML already embeds the preview image (so the hero would
-	 *  duplicate it — common with WordPress feeds that put og:image first in body). */
+	/** Whether the article HTML already embeds the preview image, so the hero would
+	 *  duplicate it — common with WordPress feeds that put og:image first in body. */
 	function contentHasImage(html: string, imageUrl: string): boolean {
 		if (!imageUrl || typeof DOMParser === 'undefined') return false;
-		// DOMParser, not a detached div: parsing into an inert document inspects the
-		// markup without the browser fetching every image in the article just to
-		// answer "is the hero already in here?".
+		// DOMParser, not a detached div: an inert document is inspectable without the
+		// browser fetching every image in the article to answer one question.
 		const doc = new DOMParser().parseFromString(html, 'text/html');
 		return [...doc.querySelectorAll('img')].some((img) => {
 			if (sameImage(img.getAttribute('src') ?? '', imageUrl)) return true;
@@ -67,8 +63,6 @@
 	}
 
 	const html = $derived(item ? cleanForReading(item.content || item.summary) : '');
-	// Show the preview image as a hero ONLY when there's no video enclosure AND the
-	// article body doesn't already contain it (else it shows twice).
 	const showHero = $derived(
 		!!item && !item.videoUrl && !!item.imageUrl && !contentHasImage(html, item.imageUrl)
 	);
@@ -86,7 +80,6 @@
 >
 	{#if item}
 		{#if item.videoUrl}
-			<!-- Media enclosure per the RSS spec — podcast audio or a video file. -->
 			{#if item.videoType?.startsWith('audio/')}
 				<audio controls preload="metadata" src={item.videoUrl} class="w-full"></audio>
 			{:else}
@@ -94,9 +87,8 @@
 				<video controls preload="metadata" src={item.videoUrl} class="w-full rounded-lg"></video>
 			{/if}
 		{:else if showHero}
-			<!-- The item's preview image (media:thumbnail / og:image). Many feeds carry
-			     it only here, not in the content HTML — shown only when the body doesn't
-			     already embed it (else it would appear twice). -->
+			<!-- Many feeds carry the preview image only here and not in the content
+			     HTML, so it is shown only when the body does not already embed it. -->
 			<img
 				src={item.imageUrl}
 				alt=""

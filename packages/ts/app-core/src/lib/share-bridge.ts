@@ -1,19 +1,13 @@
 /**
- * Native OS share bridge — the neutral contract app-core code talks to, provided by
- * the MOBILE shell only (web/desktop leave it undefined). Two directions:
+ * The neutral share contract app-core talks to, provided by the MOBILE shell
+ * only. It runs both ways: OUT through the platform share sheet, and IN because
+ * Pendi is itself a share TARGET — the native layer queues what another app
+ * hands over, and `getPendingShares` / `readSharedItem` / `clearPendingShares`
+ * read, fetch and drain that queue. `onShare` is a best-effort foreground nudge;
+ * the reliable trigger is the `pendi://share` deep link.
  *
- * - OUT: `shareText` / `shareFile` open the platform share sheet so the user can hand
- *   a bit of text (e.g. a Pendi invite link) or a file to any contact/app. `shareText`
- *   backs the "Invite to Pendi" action; its presence doubles as the mobile-native
- *   signal for shared code (which otherwise can't tell it's on a phone).
- * - IN: Pendi is a share TARGET. When the user shares text/links/images/files INTO
- *   Pendi from another app, the native layer queues them; `getPendingShares` reads
- *   that queue (metadata only), `readSharedItem` pulls a blob's bytes lazily, and
- *   `clearPendingShares` drains it after a successful send. `onShare` is a best-effort
- *   foreground nudge — the reliable trigger is the `pendi://share` deep link.
- *
- * The IN methods are optional so the web shell can stay a no-op and `/share` renders
- * an unsupported/empty state there.
+ * The IN methods are optional so the web shell can stay a no-op and `/share`
+ * renders an unsupported state there.
  */
 
 export type SharedItemKind = 'text' | 'url' | 'image' | 'file';
@@ -40,17 +34,14 @@ export interface SharePayload {
 }
 
 export interface ShareBridge {
-	/** Share plain text via the OS share sheet (no contacts permission needed —
-	 *  the user picks the recipient/app in the system UI). */
+	/** No contacts permission needed: the user picks the recipient in the OS UI. */
 	shareText(text: string): Promise<void>;
-	/** Share a file by path/URL via the OS share sheet. */
 	shareFile?(url: string, opts?: { mimeType?: string; title?: string }): Promise<void>;
-	/** Items currently waiting to be shared INTO Pendi (metadata only, does not clear). */
+	/** Metadata only, and does not clear the queue. */
 	getPendingShares?(): Promise<SharePayload>;
 	/** Raw bytes of a pending image/file item, fetched lazily at send time. */
 	readSharedItem?(id: string): Promise<ArrayBuffer>;
-	/** Drain the pending queue + delete copied blobs (only after a successful send). */
+	/** Drains the queue and deletes the copied blobs — only after a successful send. */
 	clearPendingShares?(): Promise<void>;
-	/** Best-effort subscription for shares arriving while the app is foregrounded. */
 	onShare?(cb: (payload: SharePayload) => void): Promise<() => void>;
 }
