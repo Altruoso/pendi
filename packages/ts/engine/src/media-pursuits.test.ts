@@ -143,8 +143,8 @@ describe("derivedProgress", () => {
   });
 
   it("keeps the total OPEN for a serial whose run is still going", () => {
-    // The listed count of a still-airing show is what's out so far, not the
-    // ending: promoting it must not manufacture a finish line at the cour.
+    // The listed count of a still-airing show is what is out so far, not the
+    // ending, so promoting it must not manufacture a finish line at the cour.
     const p = derivedProgress(
       media({
         kind: "anime",
@@ -161,7 +161,6 @@ describe("derivedProgress", () => {
       }),
     );
     expect(ch.total).toBeUndefined();
-    // A finished run's count is a real finish line.
     const done = derivedProgress(
       media({
         kind: "anime",

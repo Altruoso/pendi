@@ -1,17 +1,13 @@
 /**
- * Task urgency — how soon a to-do or reminder should be done, fusing its PRIORITY
- * with how close its DEADLINE is. The model (Taskwarrior's urgency / WSJF "cost of
- * delay") is: urgency RISES as the deadline nears, scaled by a priority weight.
+ * Task urgency — a to-do's PRIORITY fused with how close its DEADLINE is
+ * (Taskwarrior's urgency / WSJF "cost of delay").
  *
- *   score = priorityMultiplier(priority) × deadlineUrgency(deadline, reference)
+ * **Lower priority NUMBER means more important**, so the multiplier runs the
+ * other way (P0 ×4 … P3 ×1) and a P0 always outranks the same-deadline P3. An
+ * item with no deadline keeps a small floor, so priority still orders it —
+ * below anything dated.
  *
- * Lower priority NUMBER = more important = higher multiplier (P0 ×4 … P3 ×1), so a
- * P0 always outranks the same-deadline P3. Deadline urgency is 1.0 when due/overdue
- * and decays hyperbolically with days remaining; an item with no deadline gets a
- * small floor so priority still orders it, below anything dated.
- *
- * Pure + deterministic: callers pass the reference instant (the viewed day), never
- * `Date.now()`, so the same inputs always score the same.
+ * Callers pass the reference instant, never `Date.now()`.
  */
 import { DEFAULT_PRIORITY } from "@pendi/types";
 
@@ -20,7 +16,7 @@ const DAY_MS = 86_400_000;
 /** Priority (P0–P3, 0 = most important) → urgency multiplier. */
 export function priorityMultiplier(priority?: number): number {
   const p = Math.max(0, Math.min(3, priority ?? DEFAULT_PRIORITY));
-  return 4 - p; // P0 → 4, P1 → 3, P2 → 2, P3 → 1
+  return 4 - p;
 }
 
 /**

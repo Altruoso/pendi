@@ -11,26 +11,18 @@ import {
 } from "./index.js";
 
 /**
- * The merge rule is the whole contract of multi-window availability, and it is
- * enforced in two places that must never disagree: the server (canonical, on
- * every write) and the graph (optimistic, so a drag paints the merged shape
- * before the round trip). They share ONE implementation — this file is what
- * makes that implementation safe to share.
- *
- * So this does not check a handful of hand-picked pairs. It states the
- * PROPERTIES the result must have for ANY input, and hammers them with
- * pseudo-random days: sorted, pairwise disjoint AND non-touching, idempotent,
- * order-independent, and covering exactly the minutes the input covered — no
- * minute invented, none lost. A hand-picked case proves a merge; a property
- * proves the merge.
+ * The merge rule is enforced in two places that must never disagree: the server
+ * (canonical, on every write) and the graph (optimistic, so a drag paints the
+ * merged shape before the round trip). They share ONE implementation, so what
+ * follows are properties over pseudo-random days rather than hand-picked pairs.
  */
 
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const toClock = (m: number) =>
   `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 
-/** Every minute a set of half-open windows covers. This is the invariant the
- *  merge must preserve; it is computed independently of the implementation. */
+/** Every minute a set of half-open windows covers, computed independently of
+ *  the implementation. */
 function coveredMinutes(windows: readonly ClockWindow[]): Set<number> {
   const out = new Set<number>();
   for (const w of windows) {
@@ -39,8 +31,8 @@ function coveredMinutes(windows: readonly ClockWindow[]): Set<number> {
   return out;
 }
 
-/** A deterministic LCG — random enough to find edges, reproducible enough to
- *  debug. Seeded per test so a failure is the same failure tomorrow. */
+/** A deterministic LCG, seeded per test, so a failure is the same failure
+ *  tomorrow. */
 function rng(seed: number) {
   let s = seed >>> 0;
   return () => {
@@ -49,9 +41,8 @@ function rng(seed: number) {
   };
 }
 
-/** A day of windows, biased hard towards collisions: a small minute vocabulary
- *  and short spans, so touching/nested/identical cases turn up constantly
- *  rather than once in a thousand draws. */
+/** Biased hard towards collisions — a small minute vocabulary and short spans —
+ *  so touching, nested and identical cases turn up constantly. */
 function randomDay(next: () => number): ClockWindow[] {
   const n = Math.floor(next() * 6); // 0–5 windows, including the empty day
   const out: ClockWindow[] = [];
@@ -91,8 +82,7 @@ describe("mergeClockWindows holds its properties over random days", () => {
     for (let i = 0; i < CASES; i++) {
       const merged = mergeClockWindows(randomDay(next));
       for (let k = 1; k < merged.length; k++) {
-        // Strictly greater: equal would be two bars sharing a seam, which the
-        // product decision says is one bar.
+        // Strictly greater: equal is two bars sharing a seam, which is one bar.
         expect(merged[k].start > merged[k - 1].end).toBe(true);
       }
     }
@@ -263,7 +253,6 @@ describe("mergeClockWindows: the boundaries, named", () => {
 describe("the availability-mark schemas", () => {
   it("keeps `id` optional on AvailabilityMark, so computed segments still parse", () => {
     // The computed free-time layer reuses this shape for segments nobody drew.
-    // If `id` were required, every one of those construction sites would break.
     expect(
       AvailabilityMark.parse({
         user: "u1",
@@ -296,7 +285,6 @@ describe("the availability-mark schemas", () => {
 
   it("treats a legacy composite id as an ordinary opaque string", () => {
     // Rows written before multi-window support hand back "<user>:<date>".
-    // Nothing about the shape may object to that.
     expect(
       SavedAvailabilityMark.parse({
         id: "u1:2026-08-01",
@@ -327,15 +315,11 @@ describe("the availability-mark schemas", () => {
   });
 
   it("refuses the empty id in EVERY schema that carries one", () => {
-    // No half of one contract may disagree about what an id is. While save
-    // accepted `""`, a server had to choose for itself whether that meant
-    // "create" or "edit the window called ''" — and the repository chose both,
-    // in adjacent lines. The response schema is the same hazard pointing the
-    // other way: an `id: ""` row that parsed would render a bar the delete DTO
-    // then refuses to address — visible, and undeletable.
-    //
-    // Enumerated rather than sampled: these are every schema in the file with
-    // an `id`, so adding a fourth without deciding this fails here.
+    // An `id: ""` leaves a server to decide for itself whether that means
+    // "create" or "edit the window called ''", and a row that parsed with one
+    // would render a bar the delete DTO then refuses to address. Enumerated
+    // rather than sampled, so a fourth schema with an `id` fails here until it
+    // decides too.
     const emptyId: Array<[string, () => unknown]> = [
       [
         "SaveAvailabilityMarkRequest",

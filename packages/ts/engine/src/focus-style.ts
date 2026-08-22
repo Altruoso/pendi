@@ -1,19 +1,13 @@
 /**
  * Attention-style helpers — the pure vocabulary behind the focus dials
- * (docs/ATTENTION_STYLE.md; constants in catalog.ts `FOCUS_TUNING`). The
- * dials are functional, self-described engine modifiers: opt-in, never a
- * diagnosis, never named back to the user. Absent dials change nothing.
+ * (docs/ATTENTION_STYLE.md; constants in catalog.ts `FOCUS_TUNING`). Opt-in,
+ * never a diagnosis, never named back to the user; absent dials change nothing.
  *
- * THE DIALS GATE, THE TASK DECIDES. Attention dynamics are task-specific:
- * hyperfocus is triggered by interest in THAT task, never by its category or
- * difficulty (Ashinoff & Abu-Akel 2021), the activation wall stands in front
- * of tasks that are unrewarding TO THIS PERSON (Volkow 2011), a dreaded task
- * gets escaped as fast as possible rather than overrun, and urgency itself
- * is an activator (delay aversion, Sonuga-Barke; the ICNU vocabulary). So a
- * dial only turns the machinery on; WHICH blocks it touches is decided per
- * task from the person's own declaration (`appeal` — always wins) and the
- * task's signals: a featured interest, its nature tags (want-to vs have-to,
- * user-declared per entity), and novelty. Category is at most a mild prior.
+ * **THE DIALS GATE, THE TASK DECIDES.** A dial only turns the machinery on —
+ * WHICH blocks it touches is decided per task from the person's declaration
+ * (`appeal`, always wins) and the task's own signals, because the underlying
+ * dynamics are task-specific rather than categorical (Ashinoff & Abu-Akel 2021;
+ * Volkow 2011). Category is at most a mild prior.
  */
 import type {
   ActivityType,
@@ -57,14 +51,10 @@ export function appealOf(b: FocusBlockish): -1 | 0 | 1 {
 
 /**
  * Task-specific engagement ∈ [0,1] — how much THIS task pulls THIS person.
- * The user's `appeal` dominates outright (their call is the ground truth);
- * otherwise a deterministic floor adds the task's own signals: a featured
- * interest or a tracked release (+), a leisure character the user gave it
- * (+, restorative play — Vallerand's harmonious engagement), an obligation
- * character without one (−, have-to — Milyavskaya 2015), novelty for one-off
- * adds (+, ICNU's N), and mild category priors (chosen play/create lean
- * engaging; practice/chores/deep work lean effortful) that every explicit
- * signal overrides. Weights are calibrated defaults, labeled in the doc.
+ * **The user's `appeal` dominates outright**; everything below it is a
+ * deterministic floor over the task's own signals (Vallerand; Milyavskaya
+ * 2015). The weights are calibrated defaults, labeled as such in
+ * docs/ATTENTION_STYLE.md.
  */
 export function engagementOf(b: FocusBlockish): number {
   const a = appealOf(b);
@@ -76,8 +66,7 @@ export function engagementOf(b: FocusBlockish): number {
   const natures = b.natures ?? [];
   const leisureChar = natures.includes("leisure");
   if (leisureChar) e += FOCUS_TUNING.engagementLeisure;
-  // Have-to without restorative character: an obligation nature, or plain
-  // obligated work time (kind "work" is the obligated budget by definition).
+  // Kind "work" IS the obligated budget, so it counts as a have-to on its own.
   if (!leisureChar && (natures.includes("obligation") || b.kind === "work")) {
     e -= FOCUS_TUNING.engagementObligation;
   }
@@ -96,24 +85,19 @@ export function engagementOf(b: FocusBlockish): number {
 }
 
 /**
- * Is THIS block one hyperfocus latches onto? Purely engagement-gated: a
- * loved or interest-featured task of ANY kind is prone (the classic
- * all-night work session included), a dreaded one never is — dreaded work
- * gets escaped, not overrun (Ashinoff & Abu-Akel 2021: interest-triggered,
- * never difficulty-triggered).
+ * Is THIS block one hyperfocus latches onto? Engagement-gated, so a loved task
+ * of ANY kind is prone and a dreaded one never is — interest-triggered, never
+ * difficulty-triggered (Ashinoff & Abu-Akel 2021).
  */
 export function hyperfocusProne(b: FocusBlockish): boolean {
   return engagementOf(b) >= FOCUS_TUNING.hyperfocusEngagement;
 }
 
 /**
- * Derived cost to BEGIN a block ∈ [0,1] — task initiation, distinct from the
- * energy to sustain it. An explicit `activationCost` (user/AI-set) wins.
- * Otherwise the wall is as tall as the task is unengaging — and URGENCY
- * tears it down: a due-now task activates on its own (delay aversion makes
- * "finally starting at the deadline" the norm, not the exception), so
- * scaffolds concentrate where they help: unengaging work with a far-off or
- * absent deadline.
+ * Cost to BEGIN a block ∈ [0,1] — task initiation, distinct from the energy to
+ * sustain it. An explicit `activationCost` wins. Otherwise urgency tears the
+ * wall down (delay aversion, Sonuga-Barke), which concentrates the scaffolds on
+ * unengaging work with a far-off or absent deadline.
  */
 export function activationCostOf(b: FocusBlockish, urgency = 0): number {
   if (b.activationCost != null) return b.activationCost;
@@ -128,10 +112,9 @@ const clampInt = (v: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, Math.round(v)));
 
 /**
- * Ease-in minutes for a scaffolded block — the §1 activation scaffold's
- * time-shape (docs/ATTENTION_STYLE.md §7). Existence evidenced (goal
- * reconstruction at task start: Altmann & Trafton 2002; Mark 2005); the
- * share is a calibrated default.
+ * Ease-in minutes for a scaffolded block (docs/ATTENTION_STYLE.md §7). The
+ * phase's existence is evidenced (Altmann & Trafton 2002; Mark 2005); the SHARE
+ * is a calibrated default.
  */
 export function warmUpMinutesFor(durationMin: number): number {
   return clampInt(
@@ -142,9 +125,8 @@ export function warmUpMinutesFor(durationMin: number): number {
 }
 
 /**
- * Landing minutes for a hyperfocus-prone block — the §2 wrap-up's
- * time-shape, scaled gently from Leroy & Glomb 2018's ~1-minute
- * ready-to-resume intervention (calibrated default, labeled).
+ * Landing minutes for a hyperfocus-prone block, scaled from Leroy & Glomb
+ * 2018's ~1-minute ready-to-resume intervention (a calibrated default).
  */
 export function wrapUpMinutesFor(durationMin: number): number {
   return clampInt(
@@ -154,11 +136,8 @@ export function wrapUpMinutesFor(durationMin: number): number {
   );
 }
 
-/**
- * The wrap-up's ready-to-resume note (Leroy & Glomb 2018): externalizing
- * "where I stopped + the very next step" lets the mind release the task.
- * A template, never AI; warm, never a demand.
- */
+/** The wrap-up's ready-to-resume note (Leroy & Glomb 2018). A template, never
+ *  AI — the scaffold works with zero keys configured. */
 export function wrapUpStepFor(): string {
   return (
     "Leave a note for future you: where you stopped, and the very next " +
@@ -167,9 +146,8 @@ export function wrapUpStepFor(): string {
 }
 
 /**
- * Deterministic tiny first step for a hard-to-start block — one warm,
- * concrete line, phrased to sit naturally after "I will …" in the if-then.
- * Templates, never AI: the scaffold works with zero keys configured.
+ * Deterministic tiny first step for a hard-to-start block, phrased to sit
+ * naturally after "I will …" in {@link ifThenFor}. Templates, never AI.
  */
 export function firstStepFor(
   category?: GoalCategory,
@@ -186,9 +164,9 @@ export function firstStepFor(
 
 /**
  * The if-then plan (implementation intention — Gollwitzer & Sheeran 2006;
- * d ≈ 1.09 in ADHD samples, Gawrilow 2011). The cue must be concrete and
- * perceptible: the end of the previous block when one exists, else the
- * reminder itself. One plan per block, never stacked.
+ * Gawrilow 2011). **The cue must be concrete and perceptible**, so it is the
+ * previous block's end where one exists, else the reminder itself. One plan per
+ * block, never stacked.
  */
 export function ifThenFor(
   cueTitle: string | undefined,

@@ -41,11 +41,9 @@ describe("pursuitShapeOf — the decomposition of PursuitKind", () => {
     expect(nonTerminal).toEqual(["eternal"]);
   });
 
-  // The losslessness claim, tested against the branches that actually exist.
-  // If the axes cannot reproduce a live `kind` switch, the decomposition has
-  // dropped information and any code that "reads shape instead of kind" is
-  // silently wrong. These mirror engine/src/pursuits.ts and
-  // agent/src/tools/create-pursuit.llm.tool.ts.
+  // These mirror the live switches in engine/src/pursuits.ts and
+  // agent/src/tools/create-pursuit.llm.tool.ts: an axis set that cannot
+  // reproduce one has dropped information the `kind` carried.
   describe("reproduces every live kind branch", () => {
     it("category (CATEGORY_FOR_KIND): book reads, game and show play", () => {
       const categoryOf = (k: PursuitKind) => {
@@ -103,10 +101,8 @@ describe("pursuitShapeOf — the decomposition of PursuitKind", () => {
   });
 
   it("is injective, so EVERY kind branch is reproducible — not just the four above", () => {
-    // The strong property. Four hand-written reproductions only cover the
-    // branches someone remembered to look for; distinctness covers the ones
-    // they missed, and any future branch too. If two kinds ever collapse to
-    // one shape, some existing switch has become underivable.
+    // Hand-written reproductions cover only the branches somebody remembered:
+    // if two kinds ever collapse to one shape, some switch is underivable.
     const shapes = PursuitKind.options.map((k) =>
       JSON.stringify(pursuitShapeOf({ kind: k })),
     );
@@ -114,8 +110,8 @@ describe("pursuitShapeOf — the decomposition of PursuitKind", () => {
   });
 
   it("lets an explicit shape override the kind, where the kind is genuinely wrong", () => {
-    // The legitimate divergence: a tracked show whose total the person set
-    // themselves rather than taking from the catalog.
+    // A tracked show whose total the person set themselves rather than taking
+    // from the catalog.
     const shape = pursuitShapeOf({
       kind: "finish-show",
       shape: { terminal: true, totalSource: "elicited", medium: "screen" },
@@ -126,10 +122,9 @@ describe("pursuitShapeOf — the decomposition of PursuitKind", () => {
 });
 
 describe("the pianist case — a practice that holds a dated deliverable", () => {
-  // The DoD item, as an executable statement rather than only a docstring.
-  // INERT today: engine/src/pursuits.ts still returns null goal-distance for
+  // INERT today: engine/src/pursuits.ts still returns a null goal-distance for
   // `eternal`, and the API strips total/targetDate on write. This is the shape
-  // the engine and API tracks have to honour.
+  // those tracks have to honour.
   const practice = {
     id: "piano",
     title: "Perfect the piano",
@@ -148,10 +143,9 @@ describe("the pianist case — a practice that holds a dated deliverable", () =>
   };
 
   it("keeps the practice non-terminal, so its ledger can never say 'remaining'", () => {
-    // The whole hazard in one assertion. `progress.current` on a practice IS
-    // the lifetime ledger (240 hours), so if the practice were ever terminal,
-    // goal distance would be computed against the ledger and a lifelong
-    // pursuit would render "almost done".
+    // `progress.current` on a practice IS the lifetime ledger (240 hours), so a
+    // terminal practice would have its goal distance computed against that and
+    // render a lifelong pursuit as "almost done".
     const parent = Pursuit.parse(practice);
     expect(pursuitShapeOf(parent).terminal).toBe(false);
     expect(parent.progress.total).toBeUndefined();
@@ -162,8 +156,7 @@ describe("the pianist case — a practice that holds a dated deliverable", () =>
     expect(pursuitShapeOf(child).terminal).toBe(true);
     expect(child.parentPursuitId).toBe("piano");
     expect(child.progress.total).toBe(10);
-    // Distinct progress objects: the deliverable's 6-of-10 says nothing about
-    // the practice's 240 hours, which is exactly why it is a separate row.
+    // The deliverable's 6-of-10 says nothing about the practice's 240 hours.
     expect(child.progress.current).not.toBe(practice.progress.current);
   });
 
@@ -225,8 +218,8 @@ describe("ProgressEvent — one ledger over both old log shapes", () => {
     expect(ev.delta).toBe(-2);
   });
 
-  // hours and minutes coexist in one ledger and differ by 60. Summing raw
-  // deltas is the arithmetic bug this helper exists to prevent.
+  // hours and minutes coexist in one ledger, so summing raw deltas is the
+  // arithmetic bug this helper exists to prevent.
   it("converts hours and minutes to a common unit", () => {
     expect(progressMinutes({ delta: 45, unit: "minutes" })).toBe(45);
     expect(progressMinutes({ delta: 2, unit: "hours" })).toBe(120);
@@ -245,9 +238,8 @@ describe("ProgressEvent — one ledger over both old log shapes", () => {
   });
 
   it("converts the units pursuits actually log, given minPerUnit", () => {
-    // Without this the sanctioned helper answers null for nearly every real
-    // pursuit event, and callers rebuild the conversion by hand — which is
-    // exactly what it exists to prevent.
+    // Without `minPerUnit` the helper answers null for nearly every real
+    // pursuit event, and callers rebuild the conversion by hand.
     expect(progressMinutes({ delta: 3, unit: "episodes" }, 24)).toBe(72);
   });
 
@@ -414,8 +406,8 @@ describe("ProjectCadence — recurring work that never becomes a step", () => {
     expect(cadenceWindowOk({})).toBe(true);
   });
 
-  // The schema must stay derivable: this file builds request DTOs from entity
-  // schemas at module top level, and a refinement makes those throw at import.
+  // Request DTOs are built from entity schemas at module top level, and a
+  // refinement makes `.omit()`/`.partial()` throw there.
   it("supports the .omit().partial() pattern request DTOs are built with", () => {
     expect(() =>
       ProjectCadence.omit({ id: true, createdAt: true }).partial(),
@@ -459,9 +451,6 @@ describe("PlanBlock — containment and time precision", () => {
 
 describe("request DTOs — the shared contract between a form and its tool", () => {
   it("derive cleanly from their entities (the .refine() trap stays closed)", () => {
-    // A refinement anywhere on these entities makes .omit()/.partial() throw at
-    // module evaluation, taking the API down at import. This is the regression
-    // guard for that, exercised through the real DTOs rather than in isolation.
     expect(() => CreateTimeSliceRequest.parse({})).toThrow();
     expect(() => CreateProjectCadenceRequest.parse({})).toThrow();
     expect(() => RecordProgressRequest.parse({})).toThrow();
@@ -511,14 +500,13 @@ describe("precisionFor — one rule, two packages", () => {
   });
 
   it("lets obligation win when a block is both", () => {
-    // A work meetup is social + obligation + leisure. It is still owed time,
-    // and owed time is scheduled.
+    // A work meetup is social + obligation + leisure, and still owed time.
     expect(precisionFor(["obligation", "leisure", "social"])).toBe("slot");
   });
 
   it("returns UNSTATED rather than slot when the register says nothing", () => {
-    // The load-bearing case. Defaulting here is how every rest block acquires
-    // a clock time it was never meant to have.
+    // Defaulting here is how every rest block acquires a clock time it was
+    // never meant to have.
     expect(precisionFor(undefined)).toBeUndefined();
     expect(precisionFor([])).toBeUndefined();
     expect(precisionFor(["personal"])).toBeUndefined();
@@ -529,15 +517,14 @@ describe("precisionFor — one rule, two packages", () => {
 describe("precisionForBlock — register first, then the one carve-out", () => {
   it("gives an untagged break a window, since a break carries no natures", () => {
     // The engine emits breaks with no register at all, so without the carve-out
-    // they fall through unstated and get rendered as a clock time — the exact
-    // failure §4.2 names.
+    // they fall through unstated and render as a clock time.
     expect(precisionForBlock({ kind: "break" })).toBe("window");
     expect(precisionForBlock({ activityType: "break" })).toBe("window");
   });
 
   it("lets a DECLARED obligation beat the break carve-out", () => {
-    // The ordering contract. A rostered break is owed time, and the activity
-    // must never override what the person said about it.
+    // A rostered break is owed time: the activity must never override what the
+    // person said about it.
     expect(precisionForBlock({ kind: "break", natures: ["obligation"] })).toBe(
       "slot",
     );
@@ -563,11 +550,9 @@ describe("precisionForBlock — register first, then the one carve-out", () => {
 });
 
 describe("an update can clear what a create could leave unset", () => {
-  // The repositories MERGE, so an omitted key keeps the stored value. Optional
-  // alone therefore gives a form no way back to "unset" — the field becomes
-  // one-way, and clearing it silently reverts on the next read. `null` is the
-  // representable erase; the repository writes it and strips SurrealDB NULLs
-  // on the way back out, so it parses as absent again.
+  // The repositories MERGE, so an omitted key keeps the stored value and `null`
+  // is the only representable erase. The repository writes it and strips
+  // SurrealDB NULLs on the way back out, so it parses as absent again.
   it("lets a cadence window be cleared, not merely moved", () => {
     const cleared = UpdateProjectCadenceRequest.parse({ from: null, to: null });
     expect(cleared.from).toBeNull();
@@ -579,7 +564,6 @@ describe("an update can clear what a create could leave unset", () => {
   });
 
   it("still rejects a nonsense value in the same field", () => {
-    // Nullable is an erase, not an escape hatch.
     expect(() => UpdateProjectCadenceRequest.parse({ from: "nope" })).toThrow();
     expect(() => UpdateTimeSliceRequest.parse({ days: [] })).toThrow();
   });

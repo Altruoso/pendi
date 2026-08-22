@@ -4,9 +4,8 @@ import { dayCutoffs } from "./cutoffs.js";
 import { generateDayPlan } from "./index.js";
 
 /**
- * The cutoffs are drawn from the user's OWN bedtime, which is the whole point:
- * "no coffee after 2pm" is simply wrong for someone who sleeps at 4am, and
- * advice that is wrong for you is advice you learn to ignore.
+ * Cutoffs are drawn from the user's OWN bedtime: "no coffee after 2pm" is
+ * simply wrong for someone who sleeps at 4am.
  */
 const profile = (over: Partial<OnboardingProfile> = {}): OnboardingProfile => ({
   name: "Sam",
@@ -71,8 +70,8 @@ describe("cutoffs derive from the user's own bedtime", () => {
   });
 
   it("only draws a line about something this person actually does", () => {
-    // No caffeine anywhere → no caffeine marker. A cutoff for a habit you
-    // don't have is noise, and noise is how a marker stops being read.
+    // No caffeine anywhere → no caffeine marker: a cutoff for a habit you do
+    // not have is noise.
     const teetotal = generateDayPlan(withBreaks([MEAL]), "2026-07-21");
     expect(teetotal.cutoffs.map((c) => c.kind)).toEqual(["heavy-meal"]);
 
@@ -107,8 +106,8 @@ describe("cutoffs derive from the user's own bedtime", () => {
   });
 
   it("follows the day's real bedtime, so the marker and the note agree", () => {
-    // dayCutoffs takes the EFFECTIVE sleep the caffeine note uses; a day that
-    // genuinely runs late moves the line rather than pretending it didn't.
+    // dayCutoffs takes the EFFECTIVE sleep the caffeine note uses, so a day
+    // that genuinely runs late moves the line with it.
     const late = dayCutoffs(withBreaks([COFFEE, MEAL]), 25 * 60, []);
     expect(late.find((c) => c.kind === "caffeine")!.at).toBe("19:00");
   });

@@ -80,16 +80,13 @@ describe("essentials", () => {
     expect(sched.find((b) => b.uid === "break-breakfast")).toBeUndefined();
     expect(sched.find((b) => b.uid === "break-lunch")).toBeUndefined();
     expect(sched.find((b) => b.uid === "break-dinner")).toBeDefined();
-    // Without lunch the commitment stays whole instead of splitting around it.
     const work = sched.filter((b) => b.uid.startsWith("commit-"));
     expect(work).toHaveLength(1);
     expect(work[0].durationMin).toBe(8 * 60);
   });
 
   it("migrates the legacy meal anchors into breaks, times and skips intact", () => {
-    // The three meals were once three fixed fields. Old rows still carry them,
-    // so reading one has to produce the same day it always did — the fields
-    // are gone from the UI, not from the database.
+    // The three meal fields are gone from the UI, not from the database.
     expect(essentialsToBreaks({ lunch: "13:15", skipBreakfast: true })).toEqual(
       [
         {
@@ -117,7 +114,6 @@ describe("essentials", () => {
         },
       ],
     );
-    // Idempotent: a profile already on breaks is returned untouched.
     const breaks = [
       {
         id: "c",
@@ -161,10 +157,8 @@ describe("essentials", () => {
     expect(coffee.caffeineMg).toBe(130);
     expect(smoke.startLocal).toBe("15:00");
     expect(smoke.durationMin).toBe(10); // the pause default
-    // Both are breaks, and neither is treated as less of one than a meal.
     expect(coffee.kind).toBe("break");
     expect(smoke.kind).toBe("break");
-    // No meals configured at all → no meal is invented on the user's behalf.
     expect(sched.some((b) => b.uid === "break-lunch")).toBe(false);
   });
 
@@ -188,9 +182,6 @@ describe("essentials", () => {
   });
 
   it("a pinned break stays pinned even when it collides", () => {
-    // A time the user typed is a statement, not a suggestion — the engine
-    // never quietly relocates one, which is the whole reason auto and pinned
-    // are different things.
     const pe: OnboardingProfile = {
       ...profile,
       commitments: [],
@@ -238,7 +229,6 @@ describe("essentials", () => {
     expect(
       picked?.blocks.find((b) => b.uid === "break-lunch")?.startLocal,
     ).toBe("14:30");
-    // Order in the array must not matter.
     const picked2 = resolveSchedule([newer, older], "2026-06-11");
     expect(picked2?.createdAt).toBe(newer.createdAt);
   });
@@ -247,7 +237,7 @@ describe("essentials", () => {
     const pe: OnboardingProfile = {
       ...profile,
       commitments: [],
-      essentials: { breakfast: "03:00" }, // pre-wake → lands after midnight cap
+      essentials: { breakfast: "03:00" },
     };
     const sched = buildBaseSchedule(pe);
     const b = sched.find((x) => x.uid === "break-breakfast")!;
@@ -269,7 +259,6 @@ const goal = (over: Partial<Goal> & Pick<Goal, "label">): Goal => ({
 });
 
 const DATE = "2026-06-09"; // a Tuesday
-// 30-min sample indices
 const idx = (h: number, m = 0) => (h * 60 + m) / 30;
 const minutesOf = (iso: string) => {
   const [h, m] = iso.slice(11, 16).split(":").map(Number);
@@ -304,13 +293,13 @@ describe("baseline energy curve (two-process model)", () => {
     const evening = c[idx(18)];
     const wake = c[idx(7)];
     const morningPeak = Math.max(c[idx(9)], c[idx(10)], c[idx(11)]);
-    expect(morningPeak).toBeGreaterThan(wake); // morning rise
-    expect(dip).toBeLessThan(lateMorning); // post-lunch dip
-    expect(dip).toBeLessThan(evening); // evening rebound above the dip
+    expect(morningPeak).toBeGreaterThan(wake);
+    expect(dip).toBeLessThan(lateMorning);
+    expect(dip).toBeLessThan(evening);
   });
 
   it("is low during sleep and within [0,1]", () => {
-    expect(c[idx(3)]).toBeLessThan(0.15); // 03:00 asleep
+    expect(c[idx(3)]).toBeLessThan(0.15);
     expect(Math.min(...c)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...c)).toBeLessThanOrEqual(1);
   });
@@ -408,7 +397,7 @@ describe("base schedule + expansion (uncapped goals, profile commitments)", () =
     const plan = expandSchedule(schedule, { ...profile, goals }, DATE);
     const featured = plan.blocks.map((b) => b.interest).filter(Boolean);
     for (const g of goals) expect(featured).toContain(g.label);
-    expect(plan.blocks.length).toBeGreaterThan(7); // structural + 4 goals
+    expect(plan.blocks.length).toBeGreaterThan(7);
   });
 
   it("places commitment blocks only on the profile's commitment days", () => {
@@ -479,15 +468,13 @@ describe("base schedule + expansion (uncapped goals, profile commitments)", () =
       },
     ];
     const plan = expandSchedule(schedule, profile, DATE, undefined, overrides);
-    // Recurring schedule blocks carry their uid and recurring=true.
     const work = plan.blocks.find((b) => b.uid === "gentle-start");
     expect(work?.recurring).toBe(true);
-    // Two one-off adds at the same time both appear and are non-recurring.
     const commute = plan.blocks.find((b) => b.uid === "evt-commute");
     const game = plan.blocks.find((b) => b.uid === "evt-animalcrossing");
     expect(commute?.recurring).toBe(false);
     expect(game?.recurring).toBe(false);
-    expect(commute?.start).toBe(game?.start); // simultaneous
+    expect(commute?.start).toBe(game?.start);
   });
 });
 
@@ -506,15 +493,10 @@ describe("energy- & preference-aware goal placement (ENERGY_MODEL §6)", () => {
   };
 
   it("cardio yields the cramped pre-work morning to a sane later slot", () => {
-    // Wake 07:00, work 09:00: after the inertia buffer, gentle start, and
-    // breakfast there is no real morning gap on WORK days — cardio must NOT
-    // be crammed before work (the old earliest-wins bug) and must respect the
-    // sleep bar. Free days are a different story: the morning is cardio's
-    // window, so weekend sittings are allowed (encouraged) to take it.
+    // A free day has no cramped morning, so only WORK-day sittings are barred
+    // from it — and coverage must stay all 7 days, or the loop below is vacuous.
     const cardios = goalBlocks.filter((g) => g.goal === "cardio");
     expect(cardios.length).toBeGreaterThan(0);
-    // The window-first pass must not cost coverage: daily cardio still lands
-    // all 7 days (weekend sittings + a work-day sitting), never weekend-only.
     const covered = new Set(cardios.flatMap((b) => daysOfRrule(b.rrule)));
     expect(covered.size).toBe(7);
     for (const b of cardios) {
@@ -581,7 +563,6 @@ describe("energy- & preference-aware goal placement (ENERGY_MODEL §6)", () => {
     });
     const b = eveningRun.find((g) => g.goal === "cardio")!;
     const s = minutesOf(`2026-06-09T${b.startLocal}:00Z`);
-    // still barred from the last 90 min, but pushed later than the morning default
     expect(s).toBeGreaterThan(12 * 60);
     expect(s + b.durationMin).toBeLessThanOrEqual(23 * 60 - 90);
   });
@@ -612,7 +593,6 @@ describe("commitments shift goal placement", () => {
       goals,
     });
     const read = schedule.find((b) => b.goal === "read")!;
-    // reading should not collide with the 18:00–20:00 class on Tue/Thu
     const s = minutesOf(`2026-06-09T${read.startLocal}:00Z`);
     const e = s + read.durationMin;
     const classDays = ["TU", "TH"];
@@ -641,7 +621,6 @@ describe("commute buffers", () => {
     const stretch = schedule.find((b) => b.goal === "stretch")!;
     const gs = minutesOf(`2026-06-09T${gym.startLocal}:00Z`);
     const ss = minutesOf(`2026-06-09T${stretch.startLocal}:00Z`);
-    // stretch must not fall within gym's 30-min commute buffer on either side
     const gymBufStart = gs - 30;
     const gymBufEnd = gs + gym.durationMin + 30;
     const overlaps = ss < gymBufEnd && gymBufStart < ss + stretch.durationMin;
@@ -672,13 +651,11 @@ describe("commute buffers", () => {
       commitments: [commit],
       goals,
     });
-    // Work 09:00–17:00 with a 45m commute → on WORK days nothing may start in
-    // [08:15, 17:45]. Days without the commitment have no travel window, so a
-    // weekend sitting honoring the explicit morning preference is exempt.
+    // A day without the commitment has no travel window, so a weekend sitting
+    // on the explicit morning preference is exempt — and full coverage is what
+    // keeps work-day sittings in the set, so the assertion below bites.
     const reads = schedule.filter((b) => b.goal === "read");
     expect(reads.length).toBeGreaterThan(0);
-    // Guard against a vacuous pass: daily reading keeps full coverage, so
-    // work-day sittings exist and the travel-window assertion below bites.
     const covered = new Set(reads.flatMap((b) => daysOfRrule(b.rrule)));
     expect(covered.size).toBe(7);
     for (const b of reads) {
@@ -696,7 +673,6 @@ describe("commute buffers", () => {
 
 describe("honest overflow: unplaced goals are reported", () => {
   it("a day packed past capacity leaves some goals unplaced", () => {
-    // Many long goals into a short waking day with a full workday.
     const tight: OnboardingProfile = {
       ...profile,
       wake: "08:00",
@@ -763,8 +739,8 @@ describe("per-day conflict resolution (resolve-day)", () => {
     const wed = expandSchedule(sched, p, "2026-06-10"); // WE — free evening
     const wdTue = tue.blocks.find((b) => b.uid === "wind-down")!;
     const wdWed = wed.blocks.find((b) => b.uid === "wind-down")!;
-    expect(wdTue.start.slice(11, 16)).toBe("23:00"); // after the class
-    expect(wdWed.start.slice(11, 16)).toBe("22:00"); // ideal slot kept
+    expect(wdTue.start.slice(11, 16)).toBe("23:00");
+    expect(wdWed.start.slice(11, 16)).toBe("22:00");
     const cls = tue.blocks.find(
       (b) => b.kind === "work" && b.title === "Night class",
     )!;
@@ -824,10 +800,8 @@ describe("per-day conflict resolution (resolve-day)", () => {
     ];
     const plan = expandSchedule(sched, profile, DATE, undefined, overrides);
     const meeting = plan.blocks.find((b) => b.uid === "evt-meeting")!;
-    expect(meeting.start.slice(11, 16)).toBe("08:00"); // user choice untouched
+    expect(meeting.start.slice(11, 16)).toBe("08:00");
     const breakfast = plan.blocks.find((b) => b.uid === "break-breakfast")!;
-    // Eating while watching is a feature: the meal does NOT dodge a soft
-    // user-placed block — both render side-by-side.
     expect(breakfast.start.slice(11, 16)).toBe("08:00");
   });
 
@@ -856,14 +830,11 @@ describe("per-day conflict resolution (resolve-day)", () => {
       const overlap =
         minutesOf(breakfast.start) < minutesOf(standup.end) &&
         minutesOf(standup.start) < minutesOf(breakfast.end);
-      expect(overlap).toBe(false); // a meeting is a meeting — meal moves
+      expect(overlap).toBe(false);
     }
   });
 
   it("a displaced goal's copy follows it across dayparts (no stale claims)", () => {
-    // Copy claims the daypart a block SITS in, and day resolution can shift a
-    // goal up to 3 h — the claim must be re-derived from the day's real start,
-    // not inherited from the weekly ideal (the "morning lift at 7 PM" bug).
     const pd: OnboardingProfile = {
       ...profile,
       commitments: [],
@@ -882,7 +853,7 @@ describe("per-day conflict resolution (resolve-day)", () => {
     expect(base.recommendation).toBe(
       "Get moving. A session here resets the head.",
     );
-    // A Saturday matinee shift blankets the whole afternoon window …
+    // A matinee shift long enough to blanket the whole afternoon window.
     const overrides: DayOverride[] = [
       {
         id: "a3",
@@ -901,7 +872,6 @@ describe("per-day conflict resolution (resolve-day)", () => {
     ];
     const plan = expandSchedule(sched, pd, "2026-06-13", undefined, overrides);
     const moved = plan.blocks.find((b) => b.uid === "goal-cardio")!;
-    // … so cardio lands in the evening, and its copy says so.
     expect(minutesOf(moved.start)).toBeGreaterThanOrEqual(18 * 60);
     expect(moved.recommendation).toBe("Get moving. Shake the day off.");
   });
@@ -1064,15 +1034,8 @@ describe("event budget (advisory, not a cap)", () => {
   });
 });
 
-// docs/WELLBEING_EVIDENCE.md §4.2: a start time ALONE makes leisure feel like
-// work (enjoyment 5.43 vs 5.83), and "we only set the start" is not a
-// mitigation. Precision buys adherence and spends enjoyment.
-//
-// The engine's job here is TWO things, and neither is stamping the field.
-// First: never write `PlanBlock.precision`, which is reserved for the person
-// ("an explicit value is THE PERSON overriding that derivation"). Second: emit
-// the `natures` the shared rule reads, so a surface deriving at read gets the
-// right answer for every block the engine produces.
+// docs/WELLBEING_EVIDENCE.md §4.2. `PlanBlock.precision` is reserved for the
+// person, so the engine only emits the `natures` the shared rule derives from.
 
 describe("PlanBlock.precision — derived at read, stamped only to inherit", () => {
   const DATE = "2026-06-08"; // a Monday
@@ -1089,18 +1052,10 @@ describe("PlanBlock.precision — derived at read, stamped only to inherit", () 
   const planWith = (goals: Goal[]) =>
     generateDayPlan({ ...profile, goals }, DATE);
 
-  // THE GUARD, with one sanctioned exception.
-  //
-  // `buildBaseSchedule` never writes this field: if it did, "carries a
-  // precision" would stop meaning "something asked for this to be softer" and
-  // no surface could tell an intention from a guess again.
-  //
-  // `placeProjectBlocks` does write it, in exactly one case — a session nested
-  // inside a window-precision container inherits `window`, so a child is never
-  // drawn finer than the thing it sits in (WELLBEING_EVIDENCE §4.2). It can
-  // only ever make a block rougher, never sharper. This suite's fixtures carry
-  // no projects, so nothing here can be stamped; the inheritance is pinned in
-  // projects.test.ts.
+  // The one sanctioned writer is `placeProjectBlocks`, where a session nested
+  // inside a window-precision container inherits `window` — rougher, never
+  // sharper. These fixtures carry no projects, so nothing here can be stamped;
+  // that inheritance is pinned in projects.test.ts.
   it("the base schedule never writes the field, on any block, ever", () => {
     const plan = planWith([
       goal({ label: "Game", category: "play" }),
@@ -1156,10 +1111,9 @@ describe("PlanBlock.precision — derived at read, stamped only to inherit", () 
   });
 
   it("a break carries no register, so the rule alone cannot place it", () => {
-    // §4.2 names the timed coffee break outright, but the answer is an
-    // ACTIVITY inference, which `precisionFor` refuses to make. Callers handle
-    // it explicitly — and must do so AFTER the register, so a break someone
-    // declared an obligation is not overridden by the activity.
+    // The answer here is an ACTIVITY inference, which `precisionFor` refuses
+    // to make. Callers apply it explicitly, and must do so AFTER the register,
+    // so a break someone declared an obligation is not overridden by it.
     const plan = planWith([]);
     const breaks = plan.blocks.filter((b) => b.kind === "break");
     expect(breaks.length).toBeGreaterThan(0);
@@ -1170,15 +1124,8 @@ describe("PlanBlock.precision — derived at read, stamped only to inherit", () 
   });
 });
 
-/**
- * One minute, one owner.
- *
- * `computeBalance` used to sum raw durations, so anything NESTED was counted on
- * top of the thing it sits inside rather than out of it. Nothing caught it:
- * these three cases all passed the suite while reporting more day than the day
- * has. The donut and the needs bars read this, so the error was visible to the
- * person every time they opened Today.
- */
+// Nesting is the trap: a block inside another must be counted OUT of it, not
+// on top of it.
 describe("balance counts every minute exactly once", () => {
   const DAY = "2026-06-08"; // a Monday
   const bare = {

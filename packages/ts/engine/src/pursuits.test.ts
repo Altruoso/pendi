@@ -154,9 +154,8 @@ describe("applyProgressLog", () => {
   });
 
   it("growth never reopens a pursuit closed early", () => {
-    // Closed at 20 with no finish line (an open-run show, or a shelved-done
-    // choice): logging MORE of it is not a correction and must not quietly
-    // reactivate the card.
+    // Closed at 20 with no finish line: an open-run show, or a shelved-done
+    // choice.
     const closedEarly = show({
       status: "done",
       completedAt: "2026-06-09T21:00:00Z",
@@ -174,7 +173,6 @@ describe("applyProgressLog", () => {
     expect(over.progress.current).toBe(55);
     expect(over.status).toBe("active");
     expect(over.completedAt).toBeUndefined();
-    // And a manually-finished hours pursuit is NOT reopened by a correction.
     const manual = rdr2({
       status: "done",
       completedAt: "2026-06-09T21:00:00Z",
@@ -219,7 +217,6 @@ describe("pursuitCurrentFromWatched", () => {
   });
 
   it("keeps the finish line open while the run is still airing", () => {
-    // Catching up to everything listed so far is not finishing the show.
     const caughtUp = pursuitCurrentFromWatched(open(), 12, AT, {
       episodes: 12,
       releaseStatus: "ongoing",
@@ -237,7 +234,6 @@ describe("pursuitCurrentFromWatched", () => {
   });
 
   it("still honors a user-set total regardless of run status", () => {
-    // A catch-up target the user chose IS a finish line; reaching it counts.
     const target = open({
       progress: { unit: "episodes", current: 3, total: 12, minPerUnit: 24 },
     });
@@ -249,9 +245,7 @@ describe("pursuitCurrentFromWatched", () => {
   });
 
   it("a stored total mirroring an open run's count is machine-aimed: caught up, not done", () => {
-    // Legacy promote wrote total = the cour count before the run status
-    // existed. Catching up to it must not complete the pursuit, and the
-    // stored total survives untouched (it may be a target the user set).
+    // The stored total survives untouched: it may be a target the user set.
     const legacy = open({
       progress: { unit: "episodes", current: 3, total: 12, minPerUnit: 24 },
     });
@@ -295,7 +289,7 @@ describe("applyProgressLogWithMedia", () => {
       releaseStatus: "ongoing",
     });
     expect(next.progress.current).toBe(12);
-    expect(next.progress.total).toBe(12); // restored, never silently dropped
+    expect(next.progress.total).toBe(12);
     expect(next.status).toBe("active");
     expect(next.completedAt).toBeUndefined();
   });
@@ -326,8 +320,6 @@ describe("syncPursuitFromMedia", () => {
   });
 
   it("closes the linked pursuit when the title was completed with no new marks", () => {
-    // Explicit "mark as completed" moves no episode count (delta 0), yet the
-    // pursuit must not stay stranded as an active card.
     const p = show({
       mediaId: "m1",
       progress: { unit: "episodes", current: 5, minPerUnit: 24 },
@@ -374,15 +366,14 @@ describe("syncPursuitFromMedia", () => {
     });
     expect(reopened?.status).toBe("active");
     expect(reopened?.completedAt).toBeUndefined();
-    // Without the caller's word, a done pursuit beside an un-completed row is
-    // legitimate (a reached catch-up target) — never inferred, never undone.
+    // A done pursuit beside an un-completed row is legitimate — it may be a
+    // catch-up target the user reached — so it is never inferred either way.
     expect(syncPursuitFromMedia(done, row, AT)).toBeNull();
   });
 });
 
 describe("comfort games", () => {
   it("flags a game played well past its estimate without finishing", () => {
-    // 200h into a ~120h game: a place to return to, not a road to an ending.
     const eldenRing = rdr2({
       title: "Elden Ring",
       progress: { unit: "hours", current: 200, total: 120 },
@@ -432,14 +423,11 @@ describe("classifyGameHeuristic — the amenity/pursuit/either trichotomy", () =
     expect(classifyGameHeuristic("Gran Turismo 7").disposition).toBe("amenity");
     expect(classifyGameHeuristic("Beat Saber").tags).toContain("cardio");
     expect(classifyGameHeuristic("Fortnite").disposition).toBe("amenity");
-    // Narrative games are never auto-declared pursuits — the LLM/user decides.
     expect(classifyGameHeuristic("Hollow Knight: Silksong").disposition).toBe(
       "either",
     );
   });
 
-  // An amenity is a RESOURCE the day draws on — it serves a recurring role.
-  // The tags name that role, so the AI can link it to the right practice.
   it("Beat Saber is an amenity that serves cardio", () => {
     const r = classifyGameHeuristic("Beat Saber");
     expect(r.disposition).toBe("amenity");
@@ -452,10 +440,9 @@ describe("classifyGameHeuristic — the amenity/pursuit/either trichotomy", () =
     expect(r.tags).toContain("sandbox");
   });
 
-  // The heuristic NEVER declares a game a pursuit on its own: anything without
-  // a role hint is `either` — a genuine question mark the user must resolve
-  // (Elden Ring is a pursuit for one player, a comfort-loop for another; a
-  // finite platformer like Astro Bot could still be a replay/speedrun amenity).
+  // Anything without a role hint is `either`: Elden Ring is a pursuit for one
+  // player and a comfort loop for another, and a finite platformer like Astro
+  // Bot could still be a speedrun amenity.
   it("Elden Ring is `either` — personal, the user decides", () => {
     expect(classifyGameHeuristic("Elden Ring").disposition).toBe("either");
   });
@@ -496,7 +483,6 @@ describe("quotas", () => {
     const mealMin = plan.blocks
       .filter((b) => b.kind === "break")
       .reduce((n, b) => n + durOf(b), 0);
-    // Social is its own category — carved OUT of you-time, reported beside it.
     expect(plan.balance!.connectionMin).toBeGreaterThanOrEqual(60);
     expect(q.social.plannedMin).toBe(plan.balance!.connectionMin);
     expect(q.social.targetMin).toBe(60); // suggested default, 1h
@@ -516,9 +502,9 @@ describe("quotas", () => {
     expect(q.obligated).toBeDefined();
     expect(q.obligated!.maxMin).toBe(570);
     expect(q.obligated!.state).toBe("ok"); // 8h work fits under 9.5h
-    expect(q.obligated!.loaded).toBe(true); // a loaded day, per THEIR schedule
-    // A day with nothing obligated is a free day — defined by the user's
-    // own commitments, never the calendar (a Sunday means nothing here).
+    expect(q.obligated!.loaded).toBe(true);
+    // A free day is one with nothing obligated, per the user's own commitments
+    // — the calendar means nothing, and 2026-06-07 being a Sunday is incidental.
     const free = expandSchedule(
       buildBaseSchedule(social),
       social,
@@ -530,7 +516,7 @@ describe("quotas", () => {
       { ...profile, quotas: { obligatedMaxMin: 360, weekAnchor: "MO" } },
       DATE,
     );
-    expect(withCeiling.quota!.obligated!.maxMin).toBe(360); // the user's wins
+    expect(withCeiling.quota!.obligated!.maxMin).toBe(360);
     expect(withCeiling.quota!.obligated!.state).toBe("over"); // 8h work > 6h ceiling
   });
 
@@ -709,7 +695,6 @@ describe("composeFinishPush", () => {
     expect(pushBlocks.length).toBeGreaterThan(0);
     expect(push.days.length).toBe(7);
     expect(push.pausedUids).toEqual([]);
-    // Anchors all survive.
     for (const uid of ["wind-down", "break-breakfast", "break-dinner"]) {
       expect(push.blocks.some((b) => b.uid === uid)).toBe(true);
     }
@@ -727,12 +712,11 @@ describe("composeFinishPush", () => {
       { dailyMin: 120 },
     );
     if (push.pausedUids.length > 0) {
-      expect(push.pausedUids[0]).toBe("goal-board-games"); // play pauses first
+      expect(push.pausedUids[0]).toBe("goal-board-games");
     }
-    expect(push.pausedUids).not.toContain("goal-evening-run"); // exercise never pauses
+    expect(push.pausedUids).not.toContain("goal-evening-run");
     expect(push.blocks.some((b) => b.uid === "goal-evening-run")).toBe(true);
     expect(push.blocks.some((b) => b.uid === "wind-down")).toBe(true);
-    // Paused blocks are genuinely absent from the version (they return after it).
     for (const uid of push.pausedUids) {
       expect(push.blocks.some((b) => b.uid === uid)).toBe(false);
     }
@@ -744,8 +728,8 @@ describe("composeFinishPush", () => {
       buildBaseSchedule(profile),
       profile,
       near,
-      { from: "2026-06-08", to: "2026-09-08" }, // absurd range → capped
-      { dailyMin: 240 }, // absurd ask → capped
+      { from: "2026-06-08", to: "2026-09-08" },
+      { dailyMin: 240 },
     );
     expect(push.perDayMin).toBe(PURSUIT_TUNING.pushDailyMaxMin);
     expect(push.days.length).toBeLessThanOrEqual(
@@ -778,8 +762,8 @@ describe("eternal pursuits — no finish line, ever", () => {
       progress: { unit: "sessions", current: 95, total: 100 },
     });
     const next = applyProgressLog(withTotal, entry(20));
-    expect(next.progress.current).toBe(115); // structural clamp skipped
-    expect(next.status).toBe("active"); // never flips to done on its own
+    expect(next.progress.current).toBe(115);
+    expect(next.status).toBe("active");
     expect(next.completedAt).toBeUndefined();
   });
 
@@ -801,7 +785,7 @@ describe("eternal pursuits — no finish line, ever", () => {
         pursuits: [piano(over)],
       });
 
-    // Last practiced ~5 weeks ago → recall has slipped → a review block appears.
+    // Last practiced ~5 weeks before DATE, so recall has slipped.
     const review = planFor({
       log: [entry(2, "2026-05-01T10:00:00Z")],
     }).blocks.find((b) => b.uid === "practice-piano");
@@ -809,7 +793,7 @@ describe("eternal pursuits — no finish line, ever", () => {
     expect(review!.activityType).toBe("focus");
     expect(review!.category).toBe("practice");
 
-    // Practiced steadily into the last few days → still fresh → no nudge.
+    // Practiced into the last few days before DATE, so still fresh.
     const fresh = planFor({
       log: [
         entry(2, "2026-05-29T10:00:00Z"),
@@ -820,7 +804,6 @@ describe("eternal pursuits — no finish line, ever", () => {
     });
     expect(fresh.blocks.some((b) => b.uid === "practice-piano")).toBe(false);
 
-    // Dismissable like any suggestion — an `exclude` override keeps it away.
     const dismissed = expandSchedule(
       buildBaseSchedule(profile),
       profile,
@@ -852,7 +835,7 @@ describe("eternal pursuits — no finish line, ever", () => {
       [],
       {
         pursuits: [piano({ log: [entry(2, "2026-05-01T10:00:00Z")] })],
-        nowMin: 19 * 60 + 40, // 19:40 — the reported repro's clock
+        nowMin: 19 * 60 + 40,
       },
     );
     const review = plan.blocks.find((b) => b.uid === "practice-piano");
@@ -894,8 +877,7 @@ describe("pursuit nature — quota-matched placement", () => {
     const nearDone = rdr2({ id: "solo" }); // 40/50 h → d = 0.2, personal+leisure
     const both = [cat, nearDone];
 
-    // Logged you-time of 0 → you-time reads `under` (reality over allotment), so
-    // the near-finish leisure pursuit takes the single slot from the deadline.
+    // Logged you-time of 0 reads `under`: reality over allotment.
     const starved = expandSchedule(base(), profile, DATE, undefined, [], {
       pursuits: both,
       actuals: { date: DATE, youTimeMin: 0 },
@@ -904,7 +886,6 @@ describe("pursuit nature — quota-matched placement", () => {
       "pursuit-solo",
     );
 
-    // Logged plenty of you-time → not starved, the deadline keeps the slot.
     const fine = expandSchedule(base(), profile, DATE, undefined, [], {
       pursuits: both,
       actuals: { date: DATE, youTimeMin: 400 },
@@ -926,8 +907,6 @@ describe("pursuit nature — quota-matched placement", () => {
     const plan = place([social, personal]);
     const block = plan.blocks.find((b) => b.uid?.startsWith("pursuit-"));
     expect(block).toBeDefined();
-    // Social budget runs far under target on a plain workday → the social
-    // pursuit wins the slot even though the personal one is nearer its end.
     expect(block!.uid).toBe("pursuit-campaign");
     expect(block!.kind).toBe("connection");
   });
@@ -1019,7 +998,6 @@ describe("nature tag sets — combinable, across the system", () => {
     const svc = plan.blocks.find((b) => b.uid.startsWith("commit-community"));
     expect(svc?.kind).toBe("work"); // owed time, under the ceiling
     expect(svc?.natures).toContain("social");
-    // …and the balance lens counts it as connection too.
     expect(plan.balance!.connectionMin ?? 0).toBeGreaterThanOrEqual(120);
   });
 
@@ -1047,14 +1025,12 @@ describe("nature tag sets — combinable, across the system", () => {
       {},
     );
     expect(plan.quota?.leisure).toBeDefined();
-    // The 2h leisure work meetup counts into the lens.
     expect(plan.quota!.leisure!.plannedMin).toBeGreaterThanOrEqual(120);
   });
 
   it("practice is measured PER STREAM, never the workday, never aggregated", () => {
-    // A full work Monday with no practice: no streams — the workday's
-    // thinking lives in obligations (Ericsson's envelope is per skill,
-    // about deliberate practice, never a cap on thinking).
+    // Ericsson's envelope is per skill and about deliberate practice, never a
+    // cap on thinking: a full workday's thinking lives in obligations instead.
     const plainDay = expandSchedule(
       buildBaseSchedule(profile),
       profile,
@@ -1065,8 +1041,7 @@ describe("nature tag sets — combinable, across the system", () => {
     );
     expect(plainDay.balance!.practice ?? []).toEqual([]);
 
-    // Two practices on one day stay two independent streams — 3h piano +
-    // 2h drawing is two healthy envelopes, not a five-hour breach.
+    // 3h piano + 2h drawing is two healthy envelopes, not a five-hour breach.
     const practicing: OnboardingProfile = {
       ...profile,
       commitments: [], // a free day with room for both
@@ -1102,7 +1077,6 @@ describe("nature tag sets — combinable, across the system", () => {
     const drawing = streams.find((s) => s.label === "figure drawing");
     expect(piano?.minutes).toBe(180);
     expect(drawing?.minutes).toBe(120);
-    // Each within its own envelope; no aggregate band exists anymore.
     expect(streams.length).toBe(2);
   });
 
@@ -1117,7 +1091,7 @@ describe("nature tag sets — combinable, across the system", () => {
           durationMin: 60,
           preferredWindow: "evening",
           commuteMin: 0,
-          natures: ["personal"], // explicitly NOT leisure — their job-shaped play
+          natures: ["personal"],
         },
       ],
     };
@@ -1176,8 +1150,6 @@ describe("quota tuning sanity", () => {
 });
 
 describe("quotaReportFor — logged actuals (reality over allotment)", () => {
-  // A loaded day with no connection block: plan-only, you-time is thin and
-  // social is absent, so both read as `under`.
   const loadedBalance: DayBalance = {
     sleepMin: 480,
     obligatedMin: 600,
@@ -1211,6 +1183,6 @@ describe("quotaReportFor — logged actuals (reality over allotment)", () => {
     });
     expect(q.social.plannedMin).toBe(120);
     expect(q.social.state).toBe("ok");
-    expect(q.youTime.state).toBe("under"); // still plan-derived
+    expect(q.youTime.state).toBe("under");
   });
 });

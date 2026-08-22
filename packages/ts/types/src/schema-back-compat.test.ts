@@ -9,16 +9,11 @@ import {
 
 /**
  * The two promises a shared-vocabulary change makes to every branch that forks
- * from it: **nothing already on the wire stops parsing**, and **nothing new
- * blows up at import**. Both are cheap to assert and expensive to discover.
- *
- * The second is the one that hides. `.refine()` / `.check()` on an entity
- * schema makes `.omit()`, `.pick()` and `.partial()` THROW at MODULE
- * EVALUATION — so a refinement added here takes the API down the moment
- * anything derives a DTO from the shape, and `tsc` sees nothing wrong with it
- * (AI.md, "Beware refinements on entity schemas"). The new entities state their
- * invariants in prose and let their services assert them, and these tests are
- * what keeps that true after the next edit.
+ * from it: nothing already on the wire stops parsing, and nothing new blows up
+ * at import. `.refine()` / `.check()` on an entity schema makes `.omit()`,
+ * `.pick()` and `.partial()` THROW at MODULE EVALUATION — the API dies the
+ * moment anything derives a DTO, and `tsc` sees nothing (AI.md, "Beware
+ * refinements on entity schemas").
  */
 
 describe("RealtimeEvent — the union stays additive", () => {
@@ -64,18 +59,16 @@ describe("RealtimeEvent — the union stays additive", () => {
   });
 
   it("keeps the two comparison events apart, ids and all", () => {
-    // They carry the same-shaped payload and mean different tables:
-    // `comparison.changed`'s id addresses `tracker_comparison`,
-    // `media.comparison.changed`'s addresses `media_comparison`. One event for
-    // both would hand a client an id it cannot tell apart, and the refetch would
-    // go to the wrong endpoint — silently, since a miss reads as "deleted".
+    // Same-shaped payload, different tables: `comparison.changed`'s id
+    // addresses `tracker_comparison` and `media.comparison.changed`'s addresses
+    // `media_comparison`, so one event for both would send the refetch to the
+    // wrong endpoint — silently, since a miss reads as "deleted".
     expect(
       RealtimeEvent.parse({
         type: "media.comparison.changed",
         comparisonId: "m1",
       }),
     ).toEqual({ type: "media.comparison.changed", comparisonId: "m1" });
-    // Still two distinct members of the union, not one collapsed into the other.
     expect(
       RealtimeEvent.safeParse({ type: "media.comparison.changed" }).success,
     ).toBe(false);
@@ -85,15 +78,15 @@ describe("RealtimeEvent — the union stays additive", () => {
   });
 
   it("still refuses a type nobody defined", () => {
-    // The discriminant is the whole safety of an SSE stream: an unknown event
-    // must be dropped by the client's `safeParse`, not waved through.
+    // An unknown event has to be dropped by the client's `safeParse` rather
+    // than waved through.
     expect(RealtimeEvent.safeParse({ type: "focus.tick" }).success).toBe(false);
   });
 });
 
 describe("the new entity schemas carry no refinement", () => {
-  // Each call is the assertion: a refined schema THROWS here rather than
-  // returning a schema, so reaching the expectation at all is the pass.
+  // Each call IS the assertion: a refined schema throws rather than returning
+  // a schema, so reaching the expectation at all is the pass.
   it("LiveFocusSession survives omit / pick / partial", () => {
     expect(() => LiveFocusSession.omit({ version: true })).not.toThrow();
     expect(() => LiveFocusSession.pick({ phase: true })).not.toThrow();
@@ -117,9 +110,8 @@ describe("the new entity schemas carry no refinement", () => {
   });
 
   it("derives a usable request shape from LiveFocusSession", () => {
-    // The realistic downstream use: a service builds the stored row from the
-    // wire shape minus the fields it owns. If a refinement ever lands above,
-    // this line is where the API stops booting.
+    // The realistic downstream use — a service building the stored row from the
+    // wire shape minus the fields it owns — and where the API stops booting.
     const Stored = LiveFocusSession.omit({ version: true, updatedAt: true });
     const parsed = Stored.parse({
       startedAt: "2026-08-11T09:00:00.000Z",
@@ -149,9 +141,9 @@ describe("the new wire shapes say what absent means", () => {
   });
 
   it("keeps the approval peek to a platform and a label", () => {
-    // The whole point of this shape is what it CANNOT carry: the page reads it
-    // from a code that has been through nothing but a URL, and a URL gets
-    // forwarded and logged.
+    // What this shape CANNOT carry is the point: the page reads it from a code
+    // that has been through nothing but a URL, and a URL gets forwarded and
+    // logged.
     const info = IntegrationLinkRequestInfo.parse({
       platform: "discord",
       label: "sam",

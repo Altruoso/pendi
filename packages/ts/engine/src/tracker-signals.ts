@@ -1,6 +1,6 @@
-// Pure helpers for the ambient-tracker signal system, shared by the server
-// derivation service AND the native on-device derivation so both bucket and fold
-// IDENTICALLY. No DB access here — callers pass already-fetched rows/timestamps.
+// Pure helpers for the ambient-tracker signal system, shared by the server and
+// the native on-device derivation so both bucket and fold IDENTICALLY. No DB
+// access — callers pass already-fetched rows/timestamps.
 //
 // Day keys are LOCAL `YYYY-MM-DD` (a user's activity belongs to their calendar
 // day). Tables that store a precomputed `day` are already local; rows that carry
@@ -90,9 +90,9 @@ export function foldSeries(
   return out;
 }
 
-/** Map a day-plan balance window to a `{date: value}` series for a chosen metric.
- *  Minute buckets round; `adherence` counts quotas in an ok/high state. (Moved from
- *  the widget so the server + native derive it identically.) */
+/** Map a day-plan balance window to a `{date: value}` series for a chosen
+ *  metric. Minute buckets round; `adherence` counts quotas in an ok/high
+ *  state. */
 export function balanceToCounts(
   days: BalanceDay[],
   metric: string,

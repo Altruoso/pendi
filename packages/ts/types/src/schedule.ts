@@ -22,18 +22,12 @@ import {
 } from "./plans.js";
 import { GoalCategory, OnboardingProfile } from "./time-slices.js";
 
-/**
- * What kind of clash this is. An ENUM so a new kind is a value, not a schema
- * change — the resolution surface switches on it and nothing else needs to move.
- */
 export const PlanConflictKind = z.enum([
-  /** Two things Pendi cannot move sit on the same minutes. The user has to
-   *  decide, because Pendi shuffling either one would be rewriting a
-   *  commitment it does not own. */
+  /** Two things Pendi may NOT move sit on the same minutes, so only the user
+   *  can settle it. */
   "double_booked",
-  /** Two IMPORTED events that look like the same real meeting arriving from
-   *  two connected calendars, but whose foreign UIDs differ so they could not
-   *  be merged automatically. Pendi asks; it never merges on a guess. */
+  /** Two imported events that look like one real meeting but whose foreign
+   *  UIDs differ, so nothing could merge them automatically. */
   "suspected_duplicate",
 ]);
 export type PlanConflictKind = z.infer<typeof PlanConflictKind>;
@@ -42,32 +36,23 @@ export type PlanConflictKind = z.infer<typeof PlanConflictKind>;
  * Separator between the uids in a {@link PlanConflict.id}.
  *
  * Pinned because that id becomes the PERSISTED `plan_conflict_decision.key`:
- * changing it after release orphans every decision a user has ever made, and
- * they start being asked about clashes they already settled.
- *
- * `RecurringBlock.uid` and `DayOverride.uid` are bare strings a CLIENT supplies,
- * so a uid holding a literal `|` would make `["a|b", "c"]` and `["a", "b|c"]`
- * produce the same id — one stored decision silently answering two different
- * clashes. Always build ids with {@link planConflictId}, which escapes it.
+ * changing it after release orphans every decision a user has ever made. Uids
+ * are bare strings a CLIENT supplies, so one holding a literal `|` would make
+ * `["a|b", "c"]` and `["a", "b|c"]` the same id — one stored decision silently
+ * answering two clashes. Always build ids with {@link planConflictId}.
  */
 export const PLAN_CONFLICT_UID_SEPARATOR = "|";
 
-/**
- * The canonical {@link PlanConflict.id} for a kind and a set of block uids.
- *
- * One implementation, because this value is persisted: two tracks deriving it
- * independently is how the same clash ends up with two keys. Sorts (identity
- * must not depend on the order the placer emitted blocks in) and percent-escapes
- * the separator so the join is unambiguous for any uid a client can send.
- */
+/** The canonical {@link PlanConflict.id}. One implementation, because the value
+ *  is persisted: two call sites deriving it independently is how a single clash
+ *  ends up with two keys. */
 export function planConflictId(
   kind: PlanConflictKind,
   blockUids: readonly string[],
 ): string {
-  // Sort RAW, escape after. Sorting the escaped forms orders `["a|", "ab"]`
-  // differently from the same array sorted raw, so `PlanConflict.blockUids`
-  // (which callers sort raw) would disagree with the order encoded in the id.
-  // Either order joins unambiguously; matching the caller's is the useful one.
+  // Sort RAW, escape after: sorting the escaped forms orders `["a|", "ab"]`
+  // differently from the same array sorted raw, and `PlanConflict.blockUids` is
+  // sorted raw by its callers.
   const parts = [...blockUids].sort().map((u) =>
     // `%` BEFORE `|`, or a uid holding a literal `%7C` would decode into a
     // separator and reopen the collision one level down.
@@ -77,36 +62,27 @@ export function planConflictId(
 }
 
 /**
- * A clash the day cannot resolve on its own.
- *
- * Deliberately NOT a repair instruction: Pendi surfaces the collision and the
- * user decides. Overlapping blocks are a supported rendering (the timeline packs
- * them side by side), so this type is about SEMANTICS — "these two genuinely
- * fight" — not about layout.
+ * A clash the day cannot resolve on its own — SEMANTICS, not layout. Overlapping
+ * blocks are a supported rendering; this says the two genuinely fight, and it is
+ * deliberately not a repair instruction.
  */
 export const PlanConflict = z.object({
-  /** Built by {@link planConflictId}. Stable across regenerations of the same
-   *  day AND across days for a recurring clash, so a decision taken once keeps
-   *  matching instead of re-asking every morning. */
+  /** Built by {@link planConflictId}. Stable across regenerations of a day AND
+   *  across days for a recurring clash, so one answer keeps matching. */
   id: z.string(),
   kind: PlanConflictKind,
-  /** The clashing blocks' uids, SORTED — identity must not depend on the order
-   *  the placer happened to emit them in. */
+  /** SORTED — identity must not depend on the order blocks were emitted in. */
   blockUids: z.array(z.string()).min(2),
   /**
    * The overlapping span in WAKE-UNFOLDED minutes from midnight of the plan's
    * date: a day running past midnight keeps counting rather than wrapping, so a
-   * night owl's 00:30 reads as 1470, not 30. `overlapEndMin` may therefore
-   * exceed 1440, and an end of exactly 1440 means midnight (ends are exclusive).
+   * night owl's 00:30 reads as 1470. Ends are exclusive, so 1440 means midnight,
+   * and the bound is 2879 rather than 1439.
    *
-   * Folding back to 0–1439 before emitting is LOSSY — 23:00→00:30 against
-   * 23:45→01:00 overlaps on [1425, 1470], which folds to start 1425 / end 30, an
-   * inverted range no per-field bound can catch. The renderer folds for display;
-   * the data stays lossless.
-   *
-   * Bounded at 2879 (two days of minutes less one), which no single day's
-   * placement can exceed. Use {@link isValidConflictSpan} for the ordering
-   * invariant.
+   * Folding back to 0–1439 before emitting is LOSSY: 23:00→00:30 against
+   * 23:45→01:00 overlaps on [1425, 1470], which folds to an inverted 1425→30 that
+   * no per-field bound can catch. Fold for display only; check the ordering with
+   * {@link isValidConflictSpan}.
    */
   overlapStartMin: z.number().int().min(0).max(2879),
   overlapEndMin: z.number().int().min(0).max(2879),
@@ -114,9 +90,8 @@ export const PlanConflict = z.object({
 export type PlanConflict = z.infer<typeof PlanConflict>;
 
 /**
- * Is this conflict's span coherent — a real, non-empty stretch of time? Catches
- * an end folded back into clock-minutes while its start was not, which reads as
- * an overlap ending before it begins.
+ * Whether the span is a real, non-empty stretch — the check that catches an end
+ * folded back into clock-minutes while its start was not.
  *
  * A free predicate, NOT a `.refine()` on {@link PlanConflict}: a refinement on
  * an entity schema makes `.omit()` and `.partial()` throw at module evaluation,
@@ -127,34 +102,26 @@ export const isValidConflictSpan = (c: {
   overlapEndMin: number;
 }): boolean => c.overlapEndMin > c.overlapStartMin;
 
-/**
- * A whole generated day: greeting, weather, the predicted energy curve, the
- * blocks, and the engine's read of them (balance, quotas, conflicts, cutoffs).
- */
 export const GeneratedDayPlan = z.object({
   date: z.iso.date(),
   intro: z.string(),
   weather: WeatherSummary.optional(),
-  /** Ideal number of distinct activity events for this day (docs/ENERGY_MODEL.md §5). */
+  /** Ideal number of distinct activity events (docs/ENERGY_MODEL.md §5). */
   targetEvents: z.number().int().min(1).default(7),
   energyCurve: z.array(EnergyPoint).default([]),
   blocks: z.array(PlanBlock).default([]),
-  /** How the 24h split across sleep / obligations / planned personal / free. */
   balance: DayBalance.optional(),
-  /** The day against the user's per-cycle quotas (docs/GOALS.md). */
   quota: QuotaReport.optional(),
-  /** Human-readable notes from per-day conflict resolution ("wind-down moved…"). */
+  /** Prose ABOUT repairs the engine already made, unlike `conflicts` below. */
   conflictNotes: z.array(z.string()).default([]),
   /**
-   * Clashes the day could not resolve on its own, awaiting the user's call —
-   * structured and deliberately un-repaired, unlike `conflictNotes` above, which
-   * is prose ABOUT repairs the engine already made.
+   * Clashes the day could not resolve, awaiting the user's call — structured
+   * and deliberately un-repaired.
    *
    * **ABSENT MEANS "the conflict pass did not run", NOT "no conflicts"**; an
-   * empty array means it ran and found none. A plan from a path predating the
-   * pass (a cached day, an offline generation) must not claim a clean bill of
-   * health, which is why this is `.optional()` rather than `.default([])`.
-   * Render nothing for either, and never infer "this day is fine" from them.
+   * empty array means it ran and found none. That is why this is `.optional()`
+   * rather than `.default([])`: a cached or offline day must not claim a clean
+   * bill of health it never earned.
    */
   conflicts: z.array(PlanConflict).optional(),
   /** Soft "prefer not to, after this" lines, derived from tonight's sleep. */
@@ -168,12 +135,9 @@ export const GeneratedDayPlan = z.object({
 });
 export type GeneratedDayPlan = z.infer<typeof GeneratedDayPlan>;
 
-// ── Recurring schedule + per-day overrides (the iCalendar master/override model) ─
-
 /**
- * A recurring block in a schedule — the master component. `rrule` (an iCalendar
- * RRULE string, e.g. `FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR`) says which days it
- * recurs; `startLocal`+`durationMin` place it. docs/SCHEDULING.md.
+ * The master component of the recurring schedule. `rrule` is an iCalendar RRULE
+ * string (`FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR`). docs/SCHEDULING.md.
  */
 export const RecurringBlock = z.object({
   uid: z.string(),
@@ -183,49 +147,38 @@ export const RecurringBlock = z.object({
   rrule: z.string(),
   startLocal: ClockTime,
   durationMin: z.number().int().min(5).max(1440),
-  /** The goal label this block fulfills, if any. */
+  /** The goal LABEL this block fulfills, if any. */
   goal: z.string().optional(),
-  /** Goal category, if this block is a goal — drives the timeline icon. */
   category: GoalCategory.optional(),
   energyRequirement: z.number().min(0).max(1).default(0.3),
   value: z.number().min(0).max(1).default(0.5),
   recommendation: z.string().default(""),
-  /** Caffeine this block delivers, mg — carried through to the day's blocks,
-   *  where the energy curve reads it (§3b). */
+  /** Milligrams the block delivers, which the energy curve reads downstream. */
   caffeineMg: z.number().int().min(0).max(600).optional(),
-  /** Nature tags carried from whatever seeded this block (commitment, goal,
-   *  pursuit) — the balance lens reads these, the kind stays the budget. */
+  /** Carried from whatever seeded the block. The balance LENS reads these; the
+   *  `kind` stays the budget. */
   natures: z.array(NatureTag).optional(),
-  /** How this task sits with the person — see {@link TaskAppeal}. */
   appeal: TaskAppeal.optional(),
-  /** Ask for a nudge shortly before this block starts. Per-block opt-IN on top
-   *  of the `planBlocks` category, itself off by default: a blanket "tell me
-   *  about every block" is a taskmaster. Absent/false = silent. */
+  /** Opt-IN, and only on top of the `planBlocks` notification category, which is
+   *  itself off by default. Absent/false = silent. */
   notifyAtStart: z.boolean().optional(),
-  /** Minutes of head start for that nudge. Absent = `DEFAULT_NOTIFY_LEAD_MIN`
-   *  (see plans.ts). */
+  /** Absent = `DEFAULT_NOTIFY_LEAD_MIN` (plans.ts). */
   notifyLeadMin: z.number().int().min(0).max(120).optional(),
   /**
    * Which connected calendar(s) seeded this block. Present only on the IN-MEMORY
    * masters synthesized from imported events while a day resolves — a stored
    * recurring master is always Pendi's own, and `ScheduleRepository` strips this
-   * on write to keep that true even when a client sends one. It exists on this
-   * hop because the engine rebuilds a `RecurringBlock` from an override patch
-   * before turning it into a `PlanBlock`.
-   *
-   * `toPlanBlock` and both its callers set it field-by-field, never by spread,
-   * so a new construction site has to name `origin` or drop it in silence — the
-   * field is optional at every hop, so `tsc` will not object.
+   * on write even when a client sends one.
    */
   origin: BlockOrigin.optional(),
 });
 export type RecurringBlock = z.infer<typeof RecurringBlock>;
 
 /**
- * A schedule version. Append-only and time-versioned: past schedules are
- * immutable. A day resolves to the highest-`priority` version whose
- * [validFrom, validUntil] covers it (base = priority 0, open-ended; a temporary
- * change is a higher-priority bounded version that reverts afterward).
+ * Append-only and time-versioned: past schedules are immutable. A day resolves
+ * to the highest-`priority` version whose [validFrom, validUntil] covers it, so
+ * a temporary change is a bounded higher-priority version that lapses of its own
+ * accord rather than something anybody has to undo.
  */
 export const ScheduleVersion = z.object({
   id: z.string(),
@@ -253,29 +206,17 @@ export const OverridePatch = z
     /** `null` is a transient CLEAR marker in requests ("unmark it") — the
      *  server merges, strips nulls, and never persists one. */
     outcome: z.enum(["success", "fail"]).nullable(),
-    /** Nature tags for one-off adds / relabels — the balance lenses read
-     *  these (a funeral add is social+obligation; a watch party adds
-     *  leisure). */
     natures: z.array(NatureTag),
-    /** How the task sits with them (`null` clears back to neutral). */
+    /** `null` clears back to neutral. */
     appeal: TaskAppeal.nullable(),
-    /** Per-block nudge opt-in for THIS day (see `RecurringBlock.notifyAtStart`).
-     *  Setting it on a `modify` marks just today's instance, leaving the
-     *  recurring master silent — "remind me about today's dentist" without
-     *  signing up for every Tuesday. */
+    /** Marks THIS day's instance only, leaving the recurring master silent. */
     notifyAtStart: z.boolean(),
-    /** Minutes of head start for that nudge. */
     notifyLeadMin: z.number().int().min(0).max(120),
     /**
      * Which connected calendar(s) an imported event came from. Set only on the
      * IN-MEMORY `add` overrides the importer synthesizes; `OverrideRepository`
      * strips it on write, because a stored calendar name would outlive the
      * source being renamed or deleted.
-     *
-     * This is the choke point — every external event becomes a block through an
-     * `OverridePatch` — so without it here provenance cannot reach the timeline
-     * at all. `externalEventAnchors` mints it, one entry per calendar that
-     * delivered the meeting. See `RecurringBlock.origin` for the hop in between.
      */
     origin: BlockOrigin,
   })
@@ -283,9 +224,9 @@ export const OverridePatch = z
 export type OverridePatch = z.infer<typeof OverridePatch>;
 
 /**
- * A standalone per-day adjustment over the resolved schedule — does NOT create a
- * schedule version. `exclude` → EXDATE (skip), `modify` → RECURRENCE-ID override,
- * `add` → a one-off event that day. Written by the user or the LLM anomaly layer.
+ * A per-day adjustment over the resolved schedule that does NOT create a
+ * schedule version. `exclude` → EXDATE, `modify` → RECURRENCE-ID override,
+ * `add` → a one-off event that day.
  */
 export const DayOverride = z.object({
   id: z.string(),
@@ -299,46 +240,35 @@ export const DayOverride = z.object({
 export type DayOverride = z.infer<typeof DayOverride>;
 
 /**
- * What the user decided about a clash. All three are PERMANENT — they are
- * statements about the pair, not about one date, so a recurring clash stops
- * asking after the first answer.
+ * What the user decided about a clash. All three are PERMANENT — statements
+ * about the pair, not about one date.
  *
  * "Hide this one just for today" is deliberately NOT here: that is an ordinary
- * `exclude` override and already exists. Keeping it out means this table never
- * becomes a second, parallel way to change a day.
+ * `exclude` override, and keeping it out stops this becoming a second, parallel
+ * way to change a day.
  */
 export const PlanConflictResolution = z.enum([
-  /** Keep both, stop flagging it. The user looked and decided the overlap is
-   *  fine — two things they intend to do at once, or one they will sort out
-   *  in the moment. */
+  /** Keep both, stop flagging it. */
   "accepted",
-  /** These two imported events ARE the same real meeting. Future generations
-   *  fold them into one block carrying both sources. */
+  /** The two imported events ARE one meeting; later generations fold them into
+   *  a single block carrying both sources. */
   "merged",
-  /** They look alike but are genuinely different meetings. Never ask again. */
+  /** They look alike but are different meetings. */
   "distinct",
 ]);
 export type PlanConflictResolution = z.infer<typeof PlanConflictResolution>;
 
-/**
- * A user's standing answer to one clash.
- *
- * `key` IS the identity — it is the {@link PlanConflict.id} being answered, and
- * the record is stored under `[user, key]`. There is deliberately no separate
- * `id`: a second field carrying the same value is one more thing every writer
- * has to remember to keep in sync, and nothing here needs a surrogate.
- */
+/** A user's standing answer to one clash. `key` IS the identity — there is
+ *  deliberately no surrogate `id` — and the row is stored under `[user, key]`. */
 export const PlanConflictDecision = z.object({
-  /** The {@link PlanConflict.id} this answers — unique per user. */
+  /** The {@link PlanConflict.id} this answers. Unique per user. */
   key: z.string().min(1),
   resolution: PlanConflictResolution,
   createdAt: z.iso.datetime(),
 });
 export type PlanConflictDecision = z.infer<typeof PlanConflictDecision>;
 
-/** Input to record a decision (server assigns id + createdAt) — the one shape
- *  the resolution sheet and its LLM tool both send, so the manual and assisted
- *  paths cannot drift (AI.md). */
+/** The one shape the resolution sheet and its LLM tool both send. */
 export const SavePlanConflictDecisionRequest = z.object({
   key: z.string().min(1),
   resolution: PlanConflictResolution,
@@ -366,17 +296,14 @@ export const SaveOverrideRequest = z.object({
 });
 export type SaveOverrideRequest = z.infer<typeof SaveOverrideRequest>;
 
-/** Request body for generating/resolving a single day. */
 export const GenerateDayPlanRequest = z.object({
   profile: OnboardingProfile,
   date: z.iso.date(),
   /** Force a fresh AI copy-rewrite instead of serving the cached one. */
   refresh: z.boolean().default(false),
-  /** false → deterministic plan only (fast, zero AI credits) — used by the
-   *  web after manual edits; the AI polish happens on explicit re-tune. */
+  /** false → the deterministic plan alone, spending no AI credits. */
   refine: z.boolean().default(true),
-  /** Compact device-health summary (native mobile) — shapes the energy
-   *  curve for this request only; never persisted server-side. */
+  /** Shapes the energy curve for THIS request only; never persisted. */
   health: HealthSnapshot.optional(),
   /** Minutes since the user's local midnight, sent ONLY when `date` is their
    *  current day — floors engine-suggested placements so a regeneration never

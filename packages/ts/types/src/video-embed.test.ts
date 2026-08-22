@@ -5,19 +5,15 @@ const YT = "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ";
 
 describe("resolveVideoEmbed — provider allowlist", () => {
   it.each([
-    // YouTube, every accepted form → the privacy-enhanced embed host.
     ["https://www.youtube.com/watch?v=dQw4w9WgXcQ", YT],
     ["https://youtu.be/dQw4w9WgXcQ", YT],
     ["https://youtube.com/shorts/dQw4w9WgXcQ", YT],
     ["https://www.youtube.com/live/dQw4w9WgXcQ", YT],
     ["https://www.youtube.com/embed/dQw4w9WgXcQ", YT],
-    // params before the id, and trailing params after, are handled.
     ["https://www.youtube.com/watch?list=x&v=dQw4w9WgXcQ", YT],
     ["https://youtu.be/dQw4w9WgXcQ?si=abc123&t=42", YT],
-    // subdomains (m / music / gaming) all match the unanchored rule.
     ["https://m.youtube.com/watch?v=dQw4w9WgXcQ", YT],
     ["https://music.youtube.com/watch?v=dQw4w9WgXcQ", YT],
-    // Other providers.
     ["https://vimeo.com/123456789", "https://player.vimeo.com/video/123456789"],
     [
       "https://vimeo.com/video/123456789",

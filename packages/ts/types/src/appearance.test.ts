@@ -11,18 +11,17 @@ import {
 } from "./appearance.js";
 
 describe("the patch request", () => {
-  // The one property the derived shape in notifications.ts buys and this file
-  // writes out by hand: a new axis added to the record must be patchable. If
-  // these two ever disagree, one axis is silently unchangeable through the API.
+  // If these two ever disagree, one axis is silently unchangeable through the
+  // API.
   it("covers exactly the axes the record holds", () => {
     expect(Object.keys(UpdateAppearancePrefsRequest.shape).sort()).toEqual(
       Object.keys(AppearancePrefs.shape).sort(),
     );
   });
 
-  // The whole reason it is not `.partial()`. A one-axis patch that parses back
-  // into five keys would let a layering write answer for the four the person
-  // did not touch, and a written value is indistinguishable from a chosen one.
+  // Not `.partial()`: a one-axis patch that parsed back into five keys would
+  // let a layering write answer for the four the person did not touch, and a
+  // written value is indistinguishable from a chosen one.
   it("leaves absent axes absent", () => {
     const patch = UpdateAppearancePrefsRequest.parse({ accent: "sage" });
     expect(Object.keys(patch)).toEqual(["accent"]);
@@ -42,7 +41,7 @@ describe("the patch request", () => {
 });
 
 describe("defaults", () => {
-  // Absent must mean "the same as a new install", not a fifth look that only
+  // Absent has to mean "the same as a new install", not a fifth look only
   // people who never opened settings ever see.
   it("is Dawn and Clementine — app.css's own `:root`", () => {
     expect(DEFAULT_APPEARANCE).toEqual({
@@ -53,9 +52,8 @@ describe("defaults", () => {
     });
   });
 
-  // Handed out by reference on the failed-parse path, so a caller that mutated
-  // what it got back would change what every LATER failed parse returns, for
-  // the life of the process.
+  // Handed out by reference, so a caller that mutated what it got back would
+  // change what every LATER failed parse returns, for the life of the process.
   it("is frozen, because the failed-parse path shares it", () => {
     expect(Object.isFrozen(DEFAULT_APPEARANCE)).toBe(true);
     expect(() => {
@@ -90,25 +88,21 @@ describe("resolving `system`", () => {
     ).toBe("dark");
   });
 
-  // A server has no OS to ask. The fallback is `light`, NOT `dawn`: on the
-  // client `system` resolves to exactly two values — `prefs.svelte.ts` maps it
-  // to light or dark and to nothing else — so answering `dawn` would hand back
-  // a theme this person's browser will never show them under the setting they
-  // actually chose.
+  // A server has no OS to ask, and on the client `system` resolves to exactly
+  // two values — `prefs.svelte.ts` maps it to light or dark and nothing else —
+  // so `dawn` would be a theme this person's browser never shows them.
   it("falls back to the light half of what `system` can resolve to", () => {
     expect(
       resolveConcreteTheme(resolveAppearancePrefs({ theme: "system" })),
     ).toBe("light");
   });
 
-  // The no-RECORD default is a different question, and still Dawn: there is no
-  // `system` setting to honour, so app.css's own base block is the answer.
+  // A different question from the one above: with no `system` setting to
+  // honour, app.css's own base block is the answer.
   it("is Dawn when there is no record at all", () => {
     expect(resolveConcreteTheme(DEFAULT_APPEARANCE)).toBe("dawn");
   });
 
-  // A stale mirror written by an older client must never override a theme the
-  // person picked outright.
   it("lets an explicit choice beat the mirror", () => {
     expect(
       resolveConcreteTheme(

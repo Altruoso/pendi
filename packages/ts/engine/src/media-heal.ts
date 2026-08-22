@@ -2,16 +2,11 @@ import type { MediaDetail, TrackedMedia } from "@pendi/types";
 import { resolveWatchedPatch, seriesCanAutoComplete } from "./backlog.js";
 
 /**
- * The tracked-media count heal — the one rule for backfilling a row's
+ * The tracked-media count heal — **the one rule** for backfilling a row's
  * `meta.episodes` / `meta.runtimeMin` / `meta.releaseStatus` from provider
- * detail, shared by every door that reads or writes the watchlist (the API
- * controller's track + list, the on-device local-media mirror, and the chat
- * `track_media` tool), so no surface can drift. Search results often omit
- * counts that only a detail lookup carries (TMDB's /search never returns
- * `number_of_episodes`), and a count-less row silently drops out of the
- * backlog shelf, loses its "x/y" finish line, and starves a promoted
- * pursuit — this heal is why they recover. The run status rides the same
- * heal, so rows tracked before it existed gain it with no migration.
+ * detail, shared by every door that reads or writes the watchlist so no surface
+ * can drift. Search results routinely omit counts only a detail lookup carries,
+ * and a count-less row drops out of the backlog shelf (docs/WATCHING-TOGETHER.md).
  */
 
 /** Kinds whose detail source can answer a run status. */
@@ -33,14 +28,12 @@ const statusFresh = (meta: TrackedMedia["meta"], nowIso: string): boolean => {
 };
 
 /**
- * Does this row still miss what its kind needs? Shows want an episode count
- * and a run status, manga a chapter count (AniList folds chapters into
- * `episodes`), movies a runtime. A caught-up row on an open run re-checks
- * too — the run may since have ended (the status is what lets full coverage
- * complete the title) or grown a new season's episodes — but no more often
- * than the status TTL, and a probe is recorded even when it changes nothing.
- * Kinds with no detail source (games heal HLTB hours on the pursuit
- * surfaces; books/webtoons/fiction have no detail API) never need it.
+ * Does this row still miss what its kind needs? Shows want an episode count and
+ * a run status, manga a chapter count (AniList folds chapters into `episodes`),
+ * movies a runtime. A caught-up row on an OPEN run re-checks too — the run may
+ * have ended or grown a season since. Kinds with no detail source never need
+ * it: games heal HLTB hours on the pursuit surfaces, and books/webtoons/fiction
+ * have no detail API at all.
  */
 export function needsMediaCountHeal(
   row: TrackedMedia,
@@ -48,8 +41,7 @@ export function needsMediaCountHeal(
 ): boolean {
   if (row.kind === "movie") return row.meta?.runtimeMin == null;
   if (STATUS_KINDS.has(row.kind)) {
-    // The count heal keeps its long-standing eagerness; the status probes
-    // are the TTL-throttled ones.
+    // Counts heal eagerly; only the status probes are TTL-throttled.
     if (row.meta?.episodes == null) return true;
     if (row.meta.releaseStatus == null) return !statusFresh(row.meta, nowIso);
     return (
@@ -63,13 +55,12 @@ export function needsMediaCountHeal(
 }
 
 /**
- * Merge a detail answer into a row's meta. Counts fill only what the row is
- * missing (a provider can answer runtime but not an unaired episode count) —
- * except while the run is open, when the provider's episode count may follow
- * a growing season. The run status is provider truth, never user data: adopt
- * it when absent and let an open run settle (ongoing → finished); a settled
- * status never flaps back. Null when nothing new, so callers skip the persist
- * instead of rewriting an unchanged row.
+ * Merge a detail answer into a row's meta. Counts fill only what is MISSING,
+ * except while the run is open, when the provider's episode count may follow a
+ * growing season. The run status is provider truth, never user data: adopt it
+ * when absent and let an open run settle (ongoing → finished), but **a settled
+ * status never flaps back**. Null when nothing is new, so a caller can skip the
+ * persist rather than rewrite an unchanged row.
  */
 export function mediaMetaFromDetail(
   row: TrackedMedia,
@@ -104,34 +95,28 @@ export interface HealTrackedOptions {
   nowIso?: string;
   /**
    * Called when a probe that already happened for counts/status ALSO carries
-   * cover art a row is missing (`imageUrl == null`): search results sometimes
-   * omit the poster that only detail carries, and an art-less row renders as
-   * a bare tile on every shelf. Strictly a piggyback — the heal never probes
-   * FOR art, so rows with settled counts keep their quiet reads (the manual
-   * "Fetch cover" door covers them). https URLs only; a custom cover
+   * cover art a row is missing. **Strictly a piggyback** — the heal never
+   * probes FOR art, so rows with settled counts keep their quiet reads and the
+   * manual "Fetch cover" door covers them. https URLs only; a custom cover
    * (`coverItemId`) is display-precedent and untouched either way. The caller
    * persists the url (best-effort, like `persist`).
    */
   persistImage?: (row: TrackedMedia, imageUrl: string) => Promise<unknown>;
   /**
-   * Called when the heal itself resolves a row's completion: a KNOWN open
-   * run settled under full watched coverage, so the shared watched rule
-   * stamped `completedAt` on the row this callback receives. A caught-up
-   * user makes no further patch, so without this the shelf never resolves.
-   * Never fires without that open-to-settled transition — a status-null
-   * fully-watched row is an explicit reopen, not a pending completion.
-   * The caller persists the stamp (and keeps any linked pursuit in step).
+   * Called when the heal itself resolves a row's completion — a caught-up user
+   * makes no further watch patch, so without this the shelf never resolves.
+   * **Only ever fires on a genuine open-to-settled transition:** a status-null
+   * fully-watched row is an explicit reopen, not a pending completion. The
+   * caller persists the stamp (and keeps any linked pursuit in step).
    */
   complete?: (row: TrackedMedia) => Promise<unknown>;
 }
 
 /**
- * Backfill missing counts/status across a set of rows. `detail` is the
- * runtime's provider lookup (it answers null for providers/kinds without a
- * detail API — those rows pass through untouched) and `persist` writes the
- * merged meta (best-effort: a persist hiccup still returns the healed row
- * for this read). Lookups run through a small worker pool, never an
- * unbounded fan-out.
+ * Backfill missing counts/status across a set of rows. `detail` may answer null
+ * for a provider/kind with no detail API and those rows pass through untouched;
+ * `persist` is best-effort, so a write hiccup still returns the healed row for
+ * this read.
  */
 export async function healTrackedCounts(
   rows: TrackedMedia[],
@@ -166,12 +151,10 @@ export async function healTrackedCounts(
         ? { statusCheckedAt: nowIso }
         : null;
       if (!answer) {
-        // A failed/unanswerable probe still counts as a check: an outage or
-        // 429 window must not re-walk every pending row through the pool on
-        // each read. Accepted staleness: a run that settles behind the
-        // outage is noticed one TTL later. Count-less rows are skipped —
-        // their eager count heal ignores the stamp, so writing one would be
-        // churn without throttle.
+        // A failed probe still counts as a check, so an outage or 429 window
+        // cannot re-walk every pending row on each read; the accepted cost is
+        // that a run settling behind the outage is noticed one TTL later.
+        // Count-less rows are skipped — the eager count heal ignores the stamp.
         if (stamp && row.meta?.episodes != null) {
           const meta = { ...row.meta, ...stamp };
           await persist(row, meta).catch(() => undefined);
@@ -180,9 +163,7 @@ export async function healTrackedCounts(
         continue;
       }
       const merged = mediaMetaFromDetail(row, answer);
-      // Piggyback: the probe already paid for itself — if it carries art the
-      // row is missing, adopt it (https-only, the same choke the track write
-      // enforces). Never fires a probe of its own; see `persistImage`.
+      // https-only, the same choke the track write enforces.
       const imageAdd =
         options.persistImage &&
         row.imageUrl == null &&
@@ -193,8 +174,6 @@ export async function healTrackedCounts(
         await options.persistImage?.(row, imageAdd).catch(() => undefined);
         out[i] = { ...out[i], imageUrl: imageAdd };
       }
-      // Record the probe even when it changed nothing, so open-run re-checks
-      // are TTL-throttled instead of firing on every read.
       if (!merged && !stamp) continue;
       const meta = { ...(merged ?? row.meta), ...(stamp ?? {}) };
       let healed: TrackedMedia = {
@@ -202,14 +181,8 @@ export async function healTrackedCounts(
         ...(imageAdd ? { imageUrl: imageAdd } : {}),
         meta,
       };
-      // The run settled while the user was already fully caught up: resolve
-      // the completion right here via the shared watched rule — no further
-      // watch patch is coming to trigger it. ONLY a genuine open-to-settled
-      // transition may do this: a status-null row that is fully watched yet
-      // un-completed is almost certainly an explicit user reopen (the write
-      // rule would have auto-completed it otherwise), and a probe that never
-      // learned a status has settled nothing — a background read must not
-      // override either.
+      // A probe that learned no status has settled nothing, so both halves of
+      // the transition are checked — see `complete`.
       const wasOpen =
         row.meta?.releaseStatus === "ongoing" ||
         row.meta?.releaseStatus === "upcoming";

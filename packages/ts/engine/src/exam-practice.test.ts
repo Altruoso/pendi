@@ -85,7 +85,6 @@ describe("exam practice — rotation across sitting windows (tentative)", () => 
     const starts = ["2026-06-08", "2026-06-09", "2026-06-10"].map((d) =>
       practiceStartOn(baseProfile, p, d),
     );
-    // Three consecutive practice days hit three distinct windows.
     expect(new Set(starts).size).toBe(3);
     for (const s of starts) expect(["09:00", "14:00", "19:00"]).toContain(s);
   });
@@ -127,8 +126,7 @@ describe("exam practice — prefers free time, surfaces a work clash as a note",
   ];
 
   it("trains the FREE evening window, never the work-blocked morning", () => {
-    // Bug #2 fixed: it no longer blindly drops the session at 09:00 over work —
-    // the morning has no consolidated free slot, so the free evening wins.
+    // The morning has no consolidated free slot, so the free evening wins.
     for (const d of weekdays)
       expect(practiceStartOn(profile, p, d)).toBe("19:00");
   });
@@ -203,7 +201,7 @@ describe("exam practice — explicit training days are the user's choice", () =>
   it("trains only the days picked — Wednesday reachable, Tue/Sat excluded", () => {
     const p = cat({ ...THREE_WINDOWS, days: ["MO", "WE", "FR"] });
     expect(practiceStartOn(baseProfile, p, "2026-06-08")).not.toBeNull(); // Mon
-    expect(practiceStartOn(baseProfile, p, "2026-06-10")).not.toBeNull(); // Wed (the bug day)
+    expect(practiceStartOn(baseProfile, p, "2026-06-10")).not.toBeNull(); // Wed
     expect(practiceStartOn(baseProfile, p, "2026-06-09")).toBeNull(); // Tue
     expect(practiceStartOn(baseProfile, p, "2026-06-13")).toBeNull(); // Sat
   });
@@ -264,8 +262,8 @@ describe("exam practice — respects the wind-down rim", () => {
 
 describe("exam practice — only the exam's OWN coaching skips a window", () => {
   it("rotates past a window its coaching class already covers (you're in class)", () => {
-    // No work; coaching covers 09:00–12:00 daily. Self-study on top of your own
-    // class is redundant, so practice falls to the evening window — every day.
+    // No work, and coaching covers 09:00–12:00 daily. Self-study on top of
+    // your own class is redundant, so practice falls to the evening window.
     const coaching: RecurringBlock = {
       uid: pursuitCoachingUid("cat"),
       title: "CAT coaching",

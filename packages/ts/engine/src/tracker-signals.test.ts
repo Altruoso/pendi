@@ -8,9 +8,9 @@ import {
   localDayOf,
 } from "./tracker-signals.js";
 
-// The single highest bug-risk detail (per the plan): a UTC timestamp belongs to
-// the user's LOCAL calendar day, decided by their getTimezoneOffset() (minutes
-// UTC is AHEAD of local — -330 for UTC+5:30 IST, +480 for UTC-8 PST).
+// A UTC timestamp belongs to the user's LOCAL calendar day, decided by their
+// getTimezoneOffset(): minutes UTC is AHEAD of local, so -330 for UTC+5:30 IST
+// and +480 for UTC-8 PST.
 describe("localDayOf — timezone-boundary bucketing", () => {
   it("keeps a mid-day UTC instant on the same day everywhere", () => {
     expect(localDayOf("2026-07-15T12:00:00.000Z", -330)).toBe("2026-07-15");

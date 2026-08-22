@@ -2,22 +2,15 @@ import { describe, expect, it } from "vitest";
 import { deriveFocusNow, type LiveFocusSession } from "./focus.js";
 
 /**
- * The live timer stores ACTIONS and derives everything else, so this function
- * is the whole feature: three surfaces and a bot render whatever it returns,
- * and none of them count anything themselves.
- *
- * The failure it exists to prevent is a timer that disagrees with itself. A
- * client that ticks locally drifts the moment it sleeps, loses focus or has its
- * tab discarded; two clients ticking independently disagree by however long the
- * slower one was asleep. Rolling the stored row forward from ONE clock makes
- * "what phase am I in, and how many intervals have I done" a question with a
- * single answer — including for the six-hour gap where nobody was watching.
+ * The live timer stores ACTIONS and derives everything else: three surfaces and
+ * a bot render whatever this returns, and none of them count anything. Rolling
+ * the stored row forward from ONE clock is what stops two clients that tick
+ * locally from disagreeing by however long the slower one was asleep.
  */
 
 const T0 = Date.parse("2026-08-11T09:00:00.000Z");
 const min = (n: number) => n * 60_000;
 
-/** A running work phase that started at T0 and ends 25 minutes later. */
 const running = (over: Partial<LiveFocusSession> = {}): LiveFocusSession => ({
   startedAt: new Date(T0).toISOString(),
   workMin: 25,
@@ -45,8 +38,6 @@ describe("deriveFocusNow — inside the stored phase", () => {
   });
 
   it("rounds a part-second UP, so a countdown never shows 0 while it runs", () => {
-    // 500ms left is still "1 second on the clock" — flooring here is what makes
-    // a UI sit on 0 for a full second before the phase actually turns.
     const d = deriveFocusNow(running(), T0 + min(25) - 500);
     expect(d.remainingSec).toBe(1);
   });
@@ -83,24 +74,22 @@ describe("deriveFocusNow — rolling past the boundary", () => {
   });
 
   it("rolls forward from a stored BREAK phase too", () => {
-    // Paused-free break rows exist whenever the last write happened during one.
+    // A stored break row exists whenever the last write happened during one.
     const s = running({
       phase: "break",
       completedIntervals: 2,
       phaseStartedAt: new Date(T0).toISOString(),
       phaseEndsAt: new Date(T0 + min(5)).toISOString(),
     });
-    // Still in the break…
     expect(deriveFocusNow(s, T0 + min(3))).toMatchObject({
       phase: "break",
       completedIntervals: 2,
     });
-    // …into the work phase that follows it (no interval yet — it's in progress)…
+    // The work phase that follows banks no interval yet — it is in progress.
     expect(deriveFocusNow(s, T0 + min(10))).toMatchObject({
       phase: "work",
       completedIntervals: 2,
     });
-    // …and past that work phase, which counted.
     expect(deriveFocusNow(s, T0 + min(31))).toMatchObject({
       phase: "break",
       completedIntervals: 3,
@@ -148,8 +137,8 @@ describe("deriveFocusNow — paused", () => {
   });
 
   it("reads a row with no end instant as paused, whatever its phase says", () => {
-    // Invariant 1 read structurally: a running-looking row that lost its
-    // deadline must not be counted down from a deadline it does not have.
+    // A running-looking row that lost its deadline must not be counted down
+    // from a deadline it does not have.
     const broken = running({ phase: "work", phaseEndsAt: undefined });
     const d = deriveFocusNow(broken, T0 + min(5));
     expect(d.phase).toBe("paused");
@@ -183,9 +172,8 @@ describe("deriveFocusNow — staleness", () => {
   });
 
   it("does not call a timer stale for having been WRITTEN long ago", () => {
-    // The trap in reading `updatedAt` alone: this row was last written 20 hours
-    // back but its phase does not end for another half hour, so it is plainly
-    // live. Staleness is about the last BOUNDARY, not the last keystroke.
+    // Staleness is measured from the last BOUNDARY, not the last keystroke:
+    // this row was written 20 hours back and its phase has half an hour to run.
     const s = running({
       workMin: 120,
       updatedAt: new Date(T0 - min(60 * 20)).toISOString(),
@@ -195,11 +183,8 @@ describe("deriveFocusNow — staleness", () => {
   });
 });
 
-/**
- * The properties every branch above is a special case of. Walking a real
- * session minute by minute is what catches an off-by-one at a boundary that
- * hand-picked instants step over.
- */
+// Walking the timeline catches an off-by-one at a boundary that hand-picked
+// instants step over.
 describe("deriveFocusNow — properties over a walked timeline", () => {
   const shapes: Array<[number, number]> = [
     [25, 5],
@@ -226,7 +211,6 @@ describe("deriveFocusNow — properties over a walked timeline", () => {
         expect(d.remainingSec).toBeLessThanOrEqual(capSec);
         expect(d.completedIntervals).toBeGreaterThanOrEqual(lastIntervals);
         expect(Number.isInteger(d.completedIntervals)).toBe(true);
-        // A breakless timer never derives a break out of nothing.
         if (breakMin === 0) expect(d.phase).toBe("work");
         lastIntervals = d.completedIntervals;
       }

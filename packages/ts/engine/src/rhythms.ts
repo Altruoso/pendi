@@ -1,14 +1,10 @@
 /**
- * Rhythms — the "pick it back up" recommender. Pure, deterministic, keyless:
- * given the user's tracked rhythms (label + last-done date + optional cadence),
- * it ranks what's gone quiet and writes a warm one-liner for each. AI only ever
- * polishes the phrasing on top (docs/GOALS.md; AI.md "AI Is a Feature, Never a
- * Gate") — the button calls this and works with zero keys configured.
+ * Rhythms — the "pick it back up" recommender (docs/GOALS.md). Pure and
+ * keyless: the button calls this and works with zero keys configured, and AI
+ * only ever polishes the phrasing on top.
  *
- * Recency, not finish lines (pursuits) or weekly cadence (goals): staleness is
- * `daysSince − cadence`. Weather-aware, reusing substitutions.ts conventions —
- * on an outdoor-hostile day, outdoor rhythms quietly sink so an indoor one
- * ("Beat Saber") floats up instead ("too hot for a walk → a session today?").
+ * Judged on RECENCY — staleness is `daysSince − cadence` — not on finish lines
+ * (pursuits) or a weekly cadence (goals).
  */
 import type {
   Amenity,
@@ -57,13 +53,9 @@ const cadenceOf = (r: Rhythm): number =>
 
 /**
  * The gap this rhythm is judged against — the user's own `cadenceDays`, or the
- * gentle per-category default when they never set one.
- *
- * Exported because the staleness question is asked outside the recommender too:
- * the rhythm-nudge publisher (`apps/pendi/api/src/rhythms`) decides whether a
- * practice has gone quiet ENOUGH to reach out about, and it has to measure that
- * against the same gap this file ranks by. Re-declaring the defaults over there
- * would let the two drift, so the number has one home and this is it.
+ * gentle per-category default when they never set one. Exported so the
+ * rhythm-nudge publisher measures "gone quiet" against the same number this
+ * file ranks by, rather than re-declaring the defaults and drifting.
  */
 export const cadenceDaysOf = (r: Rhythm): number => cadenceOf(r);
 
@@ -101,8 +93,7 @@ function scoreRhythm(
       ? Math.max(0, daysBetweenISO(r.lastDoneAt, date))
       : undefined;
   const score = daysSince != null ? daysSince - cadence : 0;
-  // An outdoor rhythm on a hostile day sinks below indoor options — never the
-  // suggestion when the sky's against it.
+  // Never suggested when the sky is against it — an indoor rhythm floats up.
   if (isOutdoorUnfriendly(weather) && isOutdoor(r) && !isIndoor(r)) {
     return null;
   }
@@ -182,9 +173,9 @@ const SEEDABLE_AMENITY: ReadonlySet<AmenityCategory> = new Set([
 
 /**
  * Cross-suggestions from things the user already owns or practices but hasn't
- * tracked as a rhythm yet — so "Nintendo Switch" or "piano" need not be
- * re-entered. Mirrors `pursuits.service.suggestions()`'s amenity loop. The
- * returned suggestions carry no `rhythmId`; opting in creates the Rhythm first.
+ * tracked as a rhythm yet. Mirrors `pursuits.service.suggestions()`'s amenity
+ * loop. **The returned suggestions carry no `rhythmId`** — opting in has to
+ * create the Rhythm first.
  */
 export function seedRhythmSuggestions(
   profile: OnboardingProfile,
@@ -224,9 +215,8 @@ export function seedRhythmSuggestions(
   return out.slice(0, 8);
 }
 
-/** Compact, prompt-ready view of the rhythms most worth picking up — what the
- *  agent sees in its per-turn context so chat is aware without a tool call.
- *  Mirrors `pursuitContextFor`: derived numbers only, stable for a given day. */
+/** What the agent sees in its per-turn context, so chat is aware without a tool
+ *  call. Like `pursuitContextFor`: derived numbers only, stable for a day. */
 export interface RhythmContextEntry {
   label: string;
   category: RhythmCategory;

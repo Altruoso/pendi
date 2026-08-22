@@ -25,7 +25,6 @@ describe("needsMediaCountHeal", () => {
   });
 
   it("wants a run status for rows that predate it, then settles", () => {
-    // Counted but status-less (legacy row) → one more heal fetches the status.
     expect(needsMediaCountHeal(media({ meta: { episodes: 12 } }))).toBe(true);
     expect(
       needsMediaCountHeal(
@@ -45,7 +44,6 @@ describe("needsMediaCountHeal", () => {
       meta: { episodes: 3, releaseStatus: "ongoing" },
     });
     expect(needsMediaCountHeal(caughtUp)).toBe(true);
-    // Behind on episodes, or already completed explicitly → nothing to ask.
     expect(
       needsMediaCountHeal(
         media({
@@ -77,8 +75,8 @@ describe("needsMediaCountHeal", () => {
     expect(needsMediaCountHeal(caughtUp(FRESH), NOW)).toBe(false);
     expect(needsMediaCountHeal(caughtUp(STALE), NOW)).toBe(true);
     expect(needsMediaCountHeal(caughtUp(undefined), NOW)).toBe(true);
-    // The missing-status probe (legacy rows) throttles on the same stamp, so
-    // a provider that can't answer isn't hammered on every read.
+    // The missing-status probe throttles on the same stamp, so a provider that
+    // can't answer isn't hammered on every read.
     const statusless = (statusCheckedAt?: string) =>
       media({ meta: { episodes: 12, statusCheckedAt } });
     expect(needsMediaCountHeal(statusless(FRESH), NOW)).toBe(false);
@@ -107,7 +105,6 @@ describe("mediaMetaFromDetail", () => {
       episodes: 12,
       runtimeMin: 24,
     });
-    // Row already knows its episode count — only runtime is new.
     const partial = media({ meta: { episodes: 12 } });
     expect(
       mediaMetaFromDetail(partial, { episodes: 24, runtimeMin: 24 }),
@@ -119,7 +116,6 @@ describe("mediaMetaFromDetail", () => {
     expect(
       mediaMetaFromDetail(row, { episodes: 24, runtimeMin: 30 }),
     ).toBeNull();
-    // Ongoing show: the provider can't answer counts yet either.
     expect(mediaMetaFromDetail(media(), {})).toBeNull();
   });
 
@@ -135,8 +131,6 @@ describe("mediaMetaFromDetail", () => {
   });
 
   it("lets an open run settle, and follows its growing episode count", () => {
-    // A "returning series" ended since we last looked: the status flips and
-    // the full count replaces the mid-run one.
     const row = media({
       meta: { episodes: 12, releaseStatus: "ongoing" },
     });
@@ -179,8 +173,8 @@ describe("healTrackedCounts", () => {
       nowIso: NOW,
     });
 
-    // Only the count-less row looked anything up; the probe is recorded on
-    // its meta so the next status check waits out the TTL.
+    // The probe is recorded on the meta, so the next status check waits out
+    // the TTL.
     expect(detail).toHaveBeenCalledTimes(1);
     expect(detail).toHaveBeenCalledWith("tmdb", "x1", "tv");
     expect(persist).toHaveBeenCalledWith(rows[0], {
@@ -224,7 +218,6 @@ describe("healTrackedCounts", () => {
   });
 
   it("records a probe that changed nothing, so re-checks stop firing", async () => {
-    // Caught-up open run; the provider answers the SAME status and count.
     const row = media({
       watchedEpisodes: [1, 2, 3],
       meta: { episodes: 3, releaseStatus: "ongoing" },
@@ -244,7 +237,6 @@ describe("healTrackedCounts", () => {
       releaseStatus: "ongoing",
       statusCheckedAt: NOW,
     });
-    // With the stamp on, the same read stops probing until the TTL passes.
     expect(needsMediaCountHeal(healed, NOW)).toBe(false);
   });
 
@@ -272,7 +264,6 @@ describe("healTrackedCounts", () => {
       id: "m1",
       completedAt: NOW,
     });
-    // A partially-watched settle never completes.
     const behind = media({
       watchedEpisodes: [1],
       meta: { episodes: 3, releaseStatus: "ongoing", statusCheckedAt: NOW },
@@ -306,8 +297,6 @@ describe("healTrackedCounts", () => {
   });
 
   it("never completes while the status is still unknown after the probe", async () => {
-    // The provider answered, but with no mappable status: nothing settled,
-    // so nothing completes — on a status-null row OR a known open run.
     const statusNull = media({
       id: "a",
       watchedEpisodes: [1, 2, 3],
@@ -332,7 +321,6 @@ describe("healTrackedCounts", () => {
     expect(complete).not.toHaveBeenCalled();
     expect(healed[0].completedAt).toBeUndefined();
     expect(healed[1].completedAt).toBeUndefined();
-    // Both probes were recorded, so neither re-walks the pool until the TTL.
     expect(needsMediaCountHeal(healed[0], NOW)).toBe(false);
     expect(needsMediaCountHeal(healed[1], NOW)).toBe(false);
   });
@@ -377,7 +365,6 @@ describe("healTrackedCounts", () => {
 
   it("never probes FOR art, keeps existing art, and rejects non-https urls", async () => {
     const persistImage = vi.fn(async () => undefined);
-    // Counts settled → no probe fires at all, art stays missing.
     const settled = media({
       id: "s",
       meta: { episodes: 12, releaseStatus: "finished" },
@@ -397,7 +384,6 @@ describe("healTrackedCounts", () => {
     expect(detail).not.toHaveBeenCalled();
     expect(out[0]).toBe(settled);
 
-    // A probing row that already has art keeps its own.
     const hasArt = media({ id: "h", imageUrl: "https://img.example/mine.jpg" });
     const detail2 = vi.fn(async () => ({
       episodes: 3,
@@ -411,7 +397,6 @@ describe("healTrackedCounts", () => {
     );
     expect(kept.imageUrl).toBe("https://img.example/mine.jpg");
 
-    // A non-https answer is never adopted (same choke as the track write).
     const artless = media({ id: "a2", externalId: "x9" });
     const detail3 = vi.fn(async () => ({
       episodes: 3,
@@ -428,8 +413,8 @@ describe("healTrackedCounts", () => {
   });
 
   it("carries adopted art even when the probe brings no new counts", async () => {
-    // A movie missing runtime probes; the provider answers only art — the
-    // nothing-new early exit must still hand the poster back.
+    // The provider answers only art, so the nothing-new early exit still has
+    // to hand the poster back.
     const movie = media({ id: "mv", kind: "movie" });
     const detail = vi.fn(async () => ({
       imageUrl: "https://img.example/poster.jpg",

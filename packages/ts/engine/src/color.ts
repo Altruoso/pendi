@@ -1,27 +1,14 @@
-// Turning what app.css says into a number something can fill with.
+// Evaluating the CSS colour strings app.css and the chart models emit — `var()`,
+// `oklch()`, `color-mix()` and the ordinary sRGB notations — down to sRGB. A
+// small closed subset, and it THROWS on anything outside it rather than
+// guessing, because a colour that silently resolves to black is a bug nobody
+// sees until it ships. DESIGN.md owns the colour language itself.
 //
-// Pendi's colour language is written in OKLCH, and the pure chart models emit
-// their colours as CSS strings — `cycleDonutModel` hands back
-// `var(--kind-rest)` for sleep and
-// `color-mix(in oklch, var(--kind-work) 45%, var(--color-primary))` for a
-// project block. Those strings are the models' actual output, not a stand-in
-// for one, so anything that cannot evaluate them cannot draw the donut without
-// a second colour table that would immediately disagree with the app's.
-//
-// Hence this file: `var()` dereferencing, `oklch()`, `color-mix()` and the
-// ordinary sRGB notations, evaluated to sRGB. It is a small, closed subset —
-// exactly what app.css and the chart models use — and it throws on anything
-// outside it rather than guessing, because a colour that silently resolves to
-// black is a bug nobody sees until it ships.
-//
-// **It lives in the engine because two packages need the same answer.**
-// `@pendi/card-images` resolves these strings to rasterise a card on a server,
-// and `@pendi/ui` measures them to prove app.css's own tokens clear their
-// contrast floors. {@link ensureContrast} in particular is the ONE correction
-// rule behind both the accent and the `--kind-*` family; a second copy of it
-// beside the stylesheet is precisely the drift this package exists to prevent.
-//
-// Everything here is pure and framework-free.
+// **In the engine because two packages need the same answer**: card-images
+// rasterises with it, and @pendi/ui measures app.css's tokens with it.
+// {@link ensureContrast} is the ONE correction rule behind the accent and the
+// `--kind-*` family, and a second copy beside the stylesheet is exactly the
+// drift this file exists to prevent. Pure and framework-free.
 
 /** sRGB with gamma applied, channels 0-1, plus straight (non-premultiplied) alpha. */
 export interface Rgba {
@@ -36,9 +23,9 @@ export type TokenLookup = (name: string) => string | undefined;
 
 const clamp01 = (n: number): number => (n < 0 ? 0 : n > 1 ? 1 : n);
 
-// Björn Ottosson's matrices. sRGB transfer function, not the linear-light
-// approximation: the difference is visible at the lightnesses Pendi's themes
-// actually use (0.24 for Dusk's background, 0.97 for Contrast's paper).
+// Björn Ottosson's matrices, over the true sRGB transfer function rather than
+// the linear-light approximation — the difference is visible at the lightnesses
+// Pendi's themes use (0.24 for Dusk's background, 0.97 for Contrast's paper).
 
 const srgbToLinear = (c: number): number =>
   c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -46,9 +33,9 @@ const srgbToLinear = (c: number): number =>
 const linearToSrgb = (c: number): number =>
   c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
 
-/** Perceptual coordinates. Exported because "are these two marks far enough
- *  apart to tell apart" is a question only a perceptual space can answer, and a
- *  test re-deriving the matrices would be a second copy of them. */
+/** OKLab coordinates: `L` ∈ [0,1], `a`/`b` unbounded opponent axes. Exported so
+ *  a test asking "are these two marks tellable apart" need not re-derive the
+ *  matrices. */
 export interface Oklab {
   L: number;
   a: number;
@@ -91,16 +78,9 @@ const inGamut = (rgb: { r: number; g: number; b: number }): boolean =>
   rgb.b >= -1e-4 &&
   rgb.b <= 1 + 1e-4;
 
-/**
- * OKLCH to sRGB, reducing chroma rather than clipping channels when the colour
- * does not fit.
- *
- * Clipping each channel independently is the cheap answer and it shifts hue:
- * a saturated orange whose red channel clips reads as a different orange, and
- * Pendi has a whole theme (`sand`) built on deliberately high chroma. Halving
- * the chroma toward the same lightness keeps the hue and only spends what has
- * to be spent, which is what a browser does too.
- */
+/** OKLCH (`H` in degrees) to sRGB. Out-of-gamut colours lose CHROMA rather than
+ *  having channels clipped: independent clipping shifts hue, and Pendi ships a
+ *  whole theme built on deliberately high chroma. */
 export function oklchToRgba(L: number, C: number, H: number, alpha = 1): Rgba {
   const rad = (H * Math.PI) / 180;
   const toRgb = (chroma: number) =>
@@ -137,13 +117,8 @@ export const rgbaToOklab = (c: Rgba): Oklab =>
     b: srgbToLinear(c.b),
   });
 
-/**
- * Euclidean distance in OKLab — how far apart two marks look.
- *
- * The space is near-perceptually-uniform, so one threshold means the same thing
- * whatever the hues, which is what makes "these six kinds stay tellable apart"
- * an assertion rather than a hope.
- */
+/** Euclidean distance in OKLab — one threshold means the same thing at every
+ *  hue, which is what makes "these stay tellable apart" assertable. */
 export function oklabDistance(a: Rgba, b: Rgba): number {
   const x = rgbaToOklab(a);
   const y = rgbaToOklab(b);
@@ -168,17 +143,9 @@ function splitTop(input: string, separator = ","): string[] {
   return out.map((s) => s.trim()).filter((s) => s.length > 0);
 }
 
-/**
- * A number, or a throw.
- *
- * Strict on purpose, and it is the guard the whole "throws rather than guesses"
- * contract rests on. `Number.parseFloat` answers `NaN` for `none`, for `from`
- * (the first token of relative-colour syntax, which is valid CSS this resolver
- * does not implement) and for anything else non-numeric — and a NaN channel
- * travels all the way to `formatRgba` and comes out as the literal string
- * `#NaNNaNNaN`, which satori cannot parse and which names no colour at all.
- * Failing here turns that into a stack trace with the offending text in it.
- */
+/** A number, or a throw — the guard the whole "throws rather than guesses"
+ *  contract rests on. An unchecked `NaN` channel reaches `formatRgba` and leaves
+ *  as the literal `#NaNNaNNaN`, which names no colour and parses nowhere. */
 function num(raw: string, full = 1): number {
   const text = raw.trim();
   const parsed = text.endsWith("%")
@@ -193,10 +160,8 @@ function num(raw: string, full = 1): number {
 /** An sRGB channel written as either `0-255` or a percentage. */
 function channel(raw: string): number {
   const text = raw.trim();
-  // `num` already scales a percentage to 0-1 against the default `full`, so the
-  // two notations must not both be divided by 255 — doing that made
-  // `rgb(50% 50% 50%)` resolve to white, silently, in a module contracted to
-  // throw on anything it cannot represent.
+  // `num` already scales a percentage to 0-1, so **only the 0-255 notation may
+  // be divided by 255** — dividing both makes `rgb(50% 50% 50%)` white.
   return text.endsWith("%") ? num(text) : num(text) / 255;
 }
 
@@ -228,14 +193,9 @@ function parseHex(value: string): Rgba | null {
   };
 }
 
-/**
- * Mix two colours in a space, the way `color-mix()` does.
- *
- * Alpha is PREMULTIPLIED, which is what makes `color-mix(in srgb, var(--background)
- * 75%, transparent)` — the edge-scrim idiom all over app.css — come out as the
- * background at 75% opacity rather than as a colour dragged a quarter of the way
- * toward black.
- */
+/** Mix two colours in a space, the way `color-mix()` does. **Alpha is
+ *  PREMULTIPLIED**, so `color-mix(in srgb, var(--background) 75%, transparent)`
+ *  is the background at 75% opacity, not a colour dragged toward black. */
 function mix(space: string, a: Rgba, wa: number, b: Rgba, wb: number): Rgba {
   const total = wa + wb;
   const pa = total === 0 ? 0.5 : wa / total;
@@ -287,22 +247,15 @@ function mix(space: string, a: Rgba, wa: number, b: Rgba, wb: number): Rgba {
 const MAX_DEPTH = 12;
 
 /**
- * Evaluate any colour value app.css or a chart model can produce.
+ * Evaluate any colour value app.css or a chart model can produce: `var(--x)` and
+ * `var(--x, fallback)`, `oklch()` with or without an alpha slash, `color-mix()`
+ * in oklab / oklch / srgb, `#hex`, `rgb()`/`rgba()` in both notations, and
+ * `transparent`.
  *
- * Handles `var(--x)` and `var(--x, fallback)`, `oklch()` with or without an
- * alpha slash, `color-mix()` in oklab / oklch / srgb, `#hex`, `rgb()`/`rgba()`
- * in both the `0-255` and percentage notations, and `transparent`.
- *
- * **`currentColor` is deliberately NOT handled**, and neither is relative-colour
- * syntax (`oklch(from … )`). Both need a context this function does not have —
- * an inherited colour, and a full CSS colour parser respectively — and inventing
- * one would mean a card silently drawing something the app would not. They get
- * their own error message rather than the generic one, so an author who reaches
- * for either is told why instead of guessing.
- *
- * Throws on everything else too. A renderer that quietly substitutes black for a
- * value it did not understand produces a card that looks deliberate and is
- * wrong, which is strictly worse than a stack trace in a log.
+ * **`currentColor` and relative-colour syntax (`oklch(from …)`) are deliberately
+ * NOT handled** — both need context this function does not have, and inventing
+ * it would mean a card silently drawing something the app would not. Everything
+ * else unrecognised throws too, for the same reason.
  */
 export function resolveRgba(
   value: string,
@@ -326,10 +279,8 @@ export function resolveRgba(
       "resolveRgba: `currentColor` has no meaning here — this resolver is handed one value, not an inherited colour context. Name the token you mean, e.g. var(--foreground).",
     );
   }
-  // Relative colour syntax — `oklch(from var(--primary) l c 55)`. Valid CSS, and
-  // a real temptation for a future app.css edit; caught by name because the
-  // numeric parse below would otherwise fail with a confusing "from is not a
-  // number".
+  // Caught by name, because the numeric parse below would otherwise fail with a
+  // confusing "from is not a number".
   if (/^[a-z-]+\(\s*from\s/i.test(input)) {
     throw new Error(
       `resolveRgba: relative colour syntax is not supported — "${input}". Write the derived value with color-mix() instead.`,
@@ -429,12 +380,7 @@ export function resolveColor(value: string, lookup: TokenLookup): string {
   return formatRgba(resolveRgba(value, lookup));
 }
 
-/**
- * WCAG relative luminance, for deciding what to put ON a colour.
- *
- * Kept here rather than in a card, because "is this swatch light or dark" is a
- * question every card asks and there must be exactly one answer to it.
- */
+/** WCAG relative luminance, 0–1. */
 export function relativeLuminance(c: Rgba): number {
   return (
     0.2126 * srgbToLinear(c.r) +
@@ -451,12 +397,8 @@ export function contrastRatio(a: Rgba, b: Rgba): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/**
- * Round to the 8 bits per channel a PNG actually stores.
- *
- * Every contrast promise this package makes is a promise about the shipped
- * pixels, so it has to be measured on the quantised value.
- */
+/** Round to the 8 bits per channel a PNG stores. **Every contrast promise is a
+ *  promise about shipped pixels, so measure the quantised value.** */
 export function quantise(c: Rgba): Rgba {
   return {
     r: Math.round(clamp01(c.r) * 255) / 255,
@@ -466,7 +408,7 @@ export function quantise(c: Rgba): Rgba {
   };
 }
 
-/** sRGB to OKLCH's polar coordinates. */
+/** sRGB to OKLCH's polar coordinates; `H` in degrees. */
 function rgbaToOklch(c: Rgba): { L: number; C: number; H: number } {
   const lab = rgbaToOklab(c);
   return {
@@ -477,46 +419,24 @@ function rgbaToOklch(c: Rgba): { L: number; C: number; H: number } {
 }
 
 /**
- * The same colour, moved in LIGHTNESS ONLY until it is legible on a surface.
+ * The same colour, moved in LIGHTNESS ONLY until it clears `minRatio` on
+ * `background`. Hue and chroma are preserved and the move is the smallest one
+ * that works; a colour already over the bar comes back untouched.
  *
- * **Why both a renderer and the app need this.** `--primary` is tuned as a
- * button FILL, with `--primary-foreground` sitting on top of it. Asked instead
- * to be a MARK on `--background` — an icon, a dot, a bar, a numeral — it is
- * measurably under-contrasted, and the accent axis and the theme axis are
- * chosen independently by the user, so the product of the two is a combination
- * nobody hand-tuned. Measured: Honey on Sand is 1.73:1 and Clementine on Sand
- * 2.25:1, against WCAG's 3:1 floor for a graphical object or large text. Those
- * are ordinary settings, not corner cases.
- *
- * A card draws marks constantly — the bars ARE the accent — and so does the
- * app: `section-header`'s icons, `energy-curve` and `pursuit-pace`'s plotted
- * lines, the timeline's now-line and its ring on the current block, the
- * calendar's today ring, and every series in `comparison-chart`. app.css
- * therefore ships a `--primary-mark` / `--kind-*-mark` / `--leisure-mark` /
- * `--mind-mark` family generated by THIS function, and those sites draw the
- * mark rather than the raw token, so the stylesheet and the renderer cannot
- * disagree about what the correction is.
- *
- * Hue and chroma are preserved and only lightness moves, by the smallest amount
- * that clears `minRatio`. That is not an invention: it is exactly the move
- * app.css already makes by hand — the dark-family blocks lift Clementine,
- * Terracotta and Sage to the same hues at a higher lightness "for contrast",
- * and every `--kind-*` hue is restated per theme for the same reason. This
- * finishes the job for the pairs the stylesheet does not enumerate.
- *
- * Returns the colour untouched when it already clears the bar, so the common
- * case is exactly the accent the person picked.
+ * This is the generator behind app.css's `--primary-mark` / `--kind-*-mark` /
+ * `--leisure-mark` / `--mind-mark` family, so the stylesheet and any renderer
+ * cannot disagree about the correction. It exists because a token tuned as a
+ * button FILL is under-contrasted asked to be a MARK, and the accent and theme
+ * axes are picked independently, so their product is a pairing nobody hand-tuned
+ * — DESIGN.md has the measured table.
  */
 export function ensureContrast(
   color: Rgba,
   background: Rgba,
   minRatio: number,
 ): Rgba {
-  // Measure what SHIPS, not what the search is thinking in. Everything here
-  // leaves through `formatRgba`, which rounds to 8 bits per channel, and the
-  // first version searched in float space and handed back a colour that
-  // measured 2.9987:1 once quantised — a guarantee that was true of a number
-  // nobody would ever see.
+  // Measure what SHIPS, not what the search thinks in: a float-space answer can
+  // measure 2.9987:1 once quantised and still call itself a 3:1 guarantee.
   const paper = quantise(background);
   const ratio = (c: Rgba) => contrastRatio(quantise(c), paper);
 
@@ -528,8 +448,8 @@ export function ensureContrast(
     quantise(oklchToRgba(L + t * (endpoint - L), C, H, color.a));
 
   const furthest = at(1);
-  // Black on black, or white on white — no lightness reaches the target. Hand
-  // back the extreme rather than a colour that is merely differently illegible.
+  // No lightness reaches the target (black on black, white on white): the
+  // extreme beats a colour that is merely differently illegible.
   if (ratio(furthest) < minRatio) return furthest;
 
   let lo = 0;

@@ -1,7 +1,6 @@
 /**
- * @pendi/engine — the pure day-planning engine. Runs identically on the server
- * (API, for the web client) and on-device (native, offline). No I/O, no secrets.
- * The science is documented in docs/ENERGY_MODEL.md and implemented here 1:1.
+ * @pendi/engine — the pure day-planning engine, running identically on the
+ * server and on-device. No I/O, no secrets. The science is docs/ENERGY_MODEL.md.
  */
 import type {
   OnboardingProfile,
@@ -51,9 +50,9 @@ export * from "./app-css-tokens.js";
 export { today, todayInTz, addDays, blockSlug } from "./time.js";
 
 /**
- * Generate a day for a profile with no stored schedule: build the base recurring
- * schedule and expand it for `date`. The persisted path resolves a stored
- * schedule version + that day's overrides and calls `expandSchedule` directly.
+ * Generate a day for a profile with **no stored schedule**. The persisted path
+ * resolves a stored version plus that day's overrides and calls
+ * `expandSchedule` directly instead.
  */
 export function generateDayPlan(
   profile: OnboardingProfile,
@@ -72,9 +71,8 @@ export function generateDayPlan(
 }
 
 /**
- * Re-predict the rest of the day after the user logs how blocks actually went
- * (each block's `outcome`). Same profile + blocks, fresh activity effects —
- * the one §2 curve pipeline (energy-model.ts `predictEnergy`).
+ * Re-predict the rest of the day after the user logs how blocks actually went.
+ * Same profile and blocks, fresh activity effects.
  */
 export function repredict(
   profile: OnboardingProfile,

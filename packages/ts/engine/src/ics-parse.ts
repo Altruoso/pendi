@@ -2,32 +2,23 @@ import type { ExternalEvent } from "@pendi/types";
 import ICAL from "ical.js";
 
 /**
- * iCalendar (RFC 5545) → normalized `ExternalEvent[]`.
+ * iCalendar (RFC 5545) → normalized `ExternalEvent[]`. In the engine rather than
+ * the API because on-device file import must work with NO SERVER; pure, with the
+ * document text supplied by the caller.
  *
- * Lives in `@pendi/engine`, not the API, because local/on-device file import
- * must work with NO SERVER: the same parser runs in the API for a polled
- * subscription URL and in the native app for a user-picked `.ics` file. Pure —
- * no I/O, no fetching; the caller supplies the document text.
- *
- * RECURRENCE MUST BE FULLY EXPANDED HERE. `ExternalEvent` has no `rrule` field
- * on purpose: the engine's own `occursOn` (time.ts) understands only
- * `FREQ=DAILY` and `FREQ=WEEKLY;BYDAY=…` and SILENTLY RETURNS TRUE for anything
- * else, so passing a real-world rule (MONTHLY, INTERVAL, COUNT, UNTIL,
- * BYMONTHDAY) downstream would explode it into a daily event. This function is
- * the ONLY place RRULE is interpreted; every consumer sees concrete
- * occurrences. Use ical.js's `RecurExpansion` rather than hand-rolling it, and
- * honour EXDATE plus `RECURRENCE-ID` overrides.
- *
- * Each expanded occurrence needs a per-occurrence-distinct `uid` (the storage
- * upsert key is `(sourceId, uid)`) — e.g. `⟨VEVENT UID⟩#⟨occurrence start⟩`.
+ * **RECURRENCE MUST BE FULLY EXPANDED HERE, and this is the only place RRULE is
+ * interpreted.** `ExternalEvent` has no `rrule` field on purpose: the engine's
+ * `occursOn` (time.ts) understands only `FREQ=DAILY` and `FREQ=WEEKLY;BYDAY=…`
+ * and SILENTLY RETURNS TRUE for everything else, so a real-world rule (MONTHLY,
+ * INTERVAL, COUNT, UNTIL, BYMONTHDAY) reaching a consumer becomes a daily event.
+ * Every occurrence also needs a distinct `uid`, since `(sourceId, uid)` is the
+ * storage upsert key.
  */
 export interface ParseIcsOptions {
   /** The `CalendarSource` these events belong to; stamped on every result. */
   sourceId: string;
-  /**
-   * Expansion window (YYYY-MM-DD, inclusive). An unbounded rule is infinite, so
-   * expansion MUST be bounded — never expand without a horizon.
-   */
+  /** Expansion window (YYYY-MM-DD, inclusive). **An unbounded rule is infinite,
+   *  so expansion is never attempted without a horizon.** */
   from: string;
   to: string;
   /**
@@ -39,49 +30,34 @@ export interface ParseIcsOptions {
   maxEvents?: number;
 }
 
-/** Default emitted-occurrence ceiling. A hostile calendar must not be able to
- *  turn one HTTP response into unbounded memory. */
+/** A hostile calendar must not turn one HTTP response into unbounded memory. */
 const DEFAULT_MAX_EVENTS = 5_000;
 
-/** Hard ceiling on how many raw VEVENT components we will even look at. */
 const MAX_COMPONENTS = 20_000;
 
-/**
- * Ceiling on RecurExpansion steps PER SERIES. A rule like
- * `FREQ=SECONDLY;INTERVAL=1` yields ~31M occurrences a year, and we always
- * iterate from the real DTSTART (re-anchoring the expansion at the window start
- * would change the rule's meaning for e.g. a BYDAY-less WEEKLY), so an old
- * high-frequency series can burn many steps before it reaches the window. This
- * bounds that walk regardless.
- */
+/** RecurExpansion steps PER SERIES. `FREQ=SECONDLY;INTERVAL=1` is ~31M
+ *  occurrences a year, and expansion always iterates from the real DTSTART
+ *  (re-anchoring at the window start would change a BYDAY-less WEEKLY's
+ *  meaning), so an old high-frequency series burns steps before it arrives. */
 const MAX_EXPANSION_STEPS = 100_000;
 
 /**
- * Ceiling on RecurExpansion steps across the WHOLE document.
- *
- * The per-series cap alone is not a defence: `out.length` only advances for
- * occurrences that land inside the window, so a document of N series whose
- * occurrences all fall *before* the window burns N × `MAX_EXPANSION_STEPS`
- * while emitting nothing, and the emit-budget break never fires. 20k components
- * × 100k steps is hours of blocking CPU for a few kB of input. This budget is
- * shared by every series, so total work is bounded by the document, not by the
- * component count. Exhausting it returns what was found so far — a hostile
- * feed degrades to partial results rather than wedging the poller.
+ * RecurExpansion steps across the WHOLE document. **The per-series cap alone is
+ * not a defence:** the emit budget only advances for occurrences inside the
+ * window, so N series that all fall BEFORE it burn N × `MAX_EXPANSION_STEPS`
+ * emitting nothing — hours of blocking CPU for a few kB of input. Exhausting
+ * this returns what was found so far, so a hostile feed degrades to partial
+ * results rather than wedging the poller.
  */
 const MAX_TOTAL_EXPANSION_STEPS = 500_000;
 
-/** Longest window we will expand, whatever the caller asks for. */
 const MAX_WINDOW_DAYS = 400;
 
-/** Longest all-day span we will fan out into per-day rows. */
 const MAX_ALLDAY_SPAN_DAYS = 366;
 
-/**
- * A timed event with no DTEND and no DURATION is instantaneous per RFC 5545.
- * Zero-length renders as nothing at all, so we give it a floor purely so the
- * user can see it. Presentation only — it invents no information the calendar
- * did not have beyond "this is short".
- */
+/** A timed event with no DTEND and no DURATION is instantaneous (RFC 5545) and
+ *  would render as nothing at all. Presentation only — the floor invents no
+ *  information beyond "this is short". */
 const ZERO_LENGTH_FLOOR_MIN = 30;
 
 const MAX_TITLE_LEN = 500;
@@ -110,7 +86,6 @@ const pad = (n: number, w = 2) => String(n).padStart(w, "0");
 
 const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
 
-/** Resolve the host zone; used when the caller names none (or names a bad one). */
 function hostZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -119,9 +94,8 @@ function hostZone(): string {
   }
 }
 
-/** `Intl` formatter that renders an instant as wall time in `zone`. Built once
- *  per parse — constructing one per occurrence is the single most expensive
- *  thing this function could do. */
+/** `Intl` formatter rendering an instant as wall time in `zone`. **Build one per
+ *  parse, never per occurrence** — it dominates the cost of expansion. */
 function wallFormatter(zone: string): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
@@ -150,9 +124,8 @@ function wallFromInstant(fmt: Intl.DateTimeFormat, ms: number): Wall {
   };
 }
 
-/** Wall time straight off an ICAL.Time's own fields, no zone shift. Used for
- *  DATE values and floating (zone-less) DATE-TIMEs, both of which RFC 5545
- *  defines as wall clock already. */
+/** Wall time straight off an ICAL.Time's fields, no zone shift — RFC 5545 makes
+ *  DATE values and floating DATE-TIMEs wall clock already. */
 function wallFromFields(t: IcalTime): Wall {
   const date = `${pad(t.year, 4)}-${pad(t.month)}-${pad(t.day)}`;
   const iso = t.isDate
@@ -161,7 +134,7 @@ function wallFromFields(t: IcalTime): Wall {
   return { date, iso, ms: Date.parse(`${iso}Z`) };
 }
 
-/** True when the time carries no usable zone, i.e. its fields ARE the wall clock. */
+/** No usable zone, i.e. the time's fields ARE the wall clock. */
 function isFloating(t: IcalTime): boolean {
   if (t.isDate) return true;
   const tzid = t.zone?.tzid;
@@ -205,29 +178,18 @@ interface Occurrence {
 }
 
 /*
- * NOTE ON TIMEZONES — deliberately nothing is registered globally.
+ * NOTE ON TIMEZONES — nothing is registered into `ICAL.TimezoneService`, and
+ * nothing should be. ical.js already resolves a TZID-bearing DTSTART against
+ * the document's own VTIMEZONE via the parent VCALENDAR, so registration buys
+ * nothing and costs two things: the service is an unevictable module-global map
+ * over an unbounded VTIMEZONE list (stub zones from one upload stay for the
+ * process's life), and it is cross-tenant state — one user's calendar declaring
+ * `America/New_York` with a forged TZOFFSETTO would shift every later user's
+ * events that reference that zone without shipping their own VTIMEZONE.
  *
- * A document's own VTIMEZONE blocks already resolve without our help: ical.js
- * resolves a TZID-bearing DTSTART through `prop.parent.getTimeZoneByID(...)`,
- * which walks up to the VCALENDAR and finds the in-document definition, and
- * only falls back to the process-global `ICAL.TimezoneService` when the
- * document defines no such zone.
- *
- * So registering into `TimezoneService` buys nothing and costs two things.
- * (1) It is a module-global map with no eviction, and the VTIMEZONE list is
- * unbounded — a 5 MB upload of ~45-byte stub VTIMEZONEs permanently adds ~100k
- * zone objects to the process, and every later import adds more, until the API
- * OOMs. (2) It is cross-tenant state: nothing pre-seeds the IANA zones, so a
- * "only register what nobody registered yet" guard does not protect real zone
- * ids — it just makes the FIRST definition sticky. One user importing a
- * calendar that declares `America/New_York` with a forged `TZOFFSETTO` would
- * then shift every later user's events that reference that zone without
- * shipping their own VTIMEZONE (exactly the non-compliant case a fallback is
- * supposed to serve).
- *
- * A TZID we cannot resolve from the document falls through to floating, which
- * `toWall` reads as wall clock in the target zone. That is a bounded, per-import
- * inaccuracy — never a wrong answer imported from a stranger's file.
+ * An unresolvable TZID therefore falls through to floating, which `toWall` reads
+ * as wall clock in the target zone: a bounded per-import inaccuracy rather than
+ * a wrong answer imported from a stranger's file.
  */
 
 function readText(
@@ -278,14 +240,14 @@ export function parseIcs(
     fmt = wallFormatter(zone);
   }
 
-  // Coarse instant bounds for pruning the expansion. Padded two days on each
-  // side because the exact test is on the *local* date string, and a zone shift
-  // can move an occurrence across a day boundary either way.
+  // Coarse instant bounds for pruning. Padded on both sides because the exact
+  // test is on the LOCAL date string, and a zone shift can move an occurrence
+  // across a day boundary either way.
   const windowStartMs = Date.parse(`${from}T00:00:00Z`) - 2 * DAY_MS;
   const windowEndMs = Date.parse(`${to}T00:00:00Z`) + 3 * DAY_MS;
 
-  // A document we cannot parse at all IS a failed import — the caller surfaces
-  // it as the source's sync error. Only per-event damage is skipped silently.
+  // An unparseable DOCUMENT is a failed import the caller surfaces as the
+  // source's sync error; only per-event damage is skipped silently.
   let root: IcalComponent;
   try {
     root = new ICAL.Component(ICAL.parse(text) as string[]);
@@ -297,9 +259,9 @@ export function parseIcs(
 
   const vevents = root.getAllSubcomponents("vevent").slice(0, MAX_COMPONENTS);
 
-  // Split masters from RECURRENCE-ID overrides. An override with no master of
-  // its own UID is a legitimate standalone event (some exporters emit only the
-  // moved instance), so it is promoted rather than dropped.
+  // An override with no master of its own UID is a legitimate standalone event
+  // — some exporters emit only the moved instance — so it is promoted, not
+  // dropped.
   const masters: IcalComponent[] = [];
   const overrides: IcalComponent[] = [];
   const masterUids = new Set<string>();
@@ -338,17 +300,15 @@ export function parseIcs(
   const out: Omit<ExternalEvent, "id">[] = [];
   const seenUids = new Set<string>();
 
-  /** Emit an occurrence, fanning a multi-day all-day span into one row per day
-   *  so the `(user, date)` lookup — the ONLY way anything reads these — finds it
-   *  on every day it covers. A timed event that crosses midnight stays one row,
-   *  matching how a plan renders a single block.
-   *
-   *  Returns false when the emit budget is spent and the caller should stop. */
+  /** Emit an occurrence, fanning a multi-day ALL-DAY span into one row per day
+   *  so the `(user, date)` lookup — the only way anything reads these — finds it
+   *  on every day it covers. A timed event crossing midnight stays one row, as a
+   *  plan renders it. False means the emit budget is spent: stop. */
   const emit = (occ: Occurrence): boolean => {
     const days: { date: string; start: string; end: string }[] = [];
     if (occ.allDay) {
-      // DTEND is EXCLUSIVE for DATE values, so the last covered day is the day
-      // before it; a same-day/absent end collapses to a single day.
+      // DTEND is EXCLUSIVE for DATE values (RFC 5545 §3.6.1), so the last
+      // covered day is the day before it.
       const lastDay =
         occ.end.date > occ.start.date
           ? addDays(occ.end.date, -1)
@@ -377,8 +337,8 @@ export function parseIcs(
 
     for (const day of days) {
       if (out.length >= maxEvents) return false;
-      // `(sourceId, uid)` is the upsert key; a collision would silently drop an
-      // occurrence, so disambiguate rather than overwrite.
+      // `(sourceId, uid)` is the upsert key, so a collision would silently drop
+      // an occurrence.
       let uid = clip(
         days.length > 1 ? `${occ.uid}#d${day.date}` : occ.uid,
         MAX_UID_LEN,
@@ -443,27 +403,23 @@ export function parseIcs(
     const comp = masters[i];
     try {
       const rawUid = comp.getFirstPropertyValue("uid");
-      // `overridesByUid` is keyed by the untruncated UID, so look up with that
-      // and only clip for the uid we emit — otherwise a UID longer than
-      // MAX_UID_LEN would never find its own overrides.
+      // `overridesByUid` is keyed by the UNTRUNCATED UID; clipping before the
+      // lookup would stop a long UID ever finding its own overrides.
       const uidKey =
         typeof rawUid === "string" && rawUid.trim() ? rawUid.trim() : null;
       const baseUid = uidKey ? clip(uidKey, MAX_UID_LEN) : `_i${i}`;
       const seriesOverrides = uidKey ? (overridesByUid.get(uidKey) ?? []) : [];
 
-      // `exceptions` MUST be passed explicitly (even when empty). Left to its
-      // own devices the constructor relates EVERY RECURRENCE-ID component in
-      // the document to this master regardless of UID, and `exceptions` is
-      // keyed by recurrence-id timestamp alone — so two unrelated daily series
-      // at the same time of day would overwrite each other's occurrences.
-      // `strictExceptions` additionally makes a UID mismatch throw rather than
-      // silently corrupt.
+      // **`exceptions` must be passed explicitly, even empty.** Left to itself
+      // the constructor relates EVERY RECURRENCE-ID component in the document
+      // to this master regardless of UID, keyed by recurrence-id timestamp
+      // alone, so two unrelated daily series at the same time of day overwrite
+      // each other. `strictExceptions` makes a UID mismatch throw instead.
       const event: IcalEvent = new ICAL.Event(comp, {
         strictExceptions: true,
         exceptions: [],
       });
-      // Related one at a time so a single malformed override (bad
-      // RECURRENCE-ID, mismatched UID) drops only itself, not the series.
+      // One at a time, so a malformed override drops only itself.
       for (const ov of seriesOverrides) {
         try {
           event.relateException(ov);
@@ -482,11 +438,10 @@ export function parseIcs(
         continue;
       }
 
-      // How far past its start one occurrence of THIS series can reach, used to
-      // skip pre-window occurrences without paying for full materialization.
-      // Only safe when the series has no RECURRENCE-ID overrides, since an
-      // override may move an instance to a start the master's slot doesn't
-      // predict; with overrides present we fall back to materializing each one.
+      // How far past its start one occurrence of THIS series can reach, for
+      // skipping pre-window occurrences without materializing them. **Only safe
+      // with no RECURRENCE-ID overrides**, since an override can move an
+      // instance to a start the master's slot does not predict.
       let cheapSkipSpanMs: number | null = null;
       if (!seriesOverrides.length) {
         let span = 0;
@@ -501,7 +456,7 @@ export function parseIcs(
             : null;
       }
 
-      // Recurring: RecurExpansion honours RRULE, RDATE and EXDATE for us.
+      // RecurExpansion honours RRULE, RDATE and EXDATE.
       const iter = event.iterator();
       let steps = 0;
       let stop = false;
@@ -514,17 +469,16 @@ export function parseIcs(
         if (!next) break;
         const nextMs = instantOf(next);
         if (nextMs > windowEndMs) break;
-        // Cheap pre-window prune. Without it, walking a decade of a MINUTELY
-        // rule up to the window costs a `getOccurrenceDetails` + two
-        // `Intl.formatToParts` per step for a row that is then discarded.
+        // Without this prune, a decade of a MINUTELY rule costs a
+        // `getOccurrenceDetails` and two `Intl.formatToParts` per discarded row.
         if (
           cheapSkipSpanMs !== null &&
           nextMs + cheapSkipSpanMs < windowStartMs
         )
           continue;
 
-        // `getOccurrenceDetails` swaps in the RECURRENCE-ID override when one
-        // exists, including a moved start/end.
+        // Swaps in the RECURRENCE-ID override when one exists, moved start/end
+        // included.
         let details: {
           startDate: IcalTime;
           endDate: IcalTime;

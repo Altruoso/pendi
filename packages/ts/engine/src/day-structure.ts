@@ -1,14 +1,7 @@
 /**
- * Day structure — how many distinct activity events a day should hold.
- * docs/ENERGY_MODEL.md §5. Pure: a profile in, an event budget out.
- *
- * Several independent literatures converge on ~5–9 events/day: switching is
- * expensive (attention residue — Leroy 2009; ~23 min to refocus — Mark 2008),
- * the natural unit is the ~90–120 min ultradian cycle (BRAC — Kleitman),
- * demanding focus caps at ~4 h/day i.e. ~2–3 blocks (Newport; Ericsson),
- * plannability caps the total at ~9 (1-3-5 rule; Miller's 7 ± 2), and wellbeing
- * needs a floor of intentional, varied activities (behavioural activation —
- * Cuijpers 2007; activity diversity — Urban-Wojcik 2022).
+ * Day structure — how many distinct activity events a day should hold. Pure: a
+ * profile in, an event budget out. Every number below is derived in
+ * docs/ENERGY_MODEL.md §5, where several independent literatures converge.
  */
 import type { OnboardingProfile } from "@pendi/types";
 import { FOCUS_TUNING } from "./catalog.js";
@@ -43,17 +36,14 @@ export function wakingMinutes(profile: OnboardingProfile): number {
 }
 
 /**
- * The day's event budget for this profile: the ideal number of events, the
- * focus cap, and the hard rails. Scales with the waking window and nudges down
- * a little for older adults (fewer, longer blocks; lower switching tolerance).
+ * The day's event budget for this profile. Scales with the waking window and
+ * nudges down a little for older adults.
  */
 export function eventBudget(profile: OnboardingProfile): EventBudget {
   const waking = wakingMinutes(profile);
 
-  // Attention style (docs/ATTENTION_STYLE.md §4): the loadShape dial re-cuts
-  // the day. `shorter-varied` = more, shorter, interleaved blocks (a lapse
-  // costs less; variety supplies stimulation); `fewer-longer` consolidates.
-  // Absent = exactly today's constants.
+  // The loadShape dial re-cuts the day (docs/ATTENTION_STYLE.md §4). Absent
+  // leaves the base constants untouched.
   const shape = profile.focusStyle?.loadShape;
   const perEvent =
     shape === "shorter-varied"
@@ -78,8 +68,8 @@ export function eventBudget(profile: OnboardingProfile): EventBudget {
   if (profile.age >= 65) target -= 1;
   target = Math.max(ABS_MIN, Math.min(absMax, target));
 
-  // maxFocus derivation is deliberately style-blind: the ~4 h/day
-  // deliberate-practice ceiling (Ericsson 1993) is human capacity, not style.
+  // Deliberately style-blind: the ~4 h/day deliberate-practice ceiling
+  // (Ericsson 1993) is human capacity, not preference.
   const maxFocus = Math.max(
     1,
     Math.min(MAX_FOCUS, Math.round(waking / MINUTES_PER_FOCUS)),
@@ -94,7 +84,6 @@ export function eventBudget(profile: OnboardingProfile): EventBudget {
   };
 }
 
-/** Just the ideal event count — `eventBudget(profile).target`. */
 export function idealEventCount(profile: OnboardingProfile): number {
   return eventBudget(profile).target;
 }

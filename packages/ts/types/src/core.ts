@@ -3,15 +3,6 @@
 
 import { z } from "zod";
 
-/**
- * Shared Zod schemas for Pendi.
- *
- * These are the single source of truth for data shapes that cross the wire
- * between the API, web, native clients, and the @pendi/engine package. Derive
- * TypeScript types from the schemas with `z.infer` rather than declaring them
- * separately.
- */
-
 /** How a client is connected to its planning backend. See docs/ARCHITECTURE.md. */
 export const ConnectivityMode = z.enum([
   "hosted", // company-hosted API
@@ -25,9 +16,8 @@ export type ConnectivityMode = z.infer<typeof ConnectivityMode>;
 export const EnergyLevel = z.enum(["low", "medium", "high"]);
 export type EnergyLevel = z.infer<typeof EnergyLevel>;
 
-/** Kinds of time — all visually equal in legitimacy (holistic, not work-first).
- *  `break` is the umbrella for stepping away from the day, meals included; see
- *  docs/WELLBEING_EVIDENCE.md §9.2. */
+/** The budget a block's minutes land in. `break` is the umbrella for stepping
+ *  away from the day, MEALS INCLUDED (docs/WELLBEING_EVIDENCE.md §9.2). */
 export const TimeKind = z.enum([
   "work",
   "rest",
@@ -62,10 +52,9 @@ export type Weekday = z.infer<typeof Weekday>;
 /**
  * The nature of a stretch of time, as a COMBINABLE tag set — a work meetup is
  * social + obligation + leisure. The three budget tags say WHOSE time it is;
- * `leisure` says what CHARACTER it has and never moves minutes, it colors
- * them. Labels are the USER's call, never auto-assigned: leetcode is work for
- * most and leisure for some. See docs/GOALS.md §"Pursuits" for the tag
- * semantics, the citations, and the budget-resolution order.
+ * `leisure` says what CHARACTER it has and moves no minutes at all. Always the
+ * USER's call, never auto-assigned. docs/GOALS.md §"Pursuits" has the
+ * budget-resolution order.
  */
 export const NatureTag = z.enum([
   "personal", // for me (you-time budget when no stronger tag)
@@ -88,10 +77,8 @@ export const NatureTags = z
  * The register → time-precision rule, in ONE place because both the engine and
  * the renderer need it and neither depends on the other.
  *
- * `obligation` → `slot`, `leisure` → `window`, anything else → `undefined`
- * meaning UNSTATED — not `slot`. `obligation` wins when a block carries both.
- * Reads `natures` ONLY: inferring the register from the ACTIVITY is the one
- * move the evidence directly forbids. See docs/WELLBEING_EVIDENCE.md §9.
+ * `undefined` means UNSTATED, not `slot`. Reads `natures` ONLY: inferring the
+ * register from the ACTIVITY is forbidden (docs/WELLBEING_EVIDENCE.md §9).
  */
 export function precisionFor(
   natures: readonly NatureTag[] | undefined,
@@ -103,13 +90,12 @@ export function precisionFor(
 }
 
 /**
- * The whole answer for a block: the declared register first, then the one
- * sanctioned activity carve-out — a break, which carries no `natures` and so
- * would otherwise fall through unstated and pick up a clock time.
+ * The whole answer for a block, and the one to prefer at a call site: the
+ * declared register first, then the single activity carve-out for a break,
+ * which carries no `natures` and would otherwise pick up a clock time.
  *
- * **Order is the contract**: someone who declares a break an obligation keeps
- * their declaration. Prefer this over {@link precisionFor} at every call site.
- * See docs/WELLBEING_EVIDENCE.md §9.
+ * **Order is the contract** — somebody who declares a break an obligation keeps
+ * their declaration.
  */
 export function precisionForBlock(block: {
   natures?: readonly NatureTag[];
@@ -122,11 +108,8 @@ export function precisionForBlock(block: {
   return isBreak ? "window" : undefined;
 }
 
-/**
- * How a specific task sits with THIS person — their call, per task, never
- * assumed from a category. `love` marks work that absorbs them, `dread` work
- * that fights back; unset = neutral and the engine falls back to derived
- * engagement. See docs/ATTENTION_STYLE.md §"The dials gate, the task decides".
- */
+/** How a task sits with THIS person: their call, per task, never assumed from a
+ *  category. UNSET is not `neutral` — it means nothing was said, and the engine
+ *  falls back to derived engagement (docs/ATTENTION_STYLE.md). */
 export const TaskAppeal = z.enum(["dread", "neutral", "love"]);
 export type TaskAppeal = z.infer<typeof TaskAppeal>;

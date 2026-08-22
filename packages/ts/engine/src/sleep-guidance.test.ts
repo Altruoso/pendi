@@ -38,7 +38,6 @@ const hm = (s: string) => {
   return h * 60 + m;
 };
 
-/** A stable night-shift pattern: sleeps ~06:00, wakes ~14:00. */
 const nightShift = (over: Partial<HealthSnapshot> = {}): HealthSnapshot => ({
   capturedAt: utc(`${DATE}T16:00:00Z`),
   tzOffsetMin: TZ,
@@ -84,7 +83,7 @@ describe("circular clock statistics", () => {
       hm("23:10"),
       hm("22:50"),
       hm("23:05"),
-      hm("14:00"), // outlier
+      hm("14:00"),
     ]);
     expect(Math.abs(center - hm("23:00"))).toBeLessThanOrEqual(20);
   });
@@ -112,12 +111,10 @@ describe("rhythm anchors (night shift)", () => {
       sleepMin: hm("06:00"),
       source: "observed",
     });
-    // Melatonin window sits ~04:00–06:00, wrapping nothing here.
     expect(melatoninWindow(profile, nightShift(), DATE)).toEqual({
       startMin: hm("04:00"),
       endMin: hm("06:00"),
     });
-    // No pattern → profile anchors, window 21:00–23:00 as before.
     expect(melatoninWindow(profile)).toEqual({
       startMin: hm("21:00"),
       endMin: hm("23:00"),
@@ -241,7 +238,6 @@ describe("groggy windows", () => {
     expect(groggyWindows(profile, undefined, DATE)).toEqual([
       { startMin: hm("07:00"), endMin: hm("07:45") },
     ]);
-    // Short night + a 50-min nap: longer morning window + a nap window.
     const rough = dayPerson({
       lastNight: {
         start: utc("2026-06-11T01:30:00Z"),
@@ -263,7 +259,6 @@ describe("groggy windows", () => {
     expect(wins[0].startMin).toBe(hm("06:30")); // anchored to the device wake
     expect(wins[0].endMin).toBeGreaterThan(hm("07:15")); // stretched past 45
     expect(wins[1]).toEqual({ startMin: hm("13:50"), endMin: hm("14:20") });
-    // Short naps never get a groggy window.
     const brief = dayPerson({
       naps: [
         {
@@ -287,12 +282,10 @@ describe("sleep guidance", () => {
   };
 
   it("ONE late night never moves the recommendation — the target holds", () => {
-    // The reported bug: slept 02:30→08:30 once; the median (and therefore
-    // the recommendation) must stay at the user's 23:00/07:00 target.
     const oneBadNight: HealthSnapshot = {
       capturedAt: utc(`${DATE}T09:00:00Z`),
       tzOffsetMin: TZ,
-      // A week of ~23:00 nights — last night's 02:30 barely nudges the median.
+      // A week of ~23:00 nights: last night's 02:30 barely nudges the median.
       pattern: {
         onsetMin: hm("23:05"),
         wakeMin: hm("07:05"),
@@ -324,7 +317,7 @@ describe("sleep guidance", () => {
       utc(`${DATE}T09:00:00Z`),
       "05:19",
     );
-    expect(g.state).toBe("upcoming"); // morning after — never "sliding"
+    expect(g.state).toBe("upcoming");
     expect(g.basis).toBe("profile"); // median ≈ target → target leads
     // 23:00 minus a small debt advance — NEVER 04:00.
     expect(g.bedtimeMin).toBeGreaterThanOrEqual(hm("22:45"));
@@ -427,10 +420,8 @@ describe("sleep guidance", () => {
     expect(seq[2].bedtimeMin).toBe(hm("02:00"));
     for (const g of seq) {
       expect(g.bedtimeMin % 15).toBe(0);
-      // The wake suggestion shifts WITH the slid bedtime, full need intact.
       expect(g.wakeMin).toBe((g.bedtimeMin + 480) % 1440);
     }
-    // …and the insight says both, so the user resets their alarm too.
     const sliding = healthInsights(snap, profile, utc("2026-06-12T00:30:00Z"));
     const insight = sliding.find((i) => i.kind === "bedtime");
     expect(insight?.body).toContain("01:00"); // slid bedtime (ceil15(00:30+30))
@@ -445,8 +436,6 @@ describe("sleep guidance", () => {
       "05:30",
     );
     expect(dayG.state).toBe("next-cycle");
-    // The pair never disappears: it rolls forward to the coming cycle —
-    // the regular bedtime, and the wake that follows it.
     expect(dayG.bedtimeMin).toBeGreaterThanOrEqual(0);
     expect(dayG.wakeMin).toBeGreaterThanOrEqual(0);
     // Night shift: base bed 06:00, sunrise 05:30 — the 8h cap protects them.
@@ -458,8 +447,8 @@ describe("sleep guidance", () => {
     );
     expect(nightG.state).toBe("sliding");
     expect(nightG.bedtimeMin).toBe(hm("07:00"));
-    // Skipped the night entirely: tracked nights exist, none ended today,
-    // and they're deep into the new cycle — through the night, wrapped.
+    // Tracked nights exist but none ended today: the night was skipped, and
+    // they are deep into the new cycle.
     const skipped = nightShift({
       nights: [
         { date: "2026-06-09", asleepMin: 470 },
@@ -473,7 +462,6 @@ describe("sleep guidance", () => {
       "05:30",
     );
     expect(deepIn.state).toBe("next-cycle");
-    // …and a missing last-night sync never hides guidance either.
     expect(deepIn.bedtimeMin).toBeGreaterThanOrEqual(0);
   });
 
@@ -499,7 +487,6 @@ describe("projected recovery cycles", () => {
     const beds = [0, 1, 2, 3, 4].map(
       (d) => projectedSleepCycle(drifted, profile, d).bedtimeMin,
     );
-    // 01:30 drift → 01:00 → 00:30 → 00:00 → 23:30 → 23:00 (target, holds).
     expect(beds).toEqual([
       hm("01:00"),
       hm("00:30"),
@@ -511,10 +498,8 @@ describe("projected recovery cycles", () => {
     expect(projectedSleepCycle(drifted, profile, 9).bedtimeMin).toBe(
       hm("23:00"),
     );
-    // Each night's wake follows its bedtime by the full need.
     const c1 = projectedSleepCycle(drifted, profile, 1);
     expect(c1.wakeMin).toBe((c1.bedtimeMin + 480) % 1440);
-    // Melatonin tracks the projected onset.
     expect(c1.melatonin).toEqual({
       startMin: hm("22:30"),
       endMin: hm("00:30"),
@@ -641,13 +626,13 @@ describe("detected workouts in the plan", () => {
       health: snap,
     });
     const goalBlock = plan.blocks.find((b) => b.uid === cardio.uid);
-    expect(goalBlock?.outcome).toBe("success"); // goal satisfied off-schedule
+    expect(goalBlock?.outcome).toBe("success");
     expect(plan.blocks.some((b) => b.uid.startsWith("workout-"))).toBe(true);
     expect(
       plan.conflictNotes.some((n) => n.includes("Cardio") && n.includes("run")),
     ).toBe(true);
 
-    // …but a 10-minute stroll does NOT complete a 45-minute training goal.
+    // A 10-minute stroll does NOT complete a 45-minute training goal.
     const stroll = debtFree({
       workouts: [
         {
@@ -669,7 +654,6 @@ describe("detected workouts in the plan", () => {
 
   it("a run-over leisure block relocates — or gets the honest let-go", () => {
     const sched = buildBaseSchedule(profile);
-    // A one-off gaming session 13:30–14:15, then a workout right over it.
     const overrides = [
       {
         id: `${DATE}:game`,
@@ -693,13 +677,11 @@ describe("detected workouts in the plan", () => {
     });
     const game = plan.blocks.find((b) => b.uid === "game");
     expect(game).toBeDefined();
-    // Relocated past the workout, not overlapping anything.
     expect(game!.start.slice(11, 16) >= "14:20").toBe(true);
     expect(game!.outcome).toBeUndefined();
     expect(plan.conflictNotes.some((n) => n.includes("Singleplayer run"))).toBe(
       true,
     );
-    // And the workout itself is on the timeline.
     expect(plan.blocks.some((b) => b.uid.startsWith("workout-"))).toBe(true);
   });
 });
@@ -748,10 +730,9 @@ describe("one-off wake override", () => {
     ];
     const plan = expand(build(profile), profile, DATE, undefined, overrides);
     expect(plan.wakeOverride).toBe("05:00");
-    // The curve is awake (above the rest floor) at 05:30 now.
+    // 0.05 is the rest floor.
     const at0530 = plan.energyCurve.find((p) => p.minutes === hm("05:30"));
     expect(at0530!.value).toBeGreaterThan(0.05);
-    // And tomorrow's override echoes through for back-planning.
     const plan2 = expand(build(profile), profile, DATE, undefined, [], {
       nextWakeOverride: "05:00",
     });
@@ -796,7 +777,6 @@ describe("partial entrainment (§2d)", () => {
     const shift = { ...profile, wake: "14:00", sleep: "06:00" };
     const noData = circadianPhaseShift(shift, undefined, DATE);
     expect(noData).toBeCloseTo(210 + 0.25 * 210, 5);
-    // A stable consistent pattern raises λ → the clock has adjusted further.
     const consistent = nightShift({
       pattern: {
         onsetMin: hm("06:00"),
@@ -810,7 +790,6 @@ describe("partial entrainment (§2d)", () => {
     const withData = circadianPhaseShift(shift, consistent, DATE);
     expect(withData).toBeGreaterThan(noData);
     expect(withData).toBeLessThan(420); // never fully entrained
-    // The curve actually changes: same profile, with vs without the pattern.
     const a = healthAdjustedBaseline(shift, DATE);
     const b = healthAdjustedBaseline(shift, DATE, { health: consistent });
     expect(a).not.toEqual(b);
@@ -818,7 +797,6 @@ describe("partial entrainment (§2d)", () => {
 
   it("detects a flipping schedule from bimodal onsets", async () => {
     const { sleepPatternFrom } = await import("./index.js");
-    // 4 shift nights sleeping ~06:00 + 3 days off sleeping ~23:30.
     const flip = sleepPatternFrom([
       ...[0, 10, -10, 5].map((d) => ({
         onsetMin: hm("06:00") + d,
@@ -882,7 +860,6 @@ describe("rhythm-aware insights", () => {
     const nudge = list.find((i) => i.kind === "rhythm");
     expect(nudge).toBeDefined();
     expect(nudge!.body).toContain("Settings");
-    // A close pattern stays quiet.
     const close = healthInsights(
       dayPerson(),
       profile,
@@ -912,7 +889,6 @@ describe("rhythm-aware insights", () => {
       utc(`2026-06-12T06:00:00Z`),
       "05:30",
     );
-    // Rolled forward: the insight now names tonight's regular bedtime.
     expect(through.find((i) => i.kind === "bedtime")?.title).toMatch(
       /^Aim for \d{2}:\d{2} tonight$/,
     );

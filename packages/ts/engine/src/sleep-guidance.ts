@@ -1,27 +1,11 @@
 /**
- * Tonight's sleep recommendation — and it DEFENDS the user's stated target
- * (profile wake/sleep), it never chases recent behavior
- * (docs/ENERGY_MODEL.md §2c). Pure: `nowMs` is a parameter, so the client
- * recomputes it every minute and the chat computes it at turn time; it is
- * never baked into cached plans.
+ * Tonight's sleep recommendation — it DEFENDS the user's stated target
+ * (profile wake/sleep) and never chases recent behavior. The rule and its
+ * states are docs/ENERGY_MODEL.md §2c.
  *
- * The rule, grounded in chronotherapy practice and post-bad-night guidance:
- *  - One late night changes NOTHING: the observed value is a multi-night
- *    median, and the recommendation holds the target ("keep your regular
- *    bedtime — sleeping in is self-inflicted jet lag").
- *  - CHRONIC drift (the median itself moved) walks back toward the target
- *    at ≤30 min per night — the practical phase-advance rate. The
- *    recommendation always lies between the observed median and the target,
- *    so it is both realistic (forbidden zone) and converging.
- *  - Debt pulls modestly earlier; regularity still beats heroics
- *    (never below target − 45).
- *
- * States:
- *  - upcoming     · bedtime is still ahead — show it.
- *  - sliding      · the user is awake past the window; the recommendation
- *                   keeps moving to stay ≥30 min after "now".
- *  - next-cycle · they've sailed through the night (a shift or an
- *                   intentional all-nighter) — stop recommending sleep.
+ * **`nowMs` is a parameter, never read ambiently:** the client recomputes this
+ * every minute and the chat computes it at turn time, so it must never be baked
+ * into a cached plan.
  */
 import type {
   HealthSnapshot,
@@ -48,21 +32,15 @@ export interface ProjectedSleepCycle {
   melatonin: { startMin: number; endMin: number };
   /** Whether the projection is mid-recovery or already at the target. */
   recovered: boolean;
-  /**
-   * Day sleep runs short — the circadian alerting signal cuts sleep that
-   * starts in the solar-day zone by ~1–2 h. Forecasts should expect this
-   * many minutes less than the full need (0 for night sleep).
-   */
+  /** How many minutes short of the full need to expect — the circadian alerting
+   *  signal cuts sleep starting in the solar-day zone. 0 for night sleep. */
   expectedShortfallMin: number;
 }
 
 /**
- * The recovery path, night by night: assuming the user follows tonight's
- * recommendation, each subsequent night walks another ≤30 min toward the
- * target — so paging Today → tomorrow → the day after shows the pattern
- * converging back to the ideal instead of one frozen suggestion. Debt and
- * nap adjustments apply to tonight only (`sleepGuidance`); the projection
- * is the pure walk-back.
+ * The recovery path for night `daysAhead`, assuming the user follows tonight's
+ * recommendation. **The pure walk-back only** — debt and nap adjustments apply
+ * to tonight alone and live in `sleepGuidance`.
  */
 export function projectedSleepCycle(
   health: HealthSnapshot | undefined,
@@ -79,7 +57,6 @@ export function projectedSleepCycle(
       ? unfold(pattern.onsetMin)
       : targetU;
   const gap = observedU - targetU;
-  // After night k the residual drift is |gap| − (k+1)·step, floored at 0.
   const residual =
     Math.sign(gap) *
     Math.max(0, Math.abs(gap) - (daysAhead + 1) * G.walkBackStepMin);
@@ -112,15 +89,12 @@ export function sleepGuidance(
 ): SleepGuidance {
   const tz = health?.tzOffsetMin ?? 0;
 
-  // The guidance frame anchors on the PROFILE wake — the user's stated day.
-  // (The observed pattern still anchors the physiology display: melatonin
-  // band, grogginess; here it only bounds how fast we can walk back.)
+  // The guidance frame anchors on the PROFILE wake, not the observed one.
   const targetWake = parseClock(profile.wake);
   const target = parseClock(profile.sleep);
   const unfold = (m: number) => (mod(m) < targetWake ? mod(m) + 1440 : mod(m));
   const targetU = unfold(target);
 
-  // Observed onset median (≥3 nights — robust to any single bad night).
   const pattern = health?.pattern;
   const observedU =
     pattern && pattern.nights >= G.minNightsForObserved
@@ -128,7 +102,6 @@ export function sleepGuidance(
       : targetU;
   const gap = observedU - targetU; // + = reality runs later than the target
 
-  // 1 · Walk-back: between observed and target, ≤30 min/night of progress.
   let bedU: number;
   let basis: SleepGuidance["basis"] = "profile";
   if (gap > G.walkBackStepMin) {
@@ -141,7 +114,7 @@ export function sleepGuidance(
     bedU = targetU;
   }
 
-  // 2 · Debt pulls earlier — bounded by regularity and the forbidden zone.
+  // Debt pulls earlier, bounded by regularity and the forbidden zone.
   const debtIndex = health?.sleepDebt?.index ?? 0;
   bedU -= Math.min(
     G.debtAdvanceMaxMin,
@@ -153,7 +126,6 @@ export function sleepGuidance(
     observedU - G.forbiddenZoneFloorMin,
   );
 
-  // 3 · A late, meaty nap pushes it back out.
   const naps = health?.naps ?? [];
   const lateNap = naps.some((n) => {
     if (n.asleepMin < G.lateNapMinLengthMin) return false;
@@ -162,7 +134,6 @@ export function sleepGuidance(
   });
   if (lateNap) bedU += G.lateNapDelayMin;
 
-  // 3b · An explicit wake tomorrow wins: back-plan so the full need fits.
   if (opts.nextWakeMin != null) {
     let tomorrowWakeU = unfold(opts.nextWakeMin);
     if (tomorrowWakeU < 1440) tomorrowWakeU += 1440; // it's the NEXT cycle
@@ -170,8 +141,8 @@ export function sleepGuidance(
   }
   const baseU = bedU; // the pre-slide recommendation
 
-  // 4 · Sliding: due/past and still awake → stay ahead of now. Never within
-  // the just-woke window (the night is DONE; tonight's rec is the base one).
+  // Never slide inside the just-woke window: the night is DONE, so the morning
+  // after a late one shows the base recommendation rather than "sleep now".
   const nowU = unfold(localMinutesOf(nowMs, tz));
   const justWoke =
     health?.lastNight != null &&
@@ -183,24 +154,20 @@ export function sleepGuidance(
     bedU = ceil15(nowU + G.slideBufferMin);
   }
 
-  // 5 · The give-up point: the first of (sunrise after the base bedtime,
-  // base + 8 h). Past it, stop recommending — they're through the night.
   const sunriseClock = sunrise ? parseClock(sunrise) : 6 * 60;
   let sunriseU = unfold(sunriseClock);
   if (sunriseU <= baseU) sunriseU += 1440; // the NEXT sunrise after bed
   const cutoffU = Math.min(sunriseU, baseU + G.slideCapMin);
   if (state === "sliding" && bedU >= cutoffU) {
-    // Through the night: the recommendation never disappears — it rolls
-    // forward to the COMING cycle's pair (the regular bedtime tonight, and
-    // the wake that follows it).
+    // Past the give-up point the recommendation never disappears — it rolls
+    // forward to the COMING cycle's pair.
     state = "next-cycle";
     bedU = baseU;
   }
 
-  // 5b · The wrapped case the clock can't express: the user skipped the
-  // night entirely and is now deep into a NEW cycle (now sits hours before
-  // the next base bedtime, yet no main sleep ended today even though they
-  // normally track it). That IS "through the night", seen from the far side.
+  // The same rollover, seen from the far side: they skipped the night entirely
+  // and are hours into a NEW cycle. A missing sync of last night's sleep must
+  // never HIDE guidance, so the base pair stands.
   if (
     state === "upcoming" &&
     health &&
@@ -208,13 +175,11 @@ export function sleepGuidance(
     !health.lastNight &&
     baseU - nowU > 600
   ) {
-    // Same rollover, seen from the far side — and a missing sync of last
-    // night's sleep must never HIDE guidance: the base pair stands.
     state = "next-cycle";
   }
 
-  // The physiology window for display: pattern-anchored when stable (the
-  // anchors drive the curve; the recommendation above stays target-led).
+  // Display only, and pattern-anchored when stable — the recommendation above
+  // stays target-led.
   const mel =
     health && pattern?.stable
       ? {
@@ -228,9 +193,7 @@ export function sleepGuidance(
   return {
     bedtimeMin: mod(bedU),
     wakeMin: mod(wakeU),
-    // "Next day" relative to the bedtime's own clock-day: the implied wake
-    // crosses midnight when the unfolded wake passes a 1440 boundary the
-    // bedtime hasn't.
+    // "Next day" relative to the BEDTIME's clock-day, not today's.
     wakeNextDay: Math.floor(wakeU / 1440) > Math.floor(bedU / 1440),
     melatonin: mel,
     basis,

@@ -2,15 +2,11 @@
  * Soft cutoffs: the hour after which something is worth avoiding, derived from
  * when this person actually goes to bed (docs/ENERGY_MODEL.md §3b, §6.1b).
  *
- * These are MARKERS, not rules. Nothing is blocked, moved or scored down for
- * crossing one, and no day is ever "failed" by it — the whole value is that a
- * line drawn from the user's own bedtime is arguable, where generic advice
- * ("no coffee after 2pm") is just wrong for a night-shift nurse. The reason
- * travels with the marker so it can be disagreed with on the merits.
+ * **MARKERS, not rules.** Nothing is blocked, moved or scored down for crossing
+ * one, and the reason travels with the marker so it can be argued with.
  *
- * Both are anchored to the day's EFFECTIVE sleep — the same figure the
- * caffeine note uses — so the marker and the note can never contradict each
- * other, and a genuinely late night moves the line rather than pretending.
+ * Both anchor to the day's EFFECTIVE sleep — the same figure the caffeine note
+ * uses — so the marker and the note can never contradict each other.
  */
 import type { DayCutoff, OnboardingProfile, PlanBlock } from "@pendi/types";
 import { essentialsToBreaks } from "@pendi/types";
@@ -41,12 +37,9 @@ export function dayCutoffs(
   );
   const out: DayCutoff[] = [];
 
-  // The asymmetry here is deliberate, and it reads like a bug until you say it
-  // out loud: NOT EVERYONE DRINKS COFFEE, BUT EVERYONE EATS. Meals are seeded
-  // for every account, so the meal line is there from day one; caffeine is
-  // never assumed, so its line waits until the user has actually told us they
-  // drink some. Don't "fix" this by showing the caffeine line to everyone —
-  // that hands a permanent coffee warning to people who don't drink it.
+  // The asymmetry reads like a bug and is deliberate: NOT EVERYONE DRINKS
+  // COFFEE, BUT EVERYONE EATS. Showing the caffeine line to everyone hands a
+  // permanent coffee warning to people who don't drink any.
   const drinksCaffeine =
     breaks.some((b) => b.kind === "drink" && (b.caffeineMg ?? 0) > 0) ||
     blocks.some((b) => (b.caffeineMg ?? 0) > 0);
@@ -58,8 +51,8 @@ export function dayCutoffs(
     label: string,
     note: string,
   ) => {
-    // A cutoff before the day even starts says nothing useful — that's a
-    // schedule so compressed the guidance doesn't apply, not a warning.
+    // A cutoff outside the waking window is a schedule too compressed for the
+    // guidance to apply, not a warning worth showing.
     if (at <= wake || at >= effectiveSleepMin) return;
     out.push({ kind, at: clock(at), label, note });
   };
@@ -80,9 +73,9 @@ export function dayCutoffs(
       "heavy-meal",
       at,
       "Last big meal",
-      // Deliberately "sitting down to", not "finishing": this lands on the
-      // same minute the engine anchors the evening meal to, and a marker that
-      // disagreed with where Pendi itself puts dinner would be indefensible.
+      // Deliberately "sitting down to", not "finishing": this lands on the same
+      // minute the engine anchors the evening meal to, and the marker must not
+      // disagree with where Pendi itself puts dinner.
       `Sitting down to something heavy after this leaves under ${hoursBefore(at, effectiveSleepMin)} hours before bed, which measurably worsens overnight metabolism and sleep. A light snack is fine.`,
     );
   }

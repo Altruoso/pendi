@@ -18,22 +18,16 @@ import {
 
 /**
  * Zod's own words, which none of these fields may ever show a person: "Too big:
- * expected string to have <=500 characters", "Too small: expected number to be
- * >=1".
- *
- * Asserting a sentence is not zod's would be a weak test on its own — a mutant
- * that swaps one warm sentence for another passes it — so every case below pins
- * the exact wording too, and pins the BOUND against the schema that enforces
- * it, so a `.max()` that moves fails here rather than leaving prose that
- * quietly lies.
+ * expected string to have <=500 characters". Weak on its own — a mutant that
+ * swaps one warm sentence for another passes it — so every case below also pins
+ * the exact wording, and the BOUND against the schema that enforces it.
  */
 const STOCK_ZOD = /^Too (big|small)\b|^Invalid input\b/i;
 
 /**
  * The global map is process-wide, so no test may leave it installed for the
- * next one. The API's whole reason for not calling `installFormVoice` is that it
- * wants zod's precision in its logs; a test file that leaked the install would
- * be quietly asserting the opposite of the thing it is here to check.
+ * next one: the API never calls `installFormVoice` — it wants zod's precision
+ * in its logs — and the cases below assert exactly that.
  */
 afterEach(() => z.config({ customError: undefined }));
 
@@ -56,12 +50,9 @@ function refusalAt(
 }
 
 /**
- * The figure a rule declares, read off the refusal it raises.
- *
- * The `.maxLength` / `.maxValue` getters cover most schemas but not `ZodArray`,
- * which exposes neither — and a test reaching into `_zod.def.checks` for the one
- * awkward case would be pinning an internal rather than the rule. The issue is
- * the public place the bound appears, and it is where the map reads it too.
+ * The figure a rule declares, read off the refusal it raises: `ZodArray`
+ * exposes neither `.maxLength` nor `.maxValue`, and `_zod.def.checks` would pin
+ * an internal rather than the rule. The issue is where the map reads it too.
  */
 function declaredBound(
   schema: Checkable,
@@ -351,9 +342,9 @@ function cadenceTitled(title: string) {
 
 describe("every bound a Pendi form can reach", () => {
   it("reads the cadence arms in the order this file assumes", () => {
-    // The three arms are addressed by index above, because a `.find()` over a
-    // discriminated union's options does not narrow. If the union is reordered,
-    // every cadence case would silently start testing a different rule.
+    // The arms are addressed by index above, because a `.find()` over a
+    // discriminated union's options does not narrow — so a reordered union
+    // would silently point every cadence case at a different rule.
     expect([
       VOLUME.kind.value,
       WEEKDAYS.kind.value,
@@ -364,8 +355,8 @@ describe("every bound a Pendi form can reach", () => {
   for (const c of CASES) {
     describe(c.what, () => {
       it("still has a rule behind it", () => {
-        // A `.max()` quietly relaxed while tidying a type would leave the
-        // sentence below asserting something nothing enforces any more.
+        // A `.max()` relaxed while tidying a type would leave the sentence
+        // below asserting something nothing enforces any more.
         expect(c.limit).toEqual(expect.any(Number));
       });
 
@@ -384,9 +375,6 @@ describe("every bound a Pendi form can reach", () => {
       });
 
       it("keeps the parser's words until a client asks for the voice", () => {
-        // The other half of the same claim: these sentences are not something
-        // the schema grew, they are something a client installs. The API parses
-        // the same shapes and keeps the operator and the bound.
         const limit = c.limit as number;
         expect(refusalAt(c.schema, c.at(limit + c.over), c.path)).toMatch(
           STOCK_ZOD,
@@ -397,13 +385,9 @@ describe("every bound a Pendi form can reach", () => {
 });
 
 describe("the world the number-free sentences describe", () => {
-  /**
-   * Six sentences state their bound as a fact about the world instead of a
-   * figure — "A day only has 24 hours' worth of minutes in it" — which is only
-   * true while the schema agrees. Nothing else can notice if it stops: the
-   * message keeps rendering, in perfectly warm English, about a rule that has
-   * moved. So the arithmetic is asserted rather than assumed.
-   */
+  // Some sentences state their bound as a fact about the world rather than a
+  // figure — "A day only has 24 hours' worth of minutes in it" — which is true
+  // only while the schema agrees, and nothing else notices when it stops.
   it("a day is still 24 hours' worth of minutes", () => {
     expect(WEEKDAYS.minutesPerOccurrence.maxValue).toBe(24 * 60);
     expect(INTERVAL.minutesPerOccurrence.maxValue).toBe(24 * 60);
@@ -436,24 +420,22 @@ describe("the map itself", () => {
       const said = FORM_VOICE[key]?.(42) ?? "";
       expect(said, key).not.toMatch(STOCK_ZOD);
       expect(said, key).not.toMatch(/NaN|undefined/);
-      // A sentence, addressed to a person: it ends like one.
       expect(said, key).toMatch(/[.!?]$/);
     }
   });
 
   it("is keyed on codes zod actually raises", () => {
-    // The keys carry zod's own vocabulary. A version that renamed `too_big`
-    // would drop every sentence silently, and this is what would notice —
-    // together with the per-case checks above, which run the real parser.
+    // The keys carry zod's own vocabulary, so a version that renamed `too_big`
+    // would drop every sentence silently.
     for (const key of Object.keys(FORM_VOICE)) {
       expect(key, key).toMatch(/:(too_big|too_small)$/);
     }
   });
 
   it("reads the figure off the rule rather than carrying one", () => {
-    // Whichever sentences name a number take it from the issue, so a bound that
-    // moves takes its wording with it. The rest state a fact and ignore it —
-    // pinned by "the world the number-free sentences describe" above.
+    // A sentence that names a number takes it from the issue, so a bound that
+    // moves takes its wording with it; the rest state a fact instead, pinned by
+    // "the world the number-free sentences describe" above.
     const named = Object.entries(FORM_VOICE).filter(
       ([, say]) => say(11) !== say(22),
     );
@@ -475,9 +457,8 @@ describe("formVoiceKeys", () => {
   });
 
   it("offers the nested rule first and the bare field second", () => {
-    // `recurrence.minutesPerPeriod` is the same rule as a flat
-    // `minutesPerPeriod`, so the bare key is what an entry is written on — but a
-    // field that needs different words inside one parent can still say so.
+    // The bare key is what an entry is normally written on, but a field that
+    // needs different words inside one parent can still say so.
     expect(formVoiceKeys(["recurrence", "minutesPerPeriod"])).toEqual([
       "recurrence.minutesPerPeriod",
       "minutesPerPeriod",
@@ -501,8 +482,7 @@ describe("formVoiceKeys", () => {
 
 describe("formVoice", () => {
   it("prefers the sentence written for the field inside its parent", () => {
-    // A to-do's own title and one of its checklist rows are both `title`, and
-    // they are not the same thing to a reader.
+    // A to-do's own title and one of its checklist rows are both `title`.
     expect(
       formVoice({
         code: "too_big",
@@ -522,10 +502,9 @@ describe("formVoice", () => {
   });
 
   it("says nothing about a refusal that carries no bound", () => {
-    // An empty field and a wrong one are one code in zod, and telling them apart
-    // needs the candidate — which is `form-copy.ts`'s job, not this map's.
-    // Without this guard a sentence keyed onto a boundless code would print
-    // "NaN characters or fewer".
+    // An empty field and a wrong one are one code in zod, and telling them
+    // apart needs the candidate — `form-copy.ts`'s job, not this map's. Without
+    // the guard a boundless code prints "NaN characters or fewer".
     expect(formVoice({ code: "invalid_type", path: ["bio"] })).toBeUndefined();
     expect(formVoice({ code: "too_big", path: ["bio"] })).toBeUndefined();
   });
@@ -547,12 +526,10 @@ describe("installFormVoice", () => {
   });
 
   it("never overwrites a sentence somebody wrote", () => {
-    // The property that makes an app-wide install safe: a global error map is
-    // the LOWEST-priority source of a message in zod, so it can only ever
-    // replace the parser's own words. The circle emoji box depends on this — its
-    // ceiling counts UTF-16 units against a box showing one glyph, so its
-    // sentence deliberately carries no number, and the shared one would put the
-    // count back.
+    // A global error map is the LOWEST-priority source of a message in zod, so
+    // it can only ever replace the parser's own words. The circle emoji box
+    // depends on that: its ceiling counts UTF-16 units against a box showing
+    // one glyph, so its sentence deliberately carries no number.
     const Emoji = z.object({
       emoji: z
         .string()
@@ -566,8 +543,7 @@ describe("installFormVoice", () => {
 
   it("yields to a per-parse map, and catches what that map lets through", () => {
     // How `todoFormError` and its siblings in @pendi/widgets keep working: they
-    // word the two refusals only they can place, return undefined for the rest,
-    // and the rest land here.
+    // word what only they can place, and the rest lands here.
     const Todo = z.object({
       title: z.string().min(1),
       note: z.string().max(3),

@@ -1,8 +1,6 @@
 /**
- * Small time helpers shared by schedule building (schedule.ts), per-day
- * conflict resolution (resolve-day.ts) and pursuits (pursuits.ts).
- * Minutes-domain throughout; a day's waking frame may extend past 1440 when
- * sleep crosses midnight.
+ * Small shared time helpers. Minutes-domain throughout; a day's waking frame
+ * may extend past 1440 when sleep crosses midnight.
  */
 import type { EnergyLevel, PlanBlock, Weekday } from "@pendi/types";
 
@@ -64,17 +62,16 @@ export function addDaysISO(date: string, n: number): string {
 }
 
 /**
- * Current date as ISO `yyyy-mm-dd` (system clock, UTC). The one ambient-time
- * read in the engine — every planning function takes `date` explicitly so it
- * stays deterministic; this is the convenience callers use to get "today".
+ * Current date as ISO `yyyy-mm-dd` (system clock, UTC). **The one ambient-time
+ * read in the engine** — every planning function takes `date` explicitly so it
+ * stays deterministic.
  */
 export const today = (): string => new Date().toISOString().slice(0, 10);
 
 /**
  * Current date as ISO `yyyy-mm-dd` in the USER's wall-clock zone — the anchor
- * for anything compared against a client-requested local date (the project
- * fill's refDate). `timeZone` comes from the profile's resolved location; no
- * zone falls back to the SYSTEM zone (a server container runs UTC = `today()`;
+ * for anything compared against a client-requested local date. No `timeZone`
+ * falls back to the SYSTEM zone (a server container runs UTC = `today()`;
  * on-device the system zone IS the user's). en-CA formats as yyyy-mm-dd.
  */
 export function todayInTz(timeZone?: string): string {
@@ -129,9 +126,8 @@ export const minutesOfISO = (iso: string): number => {
 
 /**
  * Duration in minutes between two ISO datetimes read as wall-clock on the same
- * day, wrapping once past midnight (end-before-start ⇒ crosses into the next
- * day). The one place block length is computed — schedule/pursuits/projects all
- * share it instead of re-deriving `e >= s ? e - s : e + 1440 - s`.
+ * day, wrapping ONCE past midnight (end-before-start ⇒ crosses into the next
+ * day, so an end equal to the start reads as 0 rather than 1440).
  */
 export const durationMin = (startIso: string, endIso: string): number => {
   const s = minutesOfISO(startIso);
@@ -140,10 +136,9 @@ export const durationMin = (startIso: string, endIso: string): number => {
 };
 
 /**
- * Blocks → busy intervals in the waking frame, sorted by start (each ≥ 5 min so
- * a zero-length block still blocks its minute). `unfold` maps a raw
- * minute-of-day into the frame (see {@link awakeWindow}). The one place the
- * "busy map" is built — every placement function shares it.
+ * Blocks → busy intervals in the waking frame, sorted by start. Each is forced
+ * to ≥ 5 min so a zero-length block still blocks its minute. `unfold` maps a
+ * raw minute-of-day into the frame (see {@link awakeWindow}).
  */
 export const busyIntervalsOf = (
   blocks: PlanBlock[],
@@ -159,9 +154,8 @@ export const busyIntervalsOf = (
 
 /**
  * The first consolidated free gap of at least `minLen` minutes within
- * [from, until), scanning past the sorted `busy` intervals. Returns the slot
- * (clamped to `until`) or null when nothing that long is free. Shared by the
- * evening placement functions (release, practice-review, …).
+ * [from, until), clamped to `until`, or null when nothing that long is free.
+ * `busy` must already be sorted by start.
  */
 export function firstFreeSlot(
   busy: Interval[],
@@ -194,9 +188,9 @@ export const clockLabel = (min: number): string => clock(min);
 
 /**
  * URL-safe slug used to build stable block uids (`commit-<slug>-<i>`,
- * `goal-<slug>`, `practice-<slug>`, …). The one definition — schedule.ts builds
- * uids with it and the API's plans path re-derives the same slug to MATCH those
- * uids, so they must never drift.
+ * `goal-<slug>`, …). **The one definition**: the API's plans path re-derives
+ * the same slug to MATCH uids schedule.ts already built, so a change here
+ * silently orphans every stored block.
  */
 export const blockSlug = (s: string): string =>
   s

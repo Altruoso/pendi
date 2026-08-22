@@ -25,7 +25,6 @@ const planWith = (
   quota?: QuotaReport,
 ): GeneratedDayPlan => ({ blocks, quota }) as unknown as GeneratedDayPlan;
 
-/** A baseline "everything ok" quota, with per-test overrides. */
 const quota = (
   over: Partial<Record<"youTime" | "social", QuotaReport["youTime"]>> = {},
 ): QuotaReport =>
@@ -191,7 +190,6 @@ describe("composeFulfillment — ordering, cap, suppression, keyless floor", () 
   });
 
   it("keyless floor: a new user (no quotas, no rhythms, no AI) still gets ≥1 placeable row", () => {
-    // The plan carries a default you-time deficit; no AI, no rhythms, empty profile.
     const rows = composeFulfillment({
       plan: planWith(
         [],
@@ -234,10 +232,9 @@ describe("a reach row carries the seeding entity's register", () => {
     }) as never;
 
   it("gives a leisure project's prefill its natures, so the placed block is a window", () => {
-    // Without this the prefill has no natures, precisionForBlock reads the
+    // Without this the prefill has no natures, `precisionForBlock` reads the
     // block as unstated, and one tap stamps a clock time on something the
-    // person declared leisure — the §4.2 harm, reached through the surface
-    // meant to help them.
+    // person declared leisure (WELLBEING_EVIDENCE §4.2).
     const rows = composeFulfillment({
       plan: planWith([], quota()),
       profile: NO_PROFILE,

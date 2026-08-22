@@ -8,11 +8,9 @@ import {
 } from "./pursuits.js";
 
 /**
- * The compact, prompt-ready view of the user's pursuits — what Claude (copy
- * refinement and chat) sees. Mirrors `HealthContext`: derived numbers only,
- * stable for a given day, so it doubles as a cache-key ingredient. Pace lines
- * give the model Locke & Latham-style feedback material ("at ~2 h/week you'd
- * finish in 5 weeks; the target date wants ~3 h/week").
+ * The prompt-ready view of the user's pursuits. Like `HealthContext`: derived
+ * numbers only, stable for a given day, so it doubles as a cache-key
+ * ingredient.
  */
 export interface PursuitContextEntry {
   id: string;
@@ -31,8 +29,8 @@ export interface PursuitContextEntry {
   paceMinPerWeek: number;
   /** Pace the target date asks for (min/week), when one is set. */
   paceNeededMinPerWeek?: number;
-  /** Played well past the estimate without finishing — likely a comfort
-   *  game now; speak to it warmly, never push it. */
+  /** Played well past the estimate without finishing — a comfort game now, so
+   *  speak to it warmly and never push it. */
   comfort?: boolean /** How it sits with them, when they've said (docs/ATTENTION_STYLE.md). */;
   appeal?: TaskAppeal;
 }

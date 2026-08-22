@@ -2,20 +2,11 @@
  * The exam meta-flow, framework-neutral — the create/update/confirm/remove
  * orchestration shared by BOTH doors (the hosted NestJS `ExamsService` and the
  * on-device local factory), so exam planning is never gated behind a server.
+ * docs/GOALS.md ("Exams are pursuits, never hobbies") owns the model.
  *
- * An exam is never a hobby — it's an OBLIGATION pursuit (owed to self, parents,
- * career; Sheldon & Elliot 1999's self-concordance axis): picking one creates
- * the pursuit plus a standing practice block *pinned to the exam's typical
- * sitting time* (skill consolidation is time-of-day specific — train when
- * you'll have to perform; docs/research/skill-consolidation-…pdf). The block is
- * kind `work`, so prep minutes land in the obligated budget under the ceiling —
- * never disguised as leisure (Sonnentag & Fritz 2007). A reminder ahead of the
- * typical window asks to confirm the real slot; confirming re-pins practice.
- *
- * Everything here is deterministic (no AI keys, no I/O of its own): callers pass
- * a structural `ExamPlannerPorts` over their own repos + schedule helpers, and
- * the exam presets, so this stays free of any @pendi/presets import (avoiding a
- * cycle). Both callers get byte-identical behavior.
+ * Deterministic, with no I/O of its own: callers pass a structural
+ * `ExamPlannerPorts` over their own repos plus the exam presets, which is what
+ * keeps this free of any `@pendi/presets` import and out of a cycle.
  */
 import type {
   ConfirmExamPlanRequest,
@@ -36,8 +27,8 @@ import type {
 import { pursuitCoachingUid, pursuitStudyUid } from "./pursuits.js";
 import { rruleFor } from "./time.js";
 
-/** The slice of a goal/exam preset the planner reads — structural so callers
- *  can pass @pendi/presets' `GoalPreset[]` without the engine depending on it. */
+/** The slice of a goal/exam preset the planner reads — structural, so a caller
+ *  can pass `@pendi/presets`' `GoalPreset[]` without the engine importing it. */
 export interface ExamPreset {
   id: string;
   label: string;
@@ -50,11 +41,8 @@ export interface ExamPreset {
   };
 }
 
-/**
- * Everything the exam planner touches, over the caller's own repos + schedule
- * helpers. The hosted service builds this from its Nest repos + PlansService +
- * PursuitsService; the local factory builds it from @pendi/data repos + core.
- */
+/** Everything the exam planner touches, over the caller's own repos and
+ *  schedule helpers. */
 export interface ExamPlannerPorts {
   profiles: { get(userId: string): Promise<OnboardingProfile | null> };
   schedules: {
@@ -94,8 +82,8 @@ export interface ExamPlannerPorts {
   uuid(): string;
 }
 
-/** Class-window length in minutes (tolerates a window nudging past midnight),
- *  clamped to the same 15–480 band a practice session uses. */
+/** Class-window length in minutes, unwrapping a window that runs past midnight
+ *  and clamped to the 15–480 band a practice session uses. */
 function classDurationMin(start: string, end: string): number {
   const toMin = (t: string): number => {
     const [h, m] = t.split(":").map(Number);
@@ -107,15 +95,9 @@ function classDurationMin(start: string, end: string): number {
   return Math.min(480, Math.max(15, e - s));
 }
 
-/**
- * Next occurrence of one of `months` (1–12), as YYYY-MM-01.
- *
- * `nowIso` comes from `ports.now()`, never `new Date()`. The clock is a port on
- * this planner precisely so its output is a function of its inputs — reading
- * the wall clock here made "which November" depend on the day the code ran, so
- * a test could pass in August and fail in November while nothing about the
- * planner had changed.
- */
+/** Next occurrence of one of `months` (1–12), as YYYY-MM-01. **`nowIso` must be
+ *  `ports.now()`, never `new Date()`** — the clock is a port so that "which
+ *  November" is a function of this planner's inputs. */
 function nextWindowStart(months: number[], nowIso: string): string | null {
   if (!months.length) return null;
   const now = new Date(nowIso);
@@ -129,10 +111,10 @@ function nextWindowStart(months: number[], nowIso: string): string | null {
   return null;
 }
 
-/** The exam's practice schedule, carried on the pursuit so the engine can
- *  place rotating self-study from the pursuit list alone (works server +
- *  on-device). Practice itself is NO LONGER a stored block — it's derived
- *  per-day by `placeExamPractice`, rotating across `windows` until confirmed. */
+/** The exam's practice schedule, carried on the pursuit so the engine can place
+ *  rotating self-study from the pursuit list alone. Practice is not a stored
+ *  block: `placeExamPractice` derives it per day, rotating across `windows`
+ *  until a slot is confirmed. */
 function examScheduleFrom(
   config: NonNullable<ExamPlan["config"]>,
   confirmed?: ExamSlot,
@@ -141,16 +123,14 @@ function examScheduleFrom(
     windows: config.slots,
     cadencePerWeek: config.cadencePerWeek,
     durationMin: config.durationMin,
-    // Explicit training days (when the user picked them) gate placement in
-    // the engine instead of the cadence spread.
+    // Absent `days` ⇒ the engine spreads by cadence instead.
     ...(config.days?.length ? { days: config.days } : {}),
     ...(confirmed ? { confirmed } : {}),
   };
 }
 
-/** A fixed coaching/tuition class as a standing obligation anchor — its set
- *  days and window, on the timeline like any commitment. Self-study (the
- *  practice block) flows around it. */
+/** A fixed coaching/tuition class as a standing obligation anchor; self-study
+ *  flows around it. */
 function coachingBlock(
   label: string,
   coaching: ExamCoaching,
@@ -173,9 +153,8 @@ function coachingBlock(
   };
 }
 
-/** Resolve the request into the plan's OWN config: the preset only seeds;
- *  every explicit field wins (catalog data goes stale — the user's word
- *  is the durable one). */
+/** Resolve the request into the plan's OWN config. **The preset only ever
+ *  seeds** — every explicit field wins, and catalogs go stale. */
 function configFrom(
   req: CreateExamPlanRequest,
   presets: readonly ExamPreset[],
@@ -192,10 +171,9 @@ function configFrom(
     throw new Error("Unknown exam preset");
   }
   const label = req.label ?? preset!.label;
-  // Windows precedence: explicit `windows` (the multi-window form) wins, then
-  // a single slotStart/slotEnd (one-window / LLM path), then the preset's
-  // typical sittings, then a sane default. Practice rotates across whatever
-  // this resolves to until the slot is confirmed.
+  // Windows precedence: explicit `windows` (the multi-window form), then a
+  // single slotStart/slotEnd (one-window / LLM path), then the preset's
+  // typical sittings, then a default.
   const slots: ExamSlot[] = req.windows?.length
     ? req.windows
     : req.slotStart != null
@@ -215,10 +193,9 @@ function configFrom(
       slots,
       durationMin: req.durationMin ?? preset?.durationMin ?? 60,
       cadencePerWeek: req.cadencePerWeek ?? preset?.cadencePerWeek ?? 4,
-      // Explicit training days are the user's choice — never seeded from a
-      // preset; absent ⇒ the engine spreads by cadence.
+      // Training days and coaching are the user's own circumstance and are
+      // never seeded from a preset.
       days: req.days,
-      // Coaching is the user's own circumstance — never seeded from a preset.
       coaching: req.coaching ?? undefined,
     },
     typicalMonths: preset?.exam?.typicalMonths ?? [],
@@ -226,20 +203,17 @@ function configFrom(
   };
 }
 
-/** Build the exam planner over a set of structural ports + the exam presets.
- *  Returns the four operations the exam controller (server) and the local api
- *  (on-device) delegate to. */
+/** Build the exam planner over a set of structural ports and the exam presets. */
 export function createExamPlanner(
   ports: ExamPlannerPorts,
   presets: readonly ExamPreset[],
 ) {
   /**
-   * Upsert (and optionally drop) an exam's STANDING blocks — practice and
-   * coaching — onto the user's schedule. Critically it builds on the CURRENT
-   * resolved blocks, never a fresh profile base: `resolveSchedule` picks the
-   * newest same-priority version, so appending a from-scratch base would
-   * silently shadow every *other* exam's standing blocks and wipe the user's
-   * own schedule edits. Extending the resolved set keeps them all.
+   * Upsert (and optionally drop) an exam's STANDING blocks on the user's
+   * schedule. **It must extend the CURRENT resolved blocks, never a fresh
+   * profile base:** `resolveSchedule` picks the newest same-priority version, so
+   * appending a from-scratch base would shadow every OTHER exam's standing
+   * blocks and the user's own schedule edits along with them.
    */
   async function persistStandingBlocks(
     userId: string,
@@ -260,8 +234,6 @@ export function createExamPlanner(
     userId: string,
     req: CreateExamPlanRequest,
   ): Promise<ExamPlan> {
-    // Preset or custom, one codepath: presets only SEED the plan's own
-    // config; every explicit field — and every later edit — wins.
     const { label, config, typicalMonths, confirmLeadWeeks } = configFrom(
       req,
       presets,
@@ -269,8 +241,6 @@ export function createExamPlanner(
     const profile = await ports.profiles.get(userId);
     if (!profile) throw new Error("No profile yet");
 
-    // 1. The OBLIGATION pursuit — an exam is owed (to self, parents,
-    // career), never a hobby. Sessions accumulate; the exam date is the line.
     const title = label.replace(/ prep$/i, "");
     const existing = (await ports.pursuits.list(userId)).find(
       (p: Pursuit) =>
@@ -293,15 +263,11 @@ export function createExamPlanner(
             minPerUnit: config.durationMin,
           },
           targetDate: req.examDate,
-          // The rotation schedule rides on the pursuit — the engine places
-          // practice from it (server + on-device alike).
           exam: examSchedule,
         });
 
-    // 2. Standing blocks: only fixed COACHING classes are stored (real anchors,
-    // kind `work` — under the ceiling, never leisure). Self-study practice is
-    // engine-DERIVED from pursuit.exam and rotates across the windows, so we
-    // also strip any stale stored practice block from the old single-pin model.
+    // Only fixed COACHING classes are stored; self-study is derived from
+    // `pursuit.exam`, so any stored practice block is stale and goes.
     await persistStandingBlocks(
       userId,
       profile,
@@ -311,8 +277,8 @@ export function createExamPlanner(
       [pursuitStudyUid(pursuit.id)],
     );
 
-    // 3. The plan row — config travels WITH the plan so edits never need
-    // the (possibly stale) preset again.
+    // The config travels WITH the plan, so a later edit never needs the
+    // (possibly stale) preset again.
     const plan: ExamPlan = {
       id: ports.uuid(),
       examId: req.examId ?? "custom",
@@ -325,7 +291,6 @@ export function createExamPlanner(
     };
     await ports.examPlans.save(userId, plan);
 
-    // 4. The confirm-your-slot reminder, ahead of the (typical or known) window.
     await issueConfirmSlotNudge(userId, plan.id, title, {
       anchor: req.examDate ?? nextWindowStart(typicalMonths, ports.now()),
       confirmLeadWeeks,
@@ -334,22 +299,9 @@ export function createExamPlanner(
   }
 
   /**
-   * The "admit cards should be out — confirm your slot" nudge.
-   *
-   * A function rather than two copies because {@link update} has to re-issue it:
-   * a plan whose date is removed goes back to tentative, and a tentative plan
-   * that cannot be told to confirm its slot is worse off than every other
-   * tentative plan — it is the state the nudge exists FOR. Anchored on the known
-   * date when there is one and the preset's typical sitting month otherwise;
-   * with neither (a custom exam, no date) there is no honest instant to pick and
-   * nothing is written, which is exactly what a freshly created custom plan gets.
-   *
-   * "Already past" is measured against `ports.now()`, not `Date.now()`. Both
-   * anchors this planner can produce sit weeks before a sitting, so on the real
-   * clock they lapse into the past as that sitting approaches and every nudge
-   * collapses onto the same "a minute from now" — which is right for a user and
-   * indistinguishable for a test, and it made two re-anchored nudges compare
-   * equal for the six weeks before any given exam.
+   * The "admit cards should be out — confirm your slot" nudge. Anchored on the
+   * known date, else the preset's typical sitting month; with **neither anchor
+   * nothing is written**, because there is no honest instant to pick.
    */
   async function issueConfirmSlotNudge(
     userId: string,
@@ -373,9 +325,8 @@ export function createExamPlanner(
     });
   }
 
-  /** Patch a plan — label, date, sitting window, cadence, length: all of it
-   *  stays editable after creation; the practice block re-pins to match and
-   *  the pursuit re-aims at the new date. */
+  /** Patch a plan — label, date, sitting window, cadence and length all stay
+   *  editable after creation, and the pursuit re-aims at the new date. */
   async function update(
     userId: string,
     planId: string,
@@ -384,32 +335,23 @@ export function createExamPlanner(
     const plans = await ports.examPlans.listByUser(userId);
     const plan = plans.find((p) => p.id === planId);
     if (!plan) throw new Error("No such exam plan");
-    // `examDate: null` REMOVES the date; omitting leaves the stored one; a date
-    // replaces it. The same three states `coaching` and `days` already had, and
-    // for the same reason: `??` alone folds "I took the date off" into "I
-    // didn't mention it", so a date typed by mistake came back every time the
-    // dialog was reopened.
+    // Three wire states, shared by `examDate`, `coaching` and `days`: **null
+    // CLEARS, absent leaves the stored value, a value replaces it.** `??` alone
+    // folds "I took it off" into "I didn't mention it".
     const clearingDate = req.examDate === null;
     const examDate = clearingDate ? undefined : (req.examDate ?? plan.examDate);
-    // A confirmation is a PAIR — this day, that slot — so removing the day
-    // leaves no confirmation to keep. The plan returns to `tentative` and
-    // practice goes back to rotating across its candidate windows, which is
-    // exactly the state every plan starts in and the honest one for an exam
-    // whose date nobody knows.
+    // A confirmation is a PAIR — this day, that slot — so dropping the day
+    // leaves nothing to keep confirmed and practice rotates again.
     const status = clearingDate ? "tentative" : plan.status;
-    // `coaching: null` drops it; omitting leaves the existing one; an object
-    // replaces it.
     const coaching =
       req.coaching === null
         ? undefined
         : (req.coaching ?? plan.config?.coaching);
-    // `days: null` clears explicit training days back to the cadence spread;
-    // omitting leaves the existing set; an array replaces it.
+    // Cleared `days` falls back to the cadence spread.
     const days =
       req.days === null ? undefined : (req.days ?? plan.config?.days);
     const config: NonNullable<ExamPlan["config"]> = {
-      // Windows precedence mirrors create: explicit `windows` wins, then a
-      // single slotStart/slotEnd, then the plan's existing slots.
+      // Windows precedence mirrors create, ending at the plan's existing slots.
       slots: req.windows?.length
         ? req.windows
         : req.slotStart != null
@@ -434,8 +376,6 @@ export function createExamPlanner(
       const profile = await ports.profiles.get(userId);
       if (profile) {
         const title = label.replace(/ prep$/i, "");
-        // Only coaching is stored. Always strip a stale stored practice block
-        // (practice is engine-derived now); strip coaching too if it was dropped.
         const upserts: RecurringBlock[] = config.coaching
           ? [coachingBlock(title, config.coaching, plan.pursuitId)]
           : [];
@@ -444,20 +384,16 @@ export function createExamPlanner(
           removeUids.push(pursuitCoachingUid(plan.pursuitId));
         await persistStandingBlocks(userId, profile, upserts, removeUids);
       }
-      // Re-aim the rotation schedule (windows / cadence / length) and the
-      // target date; a confirmed plan keeps its locked window. `status`, not
-      // `plan.status`: a cleared date has just un-confirmed the plan, so the
-      // locked window goes with it and practice rotates again.
+      // `status`, not `plan.status`: a cleared date has just un-confirmed the
+      // plan, so the locked window goes with it.
       await ports.pursuits
         .update(userId, plan.pursuitId, {
           exam: examScheduleFrom(
             config,
             status === "confirmed" ? plan.slot : undefined,
           ),
-          // `!== undefined` rather than truthiness: `null` is the clear, and
-          // `UpdatePursuitRequest.targetDate` is nullable for the same reason
-          // this field is — a countdown to a date nobody knows is a countdown
-          // to nothing.
+          // `!== undefined`, not truthiness: `null` is the clear, and
+          // `UpdatePursuitRequest.targetDate` is nullable to receive it.
           ...(req.examDate !== undefined ? { targetDate: req.examDate } : {}),
         })
         .catch(() => undefined);
@@ -469,18 +405,11 @@ export function createExamPlanner(
     // The slot is the other half of the confirmation that just went.
     if (clearingDate) delete updated.slot;
     await ports.examPlans.save(userId, updated);
-    // Every reminder a CONFIRMED plan carries was anchored to the date that has
-    // just been removed — including the eve-of-exam note, which would otherwise
-    // arrive announcing that a sitting with no date is tomorrow. A tentative
-    // plan's "admit cards should be out, confirm your slot" note keeps standing:
-    // without a date it is more true, not less.
-    //
-    // But the sweep is indiscriminate — `confirm` never removed the slot nudge,
-    // so it takes that one too. Re-issue it, or a formerly-confirmed plan lands
-    // in tentative as the ONLY tentative plan with nothing left to ask it to
-    // confirm a slot, which is precisely the nudge its new state exists for.
-    // Re-anchored on the preset's typical month, exactly as a plan created
-    // without a date is.
+    // Every reminder a CONFIRMED plan carries was anchored to the date just
+    // removed, the eve-of-exam note included — which would otherwise announce
+    // that a sitting with no date is tomorrow. **The sweep is indiscriminate and
+    // takes the slot nudge with it**, so re-issue that one, re-anchored on the
+    // typical month exactly as a plan created without a date is.
     if (clearingDate && plan.status === "confirmed") {
       await ports.reminders.removeByEntity(userId, "exam", plan.id);
       const preset = presets.find((p) => p.id === plan.examId);
@@ -508,17 +437,13 @@ export function createExamPlanner(
     const plans = await ports.examPlans.listByUser(userId);
     const plan = plans.find((p) => p.id === planId);
     if (!plan) throw new Error("No such exam plan");
-    // The plan's OWN slots (preset only ever seeded them).
     const slots = plan.config?.slots ?? [];
     const slot = slots.find((s) => s.label === req.slotLabel) ?? slots[0];
 
-    // Lock practice to the confirmed sitting time (rotation stops — the test
-    // time is now known, so train it; synchrony effect), and aim the pursuit
-    // at the real date.
+    // Lock practice to the confirmed sitting time — the rotation stops, because
+    // the hour to train is now known (docs/GOALS.md).
     const profile = await ports.profiles.get(userId);
     if (slot && plan.pursuitId && plan.config) {
-      // Coaching blocks (if any) ride along untouched; strip any stale stored
-      // practice block (practice is engine-derived from the locked window).
       if (profile) {
         await persistStandingBlocks(
           userId,
@@ -543,11 +468,7 @@ export function createExamPlanner(
     };
     await ports.examPlans.save(userId, confirmed);
 
-    // A gentle eve-of-exam note — skipped when the eve has already passed,
-    // measured against `ports.now()` for the same reason the nudge above is:
-    // this is the last wall-clock read in the planner, and it would have made
-    // "does confirming write an eve note?" an answer that changes by itself on
-    // the day before the exam in the fixture.
+    // A gentle eve-of-exam note, skipped when the eve has already passed.
     const dayBefore = new Date(
       Date.parse(`${req.examDate}T13:00:00Z`) - 86400000,
     );
@@ -564,11 +485,9 @@ export function createExamPlanner(
     return confirmed;
   }
 
-  /** Tear an exam down completely: strip its standing blocks (practice +
-   *  coaching) from the schedule, delete the obligation pursuit it created,
-   *  and clear its reminders. Without this an exam couldn't be removed —
-   *  and deleting only the pursuit left the practice block orphaned on the
-   *  timeline forever. */
+  /** Tear an exam down completely: its standing blocks, the obligation pursuit
+   *  it created, and its reminders. Deleting only the pursuit would strand the
+   *  standing blocks on the timeline. */
   async function remove(userId: string, planId: string): Promise<void> {
     const plans = await ports.examPlans.listByUser(userId);
     const plan = plans.find((p) => p.id === planId);

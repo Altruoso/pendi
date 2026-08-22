@@ -3,19 +3,15 @@
 
 import { z } from "zod";
 
-// A tracker is a named thing the user counts per day ("Anime episodes", "Game
-// hours", "Stuck to my plan"). Its dated readings live in ONE `data` blob
-// (`counts[YYYY-MM-DD] = n`, `0`/absent = nothing logged) so the whole series is
-// read and shared in a single row — every dashboard placement that points at the
-// same tracker id sees the same live data. Edits are retroactive AND future: set
-// any date key. The heatmap/histogram/line widget is just a VIEW over this.
-// The subsystem as a whole is documented in docs/TRACKERS.md.
+// A tracker's whole dated series lives in ONE `data` blob, so every widget
+// pointing at the same tracker id sees the same live data and any date key —
+// past or future — is settable. docs/TRACKERS.md.
 
 /** How a tracker's counts are produced:
- *  - `manual`   : the user taps to log (the off-app metrics — water, pushups).
- *  - `derived`  : computed on read from an ambient app signal (see {@link TrackerSignalSpec}).
- *  - `external` : ingested from an outside caller (the documented `api` shape).
- *  Legacy `self`/`activity`/`api` rows are mapped forward on read (preprocess). */
+ *  - `manual`   : the user taps to log.
+ *  - `derived`  : computed on read from {@link TrackerSignalSpec}.
+ *  - `external` : ingested from an outside caller.
+ *  The preprocess maps forward the names these three used to have. */
 export const TrackerSource = z.preprocess(
   (v) =>
     v === "self"
@@ -29,9 +25,7 @@ export const TrackerSource = z.preprocess(
 );
 export type TrackerSource = z.infer<typeof TrackerSource>;
 
-/** Which subsystem an ambient signal observes. Adding a system = a NEW ENUM VALUE
- *  + one derivation branch — never a schema/column change (the provider-agnostic
- *  rule in CLAUDE.md). */
+/** Which subsystem an ambient signal observes. */
 export const TrackerSystem = z.enum([
   "plan",
   "pursuit",
@@ -100,9 +94,8 @@ export const TrackerGroupMember = z.object({
 });
 export type TrackerGroupMember = z.infer<typeof TrackerGroupMember>;
 
-/** A first-class reusable collection ("Family" = people, "Anime" = shows). Defined
- *  once, referenced by many trackers; a tracker pairs it with its own metric + fold.
- *  `refKind` gates which signals can use it. */
+/** A reusable collection ("Family" = people, "Anime" = shows), defined once and
+ *  referenced by many trackers, each pairing it with its own metric and fold. */
 export const TrackerGroup = z.object({
   id: z.string(),
   name: z.string().min(1).max(80),
@@ -141,9 +134,8 @@ export function localDayISO(d: Date = new Date()): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-/** Record an ambient activity for a captured system (the ONE sanctioned explicit
- *  mark — for commitments/amenities, which have no other interaction to observe).
- *  `ref` is the entity id (amenity: its label); `day` defaults to today. */
+/** The ONE sanctioned explicit mark, for systems with no other interaction to
+ *  observe. `ref` is the entity id — for an amenity, its label. */
 export const MarkActivityRequest = z.object({
   system: TrackerSystem,
   ref: z.string().min(1).max(160),
@@ -162,11 +154,9 @@ export const CAPTURED_SYSTEMS: readonly TrackerSystem[] = [
   "media",
 ];
 
-/** Systems the ONE sanctioned explicit mark (`POST /tracker/mark`) may write:
- *  commitments and amenities, which have no other interaction to observe. A
- *  strict subset of {@link CAPTURED_SYSTEMS} — `rhythm` and `media` are captured
- *  automatically as a repository side-effect, so they must NOT get a second,
- *  hand-driven write door (that would double-count). */
+/** Systems `POST /tracker/mark` may write. A strict subset of
+ *  {@link CAPTURED_SYSTEMS}: the ones left out are captured automatically as a
+ *  repository side-effect, so a second hand-driven door would double-count. */
 export const MARKABLE_SYSTEMS: readonly TrackerSystem[] = [
   "commitment",
   "amenity",
@@ -195,21 +185,18 @@ export const Tracker = z.object({
    *  on read (see {@link trackerWithSignal}). No new writes. */
   activityMetric: z.string().max(48).optional(),
   /**
-   * Optional daily goal — the heatmap's color ceiling and the "you haven't hit
-   * this in N days" nudge.
+   * Optional daily goal.
    *
    * **Absent, `0` and a negative say three different things.** Absent is "no
-   * goal of my own", which lets a comparison's shared target apply wherever the
-   * units allow; `0` is a goal OF zero — abstinence — which is stored, travels,
-   * blocks that default dead, and can never be a DENOMINATOR; a negative is
-   * neither, so reject it rather than clamp it into a goal nobody typed.
+   * goal of my own", which lets a comparison's shared target apply where the
+   * units allow; `0` is a goal OF zero — abstinence — which blocks that default
+   * dead and can never be a DENOMINATOR; a negative is neither, so reject it
+   * rather than clamp it into a goal nobody typed.
    *
-   * **No longer private once this tracker is bound to a comparison**: this and
-   * `unit` resolve that member's criterion and travel to the comparison's
-   * audience as an "8 of 12 cups" row, so editing the number from the ordinary
-   * tracker form changes what a group sees. The traffic is one-way — a shared
-   * target never writes back here. See `memberCriterion` (comparisons.ts) and
-   * docs/TRACKERS.md § "The daily goal".
+   * **Not private once the tracker is bound to a comparison**: this and `unit`
+   * resolve that member's criterion and travel to the comparison's audience, so
+   * an edit here changes what a group sees. The traffic is one-way — a shared
+   * target never writes back. docs/TRACKERS.md §"The daily goal".
    */
   target: z.number().nonnegative().optional(),
   createdAt: z.iso.datetime(),
@@ -230,8 +217,7 @@ export function trackerWithSignal(t: Tracker): Tracker {
   return t;
 }
 
-/** Lightweight tracker meta without the (potentially large) series blob — for
- *  pickers/lists where the full history isn't needed. */
+/** Tracker meta without the potentially large series blob. */
 export const TrackerSummary = Tracker.omit({ data: true });
 export type TrackerSummary = z.infer<typeof TrackerSummary>;
 
@@ -254,107 +240,78 @@ export type CreateTrackerRequest = z.infer<typeof CreateTrackerRequest>;
 
 /**
  * Patch a tracker's meta and/or its whole series blob. `data`, when present,
- * REPLACES the series wholesale (the deletion-safe path); meta fields MERGE, so
- * **an absent meta key leaves the stored value alone** — which is why the three
- * fields the editor lets somebody EMPTY are nullable rather than merely
- * optional (`UpdateTodoRequest` in todos.ts states the family rule).
+ * REPLACES the series wholesale, which is what makes removing a day possible;
+ * meta fields MERGE, so **an absent meta key leaves the stored value alone**
+ * (`UpdateTodoRequest` in todos.ts states the family rule).
  *
- * **Absent leaves it; `null` REMOVES it; a value replaces it.** `0` is never
- * the eraser for `target`: it is a goal of zero (see {@link Tracker.target}),
- * and a bound tracker's goal travels to a comparison's audience, so one that
- * could be set but never removed leaves somebody measured against a number they
- * had stopped choosing.
+ * **Absent leaves it; `null` REMOVES it; a value replaces it.** `0` is never the
+ * eraser for `target` — it is a goal of zero (see {@link Tracker.target}).
  *
  * **A form built on this must SEED every nullable field below from the tracker
- * it is editing**, seed first — `sveltekit-superforms` defaults a nullable to
- * `null`, so a form started on the bare schema submits a CLEAR for a goal, a
- * unit and an ambient signal nobody touched. docs/TRACKERS.md § "Editing a
- * tracker" has the call and why the argument order is load-bearing.
+ * it is editing.** `sveltekit-superforms` defaults a nullable to `null`, so a
+ * form started on the bare schema submits a CLEAR for a goal, a unit and a
+ * signal nobody touched. docs/TRACKERS.md §"Editing a tracker".
  */
 export const UpdateTrackerRequest = CreateTrackerRequest.partial().extend({
   data: TrackerData.optional(),
-  // Nullability layered onto the SAME field schema, so the sign limit can never
+  // Nullability layered onto the SAME field schema, so the sign limit cannot
   // drift from the create form's.
   target: CreateTrackerRequest.shape.target.nullable(),
-  /**
-   * Free text the editor lets you empty, and what a comparison matches a member
-   * against (`sameUnit`, comparisons.ts) — so a stale one, left standing beside
-   * numbers it no longer describes, changes who is measured how.
-   *
-   * `null` REMOVES it; absent leaves it; a string replaces it.
-   */
+  /** What a comparison matches a member against (`sameUnit`, comparisons.ts),
+   *  so a stale one left beside numbers it no longer describes changes who is
+   *  measured how. */
   unit: CreateTrackerRequest.shape.unit.nullable(),
   /**
-   * The field somebody reaches for by changing their mind about the whole
-   * tracker: "stop deriving this — I'll log it myself." A `derived` tracker's
-   * days are computed from this spec on every read
-   * ({@link TrackerSignalSpec}), so the spec IS the series.
+   * A `derived` tracker's days are computed from this spec on every read, so the
+   * spec IS the series. Replaced whole-object, never merged, so re-pointing from
+   * a group to inline sources leaves no stale `groupId` behind.
    *
-   * `null` REMOVES it; absent leaves it; a spec replaces it — whole-object,
-   * never a merge, so re-pointing from a group to inline sources leaves no
-   * stale `groupId` behind. **This does not touch `source`, and `source` does
-   * not touch this**: a server inferring the clear from `source: "manual"`
-   * would destroy a spec the caller never mentioned. A cleared spec on a
-   * still-`derived` tracker is a legal state that derives an empty series, so
-   * the wire must accept the two changes separately; the editor sends both only
-   * because it is the one surface showing both controls, and its own
-   * validation — never a server check — is what stops somebody parking there.
+   * **This does not touch `source`, and `source` does not touch this**: a server
+   * inferring the clear from `source: "manual"` would destroy a spec the caller
+   * never mentioned. A cleared spec on a still-`derived` tracker is a legal
+   * state deriving an empty series; only the editor's own validation keeps
+   * anyone from parking there.
    */
   signal: CreateTrackerRequest.shape.signal.nullable(),
 });
 export type UpdateTrackerRequest = z.infer<typeof UpdateTrackerRequest>;
 
 /**
- * Move ONE day's number by a signed amount — the tap, and the only write that
- * is safe to make from two places at once.
+ * Move ONE day's number by a signed amount — the only write safe to make from
+ * two places at once. {@link UpdateTrackerRequest} replaces the whole series, so
+ * two taps that both read `3` both write `4` and one is simply gone; a delta is
+ * applied by the server against whatever it currently holds.
  *
- * {@link UpdateTrackerRequest} carries the whole series and replaces it
- * wholesale, which is right for an edit made in a form (a removed day must
- * really disappear) and wrong for a tap: two taps that both read `3` both write
- * `4`, and one of them is simply gone. A delta is applied by the server against
- * whatever it currently holds, so the phone, the web tab and a chat bot can all
- * log a glass of water in the same second and the count reaches five.
+ * The rules the endpoint applies, stated once so every door agrees:
  *
- * The rules the endpoint applies, stated once here so every door agrees:
- *
- * - **`delta` is signed.** Negative is the undo of a mis-tap, not a separate
- *   verb, so nothing needs to remember what the previous value was.
- * - **The result floors at 0.** A tracker counts doings; -1 pushups is not a
- *   reading, and clamping is what makes "undo one more time than I logged"
- *   harmless rather than a number nobody can explain.
+ * - **Negative is the undo of a mis-tap**, not a separate verb.
+ * - **The result floors at 0**, so undoing more than was logged is harmless.
  * - **A result of 0 DELETES the day key**, so an over-undone day reads as
- *   un-logged (which is what the heatmap's empty cell means) rather than as a
- *   deliberate zero sitting in the series.
- * - **Only `manual` trackers accept it.** A derived tracker's days are computed
- *   from its signal spec on every read, so a written value would be overwritten
- *   by arithmetic; an external one belongs to its ingesting caller.
- *
- * `date` ABSENT means today — resolved with the caller's `tz` offset below
- * rather than on the server's clock, because a tap at 11pm belongs to the day
- * the person is living in ({@link localDayISO} states the same rule).
+ *   un-logged rather than as a deliberate zero.
+ * - **Only `manual` trackers accept it.** A derived tracker's days are recomputed
+ *   on every read, and an external one belongs to its ingesting caller.
  */
 export const LogTrackerRequest = z.object({
-  /** The local day to move. Absent = today, bucketed by `tz`. */
+  /** The local day to move. Absent = today, bucketed by `tz` rather than by the
+   *  server's clock, because a tap at 11pm belongs to the day the person is
+   *  living in ({@link localDayISO} states the same rule). */
   date: z.iso.date().optional(),
   delta: z.number().finite().min(-10000).max(10000),
-  /** The client's `getTimezoneOffset()` in minutes — the series endpoints'
-   *  existing convention. Used ONLY when `date` is absent; a caller that names
-   *  a date has already decided which day it means. */
+  /** The client's `getTimezoneOffset()` in MINUTES. Used only when `date` is
+   *  absent; a caller naming a date has already decided which day it means. */
   tz: z.number().int().optional(),
 });
 export type LogTrackerRequest = z.infer<typeof LogTrackerRequest>;
 
-/** The day that moved and what it now reads — the authoritative post-write
- *  value, so a client renders the server's answer instead of its own guess.
- *  `value: 0` means the day key was removed (see {@link LogTrackerRequest}). */
+/** The authoritative post-write value, so a client renders the server's answer
+ *  instead of its own guess. `value: 0` means the day key was REMOVED. */
 export const LogTrackerResponse = z.object({
   date: z.iso.date(),
   value: z.number(),
 });
 export type LogTrackerResponse = z.infer<typeof LogTrackerResponse>;
 
-/** External/API ingestion: merge (default) or replace dated readings. This is
- *  the shape the "api" source documents to callers. */
+/** The shape an `external` tracker's ingesting caller posts. */
 export const IngestTrackerRequest = z.object({
   entries: z
     .array(z.object({ date: z.iso.date(), value: z.number() }))

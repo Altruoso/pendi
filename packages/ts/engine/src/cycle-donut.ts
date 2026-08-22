@@ -9,9 +9,9 @@ import { sleepNeedMin } from "./health.js";
 import { obligatedCeilingFor, socialTargetFor } from "./pursuits.js";
 
 /** One donut slice / ideal-ring arc / lens sweep — minutes + a --kind color.
- *  `label` is the rich, hover-ready description; lenses also carry a short
- *  `name` so a visible legend can name the arc without a tooltip (touch has
- *  no hover). */
+ *  `label` is the hover-ready description; lenses also carry a short `name` so
+ *  a visible legend can name the arc without a tooltip, since touch has no
+ *  hover. */
 export type CycleDonutSlice = {
   label: string;
   minutes: number;
@@ -54,13 +54,11 @@ const hoursish = (min: number): string => {
 
 /**
  * The single-cycle balance model — donut segments, the dashed ideal ring,
- * character lenses, and the needs bars — computed purely from one cycle's
- * balance/quota plus the profile's targets. Lifted out of the Goals ▸ Reflect
- * donut so the home daily-balance widget (and its detail view) share one source
- * of truth. Two principles, same as the original: reality over allotment
- * (measured sleep/movement and logged actuals win over the plan), and the
- * user's targets are canonical (they widen the bands; the dashed ring is what
- * they describe, wrapped around the day's REAL obligations).
+ * character lenses and the needs bars — from one cycle's balance/quota plus the
+ * profile's targets. Two principles run through it: **reality over allotment**
+ * (measured sleep/movement and logged actuals beat the plan) and **the user's
+ * targets are canonical** (they WIDEN the bands rather than being clamped, and
+ * the ideal ring wraps around the day's REAL obligations).
  */
 export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
   const { balance, quota, profile, actuals } = input;
@@ -79,9 +77,8 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
   const youTimePlanned =
     quota?.youTime.plannedMin ??
     Math.max(0, balance.freeMin + balance.personalMin - socialPlanned);
-  // Sleeping less than planned hands the difference back to the waking day as
-  // unplanned time (oversleeping borrows from it); a logged social delta flows
-  // the same way — unless you-time was logged outright, which pins it.
+  // Sleeping less than planned hands the difference back to the waking day (and
+  // oversleeping borrows from it), unless you-time was logged outright.
   const youTime =
     actuals?.youTimeMin ??
     Math.max(
@@ -89,9 +86,8 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
       youTimePlanned + (plannedSleep - sleep) + (socialPlanned - social),
     );
   const upkeep = Math.max(0, 1440 - sleep - obligated - youTime - social);
-  // Project sessions are obligated time with their own face: the slice is
-  // carved OUT of Obligations (same ceiling, separate block on the ring),
-  // so a day without project time renders exactly as before.
+  // Project sessions are obligated time with their own face: carved OUT of
+  // Obligations, same ceiling, a separate block on the ring.
   const projects = Math.min(balance.projectMin ?? 0, obligated);
   const PROJECT_COLOR =
     "color-mix(in oklch, var(--kind-work) 45%, var(--color-primary))";

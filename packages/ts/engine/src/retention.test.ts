@@ -53,8 +53,6 @@ describe("freshnessFromSessions", () => {
     expect(rusty.due).toBe(true);
     expect(rusty.retrievability).toBeLessThan(0.9);
 
-    // Practiced steadily and recently → fresh, not due, stability grown above the
-    // initial 2 days, next review pushed out.
     const dates = [
       "2026-06-01T10:00:00Z",
       "2026-06-04T10:00:00Z",
