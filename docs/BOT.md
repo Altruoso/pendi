@@ -890,3 +890,41 @@ That is the "button that leads nowhere" the adapter otherwise refuses to draw.
   sitting long enough
   for its cursor to expire says so warmly, in place of the card, rather than
   doing nothing.
+
+## Running it locally: the watcher does not always restart the bot
+
+`pnpm dev` runs `nest start --watch`, and in the dev container that watcher
+**does not reliably replace the process it is watching**. What happens instead:
+the CLI's handle on the running app goes stale (the app ends up parented to the
+container's PID 1 rather than to the watcher), so on the next rebuild nothing
+kills it. It keeps the port and its gateway session, the replacement dies on
+`EADDRINUSE`, and the watcher does not try again until the next keystroke.
+
+The reason this is worth a section rather than a shrug is what it looks like
+from the outside: the compiler says `Found 0 errors`, the bot answers commands,
+and the code being run is whatever first claimed the port — possibly hours old.
+Nothing in the log contradicts you. It is very easy to spend an afternoon
+debugging a build that is not running.
+
+**`docker restart pendi-discord-bot` is the reliable way to be sure.** A fresh
+container has no incumbent, so the new build takes the port on the first try.
+Check the timestamp on `Connected to Discord as …` to confirm you are looking at
+the process you think you are.
+
+Two things reduce the damage, both in `apps/discord/bot/src`:
+
+- **`claim-port.ts`** waits out a predecessor that is still shutting down, so an
+  ordinary handover succeeds instead of losing the race by half a second. It
+  gives up after a few seconds, because a port held by something that is not a
+  departing predecessor should still be a crash with the real error on it.
+- **`main.ts` binds the port before connecting to Discord.** A process that
+  loses the race now dies without ever having claimed a gateway session, so it
+  cannot accept an interaction it will not survive to answer. That failure is
+  what leaves "Pendi is thinking…" standing until Discord expires it.
+
+`apps/pendi/api` and `apps/admin/api` use the same watcher and show the same
+`EADDRINUSE` crashes in their logs. It is less damaging there — a stale API
+answers over HTTP and gets noticed — and neither has been changed.
+
+Production does not use a watcher at all: it runs `start:prod`, which is plain
+`node dist/main`.

@@ -5,6 +5,7 @@ import {
   type BotRuntime,
   type PendingActionStore,
 } from '@pendi/bot-core';
+import { withResponseDeadline } from '../api-fetch';
 import { DiscordBotConfig } from '../config/discord-bot.config';
 import { TokenBrokerService } from '../link/token-broker.service';
 
@@ -45,6 +46,10 @@ export class BotRuntimeService {
           apiBaseUrl: config.apiBaseUrl(),
           store: this.store,
           links: config.links(),
+          // Every call a handler makes gets a deadline, so an API that accepts
+          // a connection and then says nothing becomes a throw the dispatcher
+          // can answer — rather than a placeholder nobody ever replaces.
+          fetch: withResponseDeadline(globalThis.fetch),
         })
       : null;
   }

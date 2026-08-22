@@ -14,11 +14,8 @@ import {
 import type { Request, Response } from 'express';
 import { type CardImageRef, CreateCardImageRequest } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
-import { apiRootFrom } from '../calendar/calendar-feed.service';
+import { cardRootFrom } from './card-root';
 import { CardsService } from './cards.service';
-
-/** The path the mint route hangs off — see {@link apiRootFrom}. */
-const CARDS_ROOT = '/cards';
 
 /**
  * PUBLIC, DELIBERATELY UNGUARDED.
@@ -122,13 +119,13 @@ export class CardsController {
     // field. The PARSED value is what reaches the service, never the raw body:
     // `ttlSeconds` has a default that only parsing applies.
     @Body() body: unknown,
-    // The request is read for its host and mount path only, so the URL handed
-    // back is the one the caller actually reached us on rather than a
-    // configured guess — see {@link apiRootFrom}.
+    // Read for its host and mount path, but only as the FALLBACK: a bot mints
+    // from inside the private network, so the name it reached us on is one
+    // Discord's image proxy cannot resolve — see {@link cardRootFrom}.
     @Req() req: Request,
   ): Promise<CardImageRef> {
     const parsed = CreateCardImageRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
-    return this.cards.mint(userId, parsed.data, apiRootFrom(req, CARDS_ROOT));
+    return this.cards.mint(userId, parsed.data, cardRootFrom(req));
   }
 }

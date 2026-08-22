@@ -123,6 +123,13 @@ services:
       # mobile dev, tauri.sh points this (and S3_PUBLIC_URL) at the Cloudflare
       # tunnel so links + media resolve off-device. Defaults to the .env value.
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:5173}
+      # The API's own name as the outside world knows it, and it is here for
+      # exactly the reason S3_PUBLIC_URL is above: a card image minted by the
+      # chat bot is fetched by Discord's image proxy, which cannot resolve the
+      # `api:3000` the bot itself reached us on. Only card links use it; every
+      # other minted URL is handed to a browser that already came in on the
+      # public name. Unset, the request decides, as it always did.
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
       # Reach Mailpit over the compose network (the .env default `localhost`
       # is for host-run dev). Powers verification, reminder & invite emails.
       SMTP_HOST: mailpit

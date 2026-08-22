@@ -76,6 +76,13 @@ services:
       # Auth — BETTER_AUTH_URL is the ORIGIN (auth basePath /api/auth is added).
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL}
+      # The API's own public name, used ONLY to build card-image links. The chat
+      # bot mints them over the compose network (PENDI_API_URL=http://api:3000/api)
+      # and Discord's image proxy then fetches the result from the open internet,
+      # where `api:3000` does not resolve and the card renders broken. Same shape
+      # as S3_PUBLIC_URL: reach it privately, name it publicly. INCLUDE the /api
+      # prefix — e.g. https://app.pendi.io/api. Unset, the request decides.
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-}
       # Force email verification outside NODE_ENV=production (prod forces it anyway).
       REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-}
       # Social OAuth (optional) — each provider's button only shows, and sign-in

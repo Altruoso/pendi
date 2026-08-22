@@ -36,9 +36,13 @@ export const ENV_FILE_PATHS = [join(__dirname, '../../../../.env'), '.env'];
     DiscordBotConfig,
     TokenBrokerService,
     BotRuntimeService,
-    // The gateway connection comes up before the things that use it: Nest runs
-    // `onApplicationBootstrap` in provider order, so the client is logged in by
-    // the time the interaction listener attaches.
+    // Provider order no longer decides when the bot is reachable, and this is
+    // the one place somebody would look for that promise. The client OBJECT is
+    // built in this provider's constructor, so the interaction listener has
+    // something to attach to whenever Nest gets to it; the CONNECTION is opened
+    // by `bootstrap` after the HTTP port is bound, which is strictly later than
+    // every hook here. Both listener and command registry are therefore in
+    // place before the first interaction can arrive.
     DiscordClientProvider,
     DiscordLiveCardEditor,
     { provide: LIVE_CARD_EDITOR, useExisting: DiscordLiveCardEditor },

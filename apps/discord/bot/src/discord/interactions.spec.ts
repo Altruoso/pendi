@@ -36,6 +36,8 @@ class FakeInteraction {
   deferReplyOptions: unknown;
   shownModal: unknown;
   editedWith: unknown;
+  /** Make `editReply` throw, to prove the confession swallows its own failure. */
+  failEditReply = false;
   readonly user = { id: 'discord-1', username: 'sam', displayName: 'Sam' };
   readonly channelId = 'chan-1';
   readonly locale = 'en-GB';
@@ -46,6 +48,11 @@ class FakeInteraction {
   };
 
   constructor(readonly context: InteractionContextType) {}
+
+  /** Every interaction this adapter handles is repliable; the real class
+   *  exposes this and the fake must too, or a guard written against the
+   *  platform passes here and throws in production. */
+  isRepliable = () => true;
 
   async deferReply(options?: unknown): Promise<void> {
     this.calls.push('deferReply');
@@ -70,6 +77,7 @@ class FakeInteraction {
     if (!this.deferred && !this.replied) {
       throw new Error('InteractionNotReplied: the reply has not been sent yet');
     }
+    if (this.failEditReply) throw new Error('Discord said no');
     this.calls.push('editReply');
     this.editedWith = body;
     return { id: 'msg-1', channelId: this.channelId };
@@ -166,13 +174,14 @@ interface Dispatched {
   ephemeral: boolean;
 }
 
-function build(reply: Reply, opts: { runtime?: boolean } = {}) {
+function build(reply: Reply, opts: { runtime?: boolean; throws?: Error } = {}) {
   const dispatched: Dispatched[] = [];
   const registered: { ephemeral: boolean; handle: unknown }[] = [];
   const forgotten: string[] = [];
 
   const runtime: BotRuntime = {
     async handleCommand(inv) {
+      if (opts.throws) throw opts.throws;
       dispatched.push({
         command: inv.command,
         ...(inv.subcommand ? { subcommand: inv.subcommand } : {}),
@@ -183,6 +192,7 @@ function build(reply: Reply, opts: { runtime?: boolean } = {}) {
       return reply;
     },
     async handleAction(inv) {
+      if (opts.throws) throw opts.throws;
       dispatched.push({
         actionId: inv.actionId,
         ...(inv.values ? { values: inv.values } : {}),
@@ -357,6 +367,64 @@ describe('commands — where the answer goes', () => {
 });
 
 // ── The live focus card ────────────────────────────────────────────────────
+
+// ── A handler that throws ──────────────────────────────────────────────────
+//
+// `deferReply` posts a "thinking" placeholder that only a later write replaces.
+// Nothing in the gateway listener owed the interaction an answer when a handler
+// threw — the rejection was logged and dropped — so the placeholder stood until
+// Discord expired it fifteen minutes later. Every command shares that path, so
+// one broken call read as a bot that stopped mid-sentence.
+
+describe('a handler that throws still gets answered', () => {
+  const boom = new Error('getEntitlement exploded');
+
+  it('replaces the thinking placeholder instead of leaving it up', async () => {
+    const { run } = build(TEXT, { throws: boom });
+    const interaction = new FakeCommand(InteractionContextType.Guild);
+    await run(interaction);
+    expect(interaction.calls).toEqual(['deferReply', 'editReply']);
+    expect(
+      String((interaction.editedWith as { content?: string }).content),
+    ).toContain('fell over');
+  });
+
+  it('does not leave the interaction unanswered in any context', async () => {
+    for (const ctx of [
+      InteractionContextType.Guild,
+      InteractionContextType.BotDM,
+      InteractionContextType.PrivateChannel,
+    ]) {
+      const { run } = build(TEXT, { throws: boom });
+      const interaction = new FakeCommand(ctx);
+      await run(interaction);
+      expect(interaction.calls).toContain('editReply');
+    }
+  });
+
+  it('says it BESIDE a pressed button, never over the card', async () => {
+    // `deferUpdate` acknowledged without a placeholder, so there is nothing to
+    // replace — and `editReply` here would rewrite the card the person pressed,
+    // turning a failed action into a destroyed message.
+    const { run } = build(TEXT, { throws: boom });
+    const interaction = new FakeButton(
+      InteractionContextType.Guild,
+      encodeAction({ kind: 'pomodoro.ctl', op: 'stop' }),
+    );
+    await run(interaction);
+    expect(interaction.calls).toEqual(['deferUpdate', 'followUp']);
+    expect(interaction.calls).not.toContain('editReply');
+  });
+
+  it('swallows its own failure rather than crashing the listener', async () => {
+    // The confession runs inside the handler for a throw. A second throw here
+    // would replace a message nobody received with a rejection nobody sees.
+    const { run } = build(TEXT, { throws: boom });
+    const interaction = new FakeCommand(InteractionContextType.Guild);
+    interaction.failEditReply = true;
+    await expect(run(interaction)).resolves.toBeUndefined();
+  });
+});
 
 describe('the live card handle follows the same question as the reply', () => {
   it('takes a webhook handle where the reply was ephemeral', async () => {
