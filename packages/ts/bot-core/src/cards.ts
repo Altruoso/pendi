@@ -65,11 +65,10 @@ export const CARD_KINDS = {
  *
  * **It buys nothing against the copy a proxy already took**, and nothing can: a
  * chat platform re-hosts an embedded image on its own CDN for as long as the
- * message exists, which is why `copy.card.publishes` says so out loud. The
- * number is chosen for the case it CAN affect — the raw URL `cardToLines`
- * prints at the text tier, where the link is simply a link somebody may
- * forward. An hour is sixty times the DTO's documented floor and short enough
- * that such a link stops working the same afternoon.
+ * message exists. The number is chosen for the case it CAN affect — the raw URL
+ * `cardToLines` prints at the text tier, where the link is simply a link
+ * somebody may forward. An hour is sixty times the DTO's documented floor and
+ * short enough that such a link stops working the same afternoon.
  *
  * Passed explicitly rather than left to the DTO's default, because `ttlSeconds`
  * carries a `.default()` and is therefore REQUIRED on the inferred output type.

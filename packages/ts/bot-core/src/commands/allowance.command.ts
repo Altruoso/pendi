@@ -37,9 +37,7 @@ const args = z.object({});
 
 export const allowanceCommand: CommandSpec = defineCommand({
   name: "allowance",
-  // Says what lands and what a picture in a chat costs, in the place a person
-  // reads BEFORE they run it.
-  description: "See your Pendi AI allowance — as a picture this chat keeps",
+  description: "See your Pendi AI allowance, as a picture",
   args,
   async handler(ctx): Promise<Reply> {
     const ent = await ctx.api.getEntitlement();
@@ -52,7 +50,7 @@ export const allowanceCommand: CommandSpec = defineCommand({
 
     const lines = [words(spec)];
     const minted = await mintCard(ctx, CARD_KINDS.allowance, spec, "hero");
-    lines.push(minted.drawn ? copy.card.publishes() : copy.card.noPicture());
+    if (!minted.drawn) lines.push(copy.card.noPicture());
 
     // The door, and only where it leads somewhere: an entitled person who has
     // spent their allowance is not sold anything, because what they want is

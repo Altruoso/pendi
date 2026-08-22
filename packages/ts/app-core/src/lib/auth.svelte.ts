@@ -220,8 +220,12 @@ class AuthStore {
 				Number.isFinite(header) && header > 0 ? header * 1000 : undefined
 			);
 		}
+		// The status stays on the error for callers to branch on; it is not said out
+		// loud, because a number tells the reader nothing they can act on.
 		if (!res.ok)
-			throw authError(`Verification check failed (${res.status})`, { status: res.status });
+			throw authError("We couldn't check that just now — try again in a moment.", {
+				status: res.status
+			});
 		const data = (await res.json()) as {
 			status?: VerificationClaimStatus;
 			session?: { token?: string };

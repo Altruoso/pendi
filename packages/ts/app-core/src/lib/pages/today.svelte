@@ -710,9 +710,9 @@
 		if (plan.blocks.some((b) => b.uid === f)) {
 			timelineFocus = { uid: f, n: (timelineFocus?.n ?? 0) + 1 };
 		} else {
-			// A too-full day trims, and things reflow — say so instead of landing nowhere.
+			// A too-full day trims — say so instead of landing nowhere.
 			toast.info("That session isn't on this day right now.", {
-				description: 'The plan reflows as things change; the timeline has the current picture.'
+				description: 'Your day has shifted since then. The timeline shows where things stand.'
 			});
 		}
 		const u = new URL(page.url);

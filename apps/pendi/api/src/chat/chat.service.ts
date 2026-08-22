@@ -189,7 +189,7 @@ export class ChatService {
     };
     const route = await this.resolveRoute();
     if (!route) {
-      send('error', { message: 'AI is not configured on this server.' });
+      send('error', { message: "Chatting with Pendi isn't set up here." });
       send('done', {});
       res.end();
       return;

@@ -615,9 +615,8 @@
 				<Button class="mt-6" href="/settings/advanced">Open Advanced settings</Button>
 			{:else}
 				<p class="mt-2 max-w-sm text-sm text-muted-foreground">
-					This server doesn't have an AI key configured yet. The deterministic planner still works
-					everywhere else. Set <code class="rounded bg-muted px-1">ANTHROPIC_API_KEY</code> to turn the
-					chat on.
+					Chatting with Pendi isn't set up on this Pendi yet. Everything the planner does still
+					works — your day, your plans and your trackers are all unaffected.
 				</p>
 			{/if}
 		</div>

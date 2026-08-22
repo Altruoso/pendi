@@ -205,9 +205,9 @@ describe("what it says when there is nothing to draw", () => {
 });
 
 describe("the picture", () => {
-  it("warns before it can be moved, and only when there is one", async () => {
+  it("says a picture is missing, and only when it is", async () => {
     const drawn = await run();
-    expect(drawn.text).toContain(copy.card.publishes());
+    expect(drawn.text).not.toContain(copy.card.noPicture());
     expect(drawn.card?.image?.url).toBe(REF.url);
     expect(drawn.accent).toBeDefined();
 
@@ -217,7 +217,6 @@ describe("the picture", () => {
     const bare = await run({}, { mint });
     expect(bare.card?.image).toBeUndefined();
     expect(bare.accent).toBeUndefined();
-    expect(bare.text).not.toContain(copy.card.publishes());
     expect(bare.text).toContain(copy.card.noPicture());
     // The answer is still whole — every row is still in the words.
     const rows = cycleDonutModel({

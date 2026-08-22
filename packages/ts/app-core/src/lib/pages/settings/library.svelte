@@ -255,7 +255,7 @@
 		<Sticker class="mx-auto mb-2 size-6 text-muted-foreground" />
 		<p class="font-medium">The library needs a Pendi server.</p>
 		<p class="mt-1 text-sm text-muted-foreground">
-			Custom emoji & stickers sync through a hosted Pendi. Sign in to a server to manage them.
+			Custom emoji & stickers live with your account. Sign in to manage them.
 		</p>
 	</div>
 {:else}

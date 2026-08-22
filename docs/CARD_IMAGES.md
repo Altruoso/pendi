@@ -267,11 +267,20 @@ A comparison card names people, so this is the part most likely to be got wrong.
    because a `watching` spec names other people and their positions, and there
    is no reason to keep that after the link it justified has stopped working.
 4. **Expiry does not retract what a proxy already took, and nothing can.**
-   Discord re-hosts embedded images on its own CDN; that copy is public,
-   unauthenticated and outside our control for as long as the message exists.
-   This is a property of posting a picture into a channel, not a defect in the
-   scheme — but it must be said in the product copy rather than discovered.
-   Sharing into a channel publishes to that channel, permanently.
+   A chat platform re-hosts an embedded image on its own CDN; that copy is
+   public, unauthenticated and outside our control for as long as the message
+   exists. This bounds what the TTL is worth, and it is why a card is drawn to
+   the asker's own frontier rather than to anyone else's.
+
+   **It is not a warning to put in front of a user, because the bot cannot
+   publish a card into a room.** Replies are ephemeral everywhere except the
+   bot's own DM (`isEphemeral`, keyed on `BotDM` and failing closed), so running
+   a command shows the picture to the person who ran it and to nobody else. The
+   CDN copy only ever exists because a person deliberately forwarded the link or
+   re-posted the image, which is their own act on their own message. A notice
+   attached to every card would warn about something the command cannot do —
+   and a notice about nothing is how people learn to read past them.
+
 5. **Caching is safe precisely because the id is a capability**: the content
    behind an id never changes, so `Cache-Control: public, max-age=…, immutable`
    is correct and the origin is hit about once.

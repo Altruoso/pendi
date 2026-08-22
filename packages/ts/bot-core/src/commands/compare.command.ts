@@ -180,9 +180,7 @@ const cardArgs = z.object({
 const card = defineSubcommand({
   name: "card",
   // Says what lands and what it costs BEFORE it is run — a slash command's
-  // argument hint is the one place that is genuinely before, in a way a line in
-  // the answer can never be.
-  description: "Draw where everyone's got to — this chat keeps its own copy",
+  description: "Draw where everyone's got to",
   args: cardArgs,
   async handler(ctx, a): Promise<Reply> {
     const found = await resolve(ctx, a.what);
@@ -609,11 +607,7 @@ async function renderWatchingCard(ctx: BotCtx, id: string): Promise<Reply> {
       )
     : { drawn: false };
 
-  // The warning goes with the PICTURE and only with it: beside a reply that
-  // degraded to words there is nothing for a chat to keep a copy of, and a
-  // notice about nothing is how people learn to read past them.
-  if (minted.drawn) lines.push(copy.card.publishes());
-  else lines.push(copy.card.noPicture());
+  if (!minted.drawn) lines.push(copy.card.noPicture());
 
   return {
     text: lines.join("\n"),

@@ -776,13 +776,6 @@ export const copy = {
   // Shared by every command that draws a picture, because what they have to say
   // is a fact about the PLATFORM rather than about any of them.
   card: {
-    /** What a picture in a chat message actually is, said BEFORE anybody has a
-     *  chance to move it anywhere — required by docs/CARD_IMAGES.md, which also
-     *  records the three things this sentence is careful not to do. Drawn only
-     *  where a picture actually arrived; beside a reply that degraded to words
-     *  it is a notice about nothing. */
-    publishes: () =>
-      "Wherever this picture ends up, that chat keeps its own copy — the link below expires, that copy doesn't.",
     /** The mint didn't answer. Everything the picture would have said is
      *  already in the words above it — said out loud all the same, because a
      *  card that silently stops appearing is a thing people assume they
@@ -953,8 +946,7 @@ export const copy = {
       `There's no picture for tracking together yet — /compare open ${short(name, 40)} shows it in words.`,
     cardHeader: (title: string) => `${short(title, 60)}, side by side:`,
     /** The picture is drawn to the frontier of WHOEVER ASKED, so a lid in it is
-     *  a lid about this reader and nobody else's — see docs/CARD_IMAGES.md,
-     *  beside {@link card.publishes}, which it is always drawn with. */
+     *  a lid about this reader and nobody else's — see docs/CARD_IMAGES.md. */
     cardScope: () =>
       "It's drawn to where you are, so anything past your own spot stays covered in it.",
   },
@@ -1004,7 +996,7 @@ export const copy = {
     uncapped: () => "No limit on your use.",
     /** Nothing is metered on this deployment at all — NOT the same statement as
      *  {@link uncapped}, and must not be drawn as one. */
-    unmetered: () => "Nothing is metered here.",
+    unmetered: () => "Nothing here is counted.",
     /** No Pendi AI on this account. */
     off: () => "All of Pendi's planning, no AI.",
     upgradeButton: "See plans",
