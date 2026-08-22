@@ -1,13 +1,10 @@
-// The `<when>` grammar, case by case.
-//
-// This file is longer than the parser it tests, on purpose. `/remind` is the
-// one command in the package where being confidently wrong costs more than
-// refusing — a misparse is a message that never arrives — so the interesting
+// The `<when>` grammar, case by case — longer than the parser it tests, on
+// purpose: a misparse is a message that never arrives, so the interesting
 // assertions are as much about what it REFUSES as about what it accepts.
 //
-// Every case is deterministic: `parseWhen` takes the person's own "now" as a
-// value rather than reading a clock, which is what lets "friday at 3pm on a
-// Friday" be a test rather than something you can only observe on a Friday.
+// Every case is deterministic, `parseWhen` taking the person's own "now" as a
+// value rather than reading a clock — which is what lets "friday at 3pm on a
+// Friday" be a test rather than something observable only on a Friday.
 
 import { describe, expect, it, vi } from "vitest";
 import { nowMinutes, today } from "../time";
@@ -29,7 +26,6 @@ const NOW: WhenNow = {
   zone: "Asia/Kolkata",
 };
 
-/** The local (date, minutes) a `when` resolved to, or the refusal. */
 function at(input: string, now: WhenNow = NOW): string {
   const r = parseWhen(input, now);
   return r.ok ? `${r.date} ${clockOf(r.minutes)}` : `refused:${r.reason}`;
@@ -37,7 +33,6 @@ function at(input: string, now: WhenNow = NOW): string {
 
 describe("relative durations", () => {
   it("reads the forms people actually type", () => {
-    // Every one of these is 20 minutes past 10:00 local.
     for (const form of [
       "in 20 minutes",
       "in 20 mins",
@@ -55,10 +50,9 @@ describe("relative durations", () => {
   });
 
   it("reads 'and' as a connector, not as a day", () => {
-    // The regression this file exists for. Written with one amount branch,
-    // `an?` takes the "an" of "and" and the unit alternation takes the trailing
-    // "d" as `days` — so this used to answer 1530 minutes, a full day late, and
-    // confidently. The gap check could not see it because "and" was an ATOM.
+    // With one amount branch, `an?` takes the "an" of "and" and the unit
+    // alternation takes the trailing "d" as `days` — 1530 minutes, a full day
+    // late, invisible to the gap check because "and" parsed as an ATOM.
     expect(at("in 1 hour and 30 minutes")).toBe("2026-08-11 11:30");
     expect(at("in 2 days and 3 hours")).toBe("2026-08-13 13:00");
     expect(at("in 1 hour & 30 minutes")).toBe("2026-08-11 11:30");
@@ -77,12 +71,10 @@ describe("relative durations", () => {
   });
 
   it("makes every unit spelling worth exactly what it says", () => {
-    // **The table is hardcoded on purpose.** Enumerating `DURATION_UNITS` would
-    // read whatever multiplier the source currently holds and agree with it —
-    // the same self-comparison that makes the universal invariants blind to
-    // this whole class. An independent oracle is the only thing that catches a
-    // unit quietly becoming worth eight days instead of seven, and every
-    // single-letter spelling was previously unasserted.
+    // **Hardcoded on purpose.** Enumerating `DURATION_UNITS` would read
+    // whatever multiplier the source holds and agree with it; an independent
+    // oracle is the only thing that catches a unit quietly becoming worth eight
+    // days instead of seven.
     const UNITS: [string, number][] = [
       ["m", 1],
       ["min", 1],
@@ -119,7 +111,6 @@ describe("relative durations", () => {
     // an instant equal to now — due in the past by the time it is written.
     expect(at("in 0.4 minutes")).toBe("refused:unclear");
     expect(at("in 0 minutes")).toBe("refused:unclear");
-    // Half a minute still rounds up to a real one.
     expect(at("in 0.6 minutes")).toBe("2026-08-11 10:01");
   });
 
@@ -140,7 +131,6 @@ describe("relative durations", () => {
   });
 
   it("refuses a number with no unit", () => {
-    // Nine minutes, nine o'clock, or the ninth? Nothing here says.
     expect(at("in 20")).toBe("refused:unclear");
     expect(at("9")).toBe("refused:unclear");
   });
@@ -166,13 +156,11 @@ describe("named days", () => {
   });
 
   it("takes the coming weekday", () => {
-    // Tuesday the 11th → Friday is the 14th.
     expect(at("friday")).toBe("2026-08-14 09:00");
     expect(at("fri")).toBe("2026-08-14 09:00");
   });
 
   it("rolls a weekday forward a week once its hour has gone", () => {
-    // Asked on Tuesday at 10:00 for "tuesday", whose 09:00 is behind us.
     expect(at("tuesday")).toBe("2026-08-18 09:00");
   });
 
@@ -183,7 +171,6 @@ describe("named days", () => {
   });
 
   it("refuses a specific day that has already gone", () => {
-    // "today" names no repeat, so there is nowhere to roll it to.
     expect(at("today 08:00")).toBe("refused:past");
   });
 
@@ -213,15 +200,12 @@ describe("clocks", () => {
     // 09:00 is behind 10:00, so "9am" means tomorrow — which is what somebody
     // typing it in the afternoon means.
     expect(at("9am")).toBe("2026-08-12 09:00");
-    // 18:00 has not.
     expect(at("18:00")).toBe("2026-08-11 18:00");
   });
 
   it("takes a bare hour only where something marks it as one", () => {
-    // Marked by "at", or standing beside a day.
     expect(at("at 15")).toBe("2026-08-11 15:00");
     expect(at("tomorrow 15")).toBe("2026-08-12 15:00");
-    // Alone it is a number, and a number is not a time.
     expect(at("15")).toBe("refused:unclear");
   });
 
@@ -249,7 +233,6 @@ describe("dates", () => {
   });
 
   it("rolls a month/day that has gone into next year", () => {
-    // Nobody typing a month and a day means a past one.
     expect(at("jan 5")).toBe("2027-01-05 09:00");
   });
 
@@ -272,7 +255,6 @@ describe("dates", () => {
   });
 
   it("refuses a slash-or-dot date rather than guessing its month", () => {
-    // The two readings are months apart, so there is no safe guess.
     expect(at("8/20")).toBe("refused:ambiguous-date");
     expect(at("20.8.2026")).toBe("refused:ambiguous-date");
     expect(at("08-20-2026")).toBe("refused:unclear");
@@ -373,7 +355,6 @@ describe("the person's zone, not the host's", () => {
     const r = parseWhen("at 2:30", beforeTheJump);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    // Whatever it says, it is what the stored instant reads back as.
     expect(localOf(r.instant, "America/New_York")).toEqual({
       date: r.date,
       minutes: r.minutes,
@@ -389,40 +370,21 @@ describe("the person's zone, not the host's", () => {
 });
 
 describe("the two invariants every accepted parse must hold", () => {
-  // ── What these DO and DO NOT catch, measured rather than assumed ──────────
+  // **What these invariants DO and DO NOT catch, measured rather than assumed.**
+  // They are a structural backstop over a grid no hand-written case covers; the
+  // hand-written cases above are the guards, and neither replaces the other.
   //
-  // An earlier revision of this comment claimed both historical bugs in this
-  // file were violations of one of these, and that asserting them universally
-  // was what stopped the next variation needing a hand-written case. **That was
-  // false, and dangerously so** — it told the next reader the hand-written
-  // cases below were subsumed when they are the only thing standing. Six
-  // reintroduced bugs were caught by hand-written cases and by zero invariants.
-  //
-  // The reason is structural, not luck:
-  //
-  // - **On the duration path both are tautologies.** `fromDuration` sets
-  //   `date`/`minutes` to `today(zone, at)` / `nowMinutes(zone, at)`, and
-  //   `localOf(instant, zone)` is those same two expressions on the same
-  //   instant — invariant 2 compares a value against a recomputation of itself.
-  //   And the instant is `now.epochMs` plus a positive whole number, so
-  //   invariant 1 cannot fail either. **No duration MAGNITUDE bug is catchable
-  //   here** — which is the class of the worst bug this file has had. That gap
-  //   is closed by "every unit spelling is worth what it says" below, which
-  //   hardcodes its own table on purpose: enumerating `DURATION_UNITS` would
-  //   read the mutated value and be tautological in exactly the same way.
-  //
-  // - **On the absolute path they are real, but only against inputs that can
-  //   provoke them.** Invariant 1 fires only where a clock names a moment
-  //   inside a DST discontinuity, and invariant 2 only where the request and
-  //   the resolved instant can disagree. Both need the corpus to contain such a
-  //   clock, which is why `at 1:45` and `at 2:30` are in it — with those two
-  //   present, reverting the past check to a wall-clock comparison fails
-  //   invariant 1, and echoing the request instead of the instant fails
-  //   invariant 2, across the whole zone/moment grid.
-  //
-  // So: these are a structural backstop over a grid no hand-written case
-  // covers, and the hand-written cases above are the guards. Neither replaces
-  // the other.
+  // - **On the DURATION path both are tautologies.** `fromDuration` sets
+  //   `date`/`minutes` to `today(zone, at)` / `nowMinutes(zone, at)`, which is
+  //   what `localOf(instant, zone)` recomputes — so invariant 2 compares a
+  //   value against itself, and the instant being `epochMs` plus a positive
+  //   whole number means invariant 1 cannot fail. **No duration MAGNITUDE bug
+  //   is catchable here**, which is why "every unit spelling is worth what it
+  //   says" hardcodes its own table.
+  // - **On the ABSOLUTE path they are real, but only against inputs that can
+  //   provoke them**: invariant 1 needs a clock inside a DST discontinuity, and
+  //   invariant 2 needs the request and the resolved instant to disagree. That
+  //   is why `at 1:45` and `at 2:30` are in the corpus.
   const INPUTS = [
     "in 20 minutes",
     "in 1 hour and 30 minutes",
@@ -459,7 +421,6 @@ describe("the two invariants every accepted parse must hold", () => {
     "Australia/Sydney",
     "Pacific/Chatham",
   ];
-  // Moments chosen to straddle both US transitions and an ordinary day.
   const MOMENTS = [
     "2026-08-11T04:30:00.000Z",
     "2027-03-14T05:00:00.000Z",
@@ -552,12 +513,8 @@ describe("nowFrom", () => {
     expect(now.minutes).toBe(4 * 60 + 30);
   });
 
-  // The seam this closes: `epochMs` used to come from `new Date()` while the
-  // other two came off the zone, so a caller holding a pinned zone still got a
-  // live instant, and the further the wall clock walked from the pin the wider
-  // the triple's two moments drifted apart. The system clock here is
-  // deliberately nowhere near the zone's — if `nowFrom` ever reads a host clock
-  // again, `epochMs` lands on 2031 and this fails.
+  // The system clock here is deliberately nowhere near the zone's: if `nowFrom`
+  // ever reads a host clock, `epochMs` lands on 2031 and this fails.
   it("takes the instant from the zone, not the host", () => {
     vi.useFakeTimers();
     try {

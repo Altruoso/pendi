@@ -1,43 +1,32 @@
 // Turning an action into a string a platform will hand back, and back again.
-//
-// Every chat platform that has buttons gives each one a small opaque id and
-// returns it on press. Discord calls it `custom_id` and allows 100 characters;
-// others are similar or smaller. So the wire format here is deliberately
-// austere: a version, a kind, and the fields, pipe-separated.
+// The wire format is deliberately austere, because a platform's button id is
+// small (Discord's `custom_id` allows 100 characters, others less): a version, a
+// kind, and the fields, pipe-separated.
 //
 //     1|tracker.log|tracker:abc|1
 //
 // **The leading version is the whole upgrade story.** A button drawn today can
-// be pressed next month, by which time the bot has been redeployed and this
-// file has changed. Refusing to decode an unknown version — rather than
-// guessing at fields that may have moved — is what turns "a stale button did
-// something surprising" into "a stale button said it was stale". `decodeAction`
-// returns null and the pipeline answers warmly; it never half-parses.
+// be pressed next month, by which time this file has changed — so refusing to
+// decode an unknown version, rather than guessing at fields that may have
+// moved, is what turns "a stale button did something surprising" into "a stale
+// button said it was stale". `decodeAction` never half-parses.
 
 import { CONSERVATIVE_LIMITS, limit } from "../limits";
 import type { BotAction, BotActionKind, ProgressPickSubject } from "./types";
 
-/** Wire-format version. Bump when a kind's FIELDS change meaning; adding a new
- *  kind does not need a bump, because an old bot rejects unknown kinds anyway. */
+/** Wire-format version. Bump when a kind's FIELDS change meaning; a new kind
+ *  needs no bump, because an old bot rejects unknown kinds anyway. */
 const VERSION = "1";
 
-/**
- * The default id budget, in characters.
- *
- * Deliberately the CONSERVATIVE figure rather than Discord's, because this is
- * what a caller gets when it passes no platform of its own: an id that fits
- * here fits everywhere. An adapter should pass `caps.limits.actionIdChars`
- * (`DISCORD_LIMITS.actionIdChars` is 96 — Discord's true 100, less four
- * characters of room for an adapter's own routing prefix).
- *
- * An encoding over budget is never truncated: truncation produces a
- * *valid-looking* id that decodes to the wrong row. It goes through the pending
- * store instead — see {@link encodeActionRef}.
- */
+/** The default id budget — deliberately the CONSERVATIVE figure, because this
+ *  is what a caller passing no platform of its own gets, and an id that fits
+ *  here fits everywhere. **An encoding over budget is never TRUNCATED:**
+ *  truncation produces a valid-LOOKING id that decodes to the wrong row, so it
+ *  goes through the pending store ({@link encodeActionRef}). */
 export const ACTION_ID_BUDGET = CONSERVATIVE_LIMITS.actionIdChars;
 
-/** Thrown by {@link encodeAction} when a payload can't fit. Callers holding a
- *  store should use {@link encodeActionRef}, which handles this for them. */
+/** Thrown by {@link encodeAction} when a payload cannot fit. Callers holding a
+ *  store use {@link encodeActionRef}, which handles it. */
 export class ActionTooLargeError extends Error {
   readonly encoded: string;
   /** Which action overflowed — without it the message names a length and a
@@ -57,10 +46,9 @@ export class ActionTooLargeError extends Error {
   }
 }
 
-// `|` separates fields and `\` escapes, so both need escaping inside a field.
-// Ids from SurrealDB (`tracker:abc`) contain neither, but a user-supplied
-// string might, and a field that eats the separator would shift every field
-// after it.
+// `|` separates fields and `\` escapes, so both need escaping inside a field:
+// ids from SurrealDB contain neither, but a user-supplied string might, and a
+// field that eats the separator shifts every field after it.
 function esc(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 }
@@ -122,14 +110,9 @@ function fieldsOf(a: BotAction): string[] {
   }
 }
 
-/**
- * Encode an action into a platform button id.
- *
- * Throws {@link ActionTooLargeError} past the budget rather than returning
- * something that won't survive the round trip. Handlers that build buttons from
- * user-sized data should call {@link encodeActionRef} instead, which falls back
- * to a stored nonce.
- */
+/** Encode an action into a platform button id. THROWS past the budget rather
+ *  than returning something that will not survive the round trip; handlers
+ *  building buttons from user-sized data call {@link encodeActionRef}. */
 export function encodeAction(
   action: BotAction,
   maxIdChars: number = ACTION_ID_BUDGET,
@@ -144,34 +127,27 @@ export function encodeAction(
   return encoded;
 }
 
-// What `page.turn` costs before the cursor gets a single character: the
-// version, the kind, the separators and a page number. MEASURED rather than
-// counted by hand, so it cannot drift the next time the wire format changes —
-// a hardcoded 16 here would go quietly wrong on the day someone bumps VERSION
-// to a two-digit number, and "quietly wrong" means cursors that spill to the
-// store for no reason a reader could see.
+// What `page.turn` costs before the cursor gets a character. MEASURED rather
+// than counted by hand, so it cannot drift the next time the wire format
+// changes — a hardcoded number goes quietly wrong the day somebody bumps
+// VERSION to two digits, and quietly wrong means cursors spilling to the store
+// for no reason a reader could see.
 const PAGE_TURN_OVERHEAD = encodeAction(
   { kind: "page.turn", cursor: "", page: 9999 },
   Number.MAX_SAFE_INTEGER,
 ).length;
 
 /**
- * How many characters of cursor fit inline in a page button, for this platform.
+ * How many characters of cursor fit INLINE in a page button, for this platform.
+ * A longer cursor still works — {@link encodeActionRef} parks it and draws a
+ * `ref` — but a stored payload has a TTL, so a page button somebody scrolls
+ * back to next week answers "that button is from an older Pendi" where an
+ * inline one would still turn the page.
  *
- * A cursor over this length still WORKS — {@link encodeActionRef} parks it in
- * the pending store and draws a `ref` — but a stored payload has a TTL, so a
- * page button somebody scrolls back to next week answers "that button is from
- * an older Pendi" where an inline one would still turn the page. Paging is
- * exactly the feature people scroll back to, so the difference is worth
- * designing a cursor around: offsets and short ids fit, a serialised query
- * doesn't.
+ * Two caveats the arithmetic cannot hide:
  *
- * Two caveats the arithmetic can't hide:
- *
- * - `|` and `\` inside a cursor are escaped, so each one costs two characters
- *   of this budget. Keep cursors to plain id characters and neither appears.
- * - The reserve assumes a page number of at most four digits. A list with ten
- *   thousand pages has a problem this function is not the answer to.
+ * - `|` and `\` inside a cursor are ESCAPED, so each costs two characters.
+ * - The reserve assumes a page number of at most four digits.
  */
 export function pageCursorBudget(
   maxIdChars: number = ACTION_ID_BUDGET,
@@ -182,24 +158,21 @@ export function pageCursorBudget(
   );
 }
 
-/** Just enough of the pending store for the codec; the full port is in
- *  ports.ts, and this avoids a cycle between the two. */
+/** Just enough of the pending store for the codec; the full port is ports.ts's,
+ *  and this avoids a cycle between the two. */
 interface PutOnly {
   put(payload: unknown, ttlSec?: number): Promise<string>;
 }
 
 /**
- * Encode an action, spilling to the pending store if it won't fit.
+ * Encode an action, spilling to the pending store if it will not fit — what
+ * handlers use. The dispatcher resolves a `ref` back before any spec runs, so a
+ * handler that spilled and one that did not behave identically.
  *
- * This is what handlers use. The overflow path stores the whole action and
- * draws a `ref` in its place; the dispatcher resolves the ref back before any
- * spec runs, so a handler that spilled and one that didn't behave identically.
- *
- * The tradeoff is honest and worth stating: a spilled action lives in the
- * store's TTL, so a very old button whose entry has expired answers "that
- * button is from an older Pendi" instead of working. A button small enough to
- * encode inline works forever. That is why the payloads in `actions/types.ts`
- * are kept small — the budget is not a formality.
+ * **A spilled action lives in the store's TTL**, so a very old button whose
+ * entry has expired answers "that button is from an older Pendi" instead of
+ * working, where one small enough to encode inline works forever. That is why
+ * the payloads in `actions/types.ts` are kept small.
  */
 export async function encodeActionRef(
   action: BotAction,
@@ -240,14 +213,10 @@ const PROGRESS_SUBJECTS = new Set<ProgressPickSubject>([
   "media",
 ]);
 
-/**
- * Decode a button id, or null if it is not one we can act on.
- *
- * Null is the answer for every kind of "not ours": a different version, a kind
- * this build doesn't have, a field that isn't a number, a truncated payload.
- * The caller turns all of them into the same warm line, because to the person
- * pressing the button they are the same event — the button is old.
- */
+/** Decode a button id, or null if it is not one we can act on. Null answers
+ *  every kind of "not ours" — a different version, an unknown kind, a field
+ *  that is not a number, a truncated payload — because to the person pressing
+ *  the button they are all one event. */
 export function decodeAction(raw: string): BotAction | null {
   const parts = splitFields(raw);
   if (parts.length < 2) return null;
@@ -259,11 +228,10 @@ export function decodeAction(raw: string): BotAction | null {
     case "todo.done":
       return fields[0] ? { kind: "todo.done", todoId: fields[0] } : null;
     case "tracker.log": {
-      // `Number("")` is 0, not NaN — so a truncated id ("1|tracker.log|abc|")
-      // would decode as a delta of ZERO, and a zero result REMOVES the day's
-      // key entirely (docs/BOT.md § "Logging a tracker"). A malformed button
-      // must never be able to erase a day; check for the empty field before
-      // the number, exactly as this file's docstring promises.
+      // `Number("")` is 0, not NaN, so a truncated id decodes as a delta of
+      // ZERO — and a zero result REMOVES the day's key entirely (docs/BOT.md
+      // § "Logging a tracker"). A malformed button must never erase a day, so
+      // the empty field is checked before the number.
       if (!fields[0] || !fields[1]?.trim()) return null;
       const delta = Number(fields[1]);
       if (!Number.isFinite(delta)) return null;
@@ -302,9 +270,9 @@ export function decodeAction(raw: string): BotAction | null {
         ? { kind: "reminder.dismiss", reminderId: fields[0] }
         : null;
     case "project.step": {
-      // All three or nothing. A step addressed by one id is a step we cannot
-      // find, and an unknown verb is a button from a build that had one we
-      // don't — both are "not a button we can act on", which is what null says.
+      // All three or nothing: a step addressed by one id is a step we cannot
+      // find, and an unknown verb is a button from a build that had one we do
+      // not.
       const op = fields[2];
       if (!fields[0] || !fields[1]) return null;
       if (op !== "log" && op !== "done" && op !== "reopen") return null;
@@ -316,10 +284,10 @@ export function decodeAction(raw: string): BotAction | null {
       };
     }
     case "hangout.rsvp":
-      // The answer is checked before the id, the way `link.unlink` checks its
-      // own: an empty field would read as "not going" through a truthiness
-      // test, and silently declining on somebody's behalf is the one failure
-      // this button must not have.
+      // The ANSWER is checked before the id, the way `link.unlink` checks its
+      // own: an empty field reads as "not going" through a truthiness test, and
+      // silently declining on somebody's behalf is the one failure this button
+      // must not have.
       if (fields[1] !== "0" && fields[1] !== "1") return null;
       if (!fields[0]) return null;
       return {
@@ -328,12 +296,10 @@ export function decodeAction(raw: string): BotAction | null {
         going: fields[1] === "1",
       };
     case "page.turn": {
-      // The `tracker.log` trap again, and worth repeating rather than trusting
-      // the reader to remember it: `Number("")` is 0, so a truncated id would
-      // decode as page ZERO — a page that does not exist, which every handler
-      // would then have to defend against separately. An empty cursor is the
-      // same class of nothing: the command has no list to resolve. Both are
-      // "not a button we can act on", which is what null means here.
+      // The `tracker.log` trap again: `Number("")` is 0, so a truncated id
+      // decodes as page ZERO, which every handler would otherwise have to
+      // defend against separately. An empty cursor is the same class of
+      // nothing — the command has no list to resolve.
       if (!fields[0] || !fields[1]?.trim()) return null;
       const page = Number(fields[1]);
       if (!Number.isFinite(page) || page < 1) return null;

@@ -1,13 +1,5 @@
 // `/playlist list` as a carousel — one title a page, with the verb that fits
-// it — and the properties that keep it honest on the way to a platform and
-// back.
-//
-// The failures being guarded against are all ones that shipped: eight embeds in
-// one message mixing every state at once, a shared row of four `+1 ep` buttons
-// covering half of them, a game with no affordance at all because a shared row
-// can only offer the verb most rows happen to share, and a page button that
-// would have answered "that button is from an older Pendi" because no spec was
-// registered for it.
+// it — and the properties that keep it honest on the way to a platform and back.
 
 import { describe, expect, it } from "vitest";
 import { MediaKind, type Pursuit, type TrackedMedia } from "@pendi/types";
@@ -21,7 +13,6 @@ import { dispatchCommand } from "./index";
 import { MEDIA_STATUSES, classifyMedia, pursuitsByMedia } from "./media-status";
 import { cursorFor } from "./playlist.command";
 
-/** A platform that draws cards: what every real rich adapter supplies. */
 const CARD_CAPS: ReplyCapabilities = {
   ...RICH_CAPS,
   maxButtons: DISCORD_LIMITS.buttons,
@@ -55,7 +46,6 @@ function pursuit(over: Partial<Pursuit> = {}): Pursuit {
   } as Pursuit;
 }
 
-/** N tracked titles, distinct enough to tell apart in an assertion. */
 function shelf(n: number, over: Partial<TrackedMedia> = {}): TrackedMedia[] {
   return Array.from({ length: n }, (_, i) =>
     media({
@@ -90,11 +80,9 @@ function listReply(
 
 describe("the status taxonomy", () => {
   it("separates the four states the developer named", () => {
-    // Started, with more to come.
     expect(
       classifyMedia(media({ watchedEpisodes: [1, 2], meta: { episodes: 12 } })),
     ).toBe("watching");
-    // Every episode this row knows about, and not marked finished.
     expect(
       classifyMedia(media({ watchedEpisodes: [1, 2], meta: { episodes: 2 } })),
     ).toBe("caught-up");
@@ -105,10 +93,8 @@ describe("the status taxonomy", () => {
   });
 
   it("keeps a title with no known total watching rather than claiming it is caught up", () => {
-    // The honest under-claim: `meta.episodes` is the total captured at track
-    // time, never an aired count, so absent means there is nothing to be caught
-    // up AGAINST. Guessing the other way tells somebody they are caught up
-    // while an episode sits unwatched.
+    // `meta.episodes` is the total captured at track time, never an aired
+    // count, so absent means there is nothing to be caught up AGAINST.
     expect(classifyMedia(media({ watchedEpisodes: [1, 2, 3] }))).toBe(
       "watching",
     );
@@ -116,13 +102,10 @@ describe("the status taxonomy", () => {
 
   it("reads a game's progress off the pursuit that counts it, not off episodes", () => {
     const bg3 = media({ id: "media:9", kind: "game", watchedEpisodes: [] });
-    // Nothing counting it yet.
     expect(classifyMedia(bg3)).toBe("not-started");
-    // Twelve hours in.
     expect(classifyMedia(bg3, pursuit({ mediaId: "media:9" }))).toBe(
       "watching",
     );
-    // Past the finish line the pursuit knows about, but nobody marked it done.
     expect(
       classifyMedia(
         bg3,
@@ -149,7 +132,6 @@ describe("the status taxonomy", () => {
       meta: { episodes: 3 } as TrackedMedia["meta"],
     });
     expect(classifyMedia(dupes)).toBe("watching");
-    // And the badge agrees with the button: episode 3 is what `+1` would mark.
     expect(
       classifyMedia(
         media({
@@ -200,7 +182,6 @@ describe("/playlist list — a carousel of one", () => {
   it("says which shelf you are on and how long it is", async () => {
     const reply = await listReply(shelf(19));
     expect(reply.text).toContain("In your playlist — in progress · 19 titles");
-    // The card is the title; the lead line never repeats it.
     expect(reply.text).not.toContain("Show 00");
   });
 
@@ -213,10 +194,8 @@ describe("/playlist list — a carousel of one", () => {
   });
 
   it("gives the page's one title a full-width poster", async () => {
-    // A carousel page holds a single title, so there is no column of rows for
-    // a small picture to keep aligned — and cover art is how somebody
-    // recognises what they are looking at before reading a word of it. A
-    // STACKED list still wants `inset`; see the search-hits case below.
+    // A carousel page holds a single title, so there is no column of rows for a
+    // small picture to stay aligned with. A STACKED list still wants `inset`.
     const reply = await listReply([
       media({ imageUrl: "https://art.test/f.jpg" }),
     ]);
@@ -248,7 +227,6 @@ describe("/playlist list — a carousel of one", () => {
 });
 
 describe("/playlist list — it defaults to what you can act on", () => {
-  /** One of each state, so a default render has something to leave out. */
   const mixed = (): TrackedMedia[] => [
     media({ id: "m:w", title: "Watching", watchedEpisodes: [1] }),
     media({
@@ -288,7 +266,6 @@ describe("/playlist list — it defaults to what you can act on", () => {
       const reply = await listReply(mixed(), { status: "all", page: p });
       pages.push(reply.card?.title ?? "");
     }
-    // What you're doing first, what you've done last.
     expect(pages).toEqual(["Watching", "Caught", "Untouched", "Finished"]);
   });
 
@@ -362,12 +339,9 @@ describe("/playlist list — an empty shelf names the others", () => {
     ];
     const reply = await listReply(items);
 
-    // Asserted WHOLE, not by suffix. `toContain` on the tail of this sentence
-    // is exactly what let it ship reading "… — /playlist list status:/playlist
-    // list status:completed opens those.": the command was composed once by the
-    // caller and again by the copy, and the broken prefix sat in front of a
-    // substring that still matched. The door points at the FULLEST other
-    // bucket, not the first.
+    // Asserted WHOLE, not by suffix: `toContain` on the tail matches even when
+    // the command is composed twice and the line reads "… — /playlist list
+    // status:/playlist list status:completed opens those."
     expect(reply.text).toBe(
       "Nothing on the go right now. 3 not started · 12 finished — " +
         "/playlist list status:completed opens those.",
@@ -425,7 +399,6 @@ describe("/playlist list — an empty shelf names the others", () => {
     ];
     const reply = await listReply(items);
     expect(reply.text).toContain("9 finished");
-    // A long shelf does not repeat that on every one of its pages.
     const long = await listReply(shelf(19));
     expect(long.text).not.toContain("finished");
   });
@@ -437,7 +410,6 @@ describe("/playlist list — the verb fits the thing", () => {
     expect(anime.actions?.[0].label).toBe("+1 ep · Frieren");
     const manga = await listReply([media({ kind: "manga", title: "Berserk" })]);
     expect(manga.actions?.[0].label).toBe("+1 ch · Berserk");
-    // Webtoons are numbered in episodes by the platforms that publish them.
     const webtoon = await listReply([
       media({ kind: "webtoon", title: "Tower of God" }),
     ]);
@@ -445,7 +417,6 @@ describe("/playlist list — the verb fits the thing", () => {
   });
 
   it("gives a game its hours — the button a shared row could never draw", async () => {
-    // The developer's own case: "for now i cant log an hour into bg3".
     const bg3 = media({
       id: "media:9",
       kind: "game",
@@ -491,9 +462,8 @@ describe("/playlist list — the verb fits the thing", () => {
   });
 
   it("offers to start counting, in one tap, when nothing does yet", async () => {
-    // The developer's case end to end: a game nothing tracks is the COMMON
-    // state for a game somebody just added, so requiring a typed command first
-    // would leave the original complaint standing.
+    // A game nothing tracks is the COMMON state for one somebody just added,
+    // so requiring a typed command first leaves the complaint standing.
     const reply = await listReply(
       [
         media({
@@ -537,7 +507,6 @@ describe("/playlist list — the verb fits the thing", () => {
       [pursuit({ mediaId: "media:9", status: "shelved" })],
     );
     expect(reply.actions).toBeUndefined();
-    // And it does not claim nothing is counting it, because something is.
     expect(reply.text).not.toContain("/playlist pursue");
   });
 
@@ -677,7 +646,6 @@ describe("/playlist list — the cursor", () => {
     expect(first.paging?.textFallback).toBe(
       "/playlist list status:watching page:2",
     );
-    // On the last page the only page to name is the one behind you.
     const last = await listReply(shelf(3), { page: 3 });
     expect(last.paging?.textFallback).toBe(
       "/playlist list status:watching page:2",
@@ -815,16 +783,11 @@ describe("/playlist list — what the poorest surface gets", () => {
     }
     const all = seen.join("\n");
 
-    // Every title arrived.
     for (const r of rows) expect(all, r.title).toContain(r.title);
-    // And every verb, as something somebody can type.
     expect(all).toContain("/playlist ep Frieren");
     expect(all).toContain("/playlist ep Berserk");
-    // The game that IS counted logs against its pursuit…
     expect(all).toContain("/progress target:Hades");
-    // …and the one that isn't says how to start.
     expect(all).toContain("/playlist pursue Celeste");
-    // Turning the page never needs a button either.
     expect(all).toContain("/playlist list status:all page:2");
   });
 

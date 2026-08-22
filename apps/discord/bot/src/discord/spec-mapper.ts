@@ -1,15 +1,13 @@
-// The translation layer between a `BOT_COMMAND_DESCRIPTORS` entry and Discord's
-// application-command JSON — in BOTH directions, in one file on purpose.
-//
-// Registration and invocation are the same mapping read forwards and backwards.
-// Splitting them across two files is how an adapter ends up registering a
-// `userRef` as a USER option and then reading it back as a string: each half
-// looks right on its own, and nothing fails until somebody tags a friend. Kept
+// A `BOT_COMMAND_DESCRIPTORS` entry and Discord's application-command JSON, in
+// BOTH directions, in one file on purpose: registration and invocation are the
+// same mapping read forwards and backwards. Split across two files, an adapter
+// registers a `userRef` as a USER option and reads it back as a string — each
+// half right on its own, and nothing failing until somebody tags a friend. Kept
 // together, a new `ArgKind` is one switch that will not compile until both
 // directions know about it.
 //
-// Nothing here talks to the network or to discord.js's client — it is plain
-// data in, plain data out, which is why the tests need no gateway.
+// Nothing here talks to the network or to discord.js's client, which is why the
+// tests need no gateway.
 
 import {
   ApplicationCommandOptionType,
@@ -22,39 +20,26 @@ import {
 import type { ArgDescriptor, CommandDescriptor } from '@pendi/bot-core';
 import { DISCORD_LAYOUT } from '../render/discord-limits';
 
-/**
- * Where Pendi can be used, stamped on every command.
- *
- * All three, deliberately. A person's day belongs to them, and the two DM
- * contexts are where the bot is most useful — the laptop is shut, the guild is
- * irrelevant, and the answer is nobody else's business. `Guild` stays because
- * that is where people already are.
- */
+/** Where Pendi can be used, stamped on every command. All three deliberately:
+ *  the two DM contexts are where the bot is most useful, and `Guild` stays
+ *  because that is where people already are. */
 const CONTEXTS = [
   InteractionContextType.Guild,
   InteractionContextType.BotDM,
   InteractionContextType.PrivateChannel,
 ];
 
-/**
- * How Pendi can be installed: onto a server, or onto a person.
- *
- * A user install is the one that matters for a day planner — it travels with
- * the person into every DM and every server, without an admin having to add a
- * bot to somewhere they do not run.
- */
+/** How Pendi can be installed. **The USER install is the one that matters for a
+ *  day planner:** it travels with the person into every DM and every server,
+ *  without an admin adding a bot to somewhere they do not run. */
 const INTEGRATION_TYPES = [
   ApplicationIntegrationType.GuildInstall,
   ApplicationIntegrationType.UserInstall,
 ];
 
-/**
- * Discord's own limits, named so a violation reads as what it is.
- *
- * These are REGISTRATION limits and live in `DISCORD_LAYOUT` beside the
- * rendering ones — a slash command's argument cap and a select menu's row cap
- * are both 25 today and are not the same number. See render/discord-limits.ts.
- */
+/** Discord's own limits, named so a violation reads as what it is. These are
+ *  REGISTRATION limits: a slash command's argument cap and a select menu's row
+ *  cap are both 25 today and are not the same number. */
 const NAME_PATTERN = new RegExp(
   `^[-_a-z0-9]{1,${DISCORD_LAYOUT.commandNameLength}}$`,
 );
@@ -63,18 +48,14 @@ const MAX_OPTIONS = DISCORD_LAYOUT.commandOptions;
 const MAX_CHOICES = DISCORD_LAYOUT.commandChoices;
 
 /** `UserRef.display`'s max in @pendi/bot-core (args.ts). Duplicated as a number
- *  because the core exports the schema, not the bound; if it ever exports the
- *  constant, this should import it instead. */
+ *  because the core exports the schema and not the bound; if it ever exports
+ *  the constant, import it instead. */
 const USER_REF_DISPLAY_MAX = 80;
 
-/**
- * Thrown when a command cannot be expressed as Discord JSON.
- *
- * It fires during the boot-time sync, before anything is PUT — so an argument
- * shape Discord will not accept is a startup failure with the offending name in
- * it, rather than an HTTP 400 whose body says `options[2].name` and nothing
- * else.
- */
+/** Thrown when a command cannot be expressed as Discord JSON. Fires during the
+ *  boot-time sync, BEFORE anything is PUT, so an unacceptable argument shape is
+ *  a startup failure naming the offender rather than an HTTP 400 whose body
+ *  says `options[2].name`. */
 export class UnmappableCommandError extends Error {
   constructor(what: string, why: string) {
     super(`Cannot register ${what}: ${why}`);
@@ -82,21 +63,16 @@ export class UnmappableCommandError extends Error {
   }
 }
 
-// ── Forwards: descriptors → Discord JSON ───────────────────────────────────
-
 /**
- * Where a set of commands is being registered.
- *
- * `contexts` and `integration_types` describe where an app may be USED and how
- * it may be INSTALLED, which are only meaningful for a globally-registered
- * command. A guild command is already scoped to the one server that installed
- * it, so Discord neither wants nor echoes them there — and a body carrying
- * fields the response omits can never compare equal, which would re-PUT the
- * whole set on every boot of every dev machine.
+ * Where a set of commands is being registered. `contexts` and
+ * `integration_types` are only meaningful for a GLOBAL command — a guild
+ * command is already scoped to the server that installed it, so Discord neither
+ * wants nor echoes them there, and a body carrying fields the response omits
+ * can never compare equal. That re-PUTs the whole set on every boot.
  */
 export type CommandScope = 'global' | 'guild';
 
-/** Map every core command. The order is the core's, which is the order a help
+/** Map every core command, in the core's own order — which is the order a help
  *  listing reads in. */
 export function toApplicationCommands(
   descriptors: readonly CommandDescriptor[],
@@ -147,15 +123,10 @@ export function toApplicationCommand(
   };
 }
 
-/**
- * Map one leaf's arguments.
- *
- * **Required options are sorted to the front.** Discord rejects a command whose
- * required option follows an optional one, and the core's schemas are written
- * in the order that reads well rather than in the order Discord demands. A
- * stable sort keeps each group in its authored order, so the only thing that
- * moves is what has to.
- */
+/** Map one leaf's arguments. **Required options are sorted to the front:**
+ *  Discord rejects a command whose required option follows an optional one, and
+ *  the core's schemas are written in the order that reads well. A stable sort
+ *  keeps each group in its authored order. */
 function mapArgs(
   args: readonly ArgDescriptor[],
   owner: string,
@@ -221,9 +192,8 @@ function mapArg(
           `${choices.length} choices, over Discord's ${MAX_CHOICES}`,
         );
       }
-      // Rendered as the platform's native picker, so nobody has to spell a
-      // value correctly — the label and the wire value are the same string
-      // because the core's enums are already written for humans.
+      // The label and the wire value are the same string, because the core's
+      // enums are already written for humans.
       return {
         ...base,
         type: ApplicationCommandOptionType.String,
@@ -232,22 +202,20 @@ function mapArg(
     }
 
     case 'date':
-      // A plain string. Discord has no date option, and the core validates the
-      // `YYYY-MM-DD` shape with a warm usage line — turning it into a picker
-      // here would mean picking a timezone, which is exactly what the core
-      // refuses to do (bot-core args.ts, `arg.date`).
+      // **Discord has no date option.** A picker here would mean picking a
+      // TIMEZONE, which is what the core refuses to do (args.ts, `arg.date`);
+      // the core validates the `YYYY-MM-DD` shape with a warm usage line.
       return { ...base, type: ApplicationCommandOptionType.String };
 
     case 'userRef':
-      // A native user picker. The value comes back as a snowflake, never as a
-      // Pendi id — resolving one to a person is friendship-gated and happens
-      // server-side (docs/BOT.md § "Resolving somebody a person tagged").
+      // The value comes back as a SNOWFLAKE, never a Pendi id — resolving one
+      // to a person is friendship-gated and happens server-side (docs/BOT.md
+      // § "Resolving somebody a person tagged").
       return { ...base, type: ApplicationCommandOptionType.User };
 
     default: {
-      // An `ArgKind` this adapter has not learned yet. Failing here, at sync
-      // time, is the point: the alternative is a command registered without one
-      // of its arguments.
+      // An `ArgKind` this adapter has not learned. Failing at SYNC time is the
+      // point: the alternative is a command registered without an argument.
       const unknown: never = a.kind;
       throw new UnmappableCommandError(
         where,
@@ -280,15 +248,10 @@ function requireDescription(description: string, where: string): string {
   return trimmed;
 }
 
-// ── Backwards: a Discord interaction → the core's raw args ─────────────────
-
-/**
- * The shape this file reads off an interaction.
- *
- * Structural rather than `CommandInteractionOption`, so the tests can hand in
- * plain objects and the mapping stays testable without a gateway connection. A
- * real discord.js option satisfies it.
- */
+/** The shape this file reads off an interaction. Structural rather than
+ *  `CommandInteractionOption`, so the tests hand in plain objects and the
+ *  mapping stays testable without a gateway. A real discord.js option
+ *  satisfies it. */
 export interface RawInteractionOption {
   name: string;
   type: ApplicationCommandOptionType;
@@ -297,13 +260,9 @@ export interface RawInteractionOption {
   options?: readonly RawInteractionOption[];
 }
 
-/**
- * Read an invocation back into the flat object the core's zod schema parses.
- *
- * The core re-validates everything this produces, and that is not redundancy:
- * Discord enforces types but not ranges, and a `date` is a plain string to it.
- * The adapter's job is to name the fields; the schema's job is to judge them.
- */
+/** Read an invocation back into the flat object the core's zod schema parses.
+ *  **The core re-validates everything, and that is not redundancy:** Discord
+ *  enforces types but not RANGES, and a `date` is a plain string to it. */
 export function argsFromOptions(options: readonly RawInteractionOption[]): {
   subcommand?: string;
   args: Record<string, unknown>;
@@ -330,14 +289,12 @@ export function argsFromOptions(options: readonly RawInteractionOption[]): {
   for (const opt of leaves) {
     if (opt.type === ApplicationCommandOptionType.User) {
       if (!opt.user) continue;
-      // A `UserRef`, never a Pendi id — see `mapArg`'s userRef case. The
-      // display name is warmth for the reply and nothing more; absent is fine.
+      // A `UserRef`, never a Pendi id — see `mapArg`'s userRef case.
       args[opt.name] = {
         platformUserId: opt.user.id,
-        // 80 is `UserRef.display`'s own max in @pendi/bot-core's args.ts. The
-        // core re-validates this, so over-long would be a warm usage line
-        // rather than a crash — but a usage line about a name the person never
-        // typed would be nonsense, so it is clipped to fit here instead.
+        // Clipped rather than left for the core to reject: it re-validates, so
+        // over-long is a warm usage line — but a usage line about a name the
+        // person never TYPED is nonsense.
         display: opt.user.username.slice(0, USER_REF_DISPLAY_MAX),
       };
       continue;
@@ -348,17 +305,11 @@ export function argsFromOptions(options: readonly RawInteractionOption[]): {
   return { ...(subcommand ? { subcommand } : {}), args };
 }
 
-// ── Comparison: is what Discord holds what we would register? ──────────────
-
-/**
- * Reduce a command payload — ours or one Discord handed back — to the fields
- * that decide whether a re-registration is needed.
- *
- * Discord echoes commands with an id, a version, a guild id and a pile of
- * defaults it filled in. Comparing raw JSON would therefore differ on every
- * boot and re-PUT the whole set forever, which burns a sharply rate-limited
- * endpoint to change nothing.
- */
+/** Reduce a command payload — ours or one Discord handed back — to the fields
+ *  that decide whether a re-registration is needed. Discord echoes commands
+ *  with an id, a version, a guild id and a pile of defaults it filled in, so
+ *  comparing RAW JSON differs on every boot and re-PUTs the whole set forever,
+ *  burning a sharply rate-limited endpoint to change nothing. */
 export function normalizeCommand(command: unknown): unknown {
   const c = command as Record<string, unknown>;
   return {
