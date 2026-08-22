@@ -41,8 +41,8 @@ describe('sliceTarget', () => {
 	});
 
 	it('builds the `project` arm from the id, and never carries the name along', () => {
-		// The two arms are exclusive: a project target's name is the project's, and
-		// smuggling the open label into it would be a second name for one thing.
+		// A project target's name is the project's, so carrying the open label into
+		// it would be a second name for one thing.
 		expect(sliceTarget(draft({ for: 'project' }))).toEqual({
 			kind: 'project',
 			id: 'project:site'
@@ -57,9 +57,8 @@ describe('sliceTarget', () => {
 	});
 
 	it('does not let a whitespace-only name pass as a name', () => {
-		// "   " satisfies a truthiness check on the way in and fails `.min(1)` on
-		// the way out — a server refusal for something the form could see. The
-		// form's own schema trims before it asks, so this is the floor under it.
+		// "   " satisfies a truthiness check on the way in and fails `.min(1)` on the
+		// way out — a server refusal for something the form could see.
 		expect(sliceTarget(draft({ label: '   ' }))).toEqual({ kind: 'open', label: '' });
 		expect(CreateTimeSliceRequest.safeParse(sliceBody(draft({ label: '   ' }))).success).toBe(
 			false
@@ -78,12 +77,9 @@ describe('sliceDays', () => {
 		expect(sliceDays([], false)).toBeUndefined();
 	});
 
-	/**
-	 * On an existing row, "nothing picked" has to travel as an explicit `null`.
-	 * `undefined` does not survive JSON, so the stored narrowing would outlive the
-	 * person who cleared it — the same gesture producing a following row on create
-	 * and a frozen one on edit.
-	 */
+	/** On an existing row "nothing picked" has to travel as an explicit `null`:
+	 *  `undefined` does not survive JSON, so the stored narrowing would outlive the
+	 *  person who cleared it. */
 	it('clears `days` with an explicit null on EDIT', () => {
 		const out = sliceDays([], true);
 		expect(out).toBeNull();
@@ -106,21 +102,16 @@ describe('sliceBody', () => {
 		]);
 	});
 
-	/**
-	 * Sent even when EMPTY. Gating on `natures.length` made unticking every tag
-	 * unsaveable: the key dropped out, the merge kept the old set, and the
-	 * clearing gesture did nothing at all.
-	 */
+	/** Sent even when EMPTY: gating on `natures.length` drops the key, the merge
+	 *  keeps the old set, and unticking every tag saves nothing. */
 	it('sends an empty tag list rather than dropping the key', () => {
 		const body = sliceBody(draft({ natures: [] }));
 		expect('natures' in body).toBe(true);
 		expect(body.natures).toEqual([]);
 	});
 
-	/**
-	 * A project keeps the register declared ON the project. Sending tags here
-	 * would silently override it with whatever the chips happened to be showing.
-	 */
+	/** A project keeps the register declared ON the project, so sending tags here
+	 *  would override it with whatever the chips happened to be showing. */
 	it('sends no tags at all for a project split', () => {
 		const body = sliceBody(draft({ for: 'project', natures: ['personal'] as NatureTag[] }));
 		expect('natures' in body).toBe(false);
@@ -147,12 +138,9 @@ describe('sliceBody', () => {
 });
 
 /**
- * The length field, and the sentences it refuses with.
- *
  * `DurationField` is a `Stepper`, which commits what is typed UNCLAMPED and
  * clamps only on blur — so `37.5` or `9999` answered with Enter (implicit
- * submit, no blur) is what reaches this schema. Zod's own text for those is not
- * something to hand a person mid-form.
+ * submit, no blur) is what reaches this schema.
  */
 describe('MinutesPerDayField', () => {
 	it('accepts the lengths a split can honestly have', () => {
@@ -188,10 +176,8 @@ describe('MinutesPerDayField', () => {
 	});
 
 	it('draws its bounds where `TimeSlice` draws them, not somewhere kinder', () => {
-		// A field that refuses at a number the server accepts is its own kind of
-		// lie; one that accepts what the server refuses spends a round trip saying
-		// so. `minutesPerDay` is the only number in the body, so the parity is
-		// checked through the assembled request itself.
+		// A field that refuses a number the server accepts is its own kind of lie;
+		// one that accepts what the server refuses spends a round trip saying so.
 		for (const v of [4, 5, 1440, 1441, 60.5]) {
 			const parsed = CreateTimeSliceRequest.safeParse(sliceBody(draft({ minutesPerDay: v })));
 			expect(MinutesPerDayField.safeParse(v).success).toBe(parsed.success);
@@ -201,9 +187,8 @@ describe('MinutesPerDayField', () => {
 
 /**
  * The name on an `open` split, whose ceiling is READ off the union arm that
- * carries it rather than restated in the form. The number is not written in this
- * file either — a test that hardcoded it would be one more copy of the thing the
- * field exists to stop copying.
+ * carries it rather than restated — here as well as in the form, since a test
+ * that hardcoded the number would be one more copy of it.
  */
 describe('SliceLabelField', () => {
 	/** The open arm's own ceiling, found the way the field finds it. */
@@ -224,8 +209,8 @@ describe('SliceLabelField', () => {
 	it('bounds the name where `TimeSliceTarget` bounds it', () => {
 		expect(SliceLabelField.safeParse('a'.repeat(MAX)).success).toBe(true);
 		expect(SliceLabelField.safeParse('a'.repeat(MAX + 1)).success).toBe(false);
-		// The same edge, through the assembled request: the form and the wire must
-		// refuse the same name, or one of them is spending a round trip to say so.
+		// The form and the wire must refuse the same name, or one of them spends a
+		// round trip saying so.
 		const viaWire = (n: string) =>
 			CreateTimeSliceRequest.safeParse(sliceBody(draft({ label: n }))).success;
 		expect(viaWire('a'.repeat(MAX))).toBe(true);
@@ -238,11 +223,9 @@ describe('SliceLabelField', () => {
 		expect(m).not.toMatch(STOCK_ZOD);
 	});
 
-	/**
-	 * Emptiness is deliberately NOT this field's question. A `project` split has
-	 * no name of its own, so "required" is asked by the form's `superRefine`,
-	 * which is the only place that knows which arm is selected.
-	 */
+	/** Emptiness is NOT this field's question: a `project` split has no name of its
+	 *  own, so "required" is asked by the form's `superRefine`, the only place that
+	 *  knows which arm is selected. */
 	it('accepts an empty name, leaving "required" to the form that knows the arm', () => {
 		expect(SliceLabelField.safeParse('').success).toBe(true);
 		expect(SliceLabelField.parse('  Marketing  ')).toBe('Marketing');

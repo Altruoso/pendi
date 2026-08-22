@@ -18,7 +18,6 @@
 
 	let error = $state('');
 
-	// Form-only schema: confirm-password validated against the new password.
 	const ResetForm = ResetPasswordForm.extend({
 		confirmPassword: z.string()
 	}).refine((d) => d.password === d.confirmPassword, {
@@ -37,8 +36,8 @@
 			error = '';
 			try {
 				await auth.resetPassword(f.data.password, token);
-				// ?reset=1 → the login screen greets the save ("Password saved. Log
-				// in with it now.") instead of landing there without a word.
+				// ?reset=1 is what makes the login screen greet the save rather than
+				// landing there without a word.
 				// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() is in the literal
 				await goto(`${resolve('/login')}?reset=1`);
 			} catch {

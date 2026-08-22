@@ -15,7 +15,7 @@
 	}: {
 		hangout: Hangout;
 		currentUserId: string;
-		/** Whether the viewer owns the circle (owners can delete any hangout). */
+		/** Owners may delete any hangout in their circle. */
 		isOwner?: boolean;
 		/** A past one-time hangout — RSVP is moot, so only deletion is offered. */
 		archived?: boolean;
@@ -50,7 +50,7 @@
 	const recurring = $derived(hangout.recurrence.kind === 'weekly');
 	const goingCount = $derived(hangout.rsvps.filter((r) => r.status === 'going').length);
 	const isOrganizer = $derived(hangout.organizer.id === currentUserId);
-	// The organizer or the circle owner may delete a hangout (mirrors the API).
+	// The organizer or the circle owner, mirroring what the API allows.
 	const canDelete = $derived(isOrganizer || isOwner);
 </script>
 
@@ -69,7 +69,6 @@
 	</div>
 
 	{#if archived}
-		<!-- Past one-time hangout: RSVP no longer applies, just note if I went. -->
 		{#if hangout.myRsvp === 'going'}
 			<span class="text-xs text-muted-foreground">Went</span>
 		{/if}

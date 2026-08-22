@@ -1,11 +1,9 @@
 <script lang="ts">
-	// The day-shaping personal fields, lifted out of personal-fields.svelte so
-	// they can live in Life > You (where Pendi can also fill them from chat).
-	// Identity (avatar/name/dob/sex/location/cycle) stays in personal-fields.
+	// The day-shaping personal fields, for Life › You. Identity (avatar, name, dob,
+	// sex, location, cycle) is `personal-fields.svelte` instead.
 	//
-	// `only` scopes what renders: 'rhythm' (the wake/sleep heart of onboarding)
-	// or 'extras' (social battery + bio) — onboarding folds the extras into its
-	// collapsed disclosure; Life settings omit it and keep everything inline.
+	// `only` scopes what renders: 'rhythm' (wake/sleep) or 'extras' (social battery
+	// and bio), which onboarding folds into a collapsed disclosure.
 	import type { SuperForm } from 'sveltekit-superforms';
 	import { computeAge, MIN_AGE, type OnboardingProfile } from '@pendi/types';
 	import { sleepNeedMin } from '@pendi/engine';
@@ -29,15 +27,14 @@
 
 	const hour12 = $derived(prefs.current.clock === '12h');
 
-	// The ring is the ONE rhythm control (its caption shows the exact times); the
-	// typed fields wait behind a small disclosure for anyone who prefers keys —
-	// two always-on controls for the same two values read as a form asking twice.
+	// The ring is the ONE rhythm control; the typed fields wait behind a disclosure,
+	// because two always-on controls for the same two values read as a form asking
+	// twice.
 	let typedOpen = $state(false);
 
-	// The nightly target the ring compares against: the user's own quota when set,
-	// else the age-derived need. Age comes from dob when present (always current),
-	// else the stored age; before either exists (onboarding asks rhythm before
-	// birth date) there is no target and the ring simply reports the night.
+	// The user's own quota when set, else the age-derived need. Before either exists
+	// — onboarding asks rhythm before birth date — there is no target at all and the
+	// ring simply reports the night.
 	const sleepTargetMin = $derived.by(() => {
 		const quota = $formData.quotas?.sleepMin;
 		if (quota) return quota;
@@ -51,13 +48,13 @@
 		}
 		return age >= MIN_AGE ? sleepNeedMin(age) : undefined;
 	});
-	// A wake/sleep validation error must never hide inside the closed disclosure
-	// (its FieldErrors live there) — surface the typed fields when one appears.
+	// The FieldErrors live inside the disclosure, so a validation error would hide
+	// in a closed one.
 	$effect(() => {
 		if (($errors.wake?.length || $errors.sleep?.length) && !typedOpen) typedOpen = true;
 	});
 
-	// Social battery — a modifier, never a box. 'between' stores nothing.
+	// A modifier, never a box: 'between' stores nothing.
 	const personalityValue = $derived($formData.personality ?? 'between');
 	function setPersonality(v: string) {
 		$formData.personality = v === 'introvert' || v === 'extrovert' ? v : undefined;
@@ -67,8 +64,8 @@
 <div class="grid gap-5 sm:grid-cols-2">
 	{#if only !== 'extras'}
 		<div class="grid gap-3 sm:col-span-2">
-			<!-- Dragging writes the SAME superform fields the typed TimeFields bind,
-			     so validation and the debounced autosave see one source of truth. -->
+			<!-- Dragging writes the SAME superform fields the typed TimeFields bind, so
+			     validation and the autosave see one source of truth. -->
 			<SleepScheduleRing
 				sleep={$formData.sleep ?? ''}
 				wake={$formData.wake ?? ''}
@@ -88,11 +85,9 @@
 					<ChevronDown class="size-3.5 transition-transform {typedOpen ? 'rotate-180' : ''}" />
 				</Collapsible.Trigger>
 				<Collapsible.Content>
-					<!-- The same coupled range surface the commitment editor uses: the two
-					     times with the night's length reading back live between them. The
-					     inputs carry the aria names; this label row is visual only. The
-					     overnight hint is off — a night ending the next day is the normal
-					     case here, and the ring's caption already narrates the night. -->
+					<!-- The inputs carry the aria names; this label row is visual only. The
+					     overnight hint is off because a night ending the next day is the
+					     normal case here. -->
 					<div class="space-y-1 pt-3">
 						<div
 							class="flex items-center justify-between text-xs font-medium text-muted-foreground"
@@ -159,13 +154,9 @@
 						></Form.Label
 					>
 					<!-- No `maxlength`: a hard stop is invisible while typing and silently
-					     truncates a paste — and this is the field most likely to receive
-					     one. `OnboardingProfile.bio` owns the bound, and because the
-					     profile saves as one row every surface that writes it already
-					     refuses rather than trims: the Life tab paints this field's error
-					     and names its section ("About you" is in LIFE_SECTION for exactly
-					     this), and both onboarding shells validate before their one save
-					     and come back with a reason. -->
+					     truncates a paste, and this is the field most likely to receive one.
+					     `OnboardingProfile.bio` owns the bound, and every surface that writes
+					     the profile refuses with a reason rather than trimming. -->
 					<Textarea
 						{...props}
 						bind:value={$formData.bio}

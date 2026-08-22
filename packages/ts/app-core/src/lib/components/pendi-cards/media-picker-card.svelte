@@ -1,10 +1,9 @@
 <script lang="ts">
-	// Poster-strip PICKER: media search matches as a swipeable carousel. Each
-	// tile carries its own track_media commit payload — a tap adds exactly that
-	// title (the parent routes it through the same per-card commit endpoint a
-	// preview's Confirm uses). `added` renders the durable settled state, so a
-	// reloaded chat shows what was picked instead of re-offering the tile.
-	// imageUrl is https-guarded at the source (agent cards.ts), same as MediaCard.
+	// Poster-strip PICKER: media search matches as a swipeable carousel. Each tile
+	// carries its own commit payload, which the parent routes through the same
+	// per-card commit endpoint a preview's Confirm uses. `added` is the durable
+	// settled state, so a reloaded chat shows what was picked rather than
+	// re-offering the tile. `imageUrl` is https-guarded at the source.
 	import type { ChatCard } from '@pendi/types';
 	import { Check, Clapperboard, Plus } from '@lucide/svelte';
 
@@ -16,8 +15,8 @@
 		card: Extract<ChatCard, { kind: 'media_picker' }>;
 		/** Tap handler for tile `index` — absent renders the strip read-only. */
 		onPick?: (index: number) => void;
-		/** Only the latest unanswered turn's strip is tappable (same rule as
-		 *  preview cards); Added badges keep rendering either way. */
+		/** Only the latest unanswered turn's strip is tappable; the Added badges keep
+		 *  rendering either way. */
 		live?: boolean;
 	} = $props();
 </script>

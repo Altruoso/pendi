@@ -1,8 +1,7 @@
 <script lang="ts">
 	// The embeddable Pendi AI chat — the Life tab's default surface (goals.svelte
-	// hosts it as the "Pendi" sub-tab). Extracted from the old /social/pendi page;
-	// the page route now redirects here. It fills whatever flex column the host
-	// gives it and owns its own scroll region, so the hosting page never scrolls.
+	// hosts it as the "Pendi" sub-tab). It fills whatever flex column the host gives
+	// it and owns its own scroll region, so the hosting page never scrolls.
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { SvelteSet, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { wheelScrollX } from '$lib/wheel-scroll-x.js';
@@ -52,12 +51,8 @@
 	import MessageEmbedCard from './message-embed.svelte';
 	import { health } from '$lib/health.svelte.js';
 
-	// `active` = this panel is the visible sub-tab. The host keeps the panel
-	// mounted while hidden (streams survive tab switches), so the scroll pin
-	// re-runs when it becomes visible again.
-	// `suggestions` / `emptyHint` let a host (e.g. onboarding chat-fill) reframe the
-	// empty state for its context; both default to the day-to-day Life copy.
-	// `onboarding` tells the server to lead a first-run setup interview.
+	// The host keeps this panel MOUNTED while `active` is false, so a stream survives
+	// a tab switch and the scroll pin re-runs on show.
 	let {
 		active = true,
 		suggestions,
@@ -81,13 +76,12 @@
 	let view = $state<'auth' | 'guest' | 'unavailable' | 'upsell' | 'ready'>('auth');
 	let bubbles = $state<Bubble[]>([]);
 	let draft = $state('');
-	// A warm "you've reached your Pendi AI limit" notice (429), with the reset
-	// time when known. Distinct from the upsell — an entitled user is never upsold.
+	// The 429 notice. Distinct from the upsell — an entitled user is never upsold.
 	let quotaNotice = $state<string | null>(null);
 
-	// A preview card is interactive only while it's the latest, unanswered one:
-	// once the user replies (a user bubble lands after it) the preview is settled,
-	// so a reloaded/older preview renders read-only and can't double-commit.
+	// A preview card is interactive only while it is the latest, unanswered one:
+	// once a user bubble lands after it the preview is settled, so a reloaded or
+	// older preview renders read-only and cannot double-commit.
 	const lastUserIndex = $derived.by(() => {
 		for (let k = bubbles.length - 1; k >= 0; k--) if (bubbles[k].role === 'user') return k;
 		return -1;
@@ -96,17 +90,16 @@
 	let abort: AbortController | null = null;
 	let scroller = $state<HTMLElement | null>(null);
 
-	// Speak-to-dictate: fills the composer; degrades to plain typing where the
-	// Web Speech API is absent or blocked (e.g. most mobile WebViews).
+	// Degrades to plain typing where the Web Speech API is absent or blocked (most
+	// mobile WebViews).
 	let dictation = $state<DictationController | null>(null);
-	let dictationInterim = $state(''); // live partial transcript, shown as a hint
+	let dictationInterim = $state('');
 	let dictationErrorOpen = $state(false);
 	let dictationErrorCode = $state('');
 	const dictating = $derived(dictation?.state === 'listening');
 	const dictateAvailable = $derived(!!dictation && dictation.state !== 'unsupported');
 	const dictationNative = $derived(!!dictation?.native);
 
-	/** Append a finalized phrase to whatever's in the draft (never clobbers it). */
 	function appendDictation(base: string, delta: string): string {
 		const t = delta.trim();
 		if (!t) return base;
@@ -120,8 +113,6 @@
 	}
 	onDestroy(() => dictation?.dispose());
 
-	// The chat is the Life tab's control surface: lead with anchor management,
-	// keep a couple of day-rescue prompts. A host can override these (onboarding).
 	const DEFAULT_SUGGESTIONS = [
 		'Add a gym commitment Mon and Wed, 7 to 8am',
 		'Track a show I want to watch',
@@ -134,11 +125,6 @@
 		emptyHint ?? "Your life, one conversation away. Say it like you'd tell a friend."
 	);
 
-	// ── Suggestion rail ──────────────────────────────────────────────────────
-	// Discovery shouldn't end after the first message: once a conversation is
-	// going, a slim dismissible rail keeps a few doors visible above the
-	// composer. While a preview awaits a decision it swaps to tweak-shaped
-	// prompts. Dismissal is per-session — the rail returns next visit.
 	const ONGOING_SUGGESTIONS = [
 		'What does the rest of my day look like?',
 		'Find me a calm 20 minutes',
@@ -163,15 +149,13 @@
 	const render = (text: string) =>
 		DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
 
-	// The page host — only matters for Twitch/Kick's `parent=` requirement; the
-	// common video providers ignore it, so the SSR fallback is harmless.
+	// Only matters for Twitch/Kick's `parent=` requirement; the common video
+	// providers ignore it, so the SSR fallback is harmless.
 	const embedHost = typeof location !== 'undefined' ? location.hostname : 'localhost';
 
-	// ── Scroll anchoring ─────────────────────────────────────────────────────
-	// A stream appends several times a second; yanking the view down each time
-	// makes re-reading impossible. Auto-follow only while the reader is pinned
-	// near the bottom; when they scroll up, new content raises a quiet
-	// "New reply" pill instead of stealing their place.
+	// A stream appends several times a second, so the view auto-follows only while
+	// the reader is pinned near the bottom; once they scroll up, new content raises
+	// a quiet pill instead of stealing their place.
 	let pinned = $state(true);
 	let unseen = $state(false);
 	let lastScrollTop = 0;
@@ -182,9 +166,8 @@
 		return el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
 	}
 
-	// Only an UPWARD move unpins: a smooth auto-scroll can lag a fast stream
-	// past the threshold, and content growth alone must never count as the
-	// reader leaving the bottom.
+	// Only an UPWARD move unpins: a smooth auto-scroll can lag a fast stream past
+	// the threshold, and content growth alone is not the reader leaving the bottom.
 	function onScrollerScroll() {
 		const el = scroller;
 		if (!el) return;
@@ -198,17 +181,16 @@
 		}
 	}
 
-	/** Focusing the composer re-pins: scroll now, and once more after the
-	 *  keyboard inset settles (its animation shrinks the scroller AFTER the
-	 *  focus event, which would otherwise leave the newest message hidden). */
+	/** Scroll now, and again after the keyboard inset settles: its animation shrinks
+	 *  the scroller AFTER the focus event, which would otherwise leave the newest
+	 *  message hidden. */
 	function onComposerFocus() {
 		void scrollDown({ force: true });
 		setTimeout(() => void scrollDown({ force: true }), 350);
 	}
 
-	/** Follow the newest message. `force` re-pins first (a user action asked
-	 *  for the bottom); `arrived` marks genuinely new content, which surfaces
-	 *  the pill while the reader is scrolled up re-reading. */
+	/** `force` re-pins first — a user action asked for the bottom; `arrived` marks
+	 *  genuinely new content, which surfaces the pill to a reader who scrolled up. */
 	async function scrollDown(opts: { force?: boolean; arrived?: boolean } = {}) {
 		if (opts.force) {
 			pinned = true;
@@ -221,22 +203,21 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
-	// The keyless, CORS-open provider slice (AniList / TVmaze / Open Library),
-	// built once on first delegated lookup. TMDB/IGDB secrets never reach here.
+	// The keyless, CORS-open provider slice. TMDB/IGDB secrets never reach here.
 	let lookupProviders: ReturnType<typeof keylessLineup> | null = null;
 
-	/** Answer a mid-turn `lookup` stream event: the server delegated a keyless
-	 *  media search to THIS browser (our IP, our rate-limit bucket). On any
-	 *  failure post an empty answer so the turn falls back server-side at once
-	 *  instead of waiting out the broker timeout. */
+	/** Answer a mid-turn `lookup` event: the server delegated a keyless media search
+	 *  to THIS browser (our IP, our rate-limit bucket). On any failure post an EMPTY
+	 *  answer, so the turn falls back server-side at once instead of waiting out the
+	 *  broker timeout. */
 	async function answerLookup(ev: Extract<ChatStreamEvent, { type: 'lookup' }>) {
 		try {
 			lookupProviders ??= keylessLineup();
 			const res = await searchMedia(lookupProviders, ev.query, ev.kind);
 			await api.postChatLookup({
 				id: ev.id,
-				// Shared sanitizer: the server REJECTS out-of-bounds rows outright,
-				// so honest results must arrive pre-shaped to the strict schema.
+				// The server REJECTS out-of-bounds rows outright, so honest results have
+				// to arrive pre-shaped.
 				results: toChatLookupResults(res.results),
 				providers: res.providers.slice(0, 8)
 			});
@@ -245,8 +226,8 @@
 		}
 	}
 
-	/** Warm "limit reached" copy for a 429. The budget is a rolling window, so it
-	 *  frees up gradually (no single reset moment) — the copy says so honestly. */
+	/** The budget is a rolling window with no single reset moment, so the copy
+	 *  promises a gradual return rather than a time. */
 	function limitMessage(err: PendiAiError): string {
 		return err.usage
 			? "You've reached your Pendi AI limit for now. It frees up gradually over the next few days as your recent use rolls off."
@@ -270,8 +251,8 @@
 		const patch = (fn: (b: Bubble) => Bubble) => {
 			bubbles = bubbles.map((b, i) => (i === bubbles.length - 1 ? fn(b) : b));
 		};
-		// Anchors this turn touched — bumped ONCE when the stream settles, so a
-		// multi-tool turn triggers a single refetch per manual list, not N.
+		// Bumped ONCE when the stream settles, so a multi-tool turn triggers a single
+		// refetch per manual list, not N.
 		const touched = new SvelteSet<LifeSignalKind>();
 		try {
 			for await (const ev of api.chatStream(
@@ -294,21 +275,20 @@
 							{ name: ev.name, summary: ev.summary, ...(ev.card ? { card: ev.card } : {}) }
 						]
 					}));
-					// Refresh the touched anchor's manual list. Prefer the tool-name
-					// map (exhaustive, authoritative) and also honor a card's anchor,
-					// so a live refresh never hinges on card emission.
+					// The tool-name map is exhaustive and a card's own anchor is honoured
+					// too, so a live refresh never hinges on card emission.
 					const byName = TOOL_ANCHOR_FALLBACK[ev.name];
 					if (byName) touched.add(byName);
-					// A picker card is search RESULTS — nothing was written yet, so no
-					// list refresh (its taps bump the media signal individually).
+					// A picker card is search RESULTS — nothing was written yet, so no list
+					// refresh (its taps bump the media signal individually).
 					if (ev.card && ev.card.kind !== 'media_picker')
 						touched.add(ev.card.kind === 'media' ? 'media' : ev.card.anchor);
 					void scrollDown({ arrived: true });
 				} else if (ev.type === 'lookup') {
 					void answerLookup(ev);
 				} else if (ev.type === 'plan_updated') {
-					// During first-run setup there's no Today to view yet, so skip the
-					// "view Today" link + toast (tapping it would just bounce off the gate).
+					// During first-run setup there is no Today to view yet, so the link and
+					// toast are skipped — tapping either would bounce off the gate.
 					if (!onboarding) {
 						patch((b) => ({ ...b, planUpdated: true }));
 						bumpPlanSignal();
@@ -321,13 +301,11 @@
 		} catch (err) {
 			if (err instanceof PendiAiError) {
 				if (err.isEntitlement) {
-					// Entitlement lapsed (e.g. a trial ended mid-session) — swap the
-					// whole surface to the warm upsell rather than an error bubble.
+					// Lapsed mid-session: the whole surface becomes the upsell, not a bubble.
 					void subscription.hydrate();
 					view = 'upsell';
 				} else {
-					// Over the token budget / burst cap — an entitled user is NEVER
-					// upsold; show a warm resets-soon notice inline.
+					// Over the token budget: an entitled user is NEVER upsold.
 					quotaNotice = limitMessage(err);
 					patch((b) => ({ ...b, text: b.text || quotaNotice! }));
 				}
@@ -347,13 +325,10 @@
 		abort?.abort();
 	}
 
-	// A previewed change committed or dismissed via its OWN card buttons, keyed
-	// "<bubble>:<tool>" so settling one card never touches its siblings — the
-	// whole point of the fix: a turn's other pending previews stay confirmable.
+	// Keyed "<bubble>:<tool>" so settling one card never touches its siblings: a
+	// turn's other pending previews stay confirmable.
 	let answeredCards = $state<Set<string>>(new Set());
 
-	/** The live, still-pending preview cards in bubble `i` (committable ones only),
-	 *  as their tool indices — drives per-turn "Confirm all". */
 	function livePreviewIndices(i: number): number[] {
 		const b = bubbles[i];
 		if (!b || i <= lastUserIndex) return [];
@@ -370,11 +345,9 @@
 		return out;
 	}
 
-	/** Commit ONE preview card: re-run just its tool with the write flag forced on,
-	 *  through the commit endpoint — never a chat "yes", which re-commits EVERY
-	 *  pending preview in the turn (the "one confirm added four entries" bug). Swaps
-	 *  the card for its committed "done" form. Returns what to refresh so the caller
-	 *  (single or batch) can bump signals + toast ONCE. Null if not committable. */
+	/** Through the commit endpoint and never a chat "yes", which re-commits EVERY
+	 *  pending preview in the turn. Returns what to refresh, so the caller bumps
+	 *  signals and toasts ONCE. */
 	async function commitCardCore(
 		i: number,
 		ti: number
@@ -410,7 +383,6 @@
 		}
 	}
 
-	/** Bump the plan/Life signals for a batch of committed results, toasting once. */
 	function reflectCommits(
 		results: ({ planUpdated: boolean; kinds: LifeSignalKind[] } | { error: true } | null)[]
 	) {
@@ -427,11 +399,9 @@
 		if (results.some((r) => r && 'error' in r)) toast.error("Some couldn't be added. Try again.");
 	}
 
-	/** Confirm ONE preview via its card button. */
 	async function confirmCard(i: number, ti: number) {
 		const card = bubbles[i]?.tools[ti]?.card;
-		// Legacy preview (persisted before commit payloads existed) — fall back to
-		// the old conversational confirm.
+		// A card persisted without a commit payload can only be confirmed by talking.
 		if (card?.kind === 'preview' && !card.commit) {
 			void send('Yes, go ahead.');
 			return;
@@ -439,26 +409,22 @@
 		reflectCommits([await commitCardCore(i, ti)]);
 	}
 
-	/** Confirm EVERY pending preview in a turn, one at a time (sequential so each
-	 *  tool reads the profile after the previous write — no read-modify-write race),
-	 *  then refresh once. This is the "yes to all" the user explicitly asks for. */
+	/** Confirm every pending preview in a turn. SEQUENTIAL, so each tool reads the
+	 *  profile after the previous write — no read-modify-write race. */
 	async function confirmAll(i: number) {
 		const results = [];
 		for (const ti of livePreviewIndices(i)) results.push(await commitCardCore(i, ti));
 		reflectCommits(results);
 	}
 
-	/** Dismiss ONE preview DURABLY: a preview never wrote anything, so there's
-	 *  nothing to undo — but flag the stored card so a reopened or reloaded chat
-	 *  shows it settled ("not done") instead of re-offering the buttons (the
-	 *  mirror of a committed card's swap). Legacy cards (no commit) can't be
-	 *  flagged server-side, so they stay a client-only hide. */
+	/** DURABLY: nothing was written, so there is nothing to undo, but the stored card
+	 *  is flagged so a reopened chat shows it settled rather than re-offering the
+	 *  buttons. A card with no commit payload stays a client-only hide. */
 	function dismissCardCore(i: number, ti: number) {
 		const card = bubbles[i]?.tools[ti]?.card;
 		if (!card || card.kind !== 'preview') return;
 		answeredCards = new SvelteSet(answeredCards).add(`${i}:${ti}`); // optimistic hide
-		// Mark the card dismissed in place so it reads "Dismissed" at once and
-		// survives a re-mount even before the server round-trip lands.
+		// In place too, so it survives a re-mount before the round-trip lands.
 		bubbles = bubbles.map((b, bi) =>
 			bi !== i
 				? b
@@ -474,15 +440,13 @@
 		if (card.commit) void api.dismissToolCard(card.commit).catch(() => {});
 	}
 
-	/** Dismiss ONE preview via its card button. */
 	function cancelCard(i: number, ti: number) {
 		dismissCardCore(i, ti);
 	}
 
-	/** Add ONE picker tile: mark it Added optimistically (which also blocks a
-	 *  double-tap), then commit through the same per-card endpoint a preview's
-	 *  Confirm uses — track_media is idempotent server-side, and the server
-	 *  marks the stored tile so a reload keeps the badge. Revert on failure. */
+	/** Marked Added optimistically, which also blocks a double-tap. `track_media` is
+	 *  idempotent server-side and marks the stored tile, so a reload keeps the
+	 *  badge. */
 	async function pickMediaItem(i: number, ti: number, ii: number) {
 		const card = bubbles[i]?.tools[ti]?.card;
 		if (!card || card.kind !== 'media_picker') return;
@@ -520,7 +484,6 @@
 		}
 	}
 
-	/** Dismiss every pending preview in a turn at once. */
 	function dismissAll(i: number) {
 		for (const ti of livePreviewIndices(i)) dismissCardCore(i, ti);
 	}
@@ -534,11 +497,9 @@
 		}
 	}
 
-	// Deep links pre-fill the composer (?draft=… from Today / exam prep / finish
-	// push). Reactive, not onMount: those affordances now navigate same-route
-	// (they live on the Life page this chat is embedded in), long after mount.
-	// Never auto-send: the user reads, edits, and decides. Only the draft param
-	// is consumed — ?tab= and friends survive.
+	// Reactive rather than onMount, because the affordances that link here live on
+	// the Life page this chat is embedded in and navigate same-route, long after
+	// mount. Never auto-sent, and only `draft` is consumed — ?tab= survives.
 	$effect(() => {
 		const prefill = page.url.searchParams.get('draft');
 		if (!prefill) return;
@@ -554,8 +515,7 @@
 		});
 	});
 
-	// The panel can mount hidden (deep link to a sibling sub-tab), where the
-	// scroller is unmeasurable — re-pin to the newest message when it shows.
+	// The panel can mount hidden, where the scroller is unmeasurable.
 	$effect(() => {
 		if (!active || view !== 'ready') return;
 		pinned = true;
@@ -563,17 +523,13 @@
 		void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'auto' }));
 	});
 
-	// Entitlement can arrive WHILE the upsell is showing — a store purchase, an
-	// access-code redeem, or a `subscription.changed` SSE re-hydrate all flip
-	// `aiEntitled` true. Re-resolve the view in place so the chat replaces the
-	// paywall without a page remount. loadChat sets view='ready', so the guard
-	// stops this re-firing once resolved.
+	// Entitlement can arrive WHILE the upsell is showing, so the view re-resolves in
+	// place and the chat replaces the paywall without a remount.
 	$effect(() => {
 		if (subscription.aiEntitled && view === 'upsell') void loadChat();
 	});
 
 	onMount(async () => {
-		// Pick the dictation backend (native STT bridge → Web Speech → none).
 		dictation = createDictation(
 			(delta) => {
 				draft = appendDictation(draft, delta);
@@ -586,27 +542,24 @@
 			}
 		);
 		await auth.restore();
-		// On-device chat runs in-process against the user's BYOK key — never a
-		// signed-in account. Let a local profile through to the capability check,
-		// which surfaces the "add your Anthropic key" branch when no key is set.
+		// On-device chat runs against the user's own key and never an account, so a
+		// local profile goes through to the capability check.
 		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}
-		// Know the entitlement before deciding WHY the chat might be off, so an
-		// unentitled hosted user gets the warm upsell (not the key-missing copy).
+		// The entitlement has to be known before deciding WHY the chat might be off,
+		// or an unentitled hosted user meets the key-missing copy.
 		await subscription.hydrate();
 		await loadChat();
 	});
 
-	// Resolve capabilities + history into a view. Reused after an access-code
-	// redeem in the upsell so the chat re-enters without a full page reload.
 	async function loadChat() {
 		try {
 			const caps = await api.getChatCapabilities();
 			if (!caps.available) {
-				// A hosted user who simply isn't AI-entitled → warm upsell. A missing
-				// server key (or self-hosted / on-device with no BYOK key) → teach copy.
+				// A hosted user who simply isn't AI-entitled gets the warm upsell; a
+				// missing key (server-side or BYOK) gets the teach copy.
 				view =
 					!subscription.aiEntitled && runtime.mode() !== 'on-device' ? 'upsell' : 'unavailable';
 				return;
@@ -640,11 +593,9 @@
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'upsell'}
-		<!-- The upsell grew taller than a phone's chat column (glimpse + trial
-		     timeline), so this branch SCROLLS: min-h-0 + overflow-y-auto with an
-		     inner my-auto (a justify-center parent would clip the top and bottom
-		     unscrollably), padded past the floating nav pill so the CTA and the
-		     microcopy under it are always reachable. -->
+		<!-- The upsell is taller than a phone's chat column, so this branch SCROLLS:
+		     the inner `my-auto` centres it because a `justify-center` parent would
+		     clip the top and bottom unscrollably. -->
 		<div
 			class="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 [padding-bottom:calc(var(--sysnav-inset-bottom,0px)+0.75rem)]"
 		>
@@ -678,9 +629,6 @@
 				</Button>
 			</div>
 		{/if}
-		<!-- The pill anchors to this wrapper, so it always floats just above
-		     whatever sits below (rail, quota notice, composer) — including the
-		     keyboard, whose inset grows the composer's padding. -->
 		<div class="relative min-h-0 flex-1">
 			<div
 				bind:this={scroller}
@@ -736,9 +684,9 @@
 										<!-- eslint-disable-next-line svelte/no-at-html-tags — model output sanitized via DOMPurify -->
 										{@html render(b.text)}
 									</div>
-									<!-- A YouTube/video link Pendi mentions unfurls into a real player.
-									     The iframe src is an allowlist-computed embed URL (never the raw
-									     model text), so this is safe even though the prose came from the LLM. -->
+									<!-- The iframe src is an allowlist-computed embed URL and never the
+									     raw model text, so this is safe even though the prose came from
+									     the LLM. -->
 									{#each embeds as e (e.embedUrl)}
 										<div class="max-w-sm">
 											<MessageEmbedCard embed={e} />
@@ -763,8 +711,6 @@
 									/>
 								{/each}
 								{#if pendingPreviews.length >= 2}
-									<!-- Only when a turn left several previews pending: confirm/dismiss the
-									     whole batch in one tap (each still commits as its own form). -->
 									<div class="flex flex-wrap items-center gap-2 pt-0.5">
 										<Button
 											size="sm"
@@ -834,8 +780,6 @@
 		</div>
 
 		{#if bubbles.length && !streaming && !railDismissed}
-			<!-- The rail scrolls sideways in one snap row; the x tucks it away for
-			     the session. Hidden while a reply streams so it never competes. -->
 			<div class="flex items-center gap-1 pt-1.5">
 				<div
 					use:wheelScrollX
@@ -883,9 +827,6 @@
 				>
 			</p>
 		{/if}
-		<!-- The composer clears whichever bottom chrome is tallest: the keyboard,
-		     the floating nav pill (--sysnav-inset-bottom is set only where the
-		     pill shows), or the OS bar + a breath of padding. -->
 		<form
 			class="flex items-end gap-2 border-t pt-3"
 			style="padding-bottom: max(var(--kb-inset-bottom, 0px), var(--sysnav-inset-bottom, 0px), calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom)) + 0.5rem))"

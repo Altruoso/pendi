@@ -11,24 +11,21 @@
 	} from '$lib/manage-routing.js';
 	import { manageStoreSubscriptions } from '$lib/store-purchase.js';
 
-	// The single-biller block state a purchase surface renders INSTEAD of its
-	// buy CTA while a billing method still owns the subscription (it may even be
-	// granting nothing right now — a withheld repeat-identity trial still
-	// bills). Exactly ONE compliant manage affordance per client × platform —
-	// the manage-routing.ts matrix — so a store client never sees an external
-	// billing URL. Purely derived from the reactive DTO: the buy CTA returns on
-	// its own once a refreshed view shows the old method fully ended.
+	// What a purchase surface renders INSTEAD of its buy CTA while a billing method
+	// still owns the subscription — including one granting nothing right now, since a
+	// withheld repeat-identity trial still bills. The affordance comes from
+	// `manage-routing.ts`, so a store client never sees an external billing URL.
+	// Purely derived from the DTO: the buy CTA returns on its own once a refreshed
+	// view shows the old method fully ended.
 	let { client }: { client: ManageClientKind } = $props();
 
 	const affordance = $derived(manageAffordance(client, subscription.manageOn));
 	let busy = $state(false);
 
-	// Switch-aware copy: two billing methods can never run at once, so to move
-	// (e.g. web → this store) the current one must be cancelled first, and a new
-	// subscription can only start once it fully ends. This surface renders ONLY
-	// while the user is NOT currently entitled (a withheld repeat trial, or a sub
-	// that bills but grants nothing right now), so the copy makes a BILLING
-	// statement — never a false "you still have access" promise.
+	// Two billing methods can never run at once, so moving between them means
+	// cancelling the current one and waiting for it to fully end. This surface
+	// renders only while the user is NOT entitled, so the copy makes a BILLING
+	// statement and never a false "you still have access" promise.
 	const explainer = $derived.by(() => {
 		const a = affordance;
 		if (a.kind === 'portal')

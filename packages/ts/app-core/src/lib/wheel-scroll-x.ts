@@ -1,10 +1,9 @@
 /**
- * Let a horizontal rail scroll with a plain vertical mouse wheel: desktops
- * with a wheel (no trackpad) have no other way into an `overflow-x-auto`
- * strip whose scrollbar is hidden. Vertical delta becomes horizontal travel;
- * the event is consumed ONLY when the rail can actually move that way, so at
- * either end the page scrolls normally. Real horizontal gestures (trackpads,
- * tilt wheels) are left alone.
+ * Let a horizontal rail scroll with a plain vertical mouse wheel: a desktop with
+ * a wheel and no trackpad has no other way into an `overflow-x-auto` strip whose
+ * scrollbar is hidden. The event is consumed ONLY when the rail can actually move
+ * that way, so at either end the page scrolls normally, and real horizontal
+ * gestures are left alone.
  */
 export function wheelScrollX(node: HTMLElement) {
 	const onWheel = (e: WheelEvent) => {

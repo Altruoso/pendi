@@ -1,13 +1,10 @@
 <script lang="ts" module>
-	// The posts pane's scroll position, kept across navigations. SvelteKit's
-	// history restore only covers window scroll, and on wide layouts the pane,
-	// not the window, is the reader's scroller — without this, opening an
-	// article's original link and coming back would snap the list to the top.
-	// Module scope on purpose: it survives the component, not the app session.
+	// SvelteKit's history restore only covers window scroll, and on wide layouts
+	// the pane is the reader's scroller. Module scope on purpose: it survives the
+	// component, not the app session.
 	let savedPaneScroll = 0;
-	// The identity that saved it (user id, or 'local' for on-device) — checked
-	// before restoring, so one account's offset never leaks into another
-	// account's first visit after an in-tab logout/login switch.
+	// The identity that saved it ('local' for on-device), so one account's offset
+	// never restores into another's after an in-tab account switch.
 	let savedPaneScrollOwner: string | null = null;
 </script>
 
@@ -66,39 +63,28 @@
 
 	let view = $state<'auth' | 'guest' | 'ready'>('auth');
 
-	// On the wide sidebar layout (desktop/tablet dashboard + wide viewport) the
-	// content area is full-bleed, so let the two-pane reader use it instead of
-	// staying capped in a centered column. Mirrors the Today board's `boardWide`.
-	// 48rem, not 768px: Tailwind's md: breakpoint is rem-based (it tracks the
-	// browser's font size), and this query gates functional behavior — the
-	// infinite-scroll observer root below — that must flip in lockstep with the
-	// md: classes that make the pane scroll. A px query would open a window
-	// under a raised default font size where the two disagree.
+	// 48rem, not 768px: Tailwind's md: breakpoint is rem-based, and this query
+	// gates behavior — the infinite-scroll observer root below — that must flip
+	// in lockstep with the md: classes. A px query would open a window under a
+	// raised default font size where the two disagree.
 	const wideVp = new MediaQuery('(min-width: 48rem)');
 	const boardWide = $derived(
 		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
 	);
 
-	// Wide (md+, where the sidebar column shows) two-pane mode fits the viewport:
-	// the page itself stops scrolling and each pane scrolls on its own, so the
-	// feed sidebar stays put while the posts list moves. Only when the pane
-	// layout actually renders — the guest/empty states keep normal page flow,
-	// and narrow layouts keep the single-column page scroll unchanged.
+	// Viewport-fit two-pane mode, and only where the panes actually render: the
+	// guest and empty states keep normal page flow.
 	const paneFit = $derived(view === 'ready' && reader.subs.length > 0);
 
-	// ── Articles state ─────────────────────────────────────────────────────────
-	// Subscriptions/folders/read marks live in the local reader store; the API
-	// only proxies the actual feed fetches. Items are session state.
 	let itemsByFeed = $state<Record<string, FeedItem[]>>({});
 	let refreshing = $state(false);
-	// ── Infinite scroll (keyset pagination over publishedAt) ─────────────────────
 	const PAGE_SIZE = 50;
 	let loadingMore = $state(false);
 	let hasMore = $state(true);
 	let cursor: { publishedAt: string; guid: string } | undefined; // oldest item loaded
-	let seen = new SvelteSet<string>(); // feedId\0guid — guards against any overlap
-	// Feeds the server is currently failing to poll (carried on the feed record),
-	// not "feeds with no loaded items" — paging means absence is normal now.
+	let seen = new SvelteSet<string>(); // feedId\0guid
+	// Feeds the server is failing to poll, not feeds with no loaded items —
+	// under paging, absence is normal.
 	const failedFeeds = $derived(reader.subs.filter((s) => s.lastError).map((s) => s.url));
 	let recommendations = $state<FeedRecommendation[]>([]);
 	let unreadOnly = $state(false);
@@ -106,7 +92,7 @@
 		{ kind: 'all' } | { kind: 'folder'; id: string } | { kind: 'feed'; url: string }
 	>({ kind: 'all' });
 	let openFolders = $state<Record<string, boolean>>({});
-	let sidebarOpen = $state(false); // mobile sheet
+	let sidebarOpen = $state(false);
 	let reading = $state<FeedItem | null>(null);
 
 	let addOpen = $state(false);
@@ -116,18 +102,9 @@
 		editingId: null
 	});
 
-	// ── The two web forms ──────────────────────────────────────────────────────
-	// superform is the WEB-side harness and nothing more: it puts the refusal
-	// under the field the person is typing in, instead of the browser's own
-	// bubble that `required` / `type="url"` used to raise (which no other
-	// authoring surface in Pendi shows). The RULES live in `subscribe` and
-	// `saveFolder` below, because the iOS sheet submits its rows straight into
-	// those with no DOM form in the path at all.
-	//
-	// Both surfaces validate through `reader-form.ts`, which is what makes the
-	// SENTENCE shared as well as the rule: a web user typing "example" gets the
-	// same written answer under the field that an iOS user gets in a toast,
-	// rather than zod's "Invalid URL" on one side and Pendi's words on the other.
+	// The WEB-side harness only: it puts the refusal under the field the person is
+	// typing in. The rules live in `subscribe` / `saveFolder`, which the iOS sheet
+	// submits into with no DOM form in the path.
 	const addForm = superForm(defaults({ url: '' }, zod4(SubscribeForm)), {
 		SPA: true,
 		resetForm: false,
@@ -149,8 +126,6 @@
 		}
 	});
 	const { form: folderData, enhance: folderEnhance, reset: folderReset } = folderForm;
-
-	// ── Derived reader views ───────────────────────────────────────────────────
 
 	const topLevelSubs = $derived(reader.subs.filter((s) => !s.folderId));
 	const subsOfFolder = (folderId: string) => reader.subs.filter((s) => s.folderId === folderId);
@@ -188,8 +163,7 @@
 		return groups;
 	});
 
-	// Unread counts over the loaded items (cheap: they're already in memory) —
-	// they light the scope chips so a glance says where the new posts are.
+	// Over the LOADED items only — never the feed's true unread total.
 	const unreadByUrl = $derived.by(() => {
 		const counts: Record<string, number> = {};
 		for (const [url, items] of Object.entries(itemsByFeed)) {
@@ -200,17 +174,9 @@
 		return counts;
 	});
 	const unreadOf = (urls: string[]) => urls.reduce((n, u) => n + (unreadByUrl[u] ?? 0), 0);
-	// The chip row earns its space only when there is a scope to switch to.
 	const hasScopeChips = $derived(reader.folders.length > 0 || reader.subs.length > 1);
 
-	// ── Fetching ───────────────────────────────────────────────────────────────
-
-	/**
-	 * Items live server-side; we page newest-first over `publishedAt`. `reset`
-	 * starts a fresh stream (first open, refresh, new subscription); otherwise we
-	 * append the next page. Pages merge into `itemsByFeed`, so every existing
-	 * scope/day-group/unread-count derivation keeps working unchanged.
-	 */
+	/** Pages newest-first over `publishedAt`; `reset` starts a fresh stream. */
 	async function loadItems(reset = false) {
 		if (loadingMore) return;
 		if (!reset && !hasMore) return;
@@ -226,8 +192,8 @@
 			try {
 				items = await api.getFeedItems({ limit: PAGE_SIZE, before });
 			} catch {
-				// Transient fetch failure — don't treat it as the end of the
-				// timeline; leave hasMore so the next scroll/observer hit retries.
+				// Transient failure, not the end of the timeline: leave `hasMore` so
+				// the next observer hit retries.
 				return;
 			}
 			if (reset) {
@@ -248,8 +214,8 @@
 				(next[url] ??= []).push(item);
 			}
 			itemsByFeed = next;
-			// Advance the keyset cursor to the oldest item this page; stop when the
-			// page is short or its tail item is undated (can't keyset past nulls).
+			// Stop at a short page, or at an undated tail: there is no keying past
+			// a null.
 			const last = items.at(-1);
 			if (items.length < PAGE_SIZE || !last?.publishedAt) hasMore = false;
 			else cursor = { publishedAt: last.publishedAt, guid: last.guid };
@@ -258,20 +224,12 @@
 		}
 	}
 
-	// The posts pane element — the scroll container on md+ (viewport-fit panes),
-	// handed to the sentinel observer as its root so the preload margin tracks
-	// whichever container actually scrolls the list.
+	// The scroll container on md+, and the sentinel observer's root.
 	let listPane = $state<HTMLElement | null>(null);
 
-	// One-shot restore of the pane's position: wait for the first page of items
-	// to render so the pane has the height to scroll back to, then hand control
-	// to the user. Only for the identity that saved it — a stale offset from a
-	// different account in the same SPA session is discarded, so a fresh login's
-	// first visit starts at the top. The check runs here, not at init, because
-	// auth.restore() hasn't settled yet when the component initializes; items
-	// render only after it has (and the pane only renders signed-in or local,
-	// so 'local' is on-device mode, never a hosted guest). On the narrow
-	// layout the section doesn't scroll, so this is a no-op.
+	// One-shot restore, once the first page has rendered and the pane has the
+	// height to scroll back to. The owner check runs here rather than at init
+	// because `auth.restore()` has not settled when the component initializes.
 	const paneOwner = () => auth.user?.id ?? 'local';
 	let paneRestorePending = true;
 	$effect(() => {
@@ -293,9 +251,8 @@
 		return () => el.removeEventListener('scroll', onScroll);
 	});
 
-	/** Sentinel action: load the next page as the bottom of the list nears.
-	 *  `rootEl` is the scroll container to observe against — the posts pane on
-	 *  wide layouts, or null (the viewport) where the page itself scrolls. */
+	/** Sentinel action. `rootEl` is the scroll container to observe against —
+	 *  null means the viewport. */
 	function infiniteScroll(node: HTMLElement, rootEl: HTMLElement | null) {
 		let io: IntersectionObserver | undefined;
 		const observe = (root: HTMLElement | null) => {
@@ -319,7 +276,7 @@
 		if (!reader.subs.length || refreshing) return;
 		refreshing = true;
 		try {
-			await api.refreshFeeds(); // server polls this account's feeds
+			await api.refreshFeeds();
 		} catch {
 			/* a failed poll still leaves the stored items below */
 		}
@@ -332,20 +289,11 @@
 		recommendations = await api.getFeedRecommendations().catch(() => []);
 	}
 
-	// ── Subscriptions / folders ────────────────────────────────────────────────
-
 	/**
-	 * The one place a subscription is checked.
-	 *
-	 * It has to be HERE rather than on the web `<form>` below, because the iOS
-	 * native sheet submits its rows through `onAddSubmit` with no DOM form
-	 * anywhere in the path — validation living in the markup would be validation
-	 * iOS never runs. The superform below is the web-side harness on top of this,
-	 * so a person typing gets the message under the field; this is what every
-	 * caller shares, the recommendation rows included.
-	 *
-	 * The wording comes from the same place the form's does, so the two surfaces
-	 * cannot answer one mistake two different ways.
+	 * The one place a subscription is checked — HERE rather than on the web
+	 * `<form>` below, because the iOS native sheet submits its rows through
+	 * `onAddSubmit` with no DOM form anywhere in the path, so validation living
+	 * in the markup is validation iOS never runs.
 	 */
 	async function subscribe(url: string, folderId?: string) {
 		const checked = subscribeRequestOf({ url, folderId });
@@ -365,10 +313,6 @@
 			$addData.url = '';
 			addOpen = false;
 		} catch (err) {
-			// `errorMessage` is what digs the server's own sentence out of a
-			// `PendiApiError` — "…doesn't look like a working RSS/Atom feed" — and
-			// refuses the machine text that used to arrive here through a
-			// hand-rolled prefix-stripping regex.
 			toast.error(errorMessage(err, "Couldn't subscribe to that feed."));
 		} finally {
 			adding = false;
@@ -383,17 +327,13 @@
 		toast.success(`Unsubscribed from ${title}.`);
 	}
 
-	/** Open the folder sheet for a new folder, or for renaming an existing one.
-	 *  The name is seeded into the form, which is what both the web input and the
-	 *  native rows read. */
 	function openFolderDialog(folder?: { id: string; name: string }) {
 		folderReset({ data: { name: folder?.name ?? '' } });
 		folderDialog = { open: true, editingId: folder?.id ?? null };
 	}
 
-	/** The one place a folder name is checked — shared with the native rows for
-	 *  the same reason {@link subscribe} is. A create and a rename send the same
-	 *  single field, so they share the shape too. */
+	/** The one place a folder name is checked — for the reason {@link subscribe}
+	 *  is. */
 	async function saveFolder(name: string) {
 		const checked = folderRequestOf({ name });
 		if (!checked.ok) {
@@ -419,11 +359,6 @@
 		reader.removeFolder(id);
 	}
 
-	// ── Native form rows (iOS) — fields live natively until submit ───────────
-	// These submit STRAIGHT into the shared functions above, with no `<form>` and
-	// no superform in the path. That is exactly why the schemas are applied there
-	// and not here: an empty or malformed value used to `return` at this boundary
-	// and leave the sheet sitting open with nothing said.
 	const addRows = $derived.by<NativeSheetRow[]>(() => {
 		const rows: NativeSheetRow[] = [
 			{ id: 'header', header: true, label: 'Add a feed', detail: 'Paste any RSS/Atom URL.' },
@@ -472,8 +407,6 @@
 	function onFolderSubmit(_id: string, values: Record<string, string>) {
 		void saveFolder(values.name ?? '');
 	}
-
-	// ── Drag-and-drop (same shape as syren's channel/category organizer) ──────
 
 	let dragType = $state<'feed' | 'folder' | null>(null);
 	let draggedId = $state<string | null>(null); // feed url or folder id
@@ -564,7 +497,6 @@
 		const dragged = reader.subs.find((s) => s.url === draggedId);
 		if (!dragged) return;
 
-		// Dropped onto a folder header (or the top-level zone): append to that group.
 		if (dropTargetKind === 'folder-header' || dropTargetId === '__top__') {
 			const folderId = dropTargetId === '__top__' ? undefined : dropTargetId!;
 			const group = (folderId ? subsOfFolder(folderId) : topLevelSubs).filter(
@@ -575,7 +507,6 @@
 			return;
 		}
 
-		// Dropped onto a feed row: insert above/below within that row's group.
 		const target = reader.subs.find((s) => s.url === dropTargetId);
 		if (!target) return;
 		const folderId = target.folderId;
@@ -607,8 +538,6 @@
 		dropTargetKind = null;
 	}
 
-	// ── Reading ────────────────────────────────────────────────────────────────
-
 	function openItem(item: FeedItem) {
 		reading = item;
 		reader.markRead(item.feedId, [item.guid]);
@@ -625,8 +554,6 @@
 		scope = next;
 		sidebarOpen = false;
 	}
-
-	// ── Helpers ────────────────────────────────────────────────────────────────
 
 	const stripHtml = (html: string): string => {
 		const div = document.createElement('div');
@@ -645,14 +572,12 @@
 			return;
 		}
 		await auth.restore();
-		// Exempt on-device (no session, but the reader runs fully locally) — the
-		// same treatment today.svelte gives; hosted signed-out still sees "guest".
 		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
 		}
-		// The Reader surfaces unfiltered external content — 18+ only. Under-18
-		// accounts are redirected (the API also 403s these requests).
+		// Unfiltered external content — 18+ only, and the API 403s these requests
+		// as well.
 		const profile = await loadProfile().catch(() => null);
 		if (profile && profile.age < ADULT_AGE) {
 			void goto(resolve('/'), { replaceState: true });
@@ -746,8 +671,7 @@
 
 {#snippet sidebar(inPane: boolean)}
 	<nav class="flex h-full flex-col">
-		<!-- Add actions live up top, next to the rest of the page's controls —
-		     outside the scroller, so managing feeds never needs a scroll. -->
+		<!-- Outside the scroller, so managing feeds never needs a scroll. -->
 		<div class="mb-2 flex shrink-0 gap-1 border-b pb-2">
 			<Button variant="ghost" size="sm" class="flex-1 gap-1.5" onclick={() => (addOpen = true)}>
 				<Plus class="size-3.5" /> Feed
@@ -756,12 +680,8 @@
 				<FolderPlus class="size-3.5" /> Folder
 			</Button>
 		</div>
-		<!-- Both homes cap this list (the desktop pane by the pane row, the mobile
-		     drawer by the Sheet), so it dissolves at the edges per the scrolling
-		     rules — mask on the inner scroller; the wrappers own the background.
-		     The top/bottom padding clears the fade zone so the resting first row
-		     (the selected "All items" pill) and the last row stay fully opaque;
-		     the pane's tail padding also clears the floating nav pill. -->
+		<!-- The padding clears the fade zone, so the resting first and last rows
+		     stay fully opaque. -->
 		<div
 			class={`scroll-fade-y flex-1 space-y-0.5 overflow-y-auto pt-3 [--scroll-fade:0.75rem] ${inPane ? 'pb-[max(2rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+1rem))]' : 'pb-3'}`}
 		>
@@ -855,7 +775,6 @@
 			{/each}
 
 			{#if dragType === 'feed' && reader.subs.find((s) => s.url === draggedId)?.folderId}
-				<!-- Mirror of syren's "uncategorize" zone: drop to pull out of its folder. -->
 				<div
 					class={`mt-1 rounded-lg border border-dashed px-2 py-2 text-center text-xs transition-colors ${dropTargetId === '__top__' ? 'border-primary bg-primary/10 text-primary' : 'border-border text-muted-foreground'}`}
 					role="region"
@@ -870,19 +789,12 @@
 	</nav>
 {/snippet}
 
-<!-- Two-pane mode (md+) caps the page at the viewport (dvh) and turns off page
-     scroll: the chrome above stays, the pane row below fills what's left, and
-     each pane scrolls independently. The bottom clearance that normally pads
-     the page end moves INSIDE the scrolling panes (md:pb-0 here), so the last
-     card still clears the floating nav pill where it exists. The height
-     subtracts the top safe-area inset because the native shell's body already
-     pads it (the Life chat pane's precedent), plus --app-chrome-top: the shells
-     render their chrome (the verify banner) in flow above us, so without that
-     term the pane row is exactly banner-height too tall and the page scrolls
-     again. The var is 0 (or unset, hence the fallback) whenever no chrome shows,
-     which is the old height to the pixel. A min height keeps very short windows
-     on document scroll instead of crushing the panes to zero.
-     Narrow layouts keep the single-column page scroll exactly as before. -->
+<!-- Two-pane mode (md+) caps the page at the viewport and turns off page scroll,
+     so each pane scrolls on its own; the bottom clearance moves INSIDE the
+     panes. The height subtracts the top safe-area inset (the native shell's body
+     already pads it) and --app-chrome-top, since the shells render their chrome
+     in flow above us. A min height keeps very short windows on document scroll
+     instead of crushing the panes to zero. -->
 <main
 	class={`${boardWide ? 'max-w-none px-6' : 'mx-auto max-w-5xl px-5'} py-10 pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))] ${paneFit ? 'md:flex md:min-h-96 md:flex-col md:overflow-hidden md:pb-0 md:h-[calc(100dvh-var(--app-chrome-top,0px)-env(safe-area-inset-top))]' : ''}`}
 >
@@ -896,17 +808,13 @@
 			<Button class="mt-6" href="/login">Log in</Button>
 		</div>
 	{:else if view === 'ready'}
-		<!-- Header keeps a readable 2xl measure; it centers like every other page
-		     in the narrow layout, but left-aligns with the two-pane area below when
-		     the wide sidebar layout gives us the full width. -->
 		<header class={boardWide ? 'mb-6 max-w-2xl md:shrink-0' : 'mx-auto mb-6 max-w-2xl md:shrink-0'}>
 			<!-- Reached from the account menu, so give it a way back out. -->
 			<BackButton fallback="/" text="Back" class="mb-2 -ml-2" />
 			<div class="space-y-1">
 				<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>
-				<!-- In viewport-fit pane mode every line of chrome costs list height,
-				     so the tagline yields there; it still greets the narrow layout
-				     and the guest/empty states. -->
+				<!-- Every line of chrome costs list height in pane mode, so the
+				     tagline yields there. -->
 				<p class={`text-sm text-muted-foreground ${paneFit ? 'md:hidden' : ''}`}>
 					The things you follow, without opening five other apps. Your feeds follow your account.
 				</p>
@@ -916,28 +824,18 @@
 		<div class={`pt-1 ${paneFit ? 'md:flex md:min-h-0 md:flex-1 md:flex-col' : ''}`}>
 			{#if reader.subs.length}
 				<div class="flex gap-6 md:min-h-0 md:flex-1">
-					<!-- Folders + feeds sidebar (NNW-style); Sheet on mobile. On md+ it
-					     is height-capped by the pane row and scrolls on its own, so it
-					     stays put while the posts pane moves. -->
 					<aside class="hidden w-60 shrink-0 md:block md:min-h-0">
 						{@render sidebar(true)}
 					</aside>
 
-					<!-- On md+ this section IS the scroll container for the posts list
-					     (the sticky scope header and day labels pin against it); its
-					     tail padding keeps the last card clear of the nav pill. -->
 					<section
 						bind:this={listPane}
 						class="min-w-0 flex-1 space-y-3 md:min-h-0 md:overflow-y-auto md:pb-[max(7rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+2rem))]"
 					>
-						<!-- The scope title + controls stay pinned at the top; each day label
-						     (Today / Yesterday / …) pins just beneath them so the current day
-						     stays visible while its items scroll under it. Sticky is relative
-						     to the nearest scroll container: the page on narrow layouts (the
-						     -mx-5/px-5 dance bleeds the bg over the page padding, and top
-						     padding clears the device notch on native), the posts pane on md+
-						     (flush with the pane, no notch to clear mid-page, and a negative
-						     margin would put a horizontal scrollbar on the pane). -->
+						<!-- Sticky binds to the nearest scroll container — the page on narrow
+						     layouts, the posts pane on md+ — which is why the -mx-5/px-5 bleed
+						     and the notch padding are narrow-only: a negative margin would put
+						     a horizontal scrollbar on the pane. -->
 						<div class="sticky top-0 z-30 -mx-5 md:mx-0">
 							<div
 								class="flex items-center justify-between gap-2 bg-background px-5 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:px-0 md:pt-2"
@@ -982,10 +880,6 @@
 								</div>
 							</div>
 							{#if hasScopeChips}
-								<!-- Scope chips (phones, where the sidebar lives behind a drawer):
-								     one swipe-and-tap switches All / a folder / a feed without
-								     opening the sheet. Same scope state the drawer sets; the
-								     drawer stays for managing feeds. A dot marks unread. -->
 								{#snippet scopeChip(
 									chipLabel: string,
 									active: boolean,
@@ -1011,9 +905,9 @@
 										</span>
 									</button>
 								{/snippet}
-								<!-- Opaque wrapper carries the sticky background; the inner scroller
-								     carries the mask (a mask on the bg-owning element would let the
-								     content behind the sticky header bleed through the faded edges). -->
+								<!-- The wrapper owns the sticky background and the inner scroller owns
+								     the mask: a mask on the bg-owning element lets content behind the
+								     sticky header bleed through the faded edges. -->
 								<div class="bg-background md:hidden">
 									<div
 										class="scroll-fade-x flex gap-1 overflow-x-auto px-5 pb-1 [--scroll-fade:1rem] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -1113,7 +1007,6 @@
 														{/if}
 													</div>
 													{#if item.imageUrl}
-														<!-- NNW-style right-aligned preview thumbnail -->
 														<img
 															src={item.imageUrl}
 															alt=""
@@ -1136,13 +1029,10 @@
 							</p>
 						{/if}
 
-						<!-- Infinite scroll: the sentinel sits below the fold (rootMargin) and
-						     pulls the next page in before it's reached. Rendered whenever more
-						     pages remain — including under a sparse scope, so it keeps paging
-						     the global timeline until the scope fills or the stream runs dry.
-						     On md+ the pane (not the viewport) is the scroll container, so it
-						     becomes the observer root; otherwise the pane's clip rect would
-						     swallow the 800px preload margin. -->
+						<!-- Rendered whenever pages remain, including under a sparse scope, so
+						     it keeps paging the global timeline until the scope fills or the
+						     stream runs dry. The pane is the observer root on md+; against the
+						     viewport its clip rect would swallow the preload margin. -->
 						{#if hasMore}
 							<div use:infiniteScroll={wideVp.current ? listPane : null} aria-hidden="true"></div>
 							{#if loadingMore && scopedItems.length}
@@ -1154,7 +1044,6 @@
 					</section>
 				</div>
 			{:else}
-				<!-- Empty state: recommended feeds from your interests. -->
 				<div class="mx-auto max-w-2xl space-y-4 rounded-xl border border-dashed p-6">
 					<div class="text-center">
 						<Sparkles class="mx-auto size-6 text-muted-foreground" />
@@ -1192,7 +1081,6 @@
 	{/if}
 </main>
 
-<!-- Mobile sidebar -->
 <Sheet.Root bind:open={sidebarOpen}>
 	<Sheet.Content
 		side="left"
@@ -1203,7 +1091,6 @@
 	</Sheet.Content>
 </Sheet.Root>
 
-<!-- Add-feed sheet (native rows on iOS, bottom sheet on mobile web, dialog on desktop) -->
 <ResponsiveModal
 	bind:open={addOpen}
 	id="add-feed"
@@ -1263,7 +1150,6 @@
 	</form>
 </ResponsiveModal>
 
-<!-- New/rename folder sheet -->
 <ResponsiveModal
 	open={folderDialog.open}
 	onOpenChange={(v) => (folderDialog = { ...folderDialog, open: v })}
@@ -1298,9 +1184,4 @@
 	</form>
 </ResponsiveModal>
 
-<!-- Article view — the shared FeedArticleSheet, the same one the "This day" digest
-     and the journal open. This page used to carry its own copy, which drifted: the
-     copy never grew the hero-image branch, so feeds that ship their picture only as
-     media:thumbnail/og:image (not inside the body HTML) read here without it. One
-     component now, so the two surfaces can't disagree again. -->
 <FeedArticleSheet bind:item={reading} />

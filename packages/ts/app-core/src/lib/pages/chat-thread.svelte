@@ -24,8 +24,8 @@
 	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
 	const title = $derived(kind === 'dm' ? (peer?.name ?? 'Chat') : (circle?.name ?? 'Circle'));
-	// Dynamic info route built by hand (this route-less package can't type-resolve
-	// params); the anchor opts out of svelte/no-navigation-without-resolve below.
+	// Built by hand because this route-less package cannot type-resolve params;
+	// the anchor opts out of `svelte/no-navigation-without-resolve` below.
 	const infoHref = $derived(kind === 'dm' ? `/social/f/${id}/info` : `/social/c/${id}/info`);
 
 	onMount(async () => {
@@ -60,19 +60,16 @@
 <!-- Links to dynamic /social/{f,c}/[id]/info routes — this route-less package
      can't type-resolve route params, so opt the markup out of the rule. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
-<!-- Fixed-height pane: the composer clears the bottom system bar via its own
-     safe-area padding (--safe-area-inset-bottom), so NO pb-28 here — that
-     double-counted the inset and pushed the input ~7rem too high. It subtracts
-     --app-chrome-top like every other viewport-fit surface. Today both shells
-     hide their chrome on these immersive thread routes, so the var is unset and
-     the fallback keeps the height identical; sharing the formula means the pane
-     stays correct if the chrome ever rides above a thread. -->
+<!-- Fixed-height pane. The composer clears the bottom system bar with its own
+     safe-area padding, so NO bottom padding here: that double-counts the inset
+     and lifts the input several rem too high. `--app-chrome-top` is subtracted
+     unconditionally, as on every viewport-fit surface — both shells hide their
+     chrome on these immersive routes today, so the var is unset and the fallback
+     is identical, and the pane stays right if that ever changes. -->
 <main
 	class="mx-auto flex h-[calc(100dvh-1rem-var(--app-chrome-top,0px)-env(safe-area-inset-top))] max-w-2xl flex-col px-4 pt-6"
 >
 	<header class="mb-2 flex items-center gap-2 border-b pb-2">
-		<!-- Real back: pops history when we arrived in-app (so hardware back
-		     agrees), forward to the chat list only on a cold entry. -->
 		<!-- A conversation always steps back to the social list, never a sibling. -->
 		<BackButton fallback="/social" label="Back to chats" hierarchical class="-ml-1" />
 		{#if view === 'ready'}

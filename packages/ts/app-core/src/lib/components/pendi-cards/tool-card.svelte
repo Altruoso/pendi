@@ -1,7 +1,6 @@
 <script lang="ts">
-	// The single entry point the chat renders per tool use: rich card when the
-	// tool attached one, today's plain chip otherwise (which is also how every
-	// pre-card history row keeps rendering).
+	// One entry point per tool use: a rich card where the tool attached one, the
+	// plain chip otherwise — which is also how every pre-card history row renders.
 	import type { ChatToolUse } from '@pendi/types';
 	import { Check } from '@lucide/svelte';
 	import type { LifeEditRequest } from '$lib/life-intent.svelte.js';
@@ -29,7 +28,7 @@
 		onEditPreview?: () => void;
 		/** Preview "Edit in form" — hand the proposal to the manual editor. */
 		onEditPreviewForm?: (req: LifeEditRequest) => void;
-		/** Picker-card action — add the tapped tile's title to the library. */
+		/** Adds the tapped tile's title to the library. */
 		onPickMedia?: (index: number) => void;
 		/** Only the latest unanswered preview/picker is interactive. */
 		live?: boolean;

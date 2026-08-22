@@ -18,18 +18,15 @@
 	import AppleButton from '$lib/components/auth/apple-button.svelte';
 
 	let error = $state('');
-	// Arriving from a successful password reset (/reset navigates here with
-	// ?reset=1) — greet the save instead of a silent landing.
+	// /reset navigates here with ?reset=1.
 	const resetDone = $derived(page.url.searchParams.get('reset') === '1');
-	// Arriving straight off the verification link (the email lands here with
-	// ?verified=1) — very often on a different device than the one mid-setup.
+	// The verification email lands here with ?verified=1.
 	const justVerified = $derived(page.url.searchParams.get('verified') === '1');
 	let discordBusy = $state(false);
 	let googleBusy = $state(false);
 	let githubBusy = $state(false);
 	let appleBusy = $state(false);
 
-	// Only show the social buttons the server can actually complete.
 	const showSocial = $derived(
 		auth.socialProviders.google ||
 			auth.socialProviders.discord ||
@@ -38,22 +35,16 @@
 	);
 	onMount(() => void auth.ensureSocialProviders());
 
-	// Social providers are available only when the server has them configured; the
-	// auth client exposes the methods regardless, so we just try and surface any
-	// failure (PROVIDER_NOT_FOUND → a friendly "not available" message).
-	//
-	// These four catches read the reason through `errorMessage`, which the
-	// email/password branch below deliberately does NOT: nothing has named an
-	// account yet here. The flow fails while we are still asking the auth client
-	// for a consent-screen URL, before any email is typed and before the provider
-	// is contacted, so there is no "does this account exist" for a reason to give
-	// away. What a raw `e.message` DID give away is machine text — a status
-	// phrase, a route, a proxy's interstitial — and that is what stops here.
+	// These read the reason through `errorMessage`, which the email/password branch
+	// below deliberately does NOT: nothing has named an account yet here — the flow
+	// fails while still asking for a consent-screen URL, before any email is typed
+	// and before the provider is contacted — so there is no "does this account
+	// exist" to give away. What `errorMessage` stops is the machine text: a status
+	// phrase, a route, a proxy's interstitial.
 	async function signInDiscord() {
 		error = '';
 		discordBusy = true;
 		try {
-			// Web navigates the tab to Discord; native opens the system browser.
 			await auth.signInWithDiscord();
 		} catch (e) {
 			error = errorMessage(e, PROVIDER_ERROR.signIn('Discord'));
@@ -112,9 +103,9 @@
 				await goto(resolve('/'));
 			} catch (e) {
 				const { status, code } = e as { status?: number; code?: string };
-				// Distinguish: unverified email → verify prompt; rejected credentials
-				// (401/403) → password message; anything else (404, 5xx, or a thrown
-				// fetch error with no status) → server unreachable.
+				// Unverified email → verify prompt; rejected credentials (401/403) →
+				// password message; anything else, a thrown fetch error with no status
+				// included → server unreachable.
 				error =
 					code === 'EMAIL_NOT_VERIFIED'
 						? 'Please verify your email. We just sent you a fresh link.'
@@ -140,11 +131,10 @@
 	{/if}
 
 	{#if justVerified}
-		<!-- Landed here by opening the verification link. Often that's a PHONE,
-		     while the setup being built sits on a laptop that is already picking
-		     this up on its own. Say so: without it people log in here, find no
-		     profile, and start a second empty onboarding whose finish would
-		     overwrite the setup waiting on the other device. -->
+		<!-- Often a PHONE, while the setup being built sits on a laptop already
+		     picking it up on its own. Without saying so, people log in here, find no
+		     profile, and start a second empty onboarding whose finish would overwrite
+		     the setup waiting on the other device. -->
 		<p class="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm" role="status">
 			Email verified. If you were setting Pendi up on another device, head back to it and it will
 			carry on from here. Otherwise log in below.
@@ -217,8 +207,6 @@
 			<span class="h-px flex-1 bg-border"></span>
 		</div>
 
-		<!-- Phones get a crisp row of round provider logos; sm+ keeps the stacked
-		     full-width "Continue with …" buttons. -->
 		<div
 			class="flex flex-wrap items-center justify-center gap-4 sm:flex-col sm:items-stretch sm:gap-3"
 		>

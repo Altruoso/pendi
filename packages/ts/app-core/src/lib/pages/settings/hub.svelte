@@ -33,14 +33,13 @@
 	const serverBacked = runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 	const isNative = !!runtime.notifications();
 
-	// How many chat apps are connected, for the row's trailing hint. Zero and
-	// "couldn't ask" both read as no hint at all — the page itself is the honest
-	// place for either answer.
+	// Zero and "couldn't ask" both read as no hint at all: the page itself is the
+	// honest place for either answer.
 	let integrationCount = $state(0);
 
 	onMount(() => {
-		// Web push state lives in the service worker — a local read (no fetch),
-		// so the Notifications row can say On/Off honestly on first paint.
+		// A local read of the service worker, no fetch, so the Notifications row can
+		// say On/Off honestly on first paint.
 		if (serverBacked && !isNative) void notifications.refreshWebState().catch(() => {});
 		if (serverBacked) {
 			void api
@@ -52,11 +51,10 @@
 
 	const sections: {
 		href: Pathname;
-		/** Optional query suffix appended at navigation (e.g. a sub-tab deep link). */
+		/** Appended at navigation — a sub-tab deep link, say. */
 		search?: string;
 		icon: Component;
 		title: string | (() => string);
-		/** Optional trailing status hint (e.g. Health → "Connected"). */
 		value?: () => string | undefined;
 	}[] = [
 		{
@@ -65,11 +63,9 @@
 			title: 'Personal details'
 		},
 		{
-			// The day-shaping "you" now lives in Life > You: About you (wake/sleep/
-			// social battery/bio), How you focus, Essentials, and Pendi's read on
-			// you. Commitments, Amenities and Hobbies live there too. Settings keeps
-			// only the identity the user alone defines (above) — this row signposts
-			// the way for anyone who comes looking here.
+			// Everything day-shaping lives in Life › You; Settings keeps only the identity
+			// the user alone defines. This row signposts the way for anyone who comes
+			// looking here.
 			href: '/life',
 			search: '?tab=you',
 			icon: Sunrise,
@@ -79,8 +75,8 @@
 		{
 			href: '/settings/appearance',
 			icon: Palette,
-			// Short label so the row keeps one line beside its theme value on a
-			// phone; the page it opens still titles itself in full.
+			// Short so the row keeps one line beside its theme value on a phone; the page
+			// it opens still titles itself in full.
 			title: 'Appearance',
 			value: () => THEME_LABELS[prefs.current.theme]
 		},
@@ -89,8 +85,8 @@
 			icon: Bell,
 			title: 'Notifications',
 			value: () => {
-				// Push is a server-backed thing; on-device/BYOK the page only holds
-				// local nudge preferences, so no On/Off badge there.
+				// Push is server-backed. Standalone holds local nudge preferences only, so
+				// there is no On/Off to badge.
 				if (!serverBacked) return undefined;
 				const on = isNative ? notifications.nativeEnabled : notifications.webEnabled;
 				return on ? 'On' : 'Off';
@@ -102,16 +98,14 @@
 			title: 'Library'
 		},
 		{
-			// Connected-mode only — a chat bot exists so something OUTSIDE your
-			// device can act for you, which a standalone profile has nothing to be
-			// (docs/BOT.md). Filtered out below alongside Subscription.
+			// Connected-mode only: a chat bot exists so something OUTSIDE your device can
+			// act for you, which a standalone profile has nothing to be (docs/BOT.md).
 			href: '/settings/integrations',
 			icon: MessagesSquare,
 			title: 'Integrations',
 			value: () => (integrationCount > 0 ? `${integrationCount} connected` : undefined)
 		},
 		{
-			// Native mobile only — filtered out below when no health bridge.
 			href: '/settings/health',
 			icon: HeartPulse,
 			title: 'Health',
@@ -123,8 +117,6 @@
 			title: 'Advanced'
 		},
 		{
-			// Hosted only — standalone (on-device / BYOK) has nothing to bill, so
-			// it's filtered out below.
 			href: '/settings/subscription',
 			icon: CreditCard,
 			title: 'Subscription',
@@ -152,8 +144,8 @@
 	];
 
 	const text = (d: string | (() => string)) => (typeof d === 'function' ? d() : d);
-	// Standalone (on-device / BYOK) has no server to bill through, so the paywall
-	// and its Subscription surface don't apply.
+	// Standalone has no server to bill through, so neither the paywall nor its
+	// Subscription surface applies.
 	const local = $derived(runtime.mode() === 'on-device' || runtime.mode() === 'byok');
 	const visibleSections = $derived(
 		sections
@@ -163,10 +155,9 @@
 	);
 
 	async function logout() {
-		// auth.logout() rejects on-device (no server session); its finally clears
-		// local state, so navigate regardless — lands on /welcome. On-device this
-		// parks the local profile (resumable from /welcome), it deletes nothing —
-		// hence the "Switch profile" label.
+		// `auth.logout()` rejects on-device, having no server session, but its `finally`
+		// clears local state — so navigate regardless. On-device that PARKS the local
+		// profile, resumable from /welcome, and deletes nothing; hence the label.
 		try {
 			await auth.logout();
 		} catch {
@@ -188,8 +179,6 @@
 	</Button>
 </header>
 
-<!-- One grouped card of single-line rows — the destination pages explain
-     themselves, so no per-row description text. -->
 <div class="divide-y overflow-hidden rounded-xl border">
 	{#each visibleSections as s (s.href)}
 		<!-- eslint-disable svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals -->
@@ -201,10 +190,9 @@
 			<span class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
 				<s.icon class="size-[18px]" />
 			</span>
-			<!-- The title is the row's name and is never hidden: it wraps to a second
-			     line on a narrow phone rather than truncating away its own end. The
-			     trailing value is the supplementary half, so it's the one that gives
-			     way — capped and truncated, which the Account row's email needs. -->
+			<!-- The title never truncates: it wraps to a second line on a narrow phone
+			     instead. The trailing value is the supplementary half, so that is the one
+			     that gives way, capped and truncated for the Account row's email. -->
 			<p class="min-w-0 flex-1 font-medium text-pretty">{text(s.title)}</p>
 			{#if s.value?.()}
 				<span class="max-w-[40%] truncate text-right text-sm text-muted-foreground"
@@ -216,9 +204,8 @@
 		<!-- eslint-enable svelte/no-navigation-without-resolve -->
 	{/each}
 
-	<!-- Calendar subscription is a live server-hosted .ics feed, so it needs a
-	     server. On-device (no server, no pollable URL) it's hidden — and the
-	     feed calls throw there, so this guard must wrap the row entirely. -->
+	<!-- A live server-hosted .ics feed, so on-device there is no pollable URL — and
+	     the feed calls THROW there, so this guard must wrap the row entirely. -->
 	{#if runtime.mode() !== 'on-device'}
 		<CalendarFeedRow />
 	{/if}

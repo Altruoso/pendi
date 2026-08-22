@@ -84,9 +84,9 @@
 	// Touch has no hover, so always show the actions trigger there.
 	const touch = $derived(isTouch());
 
-	// Link previews and uploaded photos/videos/clips want a tidy fixed-ish card
-	// width; otherwise long URL text (or a large image) stretches the bubble and
-	// leaves a big empty gap beside the media. Stickers/gifs stay compact tiles.
+	// A link preview or an uploaded photo takes a fixed-ish card width, or long URL
+	// text stretches the bubble and leaves a gap beside the media. Stickers and
+	// gifs are deliberately not in here: they stay compact tiles.
 	const hasWideMedia = $derived(
 		(message.attachments ?? []).some(
 			(a) => a.kind === 'image' || a.kind === 'video' || a.kind === 'clip' || a.kind === 'meme'
@@ -94,7 +94,6 @@
 	);
 	const constrained = $derived(!!message.embeds?.length || hasWideMedia);
 
-	// Inline edit.
 	let editing = $state(false);
 	let editText = $state('');
 	let editEl = $state<HTMLTextAreaElement | null>(null);
@@ -117,10 +116,9 @@
 		if (message.text) navigator.clipboard?.writeText(message.text).catch(() => {});
 	}
 
-	// Deleting is one-way (a tombstone for everyone) — confirm it first.
+	// Deleting is one-way — a tombstone for everyone — hence the confirm.
 	let confirmDeleteOpen = $state(false);
 
-	// Lightbox over the visual attachments (images/videos/gifs/stickers/clips).
 	const lightboxItems = $derived(
 		(message.attachments ?? []).filter((a) => a.kind !== 'file' && a.kind !== 'audio')
 	);
@@ -132,10 +130,8 @@
 		lightboxOpen = true;
 	}
 
-	// Render the body: Markdown (bold/italic/code/links) for prose runs +
-	// inline custom emoji / block stickers from `:code:` / `::code::`, resolved
-	// against the SENDER's emoji catalog (so recipients see the sender's custom
-	// emoji, like syren). Re-renders once that catalog finishes loading.
+	// Against the SENDER's emoji catalog, not the viewer's, so a recipient sees the
+	// custom emoji the sender actually typed.
 	const senderEmoji = $derived(emojiCatalog.resolve(message.sender.id));
 	const tokens = $derived(renderMessageTokens(message.text, senderEmoji.map));
 	const emojiOnly = $derived(isEmojiOnly(tokens));
@@ -148,9 +144,8 @@
 	}
 </script>
 
-<!-- Attachment / link-embed hrefs are absolute external URLs (target=_blank), not
-     app routes, so resolve() doesn't apply; the message body renders sanitized
-     (DOMPurify) markdown HTML. Both rules are false positives for this file. -->
+<!-- Both false positives here: attachment and embed hrefs are absolute external
+     URLs rather than app routes, and the body is DOMPurify-sanitized markdown. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve, svelte/no-at-html-tags -->
 
 {#snippet quotes()}

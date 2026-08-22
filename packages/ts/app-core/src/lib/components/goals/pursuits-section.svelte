@@ -46,9 +46,8 @@
 	let pushFor = $state<Pursuit | null>(null);
 	let pushOpen = $state(false);
 	let celebrationDismissed = $state(false);
-	// Pursuit ids whose finish-push schedule layer is currently live — read off
-	// the resolved schedule (the push version carries `pursuit-push-<id>` blocks)
-	// so the card can offer a manual Cancel, the counterpart to the chat tool.
+	// Read off the resolved schedule, whose push version carries
+	// `pursuit-push-<id>` blocks, so the card can offer a manual Cancel.
 	let activePushIds = $state<string[]>([]);
 
 	async function refreshActivePushes() {
@@ -75,8 +74,8 @@
 	}
 
 	const today = (): string => new Date().toISOString().slice(0, 10);
-	// Canonical shelf order (drag order wins) — same comparator the server
-	// and local mode use, so optimistic reorders never disagree with a fetch.
+	// The same comparator the server and local mode use, so an optimistic reorder
+	// never disagrees with a fetch.
 	const ordered = $derived(sortPursuits(pursuits));
 	const active = $derived(ordered.filter((p) => p.status === 'active'));
 	const shelved = $derived(ordered.filter((p) => p.status === 'shelved'));
@@ -89,11 +88,9 @@
 	const mediaFor = (p: Pursuit) =>
 		p.mediaId ? (media.tracked.find((t) => t.id === p.mediaId) ?? null) : null;
 
-	// ── Drag-to-reorder (the active shelf) ──────────────────────────────────
-	// Grip-initiated, like picking a block up on the day timeline — but a
-	// dedicated handle never fights scrolling, so every pointer type drags
-	// immediately. While dragging, the list live-shuffles (flip animates the
-	// gap); the drop persists each id's position as its sortOrder.
+	// Grip-initiated: a dedicated handle never fights scrolling, so every pointer
+	// type drags immediately. The drop persists each id's position as its
+	// `sortOrder`.
 	let listEl = $state<HTMLElement | null>(null);
 	let dragId = $state<string | null>(null);
 	let viewIds = $state<string[] | null>(null);
@@ -168,7 +165,6 @@
 		void commitOrder(ids);
 	}
 
-	/** Explicit clearing — a finished pursuit shouldn't be stuck forever. */
 	async function removePursuit(p: Pursuit) {
 		try {
 			await api.deletePursuit(p.id);
@@ -179,8 +175,8 @@
 	}
 
 	async function commitOrder(ids: string[]) {
-		// Optimistic: stamp positions locally (ordered/active re-derive), then
-		// drop the drag view in the same beat — no flash, order is identical.
+		// Stamp the positions locally and drop the drag view in the same beat, so
+		// there is no flash between the two orders.
 		pursuits = pursuits.map((p) => {
 			const i = ids.indexOf(p.id);
 			return i === -1 ? p : { ...p, sortOrder: i };
@@ -216,9 +212,9 @@
 		editorOpen = true;
 	}
 
-	// A chat "Edit in form" hand-off for a pursuit: open the same editor the
-	// cards use, prefilled. Reads lifeIntent.current so it re-runs when one
-	// arrives; waits for `loaded` so an intent filed before the fetch lands.
+	// The chat "Edit in form" hand-off. Reads `lifeIntent.current` so it re-runs
+	// when one arrives, and waits on `loaded` so an intent filed before the fetch
+	// still lands.
 	$effect(() => {
 		if (!lifeIntent.current || !loaded) return;
 		const req = consumeLifeIntent('pursuit');
@@ -264,8 +260,8 @@
 		} finally {
 			loaded = true;
 		}
-		// Promote candidates — quiet, only while the shelf has room, never
-		// during the post-completion cooldown.
+		// Promote candidates: quiet, only while the shelf has room, and never during
+		// the post-completion cooldown.
 		try {
 			const res = await api.getPursuitSuggestions();
 			suggestions = res.suggestions;

@@ -2,15 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { MIN_MASK_OPACITY, themeDefaultMask } from './background.js';
 import type { Theme } from './prefs.svelte.js';
 
-// Verifies the guardrail the background feature ships under: every shipped
-// theme-matched default mask keeps the theme's foreground text at WCAG 2.2 AA
-// (>= 4.5:1) over a masked photo. A photo can be anything, so the reference is
-// a mid-tone (#808080) image — the canonical "average photo" — plus the darker
-// and lighter mid-range on each side. (A guarantee over pure black/white
-// photos would force near-opaque masks and delete the feature; the enforced
-// MIN_MASK_OPACITY floor plus these verified defaults are the contract.)
-
-// ── Color math ──────────────────────────────────────────────────────────────
+// Every shipped theme-matched default mask keeps the theme's foreground text at
+// WCAG 2.2 AA (>= 4.5:1) over a masked photo. A photo can be anything, so the
+// reference is a mid-tone image plus the mid-range on either side of it: a
+// guarantee over pure black and white would force near-opaque masks and delete
+// the feature, so MIN_MASK_OPACITY plus these verified defaults are the contract.
 
 type Rgb = [number, number, number]; // gamma-encoded sRGB, 0–1
 
@@ -60,8 +56,7 @@ function over(top: Rgb, alpha: number, bottom: Rgb): Rgb {
 	return top.map((c, i) => alpha * c + (1 - alpha) * bottom[i]) as Rgb;
 }
 
-// ── Theme tokens (mirrors @pendi/ui app.css) ───────────────────────────────
-
+// Mirrors @pendi/ui's app.css.
 const THEME_FOREGROUND: Record<Exclude<Theme, 'contrast' | 'system'>, Rgb> = {
 	dawn: oklchToRgb(0.3, 0.02, 60),
 	dusk: oklchToRgb(0.9, 0.013, 80),
@@ -71,15 +66,12 @@ const THEME_FOREGROUND: Record<Exclude<Theme, 'contrast' | 'system'>, Rgb> = {
 	umber: oklchToRgb(0.92, 0.03, 88)
 };
 
-// The verified photo band: the sRGB mid-range a real photo's overall tone
-// typically lands in.
+// The sRGB mid-range a real photo's overall tone typically lands in.
 const PHOTO_TONES: Rgb[] = [
 	[0.4, 0.4, 0.4],
 	[0.5, 0.5, 0.5],
 	[0.6, 0.6, 0.6]
 ];
-
-// ── The guardrails ──────────────────────────────────────────────────────────
 
 describe('theme background contrast (WCAG 2.2 AA)', () => {
 	const themes = Object.keys(THEME_FOREGROUND) as (keyof typeof THEME_FOREGROUND)[];

@@ -1,5 +1,5 @@
-// Shared per-anchor vocabulary for the chat's rich cards: which icon marks
-// each Life anchor and the human word the removed/updated chips use.
+// Shared per-anchor vocabulary for the chat's rich cards: which icon marks each
+// Life anchor, and the human word its chips use.
 import type { ChatCardAnchor } from '@pendi/types';
 import {
 	Bell,
@@ -40,15 +40,11 @@ export const ANCHOR_META: Record<ChatCardAnchor, { icon: typeof IconType; noun: 
 	focus: { icon: Timer, noun: 'focus timer' }
 };
 
-/** Anchors whose manual surface receives a life-intent hand-off today: the
- *  Life sections consume these (todos/reminders via the Todos page; profile
- *  and quotas land on their owning sub-tab; `project` lands on the Projects
- *  page with that project expanded, and its Life doorway opens the editor when
- *  no id is named). The preview card's "Edit in form" offers itself only for
- *  these — `block`, `settings`, `tracker` and `focus` have no consuming editor,
- *  so an intent for any of them would go nowhere. A button that opens the wrong
- *  editor is worse than no button, not a step toward one: `tracker` and `focus`
- *  join the list the day a surface actually receives the hand-off. */
+/** Anchors whose manual surface actually receives a life-intent hand-off, which is
+ *  what the preview card's "Edit in form" offers itself for. `block`, `settings`,
+ *  `tracker` and `focus` have no consuming editor, so an intent for one goes
+ *  nowhere — they join the list the day a surface receives the hand-off, not the
+ *  day somebody wants the button. */
 export const FORM_EDIT_ANCHORS: ReadonlySet<ChatCardAnchor> = new Set<ChatCardAnchor>([
 	'commitment',
 	'amenity',

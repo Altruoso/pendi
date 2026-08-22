@@ -19,9 +19,8 @@
 	onMount(() => stories.start());
 
 	function openGroup(group: StoryGroup) {
-		// Snapshot the whole feed so the viewer can roll into the next author
-		// with unseen stories when this one's slides end (and the list can't
-		// shift under the viewer if the feed refreshes mid-view).
+		// A snapshot, so the viewer rolls into the next author with unseen stories
+		// when these slides end and a mid-view refresh cannot shift the list.
 		const feedGroups = stories.feed.map((g) => ({
 			title: g.author.name,
 			authorId: g.author.id as string | null,
@@ -82,8 +81,7 @@
 	</section>
 {/if}
 
-<!-- The story composer — an input surface, so it takes the platform-aware shell
-     (AI.md) and posts from a bottom sheet on the phones it's mostly used on. -->
+<!-- An input surface, so it takes the platform-aware shell (AI.md). -->
 <ResponsiveModal
 	open={creating}
 	onOpenChange={(v) => (creating = v)}

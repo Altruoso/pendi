@@ -1,13 +1,10 @@
 /**
- * A dependency-free confetti burst for celebratory moments (Pendi AI unlocked).
- * Paints a transient full-screen canvas, rains warm brand-colored pieces, then
- * removes itself. No-op on the server and under prefers-reduced-motion, and it
- * never blocks input (pointer-events: none). Deliberately self-contained so no
- * new package lands in the offline dev store.
+ * A confetti burst on a transient full-screen canvas that removes itself. A
+ * no-op on the server and under prefers-reduced-motion, and it never blocks
+ * input. Hand-rolled so no new package lands in the offline dev store.
  */
 export function celebrate(opts: { particles?: number; durationMs?: number } = {}): void {
 	if (typeof window === 'undefined' || typeof document === 'undefined') return;
-	// Respect the user's motion preference (matches view-transition.ts).
 	if (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)
 		return;
 
@@ -37,7 +34,6 @@ export function celebrate(opts: { particles?: number; durationMs?: number } = {}
 	const w = () => window.innerWidth;
 	const h = () => window.innerHeight;
 	const rand = (a: number, b: number) => a + Math.random() * (b - a);
-	// Warm, on-brand palette (clementine-forward, with a couple of energy hues).
 	const colors = ['#f97316', '#fb923c', '#fbbf24', '#f43f5e', '#34d399', '#60a5fa'];
 
 	type Piece = {
@@ -79,7 +75,7 @@ export function celebrate(opts: { particles?: number; durationMs?: number } = {}
 		if (start === null) start = t;
 		const elapsed = t - start;
 		ctx.clearRect(0, 0, w(), h());
-		// Ease the whole burst out over its last third.
+		// The whole burst eases out over its last third.
 		ctx.globalAlpha = Math.max(0, Math.min(1, (duration - elapsed) / (duration / 3)));
 		for (const p of pieces) {
 			p.x += p.vx;
@@ -104,6 +100,6 @@ export function celebrate(opts: { particles?: number; durationMs?: number } = {}
 		else cleanup();
 	};
 	raf = requestAnimationFrame(frame);
-	// Backstop in case rAF is throttled (e.g. tab blurred mid-flight).
+	// A backstop for a throttled rAF — a tab blurred mid-flight.
 	window.setTimeout(cleanup, duration + 800);
 }

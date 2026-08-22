@@ -1,17 +1,6 @@
-// Two-way sync a Tabs value with a URL query param (ported from hazyquill).
-//
-// Reloads + deep links + browser back/forward all preserve the active tab. The
-// default tab clears the param so the canonical URL stays clean (e.g. /reader
-// rather than /reader?tab=articles).
-//
-// Usage:
-//
-//     const VALID = ['articles', 'watchlist'] as const;
-//     const tab = useSyncedTab(VALID, 'articles');
-//     // ...
-//     <Tabs.Root bind:value={tab.value}>
-//
-// Returns a getter/setter object so bind:value works directly.
+// Two-way sync a Tabs value with a URL query param. The DEFAULT tab clears the
+// param, so the canonical URL stays clean (`/reader`, not `/reader?tab=articles`).
+// Returns a getter/setter object, so `bind:value` works directly.
 
 import { untrack } from 'svelte';
 import { page } from '$app/state';
@@ -30,10 +19,9 @@ export function useSyncedTab<T extends string>(
 
 	let value = $state<T>(readFromUrl());
 
-	// URL → value (back/forward, deep link, external nav).
-	// CRITICAL: untrack the value read + write so this effect only fires on URL
-	// change. Without untrack, a user click writes value, the effect re-fires,
-	// reads the still-stale URL, sees mismatch, and reverts the click.
+	// URL → value. The untrack is what keeps this firing on URL change alone:
+	// without it a click writes `value`, this re-fires, reads the still-stale URL,
+	// and reverts the click.
 	$effect(() => {
 		const fromUrl = readFromUrl();
 		untrack(() => {
@@ -41,10 +29,8 @@ export function useSyncedTab<T extends string>(
 		});
 	});
 
-	// value → URL (Tabs.Trigger click). Query-only update on the current route.
-	// Untrack the page.url reads so this effect fires only on value change;
-	// otherwise the URL→value effect updating value would re-trigger this one
-	// for no reason.
+	// value → URL, untracked for the mirror reason: the effect above updating
+	// `value` would otherwise re-trigger this one.
 	$effect(() => {
 		const v = value;
 		untrack(() => {
@@ -58,9 +44,8 @@ export function useSyncedTab<T extends string>(
 			const newSearch = pairs.join('&');
 			const currentSearch = page.url.search.replace(/^\?/, '');
 			if (newSearch !== currentSearch) {
-				// `page.url.pathname` is already a base-resolved pathname; appending
-				// the query keeps it resolved, so this is a `ResolvedPathname` and
-				// must NOT pass through `resolve()` (that would re-prefix the base).
+				// `page.url.pathname` is already base-resolved, so this must NOT pass
+				// through `resolve()` — that would re-prefix the base.
 				const target =
 					`${page.url.pathname}${newSearch ? `?${newSearch}` : ''}` as ResolvedPathname;
 				void goto(target, { replaceState: true, keepFocus: true, noScroll: true });

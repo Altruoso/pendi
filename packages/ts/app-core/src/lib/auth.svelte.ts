@@ -23,21 +23,18 @@ export interface SignupInput {
 export interface LoginInput {
 	email: string;
 	password: string;
-	/** Keep me signed in — a long session vs a short one (Better Auth rememberMe). */
+	/** A long session rather than a short one. */
 	rememberMe?: boolean;
 }
 
-/** A social login provider Pendi supports linking. */
 export type SocialProvider = 'discord' | 'google' | 'github' | 'apple';
 
-/** localStorage key holding the last-known social-provider availability, so the
- *  login screen can paint the right buttons on first render instead of flashing
- *  them in once the async /oauth/providers fetch resolves. */
+/** Seeds the login screen's first paint, so the buttons don't flash in behind
+ *  the `/oauth/providers` fetch. */
 const PROVIDERS_CACHE_KEY = 'pendi_social_providers';
 
-/** Last-known provider availability from a previous session (both-off on a cold
- *  start or unreadable storage). Seeds the initial paint only; the live fetch in
- *  ensureSocialProviders() always runs and reconciles any change. */
+/** All-off on a cold start or unreadable storage; `ensureSocialProviders` always
+ *  runs and reconciles. */
 function cachedProviders(): AuthProviders {
 	if (typeof localStorage === 'undefined')
 		return {
@@ -60,7 +57,7 @@ function cachedProviders(): AuthProviders {
 			};
 		}
 	} catch {
-		// Corrupt or blocked storage — fall through to the hidden defaults.
+		// Corrupt or blocked storage — the hidden defaults stand.
 	}
 	return {
 		discord: false,
@@ -71,49 +68,35 @@ function cachedProviders(): AuthProviders {
 	};
 }
 
-/** Display details for a linked social account (fetched from the provider on demand). */
 export interface SocialConnection {
-	/** Account email (may be null if the provider exposes none). */
 	email: string | null;
-	/** Display name — the provider's display/global name, falling back to the handle. */
+	/** The provider's display/global name, falling back to the handle. */
 	name: string;
-	/** The @handle, without the @ (Discord has one; Google doesn't → ''). */
+	/** The @handle without its @; '' where the provider exposes none (Google). */
 	username: string;
-	/** Avatar URL (provider CDN), or null. */
 	avatar: string | null;
 }
 
 /**
- * Reactive auth state for the web app (account required), backed by Better Auth.
+ * Reactive auth state for the web app, backed by Better Auth.
  *
- * **Every method here rejects with an {@link AuthError}** — an `Error` carrying
- * `status`, `code` and `detail`, the same three fields `PendiApiError` carries,
- * so `errorMessage` can apply its provenance rules (no 5xx text, no status
- * phrase) to an auth failure exactly as it does to an API one. `detail` is
- * always identical to `message`, which is what makes routing these through
- * `errorMessage` unable to reveal anything a raw `.message` did not. See
- * auth-error.ts for the argument; every throw site below goes through
- * `authError` so the contract cannot be half-true.
- *
- * The two exceptions are deliberate: `VerificationRetryLater` (a typed
- * control-flow signal the poll loop catches by class, never shown to anyone),
- * and a dropped connection — `@better-fetch` does not catch a rejecting `fetch`,
- * so a network failure or an abort propagates out of the client UNWRAPPED, as a
- * real `TypeError` / `AbortError`. That is why it is already refused by
- * `errorMessage`'s `RUNTIME_ERROR_NAMES` and must stay unwrapped: re-wrapping it
- * would erase the `.name` that refusal keys on.
+ * **Every method here rejects with an {@link AuthError}** (see auth-error.ts):
+ * every throw site below goes through `authError`, so the contract cannot be
+ * half-true. Two exceptions are deliberate — `VerificationRetryLater`, a typed
+ * control-flow signal the poll loop catches by class and nobody ever sees, and a
+ * dropped connection, which `@better-fetch` lets through UNWRAPPED as a real
+ * `TypeError` / `AbortError`. Wrapping that one would erase the `.name` that
+ * `errorMessage`'s `RUNTIME_ERROR_NAMES` refuses it by.
  */
 class AuthStore {
 	user = $state<User | null>(null);
-	/** Whether the signed-in user's email is verified. `null` until a session
-	 *  carrying the flag loads; only meaningful while `isLoggedIn`. Drives the
-	 *  verify-your-email banner. */
+	/** `null` until a session carrying the flag loads; only meaningful while
+	 *  `isLoggedIn`. */
 	emailVerified = $state<boolean | null>(null);
 	/** True once we've checked for an existing session on load. */
 	loaded = $state(false);
-	/** Which social providers the server has configured — drives button
-	 *  visibility so users never see one that would just error. Seeded from the
-	 *  last session's cache so returning users see the buttons on first paint. */
+	/** Which social providers the server has configured — a button for any other
+	 *  would only ever error. */
 	socialProviders = $state<AuthProviders>(cachedProviders());
 	private providersLoaded = false;
 
@@ -121,9 +104,8 @@ class AuthStore {
 		return this.user !== null;
 	}
 
-	/** Fetch (once) which social providers the server offers. On any failure the
-	 *  defaults stay (both hidden) and we allow a retry on the next call — social
-	 *  is an accelerator, never a gate, so email/password is always present. */
+	/** Fetched once, and a failure is survivable — social is an accelerator, never
+	 *  the only door in. */
 	async ensureSocialProviders(): Promise<void> {
 		if (this.providersLoaded) return;
 		try {
@@ -138,18 +120,16 @@ class AuthStore {
 					emailVerificationRequired: !!data.emailVerificationRequired
 				};
 				this.providersLoaded = true;
-				// Cache for next time so the buttons render without a flash. Best
-				// effort — a full or blocked store just means we flash once again.
 				if (typeof localStorage !== 'undefined') {
 					try {
 						localStorage.setItem(PROVIDERS_CACHE_KEY, JSON.stringify(this.socialProviders));
 					} catch {
-						// ignore
+						// A full or blocked store costs one more flash, nothing else.
 					}
 				}
 			}
 		} catch {
-			// Leave defaults (hidden); retried on the next mount.
+			// The hidden defaults stand, and the next call retries.
 		}
 	}
 
@@ -157,15 +137,11 @@ class AuthStore {
 		this.user = { id: user.id, email: user.email, name: user.name };
 		this.emailVerified = user.emailVerified ?? null;
 		this.loaded = true;
-		// Re-register this device for push (native FCM/APNs) — only when the user
-		// already turned push on in settings; login itself never shows the OS
-		// permission prompt. Fire-and-forget so it never blocks the auth flow.
+		// Signing in never raises the OS permission prompt: this re-registers a
+		// device the user already opted in on, and nothing else.
 		void notifications.registerIfEnabled();
-		// Pull the hosted-AI entitlement so the paywall/upsell surfaces know
-		// whether this user has AI, THEN flush any store receipts that arrived
-		// before login (buffered by the purchase-updated listener). Dynamic
-		// import — auth ⇄ store-purchase would otherwise be a module cycle.
-		// Fire-and-forget — never blocks the auth flow.
+		// The entitlement first, THEN the receipts buffered before login. Dynamic
+		// import — a static one makes auth ⇄ store-purchase a module cycle.
 		void subscription
 			.hydrate()
 			.then(() => import('./store-purchase.js'))
@@ -173,7 +149,6 @@ class AuthStore {
 			.catch(() => {});
 	}
 
-	/** Restore the session from a stored bearer token, if any. */
 	async restore(): Promise<void> {
 		if (this.loaded) return;
 		if (getToken()) {
@@ -185,12 +160,9 @@ class AuthStore {
 					name: data.user.name
 				};
 				this.emailVerified = data.user.emailVerified ?? null;
-				// Same as adopt(): quiet native re-registration only when the user
-				// already opted in — never an OS prompt on session restore.
+				// As in adopt(): no OS prompt, and the dynamic import is what keeps
+				// auth ⇄ store-purchase from being a module cycle.
 				void notifications.registerIfEnabled();
-				// Hydrate the hosted-AI entitlement for the restored session, then
-				// flush store receipts buffered before the session was back (same
-				// dynamic-import rationale as adopt()).
 				void subscription
 					.hydrate()
 					.then(() => import('./store-purchase.js'))
@@ -206,36 +178,30 @@ class AuthStore {
 	}
 
 	/**
-	 * Create an account. Returns true if a session was established (the caller
-	 * can proceed), false if email verification is required first — in that case
-	 * no session/token exists yet, so we DON'T mark the user logged in.
+	 * Create an account. `false` means verification is required first: no session
+	 * and no token exist yet, so the user is NOT marked logged in.
 	 */
 	async signup(input: SignupInput): Promise<boolean> {
-		// A previous attempt's claim must never outlive it: the auth client only
-		// SETS a claim when signup issues one, so a stale value left in storage
-		// would otherwise be polled against the wrong signup.
+		// The client only SETS a claim when signup issues one, so a previous
+		// attempt's leftover would be polled against this signup.
 		clearVerificationClaim();
 		const { data, error } = await getAuthClient().signUp.email(input);
-		// `signupReason` swaps Better Auth's "User already exists. Use another
-		// email." for Pendi's — same fact, opposite advice. See auth-error.ts.
 		if (error || !data)
 			throw authError(signupReason(error, 'Could not create account'), error ?? undefined);
 		if (getToken()) {
 			this.adopt(data.user);
 			return true;
 		}
-		// No session: the auth client has just stashed a claim from the response
-		// header. Pair it with the address so a reload of the awaiting screen can
-		// name the right inbox.
+		// Pairs the claim the client just stashed with an address, so a reload of
+		// the awaiting screen still names the right inbox.
 		rememberVerificationEmail(input.email);
 		return false;
 	}
 
 	/**
 	 * Ask the API whether the pending signup's address has been verified yet, and
-	 * adopt the session it mints once it has. The claim was handed back by the
-	 * signup response (see verification-claim.ts); it carries no password and is
-	 * worthless until someone actually clicks the emailed link.
+	 * adopt the session it mints once it has. The claim (verification-claim.ts)
+	 * carries no password and is worthless until someone clicks the emailed link.
 	 *
 	 * Throws on transport failure so the poll loop can back off; a live server
 	 * answering "not yet" is a resolved `pending`, not an error.
@@ -251,9 +217,8 @@ class AuthStore {
 			headers: { 'content-type': 'application/json' },
 			body: JSON.stringify({ claim })
 		});
-		// 429 (the shared per-IP ceiling) and 5xx are "ask again shortly", NOT
-		// failures — distinguishing them from a dead network matters because the
-		// poll must never treat a rate limit as a reason to stop waiting.
+		// 429 (the shared per-IP ceiling) and 5xx say "ask again shortly", not
+		// "stop": the poll must never read a rate limit as a reason to give up.
 		if (res.status === 429 || res.status >= 500) {
 			const header = Number(res.headers.get('retry-after'));
 			throw new VerificationRetryLater(
@@ -271,22 +236,21 @@ class AuthStore {
 			return { status: data.status === 'expired' ? 'expired' : 'pending' };
 		}
 		const sessionToken = data.session?.token;
-		// Verified but unusable (shouldn't happen) — treat as a dead claim rather
-		// than looping on a response we can't act on.
+		// Verified but unusable — a dead claim, rather than a loop on a response
+		// there is nothing to do with.
 		if (!sessionToken || !data.user) return { status: 'expired' };
-		// Bail BEFORE touching global state. The request may have been in flight
-		// while the user gave up and signed into a different account: adopting
-		// here would silently overwrite THAT account's bearer, entitlement, and
-		// push registration with this one, and no UI would reflect the swap.
+		// BEFORE any global state. This request can still be in flight after the
+		// user gave up and signed into a different account, and adopting here
+		// would overwrite THAT account's bearer, entitlement and push
+		// registration with no UI anywhere reflecting the swap.
 		if (signal?.aborted) return { status: 'pending' };
-		// The claim is spent server-side now, whatever happens next.
+		// Spent server-side now, whatever happens next.
 		clearVerificationClaim();
 		setToken(sessionToken);
 		this.adopt(data.user);
 		return { status: 'verified' };
 	}
 
-	/** Re-send the verification email (e.g. from the onboarding gate). */
 	async resendVerification(email: string): Promise<void> {
 		const { error } = await getAuthClient().sendVerificationEmail({ email, callbackURL: '/' });
 		if (error) throw authError(error.message ?? 'Could not resend the verification email', error);
@@ -294,13 +258,10 @@ class AuthStore {
 
 	async login(input: LoginInput): Promise<void> {
 		const { data, error } = await getAuthClient().signIn.email(input);
-		// The status + code are what let `login.svelte` tell rejected credentials
-		// (401/403) from an unverified email (403 + EMAIL_NOT_VERIFIED) from a
-		// server/connection problem (404, 5xx, network) — and write its own
-		// deliberately vague sentence for the first, rather than repeating
-		// whatever the server said. That page reads NEITHER `message` nor
-		// `detail`, on purpose: this is the one surface where the reason IS the
-		// disclosure.
+		// `login.svelte` reads the status and code and NEITHER `message` nor
+		// `detail`, on purpose: this is the one surface where the reason for a
+		// refusal is itself the disclosure, so it writes its own vague sentence
+		// instead of repeating the server's.
 		if (error || !data)
 			throw authError(error?.message ?? 'Invalid email or password', error ?? undefined);
 		this.adopt(data.user);
@@ -315,50 +276,40 @@ class AuthStore {
 			clearToken();
 			this.user = null;
 			this.emailVerified = null;
-			// Drop the entitlement so the next account starts fail-closed.
+			// Everything below belongs to THIS user and must not reach whoever
+			// signs in next on this device: the entitlement (so the next account
+			// starts fail-closed), a resumable onboarding draft, a claim the next
+			// tab would poll, an un-consumed consent stamp that would attach to
+			// somebody else's profile save, and the buffered store receipts that
+			// would flush under the next login and transfer the sub. Logout
+			// navigates by SPA goto, so no reload clears any of it for us.
 			subscription.reset();
-			// Drop any onboarding draft too — a leftover `readyToSave` draft would
-			// resume (or even auto-finish) THIS user's built answers into the next
-			// account's flow on this device, so it must never leak across.
 			clearOnboardingDraft();
-			// Same reasoning for a pending verification claim: it belongs to the
-			// signup that was abandoned here, and must never be polled by whoever
-			// uses this tab next.
 			clearVerificationClaim();
-			// And any un-consumed consent stamp: it is THIS user's agreement, and
-			// left behind it would silently attach to the next account's profile
-			// save without that person ever ticking the boxes.
 			clearPendingConsent();
-			// Drop any buffered store receipts too — the buffer is module-level and
-			// logout navigates via SPA goto (no reload), so a receipt buffered under
-			// THIS user would otherwise flush under the NEXT login and transfer the
-			// sub cross-account. Dynamic import (module-cycle rationale as adopt()).
+			// Dynamic import (module cycle, as in adopt()).
 			void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
 		}
 	}
 
-	/** Permanently delete the account (and all app data, server-side). Requires
-	 *  the current password for confirmation. */
+	/** Permanently delete the account, and everything of the user's with it. */
 	async deleteAccount(password: string): Promise<void> {
 		const { error } = await getAuthClient().deleteUser({ password });
 		if (error) throw authError(error.message ?? 'Could not delete account', error);
 		clearToken();
 		this.user = null;
-		// Same cross-account hazard as logout: never leave this account's store
-		// receipts buffered for the next session to flush.
+		// The same cross-account hazard as logout.
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
-		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
 		clearPendingConsent();
 		clearVerificationClaim();
 	}
 
 	/**
-	 * Permanently delete an account that has NO password (signed up with Discord/
-	 * Google) using a typed confirmation phrase instead. Hits the API's
-	 * `/account/delete` (Better Auth's password path doesn't apply with no
-	 * password); runs through the sensitive-session middleware, so a stale session
-	 * is rejected ("sign in again").
+	 * Permanently delete an account that has NO password (a social signup), on a
+	 * typed confirmation phrase instead. Better Auth's password path cannot serve
+	 * one, so this goes to the API's `/account/delete`, behind the
+	 * sensitive-session middleware that refuses a stale session.
 	 */
 	async deleteAccountWithConfirmation(confirmation: string): Promise<void> {
 		const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/account/delete`, {
@@ -385,16 +336,13 @@ class AuthStore {
 		}
 		clearToken();
 		this.user = null;
-		// Same cross-account hazard as logout: never leave this account's store
-		// receipts buffered for the next session to flush.
+		// The same cross-account hazard as logout.
 		void import('./store-purchase.js').then((m) => m.resetStorePurchases()).catch(() => {});
-		// And never leave an onboarding draft to resume into the next account's flow.
 		clearOnboardingDraft();
 		clearPendingConsent();
 		clearVerificationClaim();
 	}
 
-	/** Send a password-reset email (link lands on /reset with a token). */
 	async requestPasswordReset(email: string): Promise<void> {
 		const { error } = await getAuthClient().requestPasswordReset({
 			email,
@@ -403,15 +351,15 @@ class AuthStore {
 		if (error) throw authError(error.message ?? 'Could not send reset email', error);
 	}
 
-	/** Complete a reset using the token from the email link. */
+	/** `token` is the one carried by the emailed link. */
 	async resetPassword(newPassword: string, token: string): Promise<void> {
 		const { error } = await getAuthClient().resetPassword({ newPassword, token });
 		if (error) throw authError(error.message ?? 'Could not reset password', error);
 	}
 
 	/**
-	 * The OAuth → bearer bridge endpoint (relative so Better Auth treats it as a
-	 * trusted same-origin callback). `target` is where the bridge bounces the
+	 * The OAuth → bearer bridge endpoint. RELATIVE, so Better Auth takes it as a
+	 * trusted same-origin callback; `target` is where the bridge bounces the
 	 * browser afterwards, with the captured token in the URL fragment.
 	 */
 	private bridgeCallback(target: string): string {
@@ -419,11 +367,10 @@ class AuthStore {
 	}
 
 	/**
-	 * Start "Continue with <provider>". On web we navigate the tab to the
-	 * provider and come back through the bridge → /auth/callback. On native we
-	 * can't navigate the webview to an external site, so we ask Better Auth for
-	 * the URL (`disableRedirect`) and open it in the system browser; the deep
-	 * link (`pendi://auth/callback`) brings the token home.
+	 * Start "Continue with <provider>". A webview cannot be navigated to an
+	 * external site, so native asks Better Auth for the URL (`disableRedirect`),
+	 * opens it in the system browser, and lets the deep link bring the token
+	 * home; web just navigates the tab and returns through the bridge.
 	 */
 	private async signInSocial(provider: SocialProvider, friendly: string): Promise<void> {
 		const open = runtime.openExternal();
@@ -442,51 +389,43 @@ class AuthStore {
 			return;
 		}
 		const origin = location.origin;
-		// On success the client navigates the tab to the provider; an error means
-		// it won't, so surface it rather than silently doing nothing.
+		// On success the client navigates the tab away; an error means it won't,
+		// so surface it rather than appearing to do nothing.
 		const { error } = await getAuthClient().signIn.social({
 			provider,
 			callbackURL: this.bridgeCallback(`${origin}/auth/callback`),
 			newUserCallbackURL: this.bridgeCallback(`${origin}/auth/callback?new=1`),
-			// A failed flow (e.g. the email already exists) routes through the
-			// bridge too, so it lands back on /auth/callback with #error=… instead
-			// of Better Auth's default error page.
+			// Through the bridge as well, so a failed flow lands back on
+			// /auth/callback with #error=… rather than Better Auth's error page.
 			errorCallbackURL: this.bridgeCallback(`${origin}/auth/callback`)
 		});
 		if (error) throw authError(this.socialError(friendly, error), error);
 	}
 
-	/** Start "Continue with Discord". */
 	signInWithDiscord(): Promise<void> {
 		return this.signInSocial('discord', 'Discord');
 	}
 
-	/** Start "Continue with Google". */
 	signInWithGoogle(): Promise<void> {
 		return this.signInSocial('google', 'Google');
 	}
 
-	/** Start "Continue with GitHub". */
 	signInWithGitHub(): Promise<void> {
 		return this.signInSocial('github', 'GitHub');
 	}
 
-	/** Start "Continue with Apple". */
 	signInWithApple(): Promise<void> {
 		return this.signInSocial('apple', 'Apple');
 	}
 
-	/** Friendly copy for the common social sign-in failures. */
 	private socialError(friendly: string, error: { code?: string; message?: string }): string {
 		return error.code === 'PROVIDER_NOT_FOUND'
 			? `${friendly} sign-in isn’t available right now.`
 			: (error.message ?? `Could not start ${friendly} sign-in.`);
 	}
 
-	/** Link a social provider to the signed-in account (web redirects; native
-	 *  opens the system browser). The session/token already exists, so the return
-	 *  trip just refreshes the settings view. The `provider` query param rides the
-	 *  return URL so the callback knows which account just linked. */
+	/** Linking to the already-signed-in account: the session exists, so the return
+	 *  trip only refreshes the settings view. */
 	private async linkSocial(provider: SocialProvider, friendly: string): Promise<void> {
 		const open = runtime.openExternal();
 		if (open) {
@@ -507,28 +446,24 @@ class AuthStore {
 		if (error) throw authError(this.socialError(friendly, error), error);
 	}
 
-	/** Link Discord to the signed-in account. */
 	linkDiscord(): Promise<void> {
 		return this.linkSocial('discord', 'Discord');
 	}
 
-	/** Link Google to the signed-in account. */
 	linkGoogle(): Promise<void> {
 		return this.linkSocial('google', 'Google');
 	}
 
-	/** Link GitHub to the signed-in account. */
 	linkGitHub(): Promise<void> {
 		return this.linkSocial('github', 'GitHub');
 	}
 
-	/** Link Apple to the signed-in account. */
 	linkApple(): Promise<void> {
 		return this.linkSocial('apple', 'Apple');
 	}
 
-	/** Adopt a session from a bearer token captured after an OAuth redirect.
-	 *  Returns false (and clears) if the token doesn't resolve to a session. */
+	/** Adopt a session from a bearer captured after an OAuth redirect; `false`,
+	 *  and the token cleared, if it resolves to no session. */
 	async completeOAuth(token: string): Promise<boolean> {
 		setToken(token);
 		const { data } = await getAuthClient().getSession();
@@ -542,12 +477,8 @@ class AuthStore {
 		return false;
 	}
 
-	/**
-	 * Adopt a session via a single-use one-time token (the native → web handoff,
-	 * e.g. the iOS "grow a tree" flow). Verifies the OTT against the API, which
-	 * returns the underlying session; we adopt its bearer exactly like an OAuth
-	 * redirect. Returns false if the token is invalid, expired, or already used.
-	 */
+	/** Adopt a session via a single-use token — the native → web handoff. `false`
+	 *  if the token is invalid, expired, or already spent. */
 	async completeOneTimeToken(ott: string): Promise<boolean> {
 		try {
 			// apiUrl already includes the `/api` prefix; Better Auth lives at `/auth`.
@@ -567,8 +498,8 @@ class AuthStore {
 		}
 	}
 
-	/** List the auth providers linked to the current account (e.g. `credential`
-	 *  for email/password, `discord` for a linked Discord login). */
+	/** `providerId` is `credential` for email/password, else the provider's own
+	 *  id (`discord`, …). */
 	async listLinkedAccounts(): Promise<{ providerId: string; accountId: string }[]> {
 		const { data, error } = await getAuthClient().listAccounts();
 		if (error) throw authError(error.message ?? 'Could not load linked accounts', error);
@@ -576,11 +507,9 @@ class AuthStore {
 	}
 
 	/**
-	 * Profile details for a linked social account, fetched from the provider via
-	 * Better Auth's account-info endpoint (it uses the stored OAuth token,
-	 * refreshing if needed). Returns null if it can't be retrieved — e.g. the
-	 * token was revoked, expired without a refresh token, or the network failed —
-	 * so the caller can still show a basic "Connected" card.
+	 * Profile details fetched from the provider itself. `null` whenever they
+	 * can't be — a revoked token, one expired with no refresh token, a dead
+	 * network — so the caller can still show a plain "Connected" card.
 	 */
 	async socialAccountInfo(
 		provider: SocialProvider,
@@ -591,8 +520,8 @@ class AuthStore {
 				query: { accountId, providerId: provider }
 			});
 			if (error || !data) return null;
-			// `data` is `{ user: {...}, data: <raw provider profile> }`; the raw
-			// profile carries the @handle (Discord) the normalized `user` doesn't.
+			// `data.data` is the RAW provider profile, and carries the @handle that
+			// the normalized `data.user` beside it does not.
 			const u = (data.user ?? {}) as {
 				name?: string;
 				email?: string | null;
@@ -610,28 +539,23 @@ class AuthStore {
 		}
 	}
 
-	/** Profile details for a linked Discord account. */
 	discordAccountInfo(accountId: string): Promise<SocialConnection | null> {
 		return this.socialAccountInfo('discord', accountId);
 	}
 
-	/** Profile details for a linked Google account. */
 	googleAccountInfo(accountId: string): Promise<SocialConnection | null> {
 		return this.socialAccountInfo('google', accountId);
 	}
 
-	/** Profile details for a linked GitHub account. */
 	githubAccountInfo(accountId: string): Promise<SocialConnection | null> {
 		return this.socialAccountInfo('github', accountId);
 	}
 
-	/** Profile details for a linked Apple account (Apple exposes no profile
-	 *  endpoint, so this usually resolves null and the card shows "Connected"). */
+	/** Apple exposes no profile endpoint, so this usually resolves null. */
 	appleAccountInfo(accountId: string): Promise<SocialConnection | null> {
 		return this.socialAccountInfo('apple', accountId);
 	}
 
-	/** Unlink a social login from the current account. */
 	private async unlinkSocial(
 		provider: SocialProvider,
 		friendly: string,
@@ -644,31 +568,26 @@ class AuthStore {
 		if (error) throw authError(error.message ?? `Could not disconnect ${friendly}`, error);
 	}
 
-	/** Unlink the Discord login from the current account. */
 	unlinkDiscord(accountId?: string): Promise<void> {
 		return this.unlinkSocial('discord', 'Discord', accountId);
 	}
 
-	/** Unlink the Google login from the current account. */
 	unlinkGoogle(accountId?: string): Promise<void> {
 		return this.unlinkSocial('google', 'Google', accountId);
 	}
 
-	/** Unlink the GitHub login from the current account. */
 	unlinkGitHub(accountId?: string): Promise<void> {
 		return this.unlinkSocial('github', 'GitHub', accountId);
 	}
 
-	/** Unlink the Apple login from the current account. */
 	unlinkApple(accountId?: string): Promise<void> {
 		return this.unlinkSocial('apple', 'Apple', accountId);
 	}
 
 	/**
-	 * Set a password for an account that doesn't have one yet (e.g. signed up
-	 * with Discord), so the user can also sign in with email + password. Hits the
-	 * API's `/account/set-password`, which wraps Better Auth's server-only
-	 * `setPassword` — works on web and native, no email round-trip.
+	 * Give a password to an account that has none, so email + password becomes a
+	 * second way in. The API wraps Better Auth's server-only `setPassword`, so
+	 * there is no email round-trip on either platform.
 	 */
 	async setPassword(newPassword: string): Promise<void> {
 		const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/account/set-password`, {
@@ -699,14 +618,11 @@ class AuthStore {
 export const auth = new AuthStore();
 
 /**
- * "In" for a single-user surface. A remote/self-hosted account has a session
- * (`auth.isLoggedIn`); a native on-device profile never has one (there is no
- * account, so `auth.isLoggedIn` is always false) yet its backing runs fully
- * locally. Pages whose capability works on-device gate on THIS instead of raw
- * `isLoggedIn`, so local mode is never sent to a "Log in" guest state — the same
- * exemption today.svelte makes inline, kept in one place. The inverse case (a
- * genuinely server-backed / multi-person feature) keeps checking the mode
- * explicitly via `serverBacked()`.
+ * "In" for a single-user surface. An on-device profile has no account and so
+ * `isLoggedIn` is false for it forever, though everything it needs runs locally:
+ * any page whose capability works on-device gates on THIS, or it sends local
+ * mode to a "Log in" guest state. A genuinely server-backed or multi-person
+ * feature asks `serverBacked()` instead.
  */
 export function isLoggedInOrLocal(): boolean {
 	return auth.isLoggedIn || runtime.mode() === 'on-device';

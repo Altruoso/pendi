@@ -1,9 +1,7 @@
 <script lang="ts">
-	// A calm, persistent nudge for signed-in users whose email isn't verified yet,
-	// with a one-tap resend. Self-gating: it renders nothing unless the current
-	// hosted session is unverified AND this server actually requires verification
-	// (so dev builds, where verification is off, never nag). Mounted once in the
-	// shared app shell, so it rides above every authenticated page on web + native.
+	// Self-gating: nothing renders unless the hosted session is unverified AND this
+	// server requires verification, so dev builds never nag. Mounted once in the
+	// shared app shell, above every authenticated page on web and native.
 	import { onMount } from 'svelte';
 	import { auth } from '$lib/auth.svelte.js';
 	import { errorMessage } from '$lib/error-message.js';
@@ -12,14 +10,13 @@
 	import { Mail } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 
-	// `emailVerificationRequired` ships on /oauth/providers, which is normally only
-	// fetched on the auth screens, so trigger the (idempotent) fetch here too.
+	// `emailVerificationRequired` ships on /oauth/providers, which is otherwise only
+	// fetched on the auth screens. The fetch is idempotent.
 	onMount(() => {
 		void auth.ensureSocialProviders();
 	});
 
-	// `emailVerified === false` (not just falsy) so an unknown/unloaded flag never
-	// nags; combined with the server-side "required" flag it stays hidden in dev.
+	// `=== false`, not just falsy, so an unloaded flag never nags.
 	const show = $derived(
 		auth.loaded &&
 			auth.isLoggedIn &&

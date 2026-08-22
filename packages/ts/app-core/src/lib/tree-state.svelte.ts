@@ -1,12 +1,8 @@
-// A tree's mutable state — growth + environment + daily tally — lives ON the tree
-// library item (the DB entity), NOT on a dashboard placement. So every placement of
-// the same tree, on any dashboard or device, shares one growth/settings/tally. The
-// @pendi/widgets package can't reach the API client, so app-core owns this store and
-// threads a read (`resolveTreeState`) + write (`updateTreeState`) port into the
-// widget context. Mirrors tree-library.svelte.ts (a SvelteMap cache so a widget
-// reading inside a `$derived` re-renders the moment state changes) and the dashboards
-// sync's robustness (optimistic write + 800 ms debounce + flush on page hide, so
-// frequent waterings never hammer the API yet the last change still lands on close).
+// A tree's mutable state lives ON the tree library item, NOT on a dashboard
+// placement, so every placement of the same tree — any dashboard, any device —
+// shares one growth, settings and tally. `@pendi/widgets` cannot reach the API
+// client, so app-core owns this store and threads a read and a write port into the
+// widget context.
 import { SvelteMap } from 'svelte/reactivity';
 import type { LibraryItem } from '@pendi/types';
 import type { TreeWidgetState } from '@pendi/widgets';
@@ -21,9 +17,9 @@ class TreeStateStore {
 	#dirty = new Set<string>();
 	#listening = false;
 
-	/** Synchronous read for widget render: `undefined` while resolving, `null` when
-	 *  the tree is missing/deleted, else the shared state (`{}` when never set). Safe
-	 *  inside a `$derived` — re-runs when an optimistic {@link update} lands. */
+	/** Synchronous, for a widget render: `undefined` while resolving, `null` for a
+	 *  tree that is missing or deleted, `{}` for one whose state was never set.
+	 *  Safe inside a `$derived` — it re-runs when an {@link update} lands. */
 	resolve(id: string): TreeWidgetState | null | undefined {
 		if (this.#cache.has(id)) return this.#cache.get(id);
 		if (!this.#inflight.has(id)) {
@@ -33,8 +29,8 @@ class TreeStateStore {
 					const item = await api.getLibraryItem(id);
 					this.#cache.set(id, item ? ((item.state as TreeWidgetState) ?? {}) : null);
 				} catch (err) {
-					// No library storage in this mode (e.g. byok web): treat as empty so the
-					// widget still works locally; other errors stay uncached so a read retries.
+					// No library storage in this mode: empty, so the widget still works
+					// locally. Any other error stays uncached, so a read retries.
 					if (err instanceof ServerRequiredError) this.#cache.set(id, {});
 				} finally {
 					this.#inflight.delete(id);
@@ -49,9 +45,9 @@ class TreeStateStore {
 		this.#cache.set(item.id, (item.state as TreeWidgetState) ?? {});
 	}
 
-	/** Optimistically merge a patch into a tree's shared state and schedule a debounced
-	 *  server write. Watering is frequent, so writes coalesce per tree; a flush on page
-	 *  hide guarantees the last change reaches the server before the app closes. */
+	/** Optimistic, with the server write debounced per tree: watering is frequent,
+	 *  and the flush on page hide is what gets the last change out before the app
+	 *  closes. */
 	update(id: string, patch: Partial<TreeWidgetState>): void {
 		this.#ensureFlushHook();
 		const current = this.#cache.get(id) ?? {};
@@ -70,8 +66,8 @@ class TreeStateStore {
 		if (!this.#dirty.delete(id)) return;
 		const state = this.#cache.get(id);
 		if (!state) return;
-		// Fire-and-forget: the optimistic cache is locally authoritative; a failed write
-		// (offline / no account) is swallowed and a later resolve re-reads the server.
+		// The optimistic cache is locally authoritative, so a failed write is
+		// swallowed and a later resolve re-reads the server.
 		void api.updateTreeState(id, state as Record<string, unknown>).catch(() => {});
 	}
 

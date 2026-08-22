@@ -33,10 +33,9 @@
 	import { COMMITMENT_TYPES, COMMITMENT_LABEL, WEEKDAY_LABEL } from './labels.js';
 	import Time from '$lib/components/time.svelte';
 
-	// Passing `title` makes the editor own its section header (the Life tab): the
-	// `+ Add` lives in that header's actions, the one place every section opens an
-	// add from. Without `title` (onboarding) it keeps its plain field label, with
-	// the same `+ Add` aligned to that label row — never at the end of the list.
+	// `title` is what makes this editor own its section header (the Life tab), so
+	// the `+ Add` can live in that header's actions. Without it (onboarding) the
+	// same button aligns to the plain field label — never at the end of the list.
 	let {
 		form,
 		title,
@@ -72,12 +71,12 @@
 		};
 	}
 
-	// The LIST above binds into the shared profile form; this modal is a
-	// self-contained draft with its own `Commitment` superform, and only a draft
-	// that validates is written back. The whole Life tab saves as one profile row,
-	// so a commitment that can't parse — a fractional commute typed into the
-	// stepper, a cleared label — would otherwise stop every other section saving
-	// too. Seed FIRST (`defaults(data, adapter)`): reversed, the seed is read as
+	// The list above binds into the shared profile form; this modal is a
+	// self-contained draft, and only a draft that VALIDATES is written back. The
+	// Life tab saves as one profile row, so a commitment that cannot parse would
+	// otherwise stop every other section saving too.
+	//
+	// Seed FIRST (`defaults(data, adapter)`): reversed, the seed is read as
 	// options and silently dropped.
 	const draftForm = superForm(defaults(blank(), zod4(Commitment)), {
 		SPA: true,
@@ -110,10 +109,8 @@
 		open = true;
 	}
 
-	// A chat "Edit in form" hand-off: open this editor's modal prefilled for the
-	// commitment the card named (matched by label), expanding the section behind
-	// it. Consuming directly here is safe — no intent exists before the chat, so
-	// onboarding never triggers it.
+	// A chat "Edit in form" hand-off, matched by LABEL. Consuming directly here is
+	// safe: no intent exists before the chat, so onboarding never triggers it.
 	$effect(() => {
 		if (!lifeIntent.current) return;
 		const req = consumeLifeIntent('commitment');
@@ -124,9 +121,9 @@
 		);
 		if (match) openEdit(match);
 	});
-	// Extra nature tags — a commitment is obligated by definition, but the
-	// weekly team dinner is also social+leisure, community service social.
-	// The tags color the balance lens; the minutes stay under the ceiling.
+	// A commitment is obligated by definition, but the weekly team dinner is also
+	// social and leisure. The tags colour the balance lens; the minutes stay under
+	// the ceiling either way.
 	const EXTRA_NATURES: { v: 'social' | 'leisure'; l: string; d: string }[] = [
 		{ v: 'social', l: 'With people', d: 'counts toward connection too' },
 		{ v: 'leisure', l: 'Leisure', d: 'restorative, not a grind' }
@@ -149,12 +146,10 @@
 			: [...list, c];
 		open = false;
 	}
-	// A commitment is "the fixed anchors your day is built around" — its removal
-	// is the highest-consequence delete on this tab, so it gets an Undo toast
-	// (the warm pattern; never a blocking dialog). The removed row + its list
-	// position are held by the toast; tapping Undo re-inserts it and the Life
-	// tab's autosave re-persists the reversal the same way it persisted the
-	// removal.
+	// The highest-consequence delete on this tab, so it gets an Undo toast rather
+	// than a blocking dialog. The toast holds the removed row AND its list
+	// position, and the Life tab's autosave persists the reversal exactly as it
+	// persisted the removal.
 	function remove(id: string) {
 		const list = $formData.commitments;
 		const idx = list.findIndex((x) => x.id === id);
@@ -174,12 +169,11 @@
 		});
 	}
 
-	// Ambient capture, the SOLE explicit mark in the tracker system: a commitment
-	// has no interaction to derive attendance from, so "did I actually make it
-	// today" is a one-tap +1 into the shared per-day counter (a Tracker over this
-	// commitment fills automatically). Only offered on the live Life tab (`title`),
-	// never onboarding, where commitments aren't persisted yet. Additive by design —
-	// a presence Tracker folds with `any`, a "how often" one with `sum`.
+	// The SOLE explicit mark in the tracker system: a commitment has no interaction
+	// to derive attendance from, so "did I make it today" is a one-tap +1 into the
+	// shared per-day counter. Additive by design — a presence Tracker folds it with
+	// `any`, a "how often" one with `sum` — and offered only where commitments are
+	// already persisted, so never in onboarding.
 	const marking = new SvelteSet<string>();
 	const markedToday = new SvelteSet<string>();
 	async function markAttended(c: Commitment) {

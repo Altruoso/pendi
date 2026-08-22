@@ -11,18 +11,16 @@
 	import { celebrate } from '$lib/confetti.js';
 	import { api } from '$lib/api.js';
 
-	// Return landing from Dodo hosted checkout (`/onboarding/return`). On SUCCESS we
-	// pull the fresh entitlement (the webhook reconciles the rest via the
-	// `subscription.changed` SSE) and continue into the app. On a FAILED / cancelled
-	// checkout we do NOT silently drop the user home: we show a clear error with a
-	// tracking reference (a server `eventId`, greppable in the API log) so what went
-	// wrong is visible and traceable. This changes no entitlement — it only reads
-	// and reports.
+	// Return landing from hosted checkout. On SUCCESS it pulls the fresh entitlement
+	// (the webhook reconciles the rest over the `subscription.changed` SSE) and
+	// continues into the app; a FAILED or cancelled checkout gets a tracking
+	// reference (a server `eventId`, greppable in the API log) rather than a silent
+	// drop home. It changes no entitlement — it only reads and reports.
 
-	// Dodo appends a status (and sometimes an error) to the return URL, but the exact
-	// param names aren't contractually documented — so we scan several and treat any
-	// non-success status (or an error message) as a failure, while ALWAYS treating an
-	// already-entitled user as success (a fast webhook can beat us back here).
+	// The provider appends a status (and sometimes an error) to the return URL, but
+	// the exact param names are not contractually documented — so scan several and
+	// treat any non-success status, or an error message, as a failure. An
+	// already-entitled user is ALWAYS success: a fast webhook can beat us back here.
 	const SUCCESS = new Set([
 		'succeeded',
 		'success',
@@ -48,7 +46,7 @@
 		return out;
 	}
 
-	// Where checkout began (set by `startCheckout`, survives the Dodo round-trip).
+	// Where checkout began (set by `startCheckout`, survives the round-trip).
 	function readCheckoutOrigin(): string {
 		try {
 			return typeof sessionStorage !== 'undefined'
@@ -88,11 +86,11 @@
 		const explicitFail = (!!status && !SUCCESS.has(status)) || !!errMsg;
 		const explicitOk = !!status && SUCCESS.has(status);
 
-		// Where checkout began decides the celebration:
-		//  • re-subscription (already onboarded) → route to the Pendi tab and let it
-		//    throw the confetti, so the user lands right on what they unlocked.
-		//  • onboarding (or an unknown origin, the SAFE default that never yanks a
-		//    first-timer out of the wizard) → celebrate here, then continue.
+		// Where checkout began decides the celebration: a re-subscription routes to
+		// the Pendi tab and lets it throw the confetti, so the user lands on what
+		// they unlocked; onboarding celebrates here and continues. An unknown origin
+		// takes the onboarding branch, which never yanks a first-timer out of the
+		// wizard.
 		const celebrateSuccess = async () => {
 			const origin = readCheckoutOrigin();
 			clearCheckoutOrigin();
@@ -108,25 +106,23 @@
 			phase = 'celebrating';
 			celebrate();
 			await new Promise((r) => setTimeout(r, 2200));
-			// Onboarding isn't finished — re-enter it. The mount restores the saved
-			// draft and resumes exactly where the user was (or finishes the save on
-			// its own when everything was already built), with AI now on.
+			// Onboarding is not finished — re-enter it. Its mount restores the saved
+			// draft and resumes where the user was, with AI now on.
 			await goto(resolve('/onboarding'));
 		};
 
-		// SUCCESS requires a POSITIVE signal — entitlement already landed, or Dodo
-		// returned an explicit success status. "No signal at all" is NOT treated as
-		// success (that would celebrate a user who never actually paid).
+		// SUCCESS requires a POSITIVE signal: entitlement already landed, or an
+		// explicit success status came back. No signal at all is not success — that
+		// would celebrate a user who never actually paid.
 		if (subscription.aiEntitled || explicitOk) {
 			await celebrateSuccess();
 			return;
 		}
 
 		if (!explicitFail) {
-			// Ambiguous: no positive signal AND no explicit failure. The usual cause
-			// is a webhook still in flight (the redirect can beat it back). Poll the
-			// entitlement briefly so we neither falsely celebrate nor flash an error
-			// at someone who really did pay.
+			// No positive signal AND no explicit failure: usually a webhook still in
+			// flight, since the redirect can beat it back. Poll the entitlement
+			// briefly rather than flash an error at someone who really did pay.
 			for (let i = 0; i < 4 && !subscription.aiEntitled; i++) {
 				await new Promise((r) => setTimeout(r, 1500));
 				try {
@@ -139,19 +135,17 @@
 				await celebrateSuccess();
 				return;
 			}
-			// Still nothing. Don't declare a hard failure (the charge may just be
-			// lagging) and don't falsely celebrate: send them into the app with no
-			// confetti. If the webhook lands, `subscription.changed` flips them live.
+			// Still nothing: the charge may only be lagging, so neither declare a hard
+			// failure nor falsely celebrate — send them in with no confetti, and
+			// `subscription.changed` flips them live if the webhook lands.
 			const origin = readCheckoutOrigin();
 			clearCheckoutOrigin();
-			// Onboarding resumes the wizard (draft restore); resub lands on the tab.
 			await goto(
 				origin === 'resub' ? withSearch(resolve('/life'), '?tab=pendi') : resolve('/onboarding')
 			);
 			return;
 		}
 
-		// Genuine failure → a clear, trackable error surface.
 		reason =
 			errMsg ||
 			(status ? `Dodo reported the checkout as "${status}".` : 'The payment did not complete.');
@@ -170,11 +164,10 @@
 	async function tryAgain() {
 		retrying = true;
 		try {
-			// Keep the same origin so a retry celebrates the same way the first
-			// attempt would have (onboarding stays onboarding).
+			// The same origin, so a retry celebrates the way the first attempt would.
 			const origin = readCheckoutOrigin() === 'onboarding' ? 'onboarding' : 'resub';
-			// Navigates the tab to hosted checkout on success; only returns here (and
-			// resets the button) if nothing opened.
+			// Navigates the tab away on success; it only returns here — and resets the
+			// button — if nothing opened.
 			await startCheckout('pendi', origin);
 		} catch {
 			retrying = false;

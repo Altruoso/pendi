@@ -12,23 +12,20 @@ import {
 } from './onboarding-wizard-nav.js';
 
 /**
- * The failure these cover, in one line: the wizard's own Finish submitted a form
- * whose `onUpdate` returns on `!f.valid`, from an act that renders no fields —
- * so an invalid answer four screens back produced a button that did nothing and
- * said nothing.
+ * The DECISION: whether Finish may submit at all, and given what came back wrong,
+ * which screen owns it. Finish submits a form whose `onUpdate` returns on
+ * `!f.valid`, so an invalid answer four screens back is a button that does nothing
+ * and says nothing.
  *
- * What can be tested here is the DECISION: whether Finish may submit at all, and
- * given what came back wrong, which screen owns it. The wiring — Finish calling
- * this, the sentence appearing, the act changing — lives in markup, and this
- * package's vitest mounts nothing, so that half is stated in the component's
- * comments rather than pretended at with a test that cannot fail.
- *
- * `ACT_COUNT` is what both shells pass. The last act is the sample-day preview.
+ * The wiring — Finish calling this, the sentence appearing, the act changing —
+ * lives in markup, and this package's vitest mounts nothing, so that half is stated
+ * in the component rather than pretended at with a test that cannot fail.
  */
+/** What both shells pass. The last act is the sample-day preview. */
 const ACT_COUNT = 4;
 
-/** The act-1 micro-step numbers the wizard renders, by name, so a test says
- *  which SCREEN it means rather than an index. */
+/** The act-1 micro-step numbers the wizard renders, by name, so a test says which
+ *  SCREEN it means rather than an index. */
 const SCREEN = {
 	name: 1,
 	rhythm: 2,
@@ -46,7 +43,6 @@ const ANSWERED: Partial<OnboardingProfile> = { dob: '2000-01-01' };
 const refuse = (errors: unknown, actCount = ACT_COUNT, data = ANSWERED) =>
 	finishRefusal({ valid: false, errors, data, actCount });
 
-/** Where a refusal puts the person. */
 const stopOf = (errors: unknown, actCount = ACT_COUNT, data = ANSWERED) =>
 	refuse(errors, actCount, data)?.stop;
 
@@ -73,9 +69,8 @@ describe('finishRefusal — where a refusal puts the person', () => {
 	});
 
 	it('sends `age` to the birth screen, the only place it can be repaired', () => {
-		// Nothing asks for an age: it is derived from the date of birth by the
-		// field itself while that screen is mounted. Any other screen would be a
-		// dead end wearing a message.
+		// Nothing asks for an age: it is derived from the date of birth while that
+		// screen is mounted, so any other screen is a dead end wearing a message.
 		expect(stopOf({ age: ['Too small: expected number to be >=13'] })).toEqual({
 			act: 1,
 			sub: SCREEN.birth
@@ -101,18 +96,16 @@ describe('finishRefusal — where a refusal puts the person', () => {
 	});
 
 	it('never sends anyone to the preview act, whatever the act count', () => {
-		// The act it would otherwise name is the one with no fields on it — the
-		// dead end this whole module exists to avoid.
+		// The act it would otherwise name is the one with no fields on it.
 		expect(stopOf({ amenities: { _errors: ['Too many'] } }, 3)).toEqual({ act: 2, sub: 1 });
 		expect(stopOf({ commitments: [{ label: ['x'] }] }, 2)).toEqual({ act: 1, sub: 1 });
 		expect(stopOf({ goals: [{ label: ['x'] }] }, 1)).toEqual({ act: 1, sub: 1 });
 	});
 
 	it('falls back to the start for a field no screen asks about', () => {
-		// Breaks, quotas and Pendi's own read of the user are all set elsewhere in
-		// the app. There is no screen that would paint them, so the sentence the
-		// caller shows is what stops the refusal being silent — and the start is
-		// where the answers that CAN be fixed are.
+		// Breaks, quotas and Pendi's own read of the user are set elsewhere in the app,
+		// so no screen here would paint them. The caller's sentence is what stops the
+		// refusal being silent, and the start is where the fixable answers are.
 		expect(stopOf({ essentials: { breaks: [{ label: ['Fill this in.'] }] } })) //
 			.toEqual(WIZARD_START);
 		expect(stopOf({ quotas: { sleepMin: ['Too small'] } })).toEqual(WIZARD_START);
@@ -135,11 +128,11 @@ describe('finishRefusal — whether Finish may submit at all', () => {
 	});
 
 	it('refuses a schema-valid profile that never answered a question act 1 asks', () => {
-		// `dob` is optional on `OnboardingProfile` for the profiles that predate it,
-		// so nothing in the schema refuses an empty picker. Continue does. If Finish
+		// `dob` is optional on `OnboardingProfile` for the profiles that predate it, so
+		// nothing in the schema refuses an empty picker. Continue does, and if Finish
 		// did not, the two gates in front of one save would disagree about what a
-		// finished profile is — and act 1's gate only runs for someone who walked
-		// through act 1, which `initialAct` is allowed to skip.
+		// finished profile is — while act 1's gate only runs for someone who walked
+		// through act 1, which `initialAct` may skip.
 		const refusal = finishRefusal({ valid: true, errors: {}, data: {}, actCount: ACT_COUNT });
 		expect(refusal?.stop).toEqual({ act: 1, sub: SCREEN.birth });
 		expect(refusal?.missing?.field).toBe('dob');
@@ -174,8 +167,8 @@ describe('the questions act 1 asks that the schema will not', () => {
 	});
 
 	it('asks each one only on the screen that gates it', () => {
-		// Continue's per-screen check: the person meets the question where the
-		// field is, not at the end of the act.
+		// Continue's per-screen check: the person meets the question where the field
+		// is, not at the end of the act.
 		expect(missingAnswerOn(SCREEN.birth, {})?.field).toBe('dob');
 		expect(missingAnswerOn(SCREEN.name, {})).toBeNull();
 		expect(missingAnswerOn(SCREEN.extras, {})).toBeNull();

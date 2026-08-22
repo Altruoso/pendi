@@ -1,23 +1,16 @@
 <script lang="ts">
 	// Putting your own copy of the title in — the same act at its three moments,
-	// so it is one surface: answering an offer, repairing a binding that came
-	// loose, and (for a watcher) putting a copy in for the first time and
-	// becoming a participant in the same breath.
+	// so it is one surface.
 	//
-	// **It is a confirmation, not a picker, and that is the difference from the
-	// tracker comparison's bind.** `tracked_media` is UNIQUE on
-	// `(user, provider, externalId)`, so a person has at most one row for a title
-	// and there is nothing to choose — the list this mirrors collapses to a yes.
-	// What it still owes is the sentence: naming your row shares how far through
-	// the title you are, and a form is the first place anybody meets that.
+	// **A confirmation, not a picker**, which is the difference from the tracker
+	// comparison's bind: `tracked_media` is UNIQUE on `(user, provider,
+	// externalId)`, so there is at most one row and nothing to choose. What it
+	// still owes is the sentence, because naming your row shares how far through
+	// the title you are.
 	//
-	// A ResponsiveModal, never a bare Dialog: this is an input surface.
-	//
-	// The one case with nothing to confirm is somebody who does not track the
-	// title yet. They need no new door — they add it to their playlist the
-	// ordinary way and come back, or they follow along and put nothing in — so
-	// this says exactly that and offers both, rather than inventing a track-it
-	// flow that would duplicate the Playlist's own.
+	// Somebody who does not track the title yet needs no new door: they add it to
+	// their playlist the ordinary way, or follow along and put nothing in. A
+	// track-it flow here would duplicate the Playlist's own.
 	import { onMount } from 'svelte';
 	import type { MediaComparison } from '@pendi/types';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
@@ -49,9 +42,9 @@
 
 	onMount(() => void media.load());
 
-	/** The viewer's own row for this exact title. The pair is the identity —
-	 *  catalog ids collide freely between catalogs — so both halves are matched
-	 *  and neither on its own. */
+	/** The viewer's own row for this exact title. The PAIR is the identity —
+	 *  catalog ids collide freely between catalogs — so neither half matches on
+	 *  its own. */
 	const mine = $derived(
 		media.tracked.find(
 			(t) => t.provider === comparison.provider && t.externalId === comparison.externalId
@@ -72,10 +65,9 @@
 <ResponsiveModal bind:open {title} class="sm:max-w-md">
 	<div class="space-y-3">
 		{#if mine}
-			<!-- The whole of the disclosure, said before it happens rather than
-			     discovered afterwards. It describes what LEAVES the account, not what
-			     this client happens to draw: other surfaces read the same payload, so
-			     a sentence written to one rendering would go stale in the others. -->
+			<!-- The disclosure describes what LEAVES the account, not what this
+			     client happens to draw — other surfaces read the same payload, so a
+			     sentence written to one rendering goes stale in the others. -->
 			<p class="text-sm text-muted-foreground">{SHARES_ON_BINDING}</p>
 			{#if moment === 'repair'}
 				<p class="text-xs text-muted-foreground">
@@ -95,17 +87,11 @@
 				</Button>
 			</div>
 		{:else}
-			<!-- Not tracking it yet. No new door, and no apology: adding it is the
-			     ordinary Playlist act, and following along is a whole way to be in
-			     this rather than a consolation.
-			     The alternative named here is the one that EXISTS at this moment, and
-			     the two are not interchangeable. Following along is a real second door
-			     for somebody still answering an invitation, and `onWatchInstead` is
-			     the button that opens it — but at `repair` it is undefined, because
-			     the server refuses participant→watcher outright (COMPARISONS.md: "The
-			     reverse is deliberately not offered"). Naming it there described a
-			     button the person could not see, one tap from the page that names the
-			     real way out. -->
+			<!-- The alternative named here is the one that EXISTS at this moment.
+			     Following along is a real second door while an invitation is still
+			     open, but at `repair` `onWatchInstead` is undefined because the server
+			     refuses participant→watcher outright (docs/COMPARISONS.md), so naming
+			     it there would describe a button the person cannot see. -->
 			<p class="text-sm text-muted-foreground">
 				This isn't on your playlist yet. Add it there and come back to put your copy in{onWatchInstead
 					? ' — or follow along and put nothing in.'

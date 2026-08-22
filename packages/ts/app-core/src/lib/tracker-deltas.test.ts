@@ -2,18 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Tracker } from '@pendi/types';
 
 /**
- * The tap path, which used to be a lost update.
- *
- * Logging a day was a read-modify-WRITE of the whole series: two taps both read
- * `3`, both wrote `4`, and one of them was simply gone. That race stopped being
- * theoretical the moment a phone widget, a browser tab and a chat bot could all
- * log the same second (docs/BOT.md). A tap now sends a signed DELTA, which
- * commutes — so this file is mostly about proving that the deltas leaving here
- * are the ones the user actually expressed, and that the OTHER door (the
- * wholesale write, which edits still need) can't interleave into a double count.
+ * The tap path. A widget, a browser tab and a chat bot can all log the same second
+ * (docs/BOT.md), so a tap sends a signed DELTA, which commutes — and what these
+ * prove is that the deltas leaving here are the ones the user expressed, and that
+ * the OTHER door, the wholesale write edits still need, cannot interleave into a
+ * double count.
  *
  * Plugin-free vitest, so `$state` is the identity and the singleton modules are
- * mocked — the `todos-data.test.ts` pattern.
+ * mocked, the `todos-data.test.ts` pattern.
  */
 const h = vi.hoisted(() => {
 	(globalThis as Record<string, unknown>).$state = <T>(v: T): T => v;
@@ -88,7 +84,6 @@ describe('coalescing', () => {
 		store.bump(ID, DAY, 1);
 		store.bump(ID, DAY, 1);
 
-		// Optimistic straight away, and nothing on the wire yet.
 		expect(countOf(store)).toBe(4);
 		expect(h.logTracker).not.toHaveBeenCalled();
 
@@ -121,8 +116,8 @@ describe('coalescing', () => {
 	});
 
 	it('never sends a decrement it did not visibly apply', async () => {
-		// The day reads 0; pressing minus changes nothing on screen, so it must not
-		// quietly decrement a total somebody else has been adding to.
+		// The day reads 0, so minus changes nothing on screen and must not quietly
+		// decrement a total somebody else has been adding to.
 		const store = await freshStore({});
 		store.bump(ID, DAY, -1);
 		await vi.advanceTimersByTimeAsync(800);
@@ -190,10 +185,9 @@ describe('the two doors cannot interleave into a double count', () => {
 	});
 
 	it('folds a tap that lands AFTER a wholesale edit was queued', async () => {
-		// The mirror of the case above, and the one that was wrong: the edit
-		// schedules a blob, the tap moves the cache the blob will be built from,
-		// and sending the delta as well put the server a full tap ahead of the
-		// truth (11 on screen, 12 stored — then adopted back so the UI agreed).
+		// The mirror of the case above: the edit schedules a blob, the tap moves the
+		// cache the blob is built from, so sending the delta too puts the server a
+		// full tap ahead of the truth — and the UI then adopts that back.
 		const store = await freshStore({ [DAY]: 1 });
 		store.setCount(ID, DAY, 10);
 		await vi.advanceTimersByTimeAsync(100);

@@ -34,17 +34,14 @@
 		type WizardStop
 	} from './onboarding-wizard-nav.js';
 
-	// The shared profile wizard — the three narrative acts (who you are → what you
-	// do → what you have to do it) plus a closing "first look": a real sample day
-	// the deterministic engine builds from the in-progress form, given BEFORE any
-	// save is asked for. Both the web onboarding page and the native
-	// /welcome/profile route mount this so the act orchestration lives in ONE
-	// place. Each shell keeps only what differs: web owns the account/save step +
-	// email-verification + saveProfile; native owns prefill + api.saveProfile.
+	// The shared profile wizard — three narrative acts (who you are → what you do →
+	// what you have to do it) plus a closing "first look": a real sample day the
+	// deterministic engine builds from the in-progress form, given BEFORE any save
+	// is asked for. Both shells mount it so the act orchestration lives in ONE
+	// place, and each keeps only what differs.
 	//
 	// `stepLabels` is the FULL progress label list (web appends its save step);
-	// `stepOffset` is how many steps precede Act 1, so the progress line reads
-	// correctly without the wizard knowing about the surrounding steps.
+	// `stepOffset` is how many steps precede Act 1.
 	let {
 		form,
 		loggedIn,
@@ -101,10 +98,8 @@
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
 
-	// Act copy for acts 2+ (indexed act - 2) — each references the one before it
-	// (progressive specificity). Act 1 has no single header at all: its
-	// micro-steps below each bring their own one-line question, so the first
-	// screens never read as a wall.
+	// Indexed `act - 2`. Act 1 has no single header at all: its micro-steps each
+	// bring their own one-line question, so the first screens never read as a wall.
 	const ACT_COPY: [string, string][] = [
 		[
 			'What fills your days?',
@@ -171,10 +166,10 @@
 	async function next() {
 		finishError = '';
 		if (act === 1) {
-			// Validate just THIS micro-step's fields — one question, one answer,
-			// one gentle error at a time. What the schema won't refuse on its own
-			// (an empty `dob`, optional there for legacy profiles) is asked for by
-			// ACT1_REQUIRED, which Finish reads too, so the two gates can't drift.
+			// Just THIS micro-step's fields — one question, one answer, one gentle error.
+			// What the schema won't refuse on its own (an empty `dob`, optional there for
+			// legacy profiles) is asked for by ACT1_REQUIRED, which Finish reads too, so
+			// the two gates cannot drift.
 			const missingHere = missingAnswerOn(sub, $formData);
 			if (missingHere) {
 				paint(missingHere);
@@ -214,10 +209,9 @@
 		if (act === actCount - 1) enterFirstLook();
 		act = Math.min(act + 1, actCount);
 	}
-	// A short, HONEST processing beat entering the first-look act: the engine
-	// genuinely just built the day from their answers — the beat gives the
-	// reveal a breath instead of a teleport. Purely visual, never blocks input
-	// on any other screen, and Back skips straight out of it.
+	// A short, HONEST processing beat: the engine genuinely just built the day, and
+	// the beat gives the reveal a breath instead of a teleport. Purely visual, and
+	// Back skips straight out of it.
 	let shaping = $state(false);
 	let shapingTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => () => clearTimeout(shapingTimer));
@@ -231,11 +225,9 @@
 		shapingTimer = setTimeout(() => (shaping = false), 1100);
 	}
 
-	// Tapping a block on the first-look timeline opens its detail card: on a
-	// phone the blocks are too narrow to carry their title AND the warm line,
+	// On a phone the blocks are too narrow to carry their title AND the warm line,
 	// so the tap is where the full text lives. A passive read-only popup — the
-	// sanctioned bare-Dialog case — never an editor (the preview isn't a plan
-	// yet; editing arrives with the real day view).
+	// sanctioned bare-Dialog case — never an editor.
 	let detailBlock = $state<PlanBlock | null>(null);
 	const blockTime = (iso: string): string => fmtTime(iso.slice(11, 16));
 
@@ -258,25 +250,20 @@
 
 	/** True only across the check — a second click must not start a second one. */
 	let checking = $state(false);
-	// The final act submits the profile (unless the shell routed Finish elsewhere
-	// via `onFinish`). requestSubmit (not submit) so use:enhance intercepts and
-	// the SPA onUpdate save in the shell runs; a native submit() would bypass both.
+	// `requestSubmit`, not `submit`, so `use:enhance` intercepts and the shell's SPA
+	// onUpdate save runs — a native `submit()` bypasses both.
 	//
-	// It validates BEFORE submitting, for the reason both shells that own their
-	// own finish do (web's `finalize`, native's `finalizeNative`): both shells'
-	// SPA `onUpdate` returns on an invalid form, and this act renders no fields, so a
-	// submit that fails validation here paints its errors onto inputs that are not
-	// mounted and shows the person a button that did nothing. So the refusal is
-	// said in one sentence and the person is put on the screen that owns the
-	// offending field — the same answer, now on the wizard's own path instead of
-	// only on the two that a shell supplies.
+	// It validates BEFORE submitting because this act renders no fields: an SPA
+	// `onUpdate` returns on an invalid form, so a submit that fails validation here
+	// paints its errors onto inputs that are not mounted and shows the person a
+	// button that did nothing. The refusal is said in one sentence instead, and the
+	// person is put on the screen that owns the offending field.
 	//
-	// It asks ACT1_REQUIRED the same question Continue asks, too. The schema is
-	// the looser of the two (an empty `dob` parses, for the legacy profiles that
-	// carry only `age`), so a save gated on the schema alone would accept what
-	// Continue refuses — and "you cannot reach the last act without one" is a
-	// property of walking through act 1, not of the wizard: `initialAct` is a
-	// supported way in, and it skips that gate entirely.
+	// It asks ACT1_REQUIRED the same question Continue asks, too. The schema is the
+	// looser of the two — an empty `dob` parses, for legacy profiles carrying only
+	// `age` — so a save gated on the schema alone accepts what Continue refuses.
+	// "You cannot reach the last act without one" is a property of walking through
+	// act 1, not of the wizard: `initialAct` is a supported way in and skips it.
 	async function finish() {
 		if (checking || $submitting) return;
 		finishError = '';
@@ -315,12 +302,10 @@
 		formEl?.requestSubmit();
 	}
 
-	// Act 1's micro-steps have no submit button, so Enter in a lone text input
-	// would fire the browser's IMPLICIT whole-form submission (superforms would
-	// then validate everything at once). Catch it and do what Continue does —
-	// advance one micro-step. Only plain text-like inputs qualify: pickers,
-	// toggles, and textareas keep their own keys, and portaled surfaces (the
-	// location search) never bubble through this form anyway.
+	// Act 1's micro-steps have no submit button, so Enter in a lone text input fires
+	// the browser's IMPLICIT whole-form submission and superforms validates
+	// everything at once. Only plain text-like inputs qualify: pickers, toggles and
+	// textareas keep their own keys.
 	function onFormKeydown(e: KeyboardEvent) {
 		if (e.key !== 'Enter' || e.isComposing || act !== 1) return;
 		const el = e.target;
@@ -331,10 +316,9 @@
 		void next();
 	}
 
-	// ── The sample day (reciprocity: give a real result before the ask) ──────
-	// The deterministic engine builds today's plan from the in-progress form —
-	// zero AI keys, zero network. Too little/invalid data (or a surprisingly
-	// thin plan) degrades to the recap card, never an empty calendar.
+	// The deterministic engine builds today's plan from the in-progress form — zero
+	// AI keys, zero network. Too little data, or a surprisingly thin plan, degrades
+	// to the recap card rather than an empty calendar.
 	function computeSample(): GeneratedDayPlan | null {
 		const parsed = OnboardingProfile.safeParse($formData);
 		if (!parsed.success) return null;

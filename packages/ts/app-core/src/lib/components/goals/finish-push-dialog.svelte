@@ -11,10 +11,10 @@
 	import { api } from '$lib/api.js';
 	import { bumpPlanSignal } from '$lib/plan-signal.svelte.js';
 
-	// Book a finish push: preview is computed locally with the SAME pure engine
-	// function the server runs — what you see is what gets booked. A temporary
-	// schedule layer; everything returns to normal after the end date
-	// (shielding the booked slot is the point — Gollwitzer & Sheeran 2006).
+	// The preview runs the SAME pure engine function the server does, so what is on
+	// screen is what gets booked. A temporary layer: everything returns to normal
+	// after the end date, and shielding the booked slot is the point (Gollwitzer &
+	// Sheeran 2006).
 	let {
 		open = $bindable(false),
 		pursuit,
@@ -39,13 +39,12 @@
 	const from = $derived(today());
 	const to = $derived(addDays(from, days - 1));
 
-	// Spelled dates everywhere a human reads one — "Fri, Aug 8", never raw ISO
-	// (do-the-math, issue #157; same style as the sibling goal dialogs).
+	// Spelled, never raw ISO, wherever a person reads a date (#157).
 	const spell = (iso: string): string =>
 		formatCalendarDate(iso, { weekday: 'short', month: 'short', day: 'numeric' });
 	const toLabel = $derived(spell(to));
 
-	// Fetch the standing schedule once per open — the preview composes over it.
+	// Once per open: the preview composes over the standing schedule.
 	$effect(() => {
 		if (!open) return;
 		blocks = null;
@@ -142,8 +141,8 @@
 		{/if}
 
 		<div class="flex items-center justify-between gap-2">
-			<!-- Same-route hop to the Pendi sub-tab: close the sheet first, or the
-			     modal overlay lingers over the chat it just navigated to. -->
+			<!-- Closed FIRST: this is a same-route hop, so the modal overlay otherwise
+			     lingers over the chat it just navigated to. -->
 			<Button
 				variant="ghost"
 				size="sm"
@@ -171,8 +170,8 @@
 			</div>
 		</div>
 
-		<!-- The risk-reversal line lives where it can do its job: at the moment of
-		     commitment, not buried in the header copy. -->
+		<!-- Beside the commit button rather than in the header, which is where it can
+		     do its job. -->
 		<p class="text-right text-xs text-muted-foreground">
 			Temporary — lifts by itself on {toLabel}; nothing stays changed.
 		</p>

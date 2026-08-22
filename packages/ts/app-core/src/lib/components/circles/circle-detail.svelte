@@ -46,7 +46,6 @@
 	let showPlan = $state(false);
 	let planSuggestion = $state<MutualFreeWindow | undefined>(undefined);
 
-	// Destructive actions confirm before they run (they can't be undone).
 	let confirmDeleteOpen = $state(false);
 	let confirmLeaveOpen = $state(false);
 	let confirmRemoveOpen = $state(false);
@@ -54,11 +53,10 @@
 
 	const isOwner = $derived(circle.role === 'owner');
 
-	// The hand-drawn availability graph: me from the member list (a PublicUser),
-	// bumped to refetch whenever a member redraws.
+	// Me, from the member list (a PublicUser); bumped to refetch whenever a member
+	// redraws.
 	const meUser = $derived(circle.members.find((m) => m.user.id === currentUserId)?.user ?? null);
 	let ganttVersion = $state(0);
-	// Don't suggest people who are already members or already invited.
 	const alreadyHere = $derived([
 		...circle.members.map((m) => m.user.email),
 		...circle.pendingInvites.map((p) => p.email)
@@ -70,9 +68,9 @@
 	}
 	onMount(loadHangouts);
 
-	// Archival is automatic and purely date-derived: a one-time hangout whose date
-	// has passed moves to "Archived". Weekly rituals recur, so they always count as
-	// upcoming. (The rows themselves are never auto-deleted — only re-grouped.)
+	// Archival is purely date-derived: a one-time hangout whose date has passed
+	// reads as archived, weekly rituals always count as upcoming, and no row is ever
+	// auto-deleted — only re-grouped.
 	const isElapsed = (h: Hangout) =>
 		h.recurrence.kind === 'once' && h.recurrence.date < localDateStr();
 	const onceDate = (h: Hangout) => (h.recurrence.kind === 'once' ? h.recurrence.date : '');
@@ -82,20 +80,17 @@
 			.sort((a, b) => {
 				const aWeekly = a.recurrence.kind === 'weekly';
 				const bWeekly = b.recurrence.kind === 'weekly';
-				// Recurring rituals first, then one-offs soonest-first.
 				if (aWeekly !== bWeekly) return aWeekly ? -1 : 1;
 				return onceDate(a).localeCompare(onceDate(b));
 			})
 	);
-	// All archived are one-time by definition; most-recently-past first.
 	const archivedHangouts = $derived(
 		hangouts.filter(isElapsed).sort((a, b) => onceDate(b).localeCompare(onceDate(a)))
 	);
 
-	// Planned hangouts overlaid on the availability matrix, expanded to concrete
-	// dates. Weekly rituals have no flat date, so each of their weekdays expands
-	// over [today - 28 days, today + 56 days] — the matrix pages 3 days at a
-	// time, so that window comfortably covers realistic browsing either way.
+	// Weekly rituals have no flat date, so each of their weekdays expands over
+	// [today - 28 days, today + 56 days]: the matrix pages 3 days at a time, so that
+	// window covers realistic browsing either way.
 	const WEEKDAY_BY_GETDAY: Weekday[] = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 	/** startLocal + durationMin as HH:MM, capped at 23:59 (never wraps past midnight). */
 	const endClock = (startLocal: string, durationMin: number) => {
@@ -117,8 +112,8 @@
 				for (let offset = -28; offset <= 56; offset++) {
 					const d = today.add({ days: offset });
 					const date = d.toString();
-					// The server only materializes the ritual from its anchor date on —
-					// never paint it onto days before it existed.
+					// The server materializes a ritual from its anchor date on, so it must
+					// never be painted onto days before it existed.
 					if (date < h.recurrence.anchorDate) continue;
 					if (!days.has(WEEKDAY_BY_GETDAY[d.toDate(tz).getDay()])) continue;
 					events.push({ date, start: h.startLocal, end, label: h.title });
@@ -128,20 +123,17 @@
 		return events;
 	});
 
-	// Live: when anything in THIS circle changes (a member joins/leaves, a
-	// hangout, a sharing toggle), reload hangouts — the matrix overlay follows.
-	// The parent refreshes the circle object (members/invites) via onChanged.
+	// The parent refreshes the circle object (members/invites) through onChanged.
 	const liveUnsubs = [
 		onLive('circle.changed', (ev) => {
 			if (ev.circleId !== circle.id) return;
 			void loadHangouts();
-			// A membership or sharing change: refresh the wire (badges + members)
-			// and the matrix's computed free layer (who shares may have flipped).
+			// A membership or sharing change moves both the wire (badges, members) and
+			// the matrix's computed free layer: who shares may have flipped.
 			onChanged();
 			ganttVersion++;
 		}),
-		// A member reorganized their open hours / schedule (or redrew a mark) —
-		// refetch the matrix if they're in this circle.
+		// A member reorganized their open hours, or redrew a mark.
 		onLive('availability.changed', (ev) => {
 			if (!circle.members.some((m) => m.user.id === ev.userId)) return;
 			ganttVersion++;
@@ -233,7 +225,6 @@
 		loadHangouts();
 	}
 
-	// ── Circle photo (owner only) ──────────────────────────────────────────────
 	let iconInput = $state<HTMLInputElement | null>(null);
 	let iconBusy = $state(false);
 
@@ -246,9 +237,9 @@
 			onChanged();
 			toast.success('Circle photo updated');
 		} catch (err) {
-			// The API's own "Image must be 2 MB or smaller" is exactly the reason
-			// worth reading here, and it survives; a 5xx or a presign route error
-			// does not, and the sentence below takes its place.
+			// The API's own "Image must be 2 MB or smaller" is exactly the reason worth
+			// reading here and survives; a 5xx or a presign route error does not, and
+			// the sentence below takes its place.
 			toast.error(errorMessage(err, SOCIAL_FALLBACK.circlePhoto));
 		} finally {
 			iconBusy = false;
@@ -272,7 +263,7 @@
 
 <div class="space-y-6">
 	{#if isOwner}
-		<!-- Circle photo (owner) — the uploaded image overrides the emoji/color tile -->
+		<!-- An uploaded image overrides the emoji/color tile. -->
 		<section class="flex items-center gap-4">
 			<CircleAvatar
 				iconUrl={circle.iconUrl}
@@ -323,7 +314,6 @@
 		</section>
 	{/if}
 
-	<!-- Members -->
 	<section class="space-y-2">
 		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 			Members · {circle.members.length}
@@ -338,8 +328,8 @@
 								{m.user.name}{m.user.id === currentUserId ? ' (you)' : ''}
 							</span>
 							{#if m.sharesAvailability}
-								<!-- The open-hours grant, worn in the open: this person's free
-								     time is comparable, no guessing from an empty matrix. -->
+								<!-- The open-hours grant, worn in the open: this person's free time
+								     is comparable, with no guessing from an empty matrix. -->
 								<span
 									class="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
 									title="Shares their free time with this circle"
@@ -382,7 +372,6 @@
 		</div>
 	</section>
 
-	<!-- Invite more -->
 	<section class="space-y-2">
 		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Invite people</h3>
 		<MemberPicker bind:value={inviteEmails} exclude={alreadyHere} />
@@ -393,7 +382,6 @@
 
 	<Separator />
 
-	<!-- Sharing + availability -->
 	<section class="space-y-2">
 		<div class="flex items-center gap-2">
 			<Switch id="circle-share-{circle.id}" checked={share} onCheckedChange={toggleShare} />
@@ -409,7 +397,6 @@
 	<Separator />
 
 	{#if meUser}
-		<!-- The hand-drawn availability graph: every member's manual marks. -->
 		<section class="space-y-3">
 			<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 				When people are free
@@ -430,7 +417,6 @@
 		<Separator />
 	{/if}
 
-	<!-- Hangouts -->
 	<section class="space-y-2">
 		<div class="flex items-center justify-between">
 			<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Hangouts</h3>
@@ -525,11 +511,9 @@
 
 	<Separator />
 
-	<!-- Watching together: ONE title the circle is following side by side. A
-	     sibling of the section above, not a fold into it — that one compares a
-	     metric each member picked for themselves, this one follows a single
-	     title everybody has a copy of, and it covers a position past your own
-	     until you ask to see it. -->
+	<!-- A sibling of the section above rather than a fold into it: that one
+	     compares a metric each member picked for themselves, this one follows a
+	     single title everybody has a copy of. -->
 	<section class="space-y-2">
 		<h3 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 			Watching together
@@ -544,7 +528,6 @@
 
 	<Separator />
 
-	<!-- Danger zone -->
 	<section>
 		{#if isOwner}
 			<Button
@@ -566,7 +549,6 @@
 	</section>
 </div>
 
-<!-- Plan a hangout — a form, so it gets the platform-aware shell (AI.md). -->
 <ResponsiveModal
 	open={showPlan}
 	onOpenChange={(v) => (showPlan = v)}
@@ -574,13 +556,12 @@
 	description="When members are in, it lands on their calendars as connection time."
 	class="sm:max-w-md"
 >
-	<!-- Mounted only while open so the form is always fresh on reopen. -->
+	<!-- Mounted only while open, so the form is always fresh on reopen. -->
 	{#if showPlan}
 		<HangoutForm circleId={circle.id} suggestion={planSuggestion} onCreated={onHangoutCreated} />
 	{/if}
 </ResponsiveModal>
 
-<!-- Destructive confirms -->
 <ConfirmDialog
 	bind:open={confirmDeleteOpen}
 	destructive

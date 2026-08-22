@@ -18,10 +18,9 @@
 	import { manageAffordance } from '$lib/manage-routing.js';
 	import AiUpsell from '$lib/components/billing/ai-upsell.svelte';
 
-	// The user-facing billing home. Read/manage the same one-record entitlement the
-	// whole app reads. Standalone modes (on-device / BYOK) have nothing to bill, so
-	// this degrades to a plain note. AI is a feature, never a gate: an unentitled
-	// hosted user sees the warm upsell, never a dead end.
+	// The user-facing billing home, over the same one-record entitlement the whole
+	// app reads. Standalone modes have nothing to bill and degrade to a plain note;
+	// an unentitled hosted user meets the warm upsell, never a dead end.
 	const local = $derived(runtime.mode() === 'on-device' || runtime.mode() === 'byok');
 
 	let config = $state<PublicBillingConfig | null>(null);
@@ -29,10 +28,9 @@
 	let opening = $state(false);
 	let managing = $state(false);
 
-	// Which store THIS device buys through (undefined off mobile). When it matches
-	// `manageOn`, the store's own manage sheet is the one in-app management
-	// affordance allowed under anti-steering — a sub owned by the OTHER platform
-	// stays text-only guidance.
+	// Which store THIS device buys through, undefined off mobile. When it matches
+	// `manageOn`, the store's own sheet is the one in-app management affordance
+	// anti-steering allows; the OTHER platform's sub stays text-only guidance.
 	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
 
 	onMount(() => {
@@ -77,19 +75,17 @@
 	const statusLine = $derived.by(() => {
 		const s = subscription;
 		if (s.tier === 'comp') {
-			// Comp + a still-live paid method can coexist (a promo/reviewer code on
-			// top of a real sub) — say so, or the user forgets they are still billed.
-			// Detected via manageOn: comp PRECEDENCE masks the paid source in the
-			// DTO (source: 'comp' → hasActivePaidSource is provably false here),
-			// while deriveMgmt reads dodo/rc unmasked — the same signal the manage
-			// sections below key off, so "manage or cancel it below" stays true.
+			// Comp and a still-live paid method can coexist, and the person needs
+			// telling or they forget they are still billed. Read off `manageOn`,
+			// because comp PRECEDENCE masks the paid source in the DTO while
+			// `deriveMgmt` sees it unmasked — the same signal the manage sections below
+			// key off, so "manage or cancel it below" stays true.
 			return s.manageOn !== 'none'
 				? 'Pendi AI is on, on the house. Your paid subscription still bills separately – manage or cancel it below.'
 				: 'Pendi AI is on, on the house.';
 		}
-		// Source-aware grace copy: a store subscriber has no card on file with
-		// Pendi — pointing them at "your card" contradicts the amber
-		// billingWarning right below, which correctly routes to the store.
+		// A store subscriber has no card on file with Pendi, so "update your card"
+		// would contradict the warning right below it.
 		if (s.status === 'grace') {
 			return s.manageOn === 'ios'
 				? 'There is a payment issue with your App Store subscription.'
@@ -97,8 +93,8 @@
 					? 'There is a payment issue with your Google Play subscription.'
 					: 'There is a payment issue. Update your card to keep Pendi AI.';
 		}
-		// A scheduled cancellation outranks the trial/renews lines: any provider's
-		// `canceled` status (or Dodo's explicit flag) means "ends at period close".
+		// A scheduled cancellation outranks the trial and renews lines: `canceled`,
+		// from any provider, means "ends at period close".
 		if (s.status === 'canceled' || s.cancelAtPeriodEnd)
 			return s.expiresAt
 				? `Set to cancel ${fmt(s.expiresAt)}. You keep Pendi AI until then.`
@@ -110,9 +106,8 @@
 		return s.expiresAt ? `Renews ${fmt(s.expiresAt)}.` : 'Pendi AI is on.';
 	});
 
-	// Only the TRIAL tier converts to a paid charge, so "then $X/mo" is true only
-	// there. Comp (complimentary/forever) never pays, and a paid user is already
-	// paying — neither should show the suffix.
+	// Only the TRIAL tier converts to a charge: comp never pays and a paid user is
+	// already paying, so neither takes the suffix.
 	const priceSuffix = $derived(
 		subscription.tier === 'trial' && config?.enabled
 			? `, then about ${formatPerDayPrice(config.price)} a day (${formatBillingPrice(config.price)}/${billingIntervalShort(config.price)})`
@@ -123,17 +118,16 @@
 	const storeManaged = $derived(
 		subscription.manageOn === 'ios' || subscription.manageOn === 'android'
 	);
-	// The sub belongs to THIS device's store → the bridge can open the store's
-	// own manage/cancel sheet right here (the sole allowed in-app affordance).
+	// The sub belongs to THIS device's store, so the bridge may open its own
+	// manage/cancel sheet — the sole allowed in-app affordance.
 	const storeManageable = $derived(storeManaged && devicePlatform === subscription.manageOn);
 	const storeText = $derived(
 		subscription.manageOn === 'ios'
 			? 'Manage or cancel in the App Store: open Settings, tap your name, then Subscriptions.'
 			: 'Manage or cancel in Google Play: open the Play Store, tap your profile, then Payments & subscriptions.'
 	);
-	// A WEB client may LINK OUT to the store's account subscriptions page (the
-	// anti-steering rule binds store apps, not the web); a store client looking
-	// at the OTHER store's sub stays text-only guidance.
+	// A WEB client may LINK OUT to the store's account subscriptions page —
+	// anti-steering binds store apps, not the web.
 	const storeAccountUrl = $derived.by(() => {
 		if (isStoreClient()) return undefined;
 		const a = manageAffordance('web', subscription.manageOn);
@@ -199,8 +193,6 @@
 	<div class="rounded-xl border p-4 text-sm text-muted-foreground">Loading your plan…</div>
 {:else if !subscription.aiEntitled}
 	<div class="space-y-4">
-		<!-- Where the user stands today, before any pitch — mirrors the entitled
-		     plan card's structure, in neutral tones. -->
 		<div class="rounded-xl border p-4">
 			<div class="flex items-center gap-3">
 				<span class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted">
@@ -220,7 +212,6 @@
 	</div>
 {:else}
 	<div class="space-y-4">
-		<!-- Plan card -->
 		<div class="rounded-xl border p-4">
 			<div class="flex items-center justify-between gap-3">
 				<div class="flex items-center gap-3">
@@ -248,7 +239,6 @@
 			</div>
 		{/if}
 
-		<!-- Management, routed by where the subscription lives -->
 		{#if webManaged}
 			<div class="space-y-3 rounded-xl border p-4">
 				<div>
@@ -260,9 +250,9 @@
 				</div>
 				<div class="flex flex-wrap gap-2">
 					{#if !isStoreClient()}
-						<!-- The Dodo portal is an EXTERNAL billing URL — never rendered
-						     inside a store client (Apple 3.1.1 / Play parity); the emailed
-						     link below is the compliant path there. -->
+						<!-- An EXTERNAL billing URL is never rendered inside a store client
+						     (Apple 3.1.1 / Play parity); the emailed link below is the
+						     compliant path there. -->
 						<Button variant="outline" size="sm" onclick={portal} disabled={opening}>
 							<CreditCard class="size-4" />
 							{opening ? 'Opening…' : 'Open billing portal'}

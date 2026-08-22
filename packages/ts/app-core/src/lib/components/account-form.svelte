@@ -47,21 +47,13 @@
 	);
 	onMount(() => void auth.ensureSocialProviders());
 
-	// Social sign-up is the same OAuth flow as sign-in — it creates the account if
-	// one doesn't exist, then the callback routes new users here into the profile
-	// steps (account step auto-skipped once signed in).
+	// Social sign-up creates an account too, so it clears the same age + legal bar
+	// as email — enforced by VALIDATION rather than a disabled button, because a
+	// greyed-out button reads as broken and says nothing about why.
 	//
-	// Social sign-up also creates an account, so it must clear the same age +
-	// legal bar as email. We enforce that with validation, not a disabled button:
-	// the buttons stay live, and clicking without consent surfaces the checkbox
-	// errors (a greyed-out button reads as broken — see onboarding-no-extra-steps).
-	//
-	// Every catch below reads the reason through `errorMessage`, so wire text — a
-	// status phrase, a route, a proxy's interstitial — never reaches the inline
-	// slot under the form, where it would SIT rather than pass. The four social
-	// ones fail before the provider is contacted and before an email exists, so
-	// they can disclose nothing about any account; the email one is discussed at
-	// its own catch.
+	// The four social catches fail before the provider is contacted and before an
+	// email exists, so they can disclose nothing about any account; the email one
+	// is discussed at its own catch.
 	async function consentGiven(): Promise<boolean> {
 		const [age, legal] = await Promise.all([
 			form.validate('over13'),
@@ -82,7 +74,7 @@
 			error = errorMessage(e, PROVIDER_ERROR.signUp('Discord'));
 		} finally {
 			// Native opens the system browser and returns without navigating away,
-			// so clear here or the button would stay disabled forever.
+			// so clear here or the button stays disabled forever.
 			discordBusy = false;
 		}
 	}
@@ -129,9 +121,8 @@
 		}
 	}
 
-	// Form-only schema: confirm-password plus the age + legal consent the user
-	// must affirm to create an account. These extra fields never leave this
-	// component — we submit a SignupRequest plus a separate Consent record.
+	// The three extra fields never leave this component: what goes out is a
+	// SignupRequest plus a separate Consent record.
 	const SignupForm = SignupRequest.extend({
 		confirmPassword: z.string(),
 		over13: z
@@ -147,8 +138,8 @@
 
 	const form = superForm(defaults({ name: name.trim() }, zod4(SignupForm)), {
 		SPA: true,
-		// Keep what the user typed — never snap back to the seed, even on a
-		// failed save (superforms SPA resets to defaults otherwise).
+		// Keep what the user typed even on a failed save; superforms SPA resets to
+		// defaults otherwise.
 		resetForm: false,
 		validators: zod4Client(SignupForm),
 		async onUpdate({ form: f }) {
@@ -158,25 +149,11 @@
 				setPendingConsent(consentNow());
 				await onsubmit({ name: f.data.name, email: f.data.email, password: f.data.password });
 			} catch (e) {
-				// This slot used to read "Something went wrong", which is the register
-				// this whole change exists to replace: it names nothing, offers nothing,
-				// and is indistinguishable from a crash.
-				//
 				// A signup form is the one auth surface where a real reason may name the
-				// account — but the reason shown is now Pendi's, not the library's:
-				// `signupReason` (auth-error.ts) turns USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL
-				// into "That email already has a Pendi account — log in instead.", because
-				// "Use another email." sends a returning owner to a second account instead of
-				// to the one holding their data. Same fact, opposite advice; the disclosure is
-				// unchanged, so it still passes.
-				//
-				// And it is conditional. Better Auth's sign-up route gates on
-				// `shouldReturnGenericDuplicateResponse = requireEmailVerification ||
-				// autoSignIn === false`; Pendi never sets `autoSignIn`, so it reduces to the
-				// first — which auth.module.ts turns ON in production. There a duplicate
-				// address takes the anti-enumeration path (a synthetic user, 200, no error),
-				// this catch never runs, and nothing is disclosed. The sentence above is what
-				// a non-production deploy shows, where the library throws 422 instead.
+				// account, and `signupReason` (auth-error.ts) argues why that discloses
+				// nothing the library did not. In production it never runs at all:
+				// Better Auth answers a duplicate address with a synthetic user and a
+				// 200, so this catch is what a non-production deploy shows.
 				error = errorMessage(e, ACCOUNT_ERROR.createAccount);
 			}
 		}
@@ -252,8 +229,8 @@
 		<Form.FieldErrors />
 	</Form.Field>
 
-	<!-- Age + legal consent: required to create an account, and a prerequisite
-	     for the social buttons below. Pendi is 13+ (see Privacy Policy §10). -->
+	<!-- A prerequisite for the social buttons below too. Pendi is 13+ (see Privacy
+	     Policy §10). -->
 	<Form.Field {form} name="over13">
 		<Form.Control>
 			{#snippet children({ props })}

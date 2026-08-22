@@ -1,10 +1,8 @@
 <script lang="ts">
-	// Life › You "Trackers" — the one place to manage every tracker (and the reusable
-	// groups that aggregated trackers fold over). A tracker is a surface over a signal
-	// (self-logged, drawn from your activity, or ingested); here you create, edit and
-	// delete them without needing a dashboard placement. Editing reuses the widget's
-	// own tracker editor in `manage` mode (no view/span chrome) and the group manager,
-	// both fed a small ctx wired straight to the shared tracker store.
+	// Life › You "Trackers" — the one place to create, edit and delete a tracker (and
+	// the reusable groups aggregated trackers fold over) without needing a dashboard
+	// placement. Editing reuses the widget's own tracker editor in `manage` mode and
+	// the group manager, both fed a small ctx wired to the shared tracker store.
 	import { Button } from '@pendi/ui/button';
 	import EmptyState from '@pendi/ui/empty-state';
 	import { BarChart3, ChevronDown, Plus, Pencil, Users } from '@lucide/svelte';
@@ -29,14 +27,13 @@
 	let editorOpen = $state(false);
 	let editingId = $state<string | undefined>(undefined);
 	let groupsOpen = $state(false);
-	// Which row is expanded into its fuller trend chart (one at a time).
 	let expandedId = $state<string | undefined>(undefined);
 
-	// The reactive list of the user's trackers (undefined while first loading).
+	// `undefined` while the first load is still in flight.
 	const trackers = $derived(trackerState.list());
 
-	// A minimal WidgetContext exposing only the tracker ports the editor + group
-	// manager read — wired to the same singletons today.svelte uses for the board.
+	// Only the tracker ports the editor and group manager read, wired to the same
+	// singletons today.svelte uses for the board.
 	const ctx: TrackerCtx = {
 		resolveTracker: (id) => trackerState.resolve(id),
 		listTrackers: () => trackerState.list(),
@@ -50,11 +47,8 @@
 		createTrackerGroup: (input) => trackerState.createGroup(input),
 		updateTrackerGroup: (id, patch) => trackerState.updateGroup(id, patch),
 		deleteTrackerGroup: (id) => trackerState.removeGroup(id),
-		// The row below already says which trackers a goal travels out of; the editor
-		// this row opens is where the goal is actually changed, so it gets the same
-		// count and says the same thing beside the field. `sharedIn` is declared
-		// further down (it needs `canShare`) and is only ever READ from here, when the
-		// editor renders — never while this object is being built.
+		// `sharedIn` is declared further down (it needs `canShare`) and is only ever
+		// READ from here, when the editor renders — never while this object is built.
 		countTrackerComparisons: (id) => sharedIn.get(id) ?? 0
 	};
 
@@ -62,13 +56,11 @@
 		const unit = t.unit ? ` · ${t.unit}` : '';
 		if (t.source === 'manual') return `You log it${unit}`;
 		if (t.source === 'external') return `Fed externally${unit}`;
-		// derived — note when it folds many sources / a group (an "aggregated" tracker).
 		const spec = t.signal;
 		const many = spec?.groupId || (spec?.sources?.length ?? 0) > 1;
 		return `From your activity${many ? ' · combined' : ''}${unit}`;
 	}
 
-	// ── The row minis: each tracker shows its own last-30-days shape ─────────
 	const WINDOW_DAYS = 30;
 	const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
 	// LOCAL calendar day (never toISOString — that's UTC and rolls a day early),
@@ -85,12 +77,12 @@
 	const end = localToday();
 	const from = shiftDay(end, -(WINDOW_DAYS - 1));
 
-	/** A derived tracker whose spec is one plain signal (no group, no filter,
-	 *  at most one source, folded by plain `sum`) — servable from the SAME
-	 *  signal-series cache the reverse mini-views (rhythm rows, pursuit cards)
-	 *  already share. Any other fold (`any`/`distinct` clamp even a single
-	 *  source to presence) must go through the server-computed derived series
-	 *  so the row always matches the tracker's canonical fold rule. */
+	/** A derived tracker whose spec is one plain signal (no group, no filter, at
+	 *  most one source, folded by plain `sum`) — servable from the SAME
+	 *  signal-series cache the reverse mini-views already share. Any other fold
+	 *  (`any`/`distinct` clamp even a single source to presence) must go through
+	 *  the server-computed derived series, so the row always matches the tracker's
+	 *  canonical fold rule. */
 	function simpleSignal(
 		t: Tracker
 	): { system: TrackerSystem; metric: string; ref?: string } | null {
@@ -105,17 +97,14 @@
 	}
 
 	/** The row's day→count series over the window, straight from the shared
-	 *  trackerState caches — no new fetch plumbing. Manual/external trackers
-	 *  carry their counts on the row itself; a simple derived signal reads the
-	 *  shared signal cache; an aggregated/grouped one reads the per-tracker
-	 *  derived-series cache, whose fold the server computes from the spec.
-	 *  `undefined` = still loading (a server-only signal on device folds to an
-	 *  empty series in the store — a calm empty track, never an error). */
+	 *  trackerState caches. `undefined` means still loading — a server-only signal
+	 *  on device folds to an empty series in the store, a calm empty track rather
+	 *  than an error. */
 	function rowSeries(raw: Tracker): Record<string, number> | undefined {
-		// Read through the per-id cache: optimistic day logs (the dashboard
-		// widget's tap-to-log in this same session) land there first, so the
-		// row can never show an older number than the widget. list() primes
-		// the cache, so resolve() costs no extra fetch here.
+		// Read through the per-id cache: an optimistic day log (the dashboard
+		// widget's tap-to-log this session) lands there first, so the row can never
+		// show an older number than the widget. `list()` primes it, so `resolve()`
+		// costs no extra fetch.
 		const t = trackerWithSignal(trackerState.resolve(raw.id) ?? raw);
 		if (t.source !== 'derived') return t.data.counts;
 		const s = simpleSignal(t);
@@ -136,10 +125,8 @@
 		editorOpen = true;
 	}
 
-	// The door out to "track this with someone" — the moment you want it is the
-	// moment you're already looking at your own count. Only where there is
-	// someone to track it with: a single-device profile has no friends or
-	// circles, so the affordance simply isn't there rather than opening onto an
+	// Only where there is someone to track it with: a single-device profile has no
+	// friends or circles, so the affordance is absent rather than opening onto an
 	// empty picker.
 	const canShare = $derived(runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted');
 	let shareOpen = $state(false);
@@ -148,20 +135,13 @@
 	/**
 	 * Which of these trackers are already in a comparison, and in how many.
 	 *
-	 * This listing is where a tracker's UNIT and daily GOAL are edited, and both
-	 * of those now travel to everybody in any comparison the tracker is bound to —
-	 * they resolve that member's completion criterion, so a row over there reads
-	 * "8 of 12 cups" (see `Tracker.target` in `@pendi/types`). Editing a number
-	 * here is therefore sometimes editing what a group sees, and a surface with no
-	 * comparison anywhere in it will surprise somebody with that. The row says so
-	 * beside the tracker it is true of, and the same count rides into the editor
-	 * (`countTrackerComparisons` on the ctx above) so the goal FIELD says it too —
-	 * the row is where you notice, the field is where you change it.
-	 *
-	 * Read only where comparisons can exist at all: a single-device profile has no
-	 * friends, circles or comparisons, and asking for a list would be a request
-	 * made to answer a question nobody can have. Same gate as `canShare` above,
-	 * for the same reason.
+	 * A tracker's UNIT and daily GOAL are edited here, and both travel to everybody
+	 * in any comparison it is bound to — they resolve that member's completion
+	 * criterion (see `Tracker.target` in `@pendi/types`). So editing a number here
+	 * is sometimes editing what a group sees, and the count rides into the editor
+	 * as well (`countTrackerComparisons` on the ctx above): the row is where you
+	 * notice, the field is where you change it. Gated with `canShare`, since a
+	 * single-device profile can have no comparisons to ask about.
 	 */
 	const sharedIn = $derived(
 		canShare
@@ -201,9 +181,6 @@
 				{@const shared = sharedIn.get(t.id) ?? 0}
 				<div class="rounded-xl border">
 					<div class="flex items-center gap-1 p-3">
-						<!-- The row itself is the expand affordance: tap for the fuller trend.
-						     Named by its own content (name, source, mini) — aria-expanded
-						     carries the open/closed state. -->
 						<button
 							type="button"
 							class="-m-1.5 flex min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 text-left transition hover:bg-accent/40 active:bg-accent/60"
@@ -215,12 +192,9 @@
 								<p class="truncate text-sm font-medium">{t.name}</p>
 								<p class="truncate text-xs text-muted-foreground">{sourceLabel(t)}</p>
 								{#if shared > 0}
-									<!-- Said in the same words the tracker picker uses when somebody
-									     first agrees to it, because it is the same fact met later:
-									     the numbers, the unit and the goal cross, and the name never
-									     does. Stated plainly and without alarm — this is an
-									     arrangement they chose, not a leak — and it is here so that
-									     changing the goal below is never a surprise to a group. -->
+									<!-- The same words the tracker picker uses when somebody first
+									     agrees to it, because it is the same fact met later: the
+									     numbers, the unit and the goal cross, and the name never does. -->
 									<p class="text-xs text-muted-foreground">
 										In {shared === 1 ? 'a comparison' : `${shared} comparisons`}: its daily numbers,
 										unit and goal are shared — never its name.

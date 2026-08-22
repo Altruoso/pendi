@@ -11,8 +11,8 @@
 	import { api } from '$lib/api.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import { SOCIAL_FALLBACK } from '$lib/social-copy.js';
-	// The request schema itself, plus the emoji field's own words — see
-	// `circle-form.ts` for why that one field could not take the shared sentence.
+	// The request schema itself, plus the emoji field's own words — `circle-form.ts`
+	// says why that one field could not take the shared sentence.
 	import { CreateCircleForm } from './circle-form.js';
 	import MemberPicker from './member-picker.svelte';
 	import CircleAvatar from './circle-avatar.svelte';
@@ -22,9 +22,9 @@
 	let emails = $state<string[]>([]);
 	let error = $state('');
 
-	// Optional photo: held client-side and uploaded right after the circle is
-	// created (the circle id doesn't exist until then). The emoji stays the
-	// fallback shown until a photo lands.
+	// Held client-side and uploaded right after the circle is created, because the
+	// circle id does not exist until then. The emoji is the fallback until a photo
+	// lands.
 	let iconInput = $state<HTMLInputElement | null>(null);
 	let iconFile = $state<File | null>(null);
 	let iconPreview = $state<string | null>(null);
@@ -62,20 +62,15 @@
 					...(f.data.emoji ? { emoji: f.data.emoji } : {}),
 					...(emails.length ? { inviteEmails: emails } : {})
 				});
-				// The circle exists now; attach the photo if one was picked. A failed
-				// upload shouldn't lose the circle — surface it and let them retry from
-				// the circle's settings.
+				// A failed upload must not lose the circle: surface it and let them retry
+				// from the circle's settings.
 				if (iconFile) {
 					try {
 						circle = await api.uploadCircleIcon(circle.id, iconFile);
 					} catch (e) {
-						// The dialog closes on onCreated, so a toast outlives it — the photo
-						// can still be added later from the circle's settings.
-						//
-						// The headline carries the half that is easy to lose: the circle
-						// exists. Putting the reason in the description means the API's own
-						// "Image must be 2 MB or smaller" still gets read, without it
-						// replacing the news that nothing else was lost.
+						// The headline carries the half that is easy to lose — the circle
+						// exists — so the API's own "Image must be 2 MB or smaller" goes in the
+						// description, where it is read without replacing that news.
 						toast.error("Circle made — the photo didn't upload", {
 							description: errorMessage(e, SOCIAL_FALLBACK.circlePhotoLater)
 						});
@@ -134,13 +129,11 @@
 	     field's input to match it. -->
 	<div class="flex items-start gap-2">
 		<!-- No `maxlength`: the ceiling is 8 UTF-16 units, which is not a shape a
-		     person can see. A pasted 👨‍👩‍👧‍👦 is 11 of them, and a hard stop would have
-		     kept the first 8 — handing back 👨‍👩‍👧, a family with a child missing, and
-		     saying nothing. `circle-form.ts` refuses it out loud instead, in words
-		     that name the emoji rather than the count nobody can see.
-		     The width moved from the field to the input so the refusal has somewhere
-		     to be read: a sentence wrapped inside a 4rem column is a column of
-		     single words, and `shrink-0` keeps the box 4rem until there is one. -->
+		     person can see. A pasted 👨‍👩‍👧‍👦 is 11 of them, and a hard stop keeps the
+		     first 8 — handing back 👨‍👩‍👧, a family with a child missing, and saying
+		     nothing. `circle-form.ts` refuses it out loud instead. The width sits on
+		     the input rather than the field so that refusal has somewhere to be read:
+		     a sentence wrapped inside a 4rem column is a column of single words. -->
 		<Form.Field {form} name="emoji" class="shrink-0">
 			<Form.Control>
 				{#snippet children({ props })}

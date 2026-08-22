@@ -1,18 +1,12 @@
 <script lang="ts">
-	// The day's breaks, as a list you own rather than three fields you don't.
-	//
-	// This screen used to be Breakfast / Lunch / Dinner, hardcoded, and there was
-	// nowhere in Pendi a coffee break belonged. Meals are now just the three
-	// breaks a new account starts with: they can be renamed, retimed, skipped or
-	// removed like any other, and an 11am coffee or an afternoon step outside is
-	// the same kind of thing rather than a special case.
+	// The day's breaks, as a list you own rather than three fields you don't; meals
+	// are simply the three a new account starts with.
 	//
 	// The LIST binds straight into the shared profile form, so it autosaves with
-	// the rest of the Life tab — no save button, same as its neighbours. The
-	// add/edit MODAL does not: it is a self-contained draft with its own
-	// `DayBreak` superform, and only a draft that validates is written back. That
-	// split is what keeps a half-typed break from stopping the whole tab saving,
-	// since the profile persists as one row and one invalid value holds all of it.
+	// the rest of the Life tab. The add/edit MODAL does not: it is a self-contained
+	// draft with its own `DayBreak` superform, and only a draft that validates is
+	// written back — which is what keeps a half-typed break from stopping the whole
+	// tab saving, since the profile persists as ONE row.
 	import { superForm, defaults } from 'sveltekit-superforms';
 	import { zod4, zod4Client } from 'sveltekit-superforms/adapters';
 	import type { SuperForm } from 'sveltekit-superforms';
@@ -94,14 +88,9 @@
 		skip: undefined
 	};
 
-	// The draft's own form. Seed FIRST (`defaults(data, adapter)`) — reversed, the
-	// seed is read as options and silently dropped.
-	//
-	// `BreakDraft` is `DayBreak` with the label's refusals put into words; every
-	// other bound is the entity's, untouched. Without it the one free-text field
-	// in this modal answered a long paste with "Too big: expected string to have
-	// <=40 characters", two taps away from the exam and committed-time modals on
-	// this same tab saying it in Pendi's.
+	// Seed FIRST (`defaults(data, adapter)`) — reversed, the seed is read as options
+	// and silently dropped. `BreakDraft` is `DayBreak` with the label's refusals put
+	// into words; every other bound is the entity's, untouched.
 	const draftForm = superForm(defaults(BLANK, zod4(BreakDraft)), {
 		SPA: true,
 		resetForm: false,
@@ -244,8 +233,7 @@
 				{#snippet children({ props })}
 					<Form.Label>What is it</Form.Label>
 					<!-- No `maxlength`: a hard stop is invisible while typing and silently
-					     truncates a paste. `DayBreak.label` owns the bound, the draft
-					     refuses to commit until it holds, and the error says so. -->
+					     truncates a paste. `DayBreak.label` owns the bound. -->
 					<Input {...props} bind:value={$draft.label} placeholder="Coffee" />
 				{/snippet}
 			</Form.Control>
@@ -270,7 +258,7 @@
 		</div>
 
 		<!-- TimeField / Stepper carry no formsnap control props, so the field wraps
-		     only its errors — the same split about-you-fields uses for its ring. -->
+		     only its errors. -->
 		<div class="space-y-1.5">
 			<Label for="break-at">When</Label>
 			<TimeField id="break-at" class="h-9 w-full" bind:value={$draft.at} />

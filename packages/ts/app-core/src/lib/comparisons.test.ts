@@ -5,15 +5,12 @@ import type {
 	PublicUser,
 	TrackerComparison
 } from '@pendi/types';
-// The server's own median, so the fixtures below compute a member's `typical`
-// with the same arithmetic the API does rather than with numbers picked to pass.
-// `GOAL_HEADROOM_SCALE` is the chart's headroom, imported for the same reason:
-// the bar geometry is pinned to the shared constant rather than to a literal
-// that happens to equal it today.
+// The server's own median and the chart's own headroom constant, so the fixtures
+// below compute with the same arithmetic the API does rather than with numbers
+// picked to pass.
 import { GOAL_HEADROOM_SCALE, median } from '@pendi/types';
-// Imported through the package entry point, not by relative path, so this test
-// exercises the same resolution the app does — an export map that stopped
-// publishing the palette would fail here rather than at somebody's build.
+// Through the package ENTRY POINT, not by relative path, so an export map that
+// stopped publishing the palette fails here rather than at somebody's build.
 import { COMPARISON_PALETTE as UI_COMPARISON_PALETTE } from '@pendi/ui/comparison-palette';
 import {
 	boundTrackerCounts,
@@ -51,25 +48,20 @@ const user = (id: string): PublicUser => ({
 });
 
 /**
- * `[userId, status]`, plus the tracker id on rows that have bound one — which,
- * per ComparisonMember, is only ever populated on the VIEWER's own row — and
- * the member's KIND.
+ * `[userId, status]`, plus the tracker id on rows that have bound one — only ever
+ * the VIEWER's own, per ComparisonMember — and the member's KIND.
  *
- * `kind` is spelled out rather than left off because the wire field is
- * `.default("participant")`, so a row without one does not type-check: omitting
- * it is a compile error instead of a fixture that silently disagrees with every
- * payload the app receives. It stays optional HERE, where the factory supplies
- * the same default the schema does, so the many rows this file writes that are
- * simply participants read as they always did.
+ * `kind` is spelled out because the wire field is `.default("participant")`, so a
+ * row without one does not type-check: omitting it is a compile error rather than
+ * a fixture that silently disagrees with every payload the app receives.
  */
 type MemberSpec = [string, ComparisonMemberStatus, string?, ComparisonMemberKind?];
 
 /**
- * `steward` is the user the SERVER would be answering — the wire projects
- * `role: 'owner'` onto that one person's own row and nobody else's, so the
- * fixture models it the same way. Omit it for a payload where the viewer is not
- * the steward, which is what everyone else's copy of the same comparison looks
- * like. `owner` stays the historical creator, independent of it.
+ * `steward` is the user the SERVER would be answering: the wire projects
+ * `role: 'owner'` onto that one person's own row and nobody else's, so the fixture
+ * models it the same way. Omit it for everyone else's copy of the same
+ * comparison. `owner` stays the historical creator, independent of it.
  */
 function comparison(
 	over: Partial<Omit<TrackerComparison, 'members'>> = {},
@@ -186,13 +178,10 @@ describe('isOwnedBy', () => {
 });
 
 /**
- * The other question about the same two fields, and the one that has to answer
- * the OPPOSITE way for the same person.
- *
- * The server refuses the exit to the CREATOR alone — the persisted member row's
- * role, written at create and never reassigned — and tells them to delete
- * instead. So the page reads `c.owner`, the one place on it where that field is
- * the right answer, and never `isOwnedBy`, which is stewardship and moves.
+ * The other question about the same two fields, answered the OPPOSITE way for the
+ * same person. The server refuses the exit to the CREATOR alone — the persisted
+ * member row's role, written at create and never reassigned — so the page reads
+ * `c.owner` here and never `isOwnedBy`, which is stewardship and moves.
  */
 describe('canStepOut', () => {
 	it('is false for the creator, whom the server refuses and tells to delete', () => {
@@ -220,12 +209,11 @@ describe('canStepOut', () => {
 	});
 
 	/**
-	 * **THE HEIR, and the reason this is not `isOwnedBy`.** Sam inherited
-	 * stewardship when the creator went quiet, so the server projects
+	 * **THE HEIR.** Sam inherited stewardship, so the server projects
 	 * `role: 'owner'` onto their row — but the exit is refused by the PERSISTED
-	 * creator's role, which is still ghost's. Gating on stewardship would corner
-	 * the one person who never asked to look after this into "delete it or stay
-	 * forever". The two predicates disagree here, and that is exactly right.
+	 * creator's role, which is still ghost's. The two predicates disagree here, and
+	 * that is exactly right: gating on stewardship corners the one person who never
+	 * asked to look after this into "delete it or stay forever".
 	 */
 	it('is true for an HEIR steward, whom the server does let leave', () => {
 		const c = comparison({ owner: 'ghost' }, [['sam', 'accepted', 't1']], 'sam');
@@ -334,15 +322,13 @@ describe('invitedAs / isWatchingOnly / needsATracker', () => {
 
 /**
  * One member's slice of a series response, computed the way the API computes it:
- * `typical` is the median of their POSITIVE days in the window (a comparison's
- * `counts` never carry a non-positive day — the service drops them, because an
- * un-logged day is absence, not a measured zero).
+ * `typical` is the median of their POSITIVE days in the window — a comparison's
+ * `counts` never carry a non-positive day, because an un-logged day is absence,
+ * not a measured zero.
  *
- * `criterion` is the pair the SERVER resolved for this member — their own
- * tracker's unit and target, or the comparison's shared default where that
- * honestly applied (`memberCriterion` in `@pendi/types`). It is spread in
- * whole, never split, because a goal without its unit is a number nobody can
- * read.
+ * `criterion` is the pair the SERVER resolved (`memberCriterion` in
+ * `@pendi/types`), spread in WHOLE and never split: a goal without its unit is a
+ * number nobody can read.
  */
 const memberSeries = (
 	userId: string,
@@ -548,15 +534,13 @@ describe('todayReference', () => {
 	});
 
 	it('falls back to the ordinary day for a goal that cannot be a denominator', () => {
-		// A target of ZERO is a real statement — distinct from having none, and
-		// exactly what a reduction or abstinence goal is — but every possible day
-		// is already past it, so it can scale nothing. The server resolves it to
-		// no goal; this is the same stance kept locally, so a payload that carried
-		// one through anyway cannot strand a day that had something to show.
+		// A target of ZERO is a real statement — distinct from having none, and exactly
+		// what an abstinence goal is — but every possible day is already past it, so it
+		// can scale nothing. The server resolves it to no goal; this keeps that stance
+		// locally, so a payload carrying one through cannot strand a day.
 		//
-		// The `kind` is the load-bearing half of the answer: the row reads its
-		// WORDS off it too, so "3 of 0 cigarettes" over a bar drawn against
-		// something else is unreachable rather than merely unlikely.
+		// The `kind` is the load-bearing half: the row reads its WORDS off it too, so
+		// "3 of 0 cigarettes" over a bar drawn against something else is unreachable.
 		const zero = row('me', 6, { unit: 'cups', goal: 0 });
 		expect(todayReference(zero, [zero])).toEqual({ value: 6, kind: 'typical', unit: 'cups' });
 		const nothing = row('me', 0, { unit: 'cups', goal: 0 });
@@ -1123,33 +1107,22 @@ describe('reconcileList', () => {
 });
 
 describe('seriesColors', () => {
-	// A SEAM test, in the sense containment-seam.test.ts is one: it asserts that
-	// what this package colours members with is literally the chart component's
-	// list, reached through the published entry point rather than copied.
-	//
-	// It is written as an identity check and not as eight restated literals on
-	// purpose. Both halves of this feature were built at once and each pinned its
-	// own copy of the array; neither suite could see the other, so a later edit to
-	// one would fail only that one, and "update the test to match" would read as a
-	// local fix while the same person silently changed colour between a card and
-	// the full view. A shared export makes that drift unrepresentable, and this
-	// test fails loudly if anybody reintroduces a private copy here.
+	// An identity check rather than eight restated literals, on purpose: two private
+	// copies of the array would each pass their own suite, so a later edit to one
+	// would read as a local fix while quietly changing colour between a card and the
+	// full view. A shared export makes that drift unrepresentable.
 	it('is the chart component’s own list, not a copy of it', () => {
 		expect([...COMPARISON_PALETTE]).toEqual([...UI_COMPARISON_PALETTE]);
 	});
 
 	it('is built only from mark tokens the accent axis cannot touch', () => {
-		// `@pendi/ui` additionally proves every one of these is defined in EVERY
-		// theme block of app.css; here we only guard the shape, so a token that is
-		// accent-driven (or misspelled into nothing) cannot reach a member's line.
-		//
 		// The `-mark` suffix is load-bearing, not decoration. A series line is a
-		// graphical object drawn on the chart's own surface, so it owes 3:1 there,
-		// and the raw hues do not pay it — bare on Dawn, `--mind` measures 2.49 and
-		// `--leisure` 2.74. The sibling is the same hue and chroma moved in
-		// lightness only, so requiring it here costs the palette none of its
-		// separation and makes a revert to the raw hue fail loudly instead of
-		// silently dimming eight lines back under the floor.
+		// graphical object on the chart's own surface, so it owes WCAG 3:1 there, and
+		// the raw hues do not pay it — bare on Dawn, `--mind` measures 2.49 and
+		// `--leisure` 2.74. The `-mark` sibling is the same hue and chroma moved in
+		// LIGHTNESS only, so this costs the palette none of its separation while
+		// making a revert to the raw hue fail loudly. (`@pendi/ui` additionally proves
+		// each is defined in every theme block; here we only guard the shape.)
 		expect(COMPARISON_PALETTE).toHaveLength(8);
 		for (const color of COMPARISON_PALETTE) {
 			expect(color).not.toMatch(/--chart-\d|--primary|--ring/);
@@ -1176,9 +1149,6 @@ describe('seriesColors', () => {
 	});
 
 	it('the viewer’s position never shifts anybody else’s slot', () => {
-		// Slot 0 is reserved whether or not the viewer appears, and wherever they
-		// appear — so Sam keeps one colour between a friend page and a circle page
-		// instead of sliding a slot because the server ordered members differently.
 		expect(seriesColors(['sam', 'me', 'ada'], 'me')).toEqual({
 			sam: COMPARISON_PALETTE[1],
 			me: COMPARISON_PALETTE[0],

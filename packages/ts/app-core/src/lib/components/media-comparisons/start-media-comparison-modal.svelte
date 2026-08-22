@@ -1,29 +1,18 @@
 <script lang="ts">
-	// "Watch something together" — the one create surface, reached from a
-	// friend's page, a circle's page, or from a friend who turned up in the
-	// companions list for a title you both have.
+	// "Watch something together" — the one create surface for a media comparison.
 	//
-	// It VALIDATES against `CreateMediaComparisonRequest` rather than against a
-	// copy of its field names — `StartMediaComparisonForm` is that request with
-	// its two id fields given a `min(1)` and nothing restated — so the manual
-	// path and any future assistant path cannot drift, which is what AI.md asks
-	// of every form. Validating the bare wire DTO was NOT enough: its ids are
-	// `z.string()` because the service resolves them, so an unpicked title
-	// validated, the POST 400'd, and the person got a generic failure for a
-	// mistake the form could name under the list that asked. See
-	// `media-comparison-forms.ts`.
+	// Validated against `StartMediaComparisonForm`, which is the wire DTO with its
+	// two ids given a `min(1)` and nothing restated. The bare DTO is NOT enough:
+	// its ids are `z.string()` because the service resolves them, so an unpicked
+	// title validates, the POST 400s, and a mistake the form could name under the
+	// list that asked becomes a generic failure.
 	//
-	// The subject is DERIVED from `mediaId` server-side: the title, its art, its
-	// catalog identity and the medium are all read off the caller's own playlist
-	// row. Nothing here restates them, because a request carrying both the row id
-	// and the identity has two sources for one fact and no way to be right when
-	// they disagree.
-	//
-	// Sharing is not a trade. "Who puts a copy in" decides what the people being
-	// invited join AS: participants who put their own copy in, or watchers who
-	// follow along and show nothing. The creator is always a participant either
-	// way — `mediaId` stays required — so one of these can never exist with
-	// nobody having agreed to be seen.
+	// The subject is DERIVED from `mediaId` server-side: title, art, catalog
+	// identity and medium are all read off the caller's own playlist row, so
+	// nothing here restates them — a request carrying both the row id and the
+	// identity has two sources for one fact and no way to be right when they
+	// disagree. The creator is always a participant (`mediaId` stays required), so
+	// one of these can never exist with nobody having agreed to be seen.
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import {
@@ -53,8 +42,6 @@
 		onCreated
 	}: {
 		open?: boolean;
-		/** Fixed by whoever opened this — a friend's page, a circle's page, or a
-		 *  companion who turned up for a title. */
 		scope: ComparisonScope;
 		/** A friend's user id, or a circle id — read through `scope`. */
 		audienceId: string;
@@ -67,24 +54,16 @@
 
 	onMount(() => void media.load());
 
-	/**
-	 * The chosen row, as the picker's own state rather than as a read of
-	 * `$formData` — the same split `start-comparison-modal.svelte` makes, and for
-	 * the same reason: the effect below has to WAKE on this value and then WRITE
-	 * the request field, and an effect that reads the form store and writes it
-	 * re-runs on its own output.
-	 */
+	/** The picker's own state rather than a read of `$formData`: the effect below
+	 *  has to WAKE on this and then WRITE the request field, and an effect that
+	 *  reads the form store and writes it re-runs on its own output. */
 	let picked = $state<string | undefined>(undefined);
 
-	/** What the invitees join as. Together is the default because it is what most
-	 *  people mean by this, not because following along is a lesser arrangement. */
 	let sharing = $state('both');
 	const inviteAs = $derived<ComparisonMemberKind>(sharing === 'mine' ? 'watcher' : 'participant');
 
-	/** Titles that are actually offerable: a comparison over something already
-	 *  finished is a comparison with nothing left to follow, so the list leads
-	 *  with what is in progress. Completed rows stay reachable — somebody
-	 *  rewatching is a real case — just not first. */
+	/** In-progress titles lead: something already finished has nothing left to
+	 *  follow. Completed rows stay reachable — a rewatch is real — just not first. */
 	const options = $derived(
 		[...media.tracked].sort((a, b) => Number(!!a.completedAt) - Number(!!b.completedAt))
 	);
@@ -100,8 +79,8 @@
 
 	const form = superForm(defaults(seed(), zod4(StartMediaComparisonForm)), {
 		SPA: true,
-		// Keep what the user chose — never snap back to the seed, even on a failed
-		// save (superforms SPA resets to defaults otherwise).
+		// superforms' SPA mode resets to the defaults otherwise, so a failed save
+		// would snap back over what the user chose.
 		resetForm: false,
 		validators: zod4Client(StartMediaComparisonForm),
 		async onUpdate({ form: f }) {
@@ -111,9 +90,9 @@
 					scope: f.data.scope,
 					audienceId: f.data.audienceId,
 					mediaId: f.data.mediaId,
-					// Sent explicitly, both ways: the person answered this question on
-					// the form, so the wire says what they said rather than leaning on
-					// the absent case meaning the same thing.
+					// Sent explicitly BOTH ways: the person answered this question, so the
+					// wire says what they said rather than leaning on the absent case
+					// happening to mean the same thing.
 					inviteAs: f.data.inviteAs
 				});
 				toast.success(`Offer sent to ${audienceLabel}.`);
@@ -128,8 +107,7 @@
 
 	// Re-seed on every opening: a form that remembers an abandoned draft offers it
 	// back as if it were a decision. `untrack` keeps the media store's own load
-	// from re-running the reset and wiping a choice mid-edit — the only thing that
-	// may re-seed this form is `open` going true.
+	// from re-running the reset and wiping a choice mid-edit.
 	$effect(() => {
 		if (!open) return;
 		untrack(() => {
@@ -140,10 +118,9 @@
 	});
 
 	// The two controls that are UI state rather than fields, writing their answers
-	// into the request. Answering also clears the question: a group of buttons
-	// fires no `input` event, so superforms' own per-field revalidation never runs
-	// for the picker and "Pick one of your titles." would otherwise sit under a
-	// list that has just been answered until the next press of Send.
+	// into the request. Revalidating by hand because a group of buttons fires no
+	// `input` event, so superforms' per-field revalidation never runs for the
+	// picker and its error would sit under a list that has just been answered.
 	$effect(() => {
 		const m = picked ?? '';
 		const kind = inviteAs;
@@ -156,13 +133,9 @@
 
 	const isCircle = $derived(scope === 'circle');
 	const togetherLabel = $derived(isCircle ? 'Everyone' : 'Both of us');
-	/**
-	 * The grammar follows the audience, and the MEANING is identical. A circle
-	 * label is a group, so it takes a plural verb — "Book Club follows along and
-	 * puts nothing in" is the sentence a group audience turns into nonsense, and
-	 * it introduces the least familiar arrangement in the feature, which is the
-	 * worst place for a reader to trip.
-	 */
+	/** Four sentences, one meaning: a circle label is a group and takes a plural
+	 *  verb, which is what stops "Book Club follows along" from introducing the
+	 *  least familiar arrangement in the feature as nonsense. */
 	const sharingNote = $derived(
 		inviteAs === 'watcher'
 			? isCircle
@@ -181,11 +154,10 @@
 	class="sm:max-w-md"
 >
 	<form method="POST" use:enhance class="space-y-4">
-		<!-- No `Form.Control` on this one, deliberately: the list is a labelled
-		     GROUP of buttons, not a single focusable control, and handing it a
-		     control's id and aria would claim a shape it does not have. The field
-		     wrapper is here for the one thing it does owe — somewhere for "you
-		     haven't picked one yet" to appear, right under the list that asks. -->
+		<!-- No `Form.Control` on purpose: the list is a labelled GROUP of buttons,
+		     not one focusable control, so a control's id and aria would claim a shape
+		     it does not have. The field wrapper is here only to give the error
+		     somewhere to appear, under the list that asks. -->
 		<Form.Field {form} name="mediaId" class="space-y-1.5">
 			<p id="mc-title-label" class="text-xs font-medium">Which title</p>
 			{#if !media.loaded && !options.length}
@@ -194,12 +166,10 @@
 					<div class="h-12 animate-pulse rounded-lg bg-muted"></div>
 				</div>
 			{:else if options.length}
-				<!-- `role="group"`, not `radiogroup`. A radiogroup PROMISES arrow-key
-				     movement and a single tab stop, and hand-rolling the roles without
-				     the behaviour announces "radio, 1 of 5" for an interaction that does
-				     not exist — on the one control in this feature that has to be
-				     trustworthy. A group of pressed-state buttons claims only what it
-				     delivers. Same call `tracker-pick-list.svelte` makes. -->
+				<!-- `role="group"`, not `radiogroup`: a radiogroup PROMISES arrow-key
+				     movement and a single tab stop, so the roles without the behaviour
+				     announce "radio, 1 of 5" for an interaction that does not exist. Same
+				     call `tracker-pick-list.svelte` makes. -->
 				<div
 					class="max-h-56 space-y-1.5 overflow-y-auto scroll-fade-y [--scroll-fade:8px]"
 					role="group"
@@ -241,9 +211,8 @@
 						</button>
 					{/each}
 				</div>
-				<!-- The consent line, from the one constant both doors read, so the
-				     sentence a person meets here and the one they meet when accepting
-				     cannot become two sentences that almost agree. -->
+				<!-- From the one constant both doors read, so this sentence and the one
+				     met when accepting cannot become two that almost agree. -->
 				<p class="text-xs text-muted-foreground">{SHARES_ON_BINDING}</p>
 			{:else}
 				<div class="rounded-xl border border-dashed p-4 text-center">
@@ -263,9 +232,9 @@
 				<SegmentedControl
 					bind:value={sharing}
 					onValueChange={(v) => {
-						// The control allows deselecting; there is no third arrangement, so
-						// an empty value falls back to the default rather than leaving the
-						// row with nothing lit and the form silently meaning "together".
+						// The control allows deselecting, and there is no third arrangement,
+						// so '' falls back rather than leaving the row unlit while the form
+						// silently means "together".
 						if (!v) sharing = 'both';
 					}}
 					items={[

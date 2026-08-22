@@ -1,6 +1,6 @@
-// Backlog derivation shared by the Playlist section and the Continue rail:
-// for each tracked series, which aired episodes/chapters are still unwatched.
-// Pure over the media store's three lists so both surfaces stay in step.
+// Which aired episodes of a tracked series are still unwatched. Pure over the
+// media store's lists, so the Playlist section and the Continue rail stay in
+// step.
 import type { MediaKind, MediaRelease, TrackedMedia } from '@pendi/types';
 
 export type BacklogEntry = {

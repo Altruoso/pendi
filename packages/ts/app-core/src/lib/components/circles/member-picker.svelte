@@ -9,9 +9,8 @@
 	import { api } from '$lib/api.js';
 	import AvatarChip from './avatar-chip.svelte';
 
-	// `value` is a list of emails — the same contract the invite API speaks, so a
+	// `value` is a list of EMAILS, the same contract the invite API speaks, so a
 	// picked friend and a hand-typed address are indistinguishable downstream.
-	// `exclude` hides people who are already in (e.g. current circle members).
 	let {
 		value = $bindable([]),
 		exclude = [],
@@ -29,7 +28,7 @@
 			const edges = await api.getFriends();
 			friends = edges.filter((e) => e.status === 'accepted').map((e) => e.user);
 		} catch {
-			// Friend search is a convenience; typing an email still works without it.
+			// A convenience: typing an email still works without it.
 		}
 	});
 

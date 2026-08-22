@@ -1,7 +1,5 @@
-// Pure helpers for the app-wide background pref (types, shipped presets, and
-// the stored-shape guard). Kept out of prefs.svelte.ts so they stay plain,
-// importable-anywhere TypeScript — the AA-contrast test verifies the presets
-// here without touching the runes store.
+// Pure helpers for the app-wide background pref. Kept out of prefs.svelte.ts so
+// the AA-contrast test can verify the presets without touching the runes store.
 import type { Theme } from './prefs.svelte.js';
 
 /** How the app background advances between picked images. A subset of the
@@ -21,8 +19,8 @@ export interface BackgroundMask {
 	opacity: number;
 }
 
-/** The app-wide background: library media behind every post-login surface,
- *  under a legibility mask, over the theme's own `--background`. */
+/** Library media behind every post-login surface, under a legibility mask, over
+ *  the theme's own `--background`. */
 export interface BackgroundPrefs {
 	/** Library media ids in rotation order (one id = a single still background). */
 	itemIds: string[];
@@ -57,11 +55,10 @@ function prefersDark(): boolean {
 }
 
 /**
- * The theme-matched mask a first pick starts from — the theme's own surface
- * tone, so the first result already looks composed before touching a slider.
- * Opacities are tuned so each shipped default clears WCAG AA for the theme's
- * foreground over a mid-tone photo (verified in theme-background-contrast.test).
- * `contrast` has no preset: that theme ignores image backgrounds entirely.
+ * The theme-matched mask a first pick starts from. Opacities are tuned so each
+ * shipped default clears WCAG AA for the theme's foreground over a mid-tone photo
+ * (theme-background-contrast.test). `contrast` has no preset: that theme ignores
+ * image backgrounds entirely.
  */
 export function themeDefaultMask(theme: Theme): BackgroundMask {
 	const resolved = theme === 'system' ? (prefersDark() ? 'dark' : 'light') : theme;
@@ -81,9 +78,8 @@ export function themeDefaultMask(theme: Theme): BackgroundMask {
 	}
 }
 
-/** Whether a mask is one of the shipped theme defaults (i.e. the user never
- *  tuned it). A theme switch re-seeds ONLY these — a hand-tuned mask is the
- *  user's own and survives, with the render-time opacity floor still applying. */
+/** Whether a mask is one of the shipped theme defaults, i.e. the user never tuned
+ *  it. A theme switch re-seeds ONLY these; a hand-tuned mask survives. */
 export function isThemeDefaultMask(mask: BackgroundMask): boolean {
 	const themes: Theme[] = ['dawn', 'dusk', 'dark', 'light', 'sand', 'umber'];
 	return themes.some((t) => {

@@ -1,23 +1,16 @@
-// A TipTap block node for an embedded image / video in a journal entry. It
-// stores a DURABLE `ref` — either `library:<id>` (an uploaded library item whose
-// presigned GET url expires, so we never store the url) or an external https url
-// (a Klipy GIF, already a stable CDN url). The transient `url` + `video` attrs are
-// filled at render time by the editor's hydration pass (resolving `library:<id>`
-// via the media library to a FRESH presigned url), so a saved entry's images keep
-// working long after any presigned url would have expired.
+// A TipTap block node for an embedded image / video in a journal entry.
 //
-// Serializes to Markdown as a standard image `![alt](ref)` (via @tiptap/markdown's
-// `image` mapping), so the stored content is portable and round-trips; the editor
-// re-resolves each ref on load. Image vs video is decided at hydrate time from the
-// resolved media's type — never encoded in the Markdown.
+// It stores a DURABLE `ref` — `library:<id>`, or an external https url — and
+// never a presigned GET url, which expires. The transient `url` + `video` attrs
+// are filled by the editor's hydration pass, so a saved entry's images keep
+// working long after any presigned url would have died. Image vs video is
+// decided at hydrate time from the resolved media's type and is never encoded in
+// the Markdown, which is a plain `![alt](ref)`.
 //
-// DISPLAY is mode-aware (see `addNodeView`): in EDIT the media collapses to a
-// compact, selectable CHIP (so the writing surface stays text, not a wall of
-// embeds) — clicking it reveals the media + a Replace ("edit") action, and the ✕
-// removes it. In PREVIEW the real image/video renders. The edit↔preview swap is
-// driven purely by the `.journal-preview` class the editor toggles on its root, so
-// it's instant and needs no remount. `renderHTML` (below) stays the source of truth
-// for HTML serialization / clipboard; the node view only governs the live display.
+// The edit↔preview swap is driven purely by the `.journal-preview` class the
+// editor toggles on its root, so it needs no remount. `renderHTML` stays the
+// source of truth for HTML serialization and the clipboard; `addNodeView` only
+// governs the live display.
 import { Node, mergeAttributes } from '@tiptap/core';
 
 export interface MediaInsert {
@@ -30,7 +23,6 @@ export interface MediaInsert {
 	alt?: string;
 }
 
-/** The chosen replacement media handed back to the editor to swap a node in place. */
 export interface MediaReplacement {
 	ref: string;
 	url?: string;
@@ -38,32 +30,31 @@ export interface MediaReplacement {
 }
 
 export interface MediaNodeOptions {
-	/** Open a media chooser and call `apply` with the chosen media so the editor can
-	 *  swap THIS node's ref/url/video in place — the "edit" action on an expanded
-	 *  chip. Null when no replace handler is wired (e.g. a read-only host). */
+	/** Open a media chooser and call `apply` with what was chosen, so the editor
+	 *  can swap THIS node in place. Null when no replace handler is wired (a
+	 *  read-only host). */
 	requestReplace: ((apply: (next: MediaReplacement) => void) => void) | null;
 }
 
 declare module '@tiptap/core' {
 	interface Commands<ReturnType> {
 		media: {
-			/** Insert an embedded image/video at the selection. */
 			insertMedia: (entry: MediaInsert) => ReturnType;
 		};
 	}
 }
 
-// @tiptap/markdown reads these via getExtensionField; spread them in so they don't
-// trip the base NodeConfig excess-property checks. `markdownName: 'image'` makes
-// markdown image tokens (`![alt](ref)`) parse into this node.
+// @tiptap/markdown reads these via getExtensionField; spread in so they do not
+// trip NodeConfig's excess-property checks. `markdownName: 'image'` is what makes
+// `![alt](ref)` parse into this node.
 const markdownSpec = {
 	markdownName: 'image',
 	renderMarkdown: (node: { attrs?: { ref?: string; alt?: string } }): string =>
 		`![${node.attrs?.alt ?? ''}](${node.attrs?.ref ?? ''})`
 } as Record<string, unknown>;
 
-// ── Inline Lucide glyphs (the node view is vanilla DOM, so we can't mount the
-//    Svelte icon components used elsewhere). Paths are Lucide's, MIT-licensed. ──
+// Inline Lucide glyphs, because the node view is vanilla DOM and cannot mount
+// the Svelte icon components used elsewhere. Paths are Lucide's, MIT-licensed.
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICON_IMAGE =
 	'<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>';
@@ -115,9 +106,8 @@ export const MediaNode = Node.create<MediaNodeOptions>({
 				parseHTML: (el) => el.getAttribute('data-ref') ?? el.getAttribute('src') ?? '',
 				renderHTML: (attrs) => ({ 'data-ref': attrs.ref })
 			},
-			// Transient display url — never serialized; filled by the hydration pass.
+			// Transient, never serialized; both filled by the hydration pass.
 			url: { default: '', rendered: false },
-			// Transient; whether to render <video>. Resolved from the media's type.
 			video: { default: false, rendered: false },
 			alt: {
 				default: '',
@@ -133,8 +123,7 @@ export const MediaNode = Node.create<MediaNodeOptions>({
 
 	renderHTML({ node, HTMLAttributes }) {
 		const url = (node.attrs.url as string) || '';
-		// Un-hydrated (just loaded, ref not yet resolved): a calm skeleton, never a
-		// broken-image glyph. The hydration pass swaps in the real element.
+		// Un-hydrated: a calm skeleton rather than a broken-image glyph.
 		if (!url) {
 			return [
 				'div',
@@ -167,9 +156,9 @@ export const MediaNode = Node.create<MediaNodeOptions>({
 		];
 	},
 
-	// The interactive display: a chip in edit, the real media in preview. CSS
-	// (keyed off the editor root's `.journal-preview` class + the per-node
-	// `.is-expanded` class) decides which is visible; this builds both.
+	// A chip in edit, the real media in preview. CSS keyed off the editor root's
+	// `.journal-preview` class and the per-node `.is-expanded` decides which is
+	// visible; this builds both.
 	addNodeView() {
 		const options = this.options;
 		return ({ node, editor, getPos }) => {
@@ -179,7 +168,6 @@ export const MediaNode = Node.create<MediaNodeOptions>({
 			dom.className = 'journal-media-node';
 			dom.setAttribute('contenteditable', 'false');
 
-			// ── Chip (edit, collapsed) ──
 			const chip = document.createElement('div');
 			chip.className = 'journal-media-chip';
 
@@ -203,7 +191,6 @@ export const MediaNode = Node.create<MediaNodeOptions>({
 
 			chip.append(openBtn, chipRemove);
 
-			// ── Frame (the real media + edit actions) ──
 			const frame = document.createElement('div');
 			frame.className = 'journal-media-frame';
 			const holder = document.createElement('div');
@@ -238,8 +225,8 @@ export const MediaNode = Node.create<MediaNodeOptions>({
 			}
 
 			function applyReplacement(next: MediaReplacement): void {
-				// The replace upload is async; the editor may have been torn down (e.g. the
-				// journal navigated to another day) before it resolves — don't dispatch then.
+				// The replace upload is async, so the editor may have been torn down
+				// before it resolves; dispatching then throws.
 				if (editor.isDestroyed) return;
 				const pos = currentPos();
 				if (pos === undefined) return;
@@ -326,8 +313,8 @@ export const MediaNode = Node.create<MediaNodeOptions>({
 				},
 				selectNode: () => dom.classList.add('is-selected'),
 				deselectNode: () => dom.classList.remove('is-selected'),
-				// Widget-like node: let native button clicks / video controls run and
-				// keep ProseMirror from re-parsing our imperative DOM updates.
+				// Widget-like node: native button clicks and video controls have to run,
+				// and ProseMirror must not re-parse these imperative updates.
 				stopEvent: () => true,
 				ignoreMutation: () => true
 			};

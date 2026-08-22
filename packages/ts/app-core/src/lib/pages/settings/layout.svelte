@@ -18,8 +18,8 @@
 
 	onMount(async () => {
 		await auth.restore();
-		// On-device profiles have no account session but settings (profile, device
-		// lock, on-device keys) all work locally — server-bound subpages self-degrade.
+		// On-device profiles have no account session, but settings all work locally and
+		// server-bound subpages self-degrade.
 		if (!isLoggedInOrLocal()) {
 			view = 'guest';
 			return;
@@ -68,8 +68,7 @@
 		</div>
 	{:else if profile}
 		{#if !isHub}
-			<!-- Real back (history when we arrived in-app, the hub on a cold entry)
-			     so Android hardware-back never re-enters this page. -->
+			<!-- A real back, so Android hardware-back never re-enters this page. -->
 			<BackButton fallback="/settings" text="Back" class="mb-4 -ml-2" />
 		{/if}
 		{@render children()}

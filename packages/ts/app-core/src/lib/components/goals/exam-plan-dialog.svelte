@@ -31,10 +31,9 @@
 		windowsPayload
 	} from './exam-plan-payload.js';
 
-	// The manual exam form — the real door (PRODUCT.md principle 7). Presets
-	// only PREFILL it (catalogs go stale: dates shift, slots change, a hundred
-	// other things) and AI autofill is just a faster way to fill the same
-	// fields; everything is reviewed before save and stays editable after.
+	// The manual exam form — the real door (PRODUCT.md principle 7). Presets only
+	// PREFILL it and AI autofill is a faster way to fill the same fields; both are
+	// reviewed before save and stay editable after.
 	let {
 		open = $bindable(false),
 		preset = null,
@@ -55,25 +54,20 @@
 	type Win = { start: string; end: string };
 
 	/**
-	 * The form's own flat schema, and deliberately NOT derived from
-	 * `CreateExamPlanRequest`.
-	 *
-	 * That request carries a `.refine()` ("pass examId or describe the exam"),
-	 * and `.omit()`/`.partial()`/`.pick()` on a refined Zod schema THROW at
-	 * module evaluation — a failure `tsc` cannot see and that takes the whole
-	 * bundle down at import. So this states the fields the person actually fills
-	 * and `onUpdate` assembles the request from them, exactly as `hangout-form`
-	 * does with its recurrence union. The bounds are copied from the DTO on
-	 * purpose: what the server enforces is what the person is told, in the field,
-	 * before a round trip spends their time.
+	 * The form's own flat schema, deliberately NOT derived from
+	 * `CreateExamPlanRequest`: that request carries a `.refine()`, and
+	 * `.omit()`/`.partial()`/`.pick()` on a refined Zod schema THROW at module
+	 * evaluation — a failure `tsc` cannot see, which takes the bundle down at
+	 * import. `onUpdate` assembles the request from these fields instead. The
+	 * bounds are copied from the DTO so what the server enforces is what the person
+	 * is told, in the field, before a round trip spends their time.
 	 */
 	const ExamForm = z
 		.object({
-			// Bound AND sentences in `exam-plan-payload`, where a test can read them,
-			// with the ceiling itself read off the DTO rather than restated here.
+			// Bounds and sentences live in `exam-plan-payload`, where a test reads them.
 			label: ExamLabelField,
 			// Optional, so "" is a real answer. Validated rather than capped by an
-			// `Input` attribute so a pasted-in date is corrected out loud instead of
+			// `Input` attribute, so a pasted-in date is corrected out loud instead of
 			// being trimmed behind the person's back.
 			examDate: z
 				.string()
@@ -81,30 +75,25 @@
 					(v) => v === '' || z.iso.date().safeParse(v).success,
 					'Use a date like 2026-05-14.'
 				),
-			// Candidate sitting windows — practice rotates across these until the
-			// slot is confirmed, so the list is the thing and `.min(1)` is real.
+			// Practice rotates across these until the slot is confirmed, so the LIST is the
+			// thing and `.min(1)` is real.
 			windows: z
 				.array(z.object({ start: ClockTime, end: ClockTime }))
 				.min(1, 'Keep at least one window it could sit in.'),
-			// Bounds AND the sentences shown when one is missed — both in
-			// `exam-plan-payload`, where a test can read them.
 			durationMin: DurationMinField,
 			cadencePerWeek: CadencePerWeekField,
-			// Explicit study days: empty ⇒ Pendi spreads by cadencePerWeek; picking
-			// days sets the cadence to their count; editing the count clears them
-			// back to the spread. The user decides which days, always.
+			// Empty ⇒ Pendi spreads by cadencePerWeek; picking days sets the cadence to
+			// their count; editing the count clears them back to the spread. The user
+			// decides which days, always.
 			trainingDays: z.array(Weekday).max(7),
-			// Coaching/tuition: fixed classes become obligation anchors on their
-			// days, and self-study flows around them.
 			coachingOn: z.boolean(),
 			coachingDays: z.array(Weekday).max(7),
 			coachingStart: ClockTime,
 			coachingEnd: ClockTime
 		})
 		.superRefine((v, ctx) => {
-			// The state that used to delete coaching on save. It is a question the
-			// form cannot answer — "on, but on no days" is not a week — so it is
-			// asked here rather than resolved by throwing something away.
+			// "On, but on no days" is not a week, and it is not a question this form
+			// can answer — so it is asked rather than resolved by dropping coaching.
 			if (v.coachingOn && v.coachingDays.length === 0) {
 				ctx.addIssue({
 					code: 'custom',
@@ -149,7 +138,6 @@
 		};
 	}
 
-	// AI autofill — an optional accelerator; hidden once we learn there's no key.
 	let aiBusy = $state(false);
 	let aiHidden = $state(false);
 
@@ -173,23 +161,22 @@
 					const drop = coachingUpdate(coaching);
 					await api.updateExamPlan(plan.id, {
 						label: d.label,
-						// null clears a date entered by mistake — see `examDateUpdate`.
+						// `null` clears a date entered by mistake — see `examDateUpdate`.
 						examDate: examDateUpdate(d.examDate),
 						windows: wins,
 						durationMin: d.durationMin,
 						cadencePerWeek: d.cadencePerWeek,
 						// null clears explicit days back to the auto-spread.
 						days: d.trainingDays.length ? d.trainingDays : null,
-						// Three answers, one of which is "don't touch it" — see
-						// `coachingUpdate`. Spread rather than assigned so absent stays
-						// absent instead of riding along as an explicit `undefined`.
+						// Three answers, one of which is "don't touch it" (`coachingUpdate`).
+						// SPREAD rather than assigned, so absent stays absent instead of
+						// riding along as an explicit `undefined`.
 						...(drop !== undefined ? { coaching: drop } : {})
 					});
 					toast.success('Updated. Practice re-tuned to match.');
 				} else {
 					await api.createExamPlan({
-						// The preset id rides along for provenance; every field below
-						// is the user's reviewed value and wins regardless.
+						// Provenance only; every field below is the user's reviewed value and wins.
 						examId: preset?.id,
 						label: d.label,
 						examDate: examDateCreate(d.examDate),
@@ -205,7 +192,6 @@
 							: `${d.label} is a pursuit now, an obligation, with practice pinned to the sitting time.`
 					);
 				}
-				// Heads-up if a fixed commitment sits in one of the windows.
 				const clash = commitmentClash(d.windows);
 				if (clash) {
 					toast.info(
@@ -217,19 +203,16 @@
 				onSaved();
 			} catch (e) {
 				// In the form, not a toast: the modal is still open on the fields the
-				// refusal is about, and the server's own reason beats our fallback
-				// whenever it wrote one.
+				// refusal is about.
 				setError(f, errorMessage(e, "Couldn't save the exam plan."));
 			}
 		}
 	});
 	const { form: formData, enhance, submitting, errors, reset } = form;
 
-	// Re-seed whenever the modal opens for a (different) exam — the project-editor
-	// idiom, keyed so that swapping `plan` or `preset` under an already-open modal
-	// still reseeds, while a re-render never throws away what is being typed. A
-	// plain `let`, not `$state`: the effect both reads and writes it, and the flag
-	// is bookkeeping rather than something to react to.
+	// Keyed, so swapping `plan` or `preset` under an already-open modal reseeds while
+	// a re-render never throws away what is being typed. A plain `let` and not
+	// `$state`: the effect both reads and writes it.
 	let seededFor: string | null = null;
 	$effect(() => {
 		if (!open) {
@@ -242,7 +225,6 @@
 		reset({ data: seed() });
 	});
 
-	// ── Sitting windows ──────────────────────────────────────────────────────
 	function addWindow() {
 		$formData.windows = [...$formData.windows, { start: '09:00', end: '12:00' }];
 	}
@@ -250,15 +232,10 @@
 		if ($formData.windows.length <= 1) return;
 		$formData.windows = $formData.windows.filter((_, j) => j !== i);
 	}
-	/**
-	 * One sentence for the whole group.
-	 *
-	 * `$errors.windows` carries `_errors` for the array itself (our own "keep at
-	 * least one") and a numeric key per row for the times inside it. A row's
-	 * failure is `ClockTime`'s, whose message is the pattern — "HH:MM" — which is
-	 * the shape of the field and not a thing to say to somebody. So the array's
-	 * own message is passed through and a row's is answered in Pendi's words.
-	 */
+	/** One sentence for the whole group. `$errors.windows` carries `_errors` for the
+	 *  array itself and a numeric key per row; a row's failure is `ClockTime`'s,
+	 *  whose message is the pattern "HH:MM" — the shape of the field, not a thing to
+	 *  say to somebody — so it is answered in Pendi's words instead. */
 	const windowsError = $derived.by((): string | null => {
 		const e: unknown = $errors.windows;
 		if (!e || typeof e !== 'object') return null;
@@ -281,8 +258,7 @@
 			: [...$formData.coachingDays, d];
 	}
 
-	// Picked days ARE the cadence (goals-editor idiom); editing the count below
-	// clears them back to the auto-spread.
+	// Picked days ARE the cadence; editing the count clears them back to the spread.
 	function toggleTrainingDay(d: Weekday) {
 		const next = $formData.trainingDays.includes(d)
 			? $formData.trainingDays.filter((x) => x !== d)
@@ -291,7 +267,6 @@
 		if (next.length) $formData.cadencePerWeek = next.length;
 	}
 
-	// ── Weekly-load readout: self-study vs coaching (so the split is visible) ──
 	const toMin = (t: string): number => {
 		const [h, m] = t.split(':').map(Number);
 		return (h || 0) * 60 + (m || 0);
@@ -313,8 +288,6 @@
 		$formData.coachingOn ? classMin * $formData.coachingDays.length : 0
 	);
 
-	/** A fixed commitment whose time overlaps one of the windows, if any — the
-	 *  "sustained obligation blocks a slot" heads-up the user asked for. */
 	function commitmentClash(windows: readonly Win[]): string | null {
 		for (const w of windows) {
 			const ws = toMin(w.start);
@@ -340,8 +313,6 @@
 			let filled = false;
 			let foundWindows = 0;
 			if (s.windows?.length) {
-				// The AI looked up the exam's shifts — replace the windows with all
-				// of them (the user can still add/remove/edit before saving).
 				$formData.windows = s.windows.map((w) => ({ start: w.start, end: w.end }));
 				foundWindows = $formData.windows.length;
 				filled = true;
@@ -376,8 +347,8 @@
 			}
 		} catch (err) {
 			if (err instanceof PendiAiError) {
-				// Not entitled / over budget: hide the AI affordance and stay warm — the
-				// manual form is the real door and keeps working either way.
+				// Not entitled, or over budget: the affordance goes away and the manual
+				// form carries on being the real door.
 				aiHidden = true;
 				toast.info(
 					err.isQuota
@@ -406,9 +377,7 @@
 					<div class="flex items-center justify-between gap-2">
 						<Form.Label>What is it?</Form.Label>
 						{#if !aiHidden && subscription.aiEntitled}
-							<!-- AI is the optional fast path; the form is the door. Fills the
-								     same fields you could type, all still editable. Hidden for
-								     unentitled users so a click can't hit a paywall 402. -->
+							<!-- Hidden for unentitled users so a click cannot hit a paywall 402. -->
 							<Button
 								type="button"
 								variant="ghost"
@@ -444,7 +413,6 @@
 			<Form.FieldErrors />
 		</Form.Field>
 
-		<!-- Candidate sitting windows: practice rotates across them. -->
 		<div class="space-y-1.5">
 			<Label class="text-xs">Sitting windows</Label>
 			<p class="text-[11px] leading-relaxed text-muted-foreground">
@@ -533,8 +501,6 @@
 			</Form.Field>
 		</div>
 
-		<!-- Study days: your explicit choice. Pendi never decides which days
-			     are free — pick them, or leave blank to spread by the count above. -->
 		<div class="space-y-1">
 			<Label class="text-xs">
 				Study days <span class="font-normal text-muted-foreground">(optional)</span>
@@ -567,7 +533,6 @@
 			</p>
 		</div>
 
-		<!-- Coaching / tuition: fixed classes the engine anchors the week to. -->
 		<div class="space-y-3 rounded-lg border p-3">
 			<div class="flex items-center justify-between gap-2">
 				<Label for="coaching-on" class="text-sm">Also taking coaching / tuition?</Label>
@@ -591,9 +556,8 @@
 							</button>
 						{/each}
 					</div>
-					<!-- The hint and the refusal are the same sentence, one just arrives
-					     louder. Nothing here throws the coaching away to make the save
-					     go through — see `coachingUpdate`. -->
+					<!-- Nothing here throws the coaching away to make the save go through —
+					     see `coachingUpdate`. -->
 					{#if $errors.coachingDays?.length}
 						<p class="text-sm font-medium text-destructive">{$errors.coachingDays[0]}</p>
 					{:else if !$formData.coachingDays.length}
@@ -641,8 +605,9 @@
 		{/if}
 		<div class="flex justify-end gap-2">
 			<Button type="button" variant="ghost" onclick={() => (open = false)}>Cancel</Button>
-			<!-- Live only on `submitting`: an empty name is answered with a sentence
-			     under the field, never with a button that refuses to explain itself. -->
+			<!-- Disabled only while submitting: an empty name is answered with a
+			     sentence under the field, not with a button that refuses to explain
+			     itself. -->
 			<Form.Button disabled={$submitting}>
 				{$submitting ? 'Saving…' : plan ? 'Save changes' : 'Start the pursuit'}
 			</Form.Button>

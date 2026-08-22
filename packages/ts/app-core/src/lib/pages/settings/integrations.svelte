@@ -1,13 +1,10 @@
 <script lang="ts">
-	// Settings › Integrations — the two things a person needs over a bot that can
-	// act in their name: seeing every door that is open, and closing one.
-	//
-	// It is also where a link is APPROVED. A bot hands out a URL; opening it lands
-	// here with `?approve=<code>`, and the page reads the code (naming what is
-	// asking) before it draws a button. Nothing is approved by arriving — the
-	// click is the consent, which is the whole reason the flow comes through a
-	// browser the person is signed into instead of through the bot. The decisions
-	// live in `integrations-view.ts`; this file is their markup.
+	// Settings › Integrations — every door a bot can act through, and the way to
+	// close one. It is also where a link is APPROVED: opening the bot's URL lands
+	// here with `?approve=<code>`, and nothing is approved by ARRIVING — the click
+	// is the consent, which is why the flow comes through a browser the person is
+	// signed into rather than through the bot. The decisions live in
+	// `integrations-view.ts`; this file is their markup. See docs/BOT.md.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -31,37 +28,29 @@
 		type ApprovalView
 	} from '$lib/integrations-view.js';
 
-	// A bot exists so something OUTSIDE your device can act for you, which a
-	// standalone profile has nothing to be (docs/BOT.md). The hub hides this row
-	// there; this guard is what makes the page honest if it's reached directly.
+	// A standalone profile has nothing outside itself for a bot to act on. The hub
+	// hides the row; this guard is what makes the page honest if it is reached direct.
 	const serverBacked = runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
 	let links = $state<IntegrationLink[] | undefined>(undefined);
-	// Whether the last read FAILED, kept apart from `links` on purpose. "I asked
-	// and the answer was none" and "I could not ask" are different facts, and on
-	// the one page whose job is auditing what can act as you, collapsing them into
-	// an empty state is a false all-clear.
+	// Kept apart from `links` on purpose: "I asked and the answer was none" and "I
+	// could not ask" are different facts, and on the page that audits what can act
+	// as you, collapsing them into an empty state is a false all-clear.
 	let listFailed = $state(false);
 	let approval = $state<ApprovalView>({ kind: 'none' });
-	// The code the person said "not me" to. Cleared from the URL, but the URL
-	// updates a navigation later — so without remembering it here the peek effect
-	// re-reads the same code and puts the consent card straight back.
+	// Cleared from the URL, but the URL updates a navigation later, so without this
+	// the peek effect re-reads the same code and puts the consent card straight back.
 	let declinedCode = $state<string | null>(null);
 	let confirming = $state<IntegrationLink | null>(null);
-	// The second consent on the card, and it starts as a NO every time. Nothing
-	// about approving a link implies an answer to it, so there is no state worth
-	// carrying over from a previous card — and a box that remembered a tick would
-	// re-grant the channel to a different account on somebody's behalf.
+	// Starts as a NO every time: a box that remembered a tick would re-grant the
+	// channel to a DIFFERENT account on somebody's behalf.
 	let chatNudges = $state(false);
 	let busy = $state(false);
-	// The instant the "ago" labels are measured against, re-stamped whenever the
-	// list is re-read. It does not tick: a settings page nobody is looking at has
-	// no reason to re-render every minute, and any change worth seeing arrives as
-	// an `integrations.changed` refresh anyway.
+	// What the "ago" labels are measured against, re-stamped on every read. It does
+	// not tick — anything worth seeing arrives as an `integrations.changed` refresh.
 	let now = $state(Date.now());
 
 	const code = $derived(page.url.searchParams.get('approve'));
-	/** A decision is on the table — the moment the security note is worth most. */
 	const deciding = $derived(approval.kind === 'asking' || approval.kind === 'approving');
 	const hasLinks = $derived((links?.length ?? 0) > 0);
 
@@ -72,29 +61,25 @@
 			listFailed = false;
 			now = Date.now();
 		} catch {
-			// Leave `links` as it was: a stale list is still a truer answer than an
-			// empty one, and the note below says the reading is out of date.
+			// `links` is left as it was: a stale list is a truer answer than an empty
+			// one, and the note below says the reading is out of date.
 			listFailed = true;
 		}
 	}
 
 	onMount(() => {
 		void refresh();
-		// Payload-less nudge: a link approved on another device, or a session minted
-		// by the bot just now, both mean this list is out of date.
 		return onLive('integrations.changed', () => void refresh());
 	});
 
-	// The peek runs once per code, before any button exists.
 	$effect(() => {
 		const c = code;
 		if (!c || !serverBacked) return;
 		if (c === declinedCode) return;
 		if (approval.kind !== 'none') return;
 		approval = { kind: 'loading' };
-		// A fresh card is a fresh question. Cleared here rather than only on
-		// dismiss, so a second code arriving in the same session cannot inherit a
-		// tick that was given for a different account.
+		// Cleared here rather than only on dismiss, so a second code arriving in the
+		// same session cannot inherit a tick given for a different account.
 		chatNudges = false;
 		void peekApproval(api, c).then((v) => (approval = v));
 	});
@@ -110,12 +95,11 @@
 		}
 	}
 
-	/** "Not me" — drop the code from the URL without spending it. Declining is a
-	 *  non-event by design: nothing is told, nothing is recorded, and the code
-	 *  simply lapses on its own ten-minute timer. */
+	/** Declining is a non-event: nobody is told, nothing is recorded, and the code
+	 *  lapses on its own ten-minute timer. */
 	function dismiss() {
-		// Remembered BEFORE the state is cleared: `clearCode` navigates, and until
-		// that lands `code` still reads the declined one.
+		// BEFORE the state is cleared: `clearCode` navigates, and until that lands
+		// `code` still reads the declined one.
 		declinedCode = code;
 		approval = { kind: 'none' };
 		clearCode();
@@ -145,10 +129,8 @@
 	}
 </script>
 
-<!-- What approving really grants and what disconnecting really takes back.
-     Rendered next to whichever surface is asking something of the reader: the
-     consent card while a decision is open, the list once there is one. Never
-     under an empty state or a skeleton, where it would explain nothing. -->
+<!-- Rendered next to whichever surface is asking something of the reader, and never
+     under an empty state, where it would explain nothing. -->
 {#snippet explainer()}
 	<p class="rounded-lg bg-muted/50 px-3 py-2.5 text-sm leading-relaxed text-muted-foreground">
 		A connected app acts as you, and only after you approved it from this page. Disconnecting stops
@@ -181,8 +163,8 @@
 				<div class="h-4 w-1/2 animate-pulse rounded bg-muted"></div>
 			</section>
 		{:else if approval.kind === 'asking' || approval.kind === 'approving'}
-			<!-- The consent card. It names what is asking BEFORE it offers a button,
-			     because a person cannot agree to something they cannot see. -->
+			<!-- Names what is asking BEFORE it offers a button: a person cannot agree to
+			     something they cannot see. -->
 			<section class="space-y-3 rounded-xl border border-primary/40 bg-primary/5 p-4">
 				<div class="flex items-start gap-3">
 					<Link2 class="mt-0.5 size-5 shrink-0 text-primary" />
@@ -200,20 +182,16 @@
 					</div>
 				</div>
 
-				<!-- The second consent, and it gets a second control.
-				     "This may act as me" and "and it may speak first" are different
-				     grants: the first is what the person came here for, the second is
-				     Pendi starting a conversation nobody asked for. Folding it into the
-				     Approve button as fine print would collect a permission by making
-				     it the price of the one on screen — so it is its own block, with
-				     its own verb, above the buttons rather than beneath them.
+				<!-- A second grant gets a second control: "this may act as me" and "and
+				     it may speak first" are different things, and folding the second into
+				     the Approve button would collect a permission by making it the price
+				     of the one on screen.
 
-				     Unticked every time, and it only ever GRANTS. `chatNudges` is one
-				     account-wide switch while this page is about one link, so the API
-				     writes `true` and never `false`: leaving this alone cannot revoke a
-				     yes given earlier from somewhere else. That is exactly why the copy
-				     sends the reader to Settings for the off switch instead of letting
-				     this box look like one. -->
+				     It only ever GRANTS. `chatNudges` is one account-wide switch while
+				     this page is about one link, so the API writes `true` and never
+				     `false` — leaving this alone cannot revoke a yes given earlier from
+				     somewhere else, which is why the copy sends the reader to Settings
+				     for the off switch. -->
 				<div
 					class="flex items-start gap-2.5 rounded-lg border border-primary/25 bg-background/60 p-3"
 				>
@@ -279,8 +257,8 @@
 		<section class="space-y-3">
 			<h2 class="text-sm font-medium text-muted-foreground">Connected accounts</h2>
 			{#if listFailed && !hasLinks}
-				<!-- NOT the empty state. "Nothing is connected" is a claim this page is
-				     in no position to make when it couldn't read the list at all. -->
+				<!-- NOT the empty state: "nothing is connected" is a claim this page is in
+				     no position to make when it could not read the list at all. -->
 				<div class="space-y-3 rounded-xl border border-dashed p-6 text-center">
 					<div class="space-y-1">
 						<p class="font-medium">Couldn't check right now.</p>
@@ -320,9 +298,6 @@
 					{/each}
 				</ul>
 			{/if}
-			<!-- Beside the list only when there IS one. Explaining how to disconnect
-			     a thing under "Nothing connected yet" is chrome for an empty room,
-			     and the approval card carries its own copy of this above. -->
 			{#if !deciding && hasLinks}
 				{@render explainer()}
 			{/if}
@@ -336,9 +311,6 @@
 	</div>
 {/if}
 
-<!-- Two-step, because it takes something away. Same shape as the other
-     destructive confirms: Cancel is the plain default, the weight is on the
-     action, and nothing here is an input surface. -->
 <ResponsiveModal
 	bind:open={() => confirming !== null, (v) => !v && (confirming = null)}
 	headed

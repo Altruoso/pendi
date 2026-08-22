@@ -1,10 +1,9 @@
-// The Tree widget can't reach the API client (the @pendi/widgets package is
-// transport-agnostic), so app-core owns resolving a library `tree` id → a
-// renderable descriptor (the baked-geometry blob url + the recipe) and threads a
-// resolver into the widget context. Mirrors media-library.svelte.ts: a SvelteMap
-// cache so a widget reading `resolve(id)` inside a `$derived` re-renders the
-// moment resolution lands. The `url` is the server's stable, long-lived,
-// cacheable presigned GET, so the heavy geometry blob is fetched once and cached.
+// @pendi/widgets is transport-agnostic, so app-core resolves a library `tree` id
+// into a renderable descriptor and threads a resolver into the widget context.
+// Mirrors media-library.svelte.ts: a SvelteMap cache, so a widget reading
+// `resolve(id)` inside a `$derived` re-renders the moment resolution lands. The
+// `url` is the server's stable, long-lived presigned GET, so the heavy geometry
+// blob is fetched once and cached.
 import { SvelteMap } from 'svelte/reactivity';
 import type { LibraryItem, TreeSpec } from '@pendi/types';
 import type { ResolvedTree } from '@pendi/widgets';
@@ -43,13 +42,13 @@ class TreeLibraryStore {
 		return this.#cache.get(id);
 	}
 
-	/** Seed the cache from an item we already hold (a fresh save), so the widget
-	 *  renders immediately with no round-trip. */
+	/** Seed the cache from an item already in hand, so the widget renders with no
+	 *  round-trip. */
 	prime(item: LibraryItem): void {
 		this.#cache.set(item.id, toResolved(item));
 	}
 
-	/** Forget an id (e.g. after delete) so a re-pick re-resolves. */
+	/** Forget an id, so a re-pick re-resolves. */
 	invalidate(id: string): void {
 		this.#cache.delete(id);
 		this.#inflight.delete(id);

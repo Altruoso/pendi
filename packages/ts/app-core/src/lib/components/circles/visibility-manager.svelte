@@ -24,7 +24,6 @@
 	const everyone = $derived(grants.find((g) => g.scope === 'everyone'));
 	const people = $derived(grants.filter((g) => g.scope === 'person'));
 	const circleGrants = $derived(grants.filter((g) => g.scope === 'circle'));
-	// Friends not already granted individually.
 	const grantablePeople = $derived(
 		friends.filter((f) => !people.some((g) => g.person?.id === f.id))
 	);
@@ -82,7 +81,6 @@
 </script>
 
 <div class="space-y-4">
-	<!-- Everyone -->
 	<div class="space-y-2 rounded-xl border p-3">
 		<div class="flex items-center gap-3">
 			<Globe class="size-5 shrink-0 text-primary" />

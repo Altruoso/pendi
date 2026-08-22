@@ -1,14 +1,12 @@
 /**
  * Stable per-member colour, so "who is doing what" reads identically on the
- * kanban board and the timeline: FNV-1a over the user id picks a hue on a
- * wheel, and everything else is derived from one intensity dial.
+ * kanban board and the timeline.
  *
- * OKLCH, not HSL. The theme (`@pendi/ui`'s `app.css`) is an OKLCH token system,
- * and HSL is not perceptually uniform: at a fixed saturation and lightness its
- * yellows come out glaring and its blues nearly black, so two members drawn
- * "the same" carry visibly different weight and one of them competes with the
- * foreground. In OKLCH a fixed L and C hold their perceived lightness across
- * the whole hue wheel, which is exactly the property a per-person palette needs.
+ * OKLCH, not HSL, and that is the whole reason this module exists: HSL is not
+ * perceptually uniform, so at one saturation and lightness its yellows glare and
+ * its blues go nearly black, and two members drawn "the same" carry visibly
+ * different weight. A fixed L and C hold their perceived lightness across the
+ * entire hue wheel.
  */
 
 /** 0..360 — deterministic, so a member keeps their colour across sessions. */
@@ -30,12 +28,10 @@ const clamp01 = (n: number): number => (n < 0 ? 0 : n > 1 ? 1 : n);
 export const memberHue = (userId: string | null): number => (userId ? hueOf(userId) : SOLO_HUE);
 
 /**
- * A member's colour at a given `intensity` (0..1) and `alpha` (0..1).
- *
- * Intensity is the live axis the timeline drives: a day cell holding more of
- * the day's capacity reads hotter, because chroma rises and lightness falls
- * together. One dial rather than the old separate saturation/lightness pair,
- * so no caller can accidentally mint an off-system colour.
+ * `intensity` and `alpha` are both 0..1. Intensity is the live axis the timeline
+ * drives — a day cell holding more of the day's capacity reads hotter, chroma
+ * rising as lightness falls — and it is ONE dial rather than a saturation and a
+ * lightness, so no caller can mint an off-system colour.
  */
 export function memberTint(userId: string | null, intensity = 1, alpha = 1): string {
 	const t = clamp01(intensity);
@@ -44,7 +40,7 @@ export function memberTint(userId: string | null, intensity = 1, alpha = 1): str
 	return `oklch(${light} ${chroma} ${memberHue(userId)} / ${clamp01(alpha)})`;
 }
 
-/** Border/ring/dot colour for a member — the full-strength identity colour. */
+/** Full strength: borders, rings, dots. */
 export const memberColor = (userId: string): string => memberTint(userId, 1, 1);
 
 /** Low-alpha fill for bars and card tints. */

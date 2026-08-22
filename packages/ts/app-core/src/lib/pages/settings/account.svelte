@@ -14,14 +14,13 @@
 	import BlockedAccounts from '$lib/components/settings/blocked-accounts.svelte';
 	import DeleteAccount from '$lib/components/settings/delete-account.svelte';
 
-	// On-device there is no account, server, or other people: sign-in links,
-	// passwords and blocking make no sense, so only the local profile row +
-	// erase-this-device remain.
+	// On-device there is no account, no server and no other people, so only the local
+	// profile row and erase-this-device remain.
 	const onDevice = runtime.mode() === 'on-device';
 
-	// Resend the account verification email. Unlike the global banner (which only
-	// appears where the server requires verification), this settings control shows
-	// whenever the email is unverified, so it works in the dev stack too.
+	// Unlike the global banner, which appears only where the server REQUIRES
+	// verification, this shows whenever the email is unverified — so it works in the
+	// dev stack too.
 	let verifySending = $state(false);
 	async function resendVerify() {
 		if (!auth.user) return;
@@ -37,10 +36,9 @@
 	}
 
 	async function logout() {
-		// auth.logout() rejects on-device (no server session to end); its own
-		// finally clears local state, so navigate regardless (lands on /welcome).
-		// On-device this parks the local profile — resumable from /welcome, never
-		// deleted — which is why the button reads "Switch profile" there.
+		// `auth.logout()` rejects on-device, having no server session to end, but its
+		// `finally` clears local state — so navigate regardless. On-device that PARKS
+		// the local profile, resumable and never deleted; hence "Switch profile".
 		try {
 			await auth.logout();
 		} catch {

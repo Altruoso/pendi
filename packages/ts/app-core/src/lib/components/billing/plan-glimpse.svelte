@@ -1,7 +1,6 @@
-<!-- A decorative glimpse of the real thing: a mini day-plan strip in the app's
-     own block idiom (theme tokens, so it follows dawn/dusk/light/dark), shown
-     where the paywall used to show a bare sparkle. Static strings, no user
-     data, hidden from assistive tech - the visual proof is for the eye. -->
+<!-- A decorative day-plan strip in the app's own block idiom, drawn from theme
+     tokens so it follows every theme. Static strings and no user data, hidden
+     from assistive tech: the proof it offers is for the eye. -->
 <div
 	aria-hidden="true"
 	class="bg-card w-full max-w-60 space-y-1.5 rounded-xl border p-2.5 text-left shadow-sm"

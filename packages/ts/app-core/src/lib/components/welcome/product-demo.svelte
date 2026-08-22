@@ -1,14 +1,10 @@
 <script lang="ts">
 	// The first thing a new visitor sees: Pendi itself, running inside a phone
 	// frame — the product shown, never described (DESIGN.md "Show, don't tell").
-	// Four scenes walk the key features on the app's REAL pieces with mock
-	// data: a Saturday the deterministic engine actually generated (plus the
-	// meetup Pendi planned, avatars and all), the chat landing real anime and
-	// game art in the library, the group hangout planner finding everyone's
-	// free window, and the home surface made your own (widgets + wallpaper).
+	// The scenes walk the key features on the app's REAL pieces with mock data.
 	// Auto-advance and every animation are motion-safe; under
-	// prefers-reduced-motion the demo sits still on settled states with
-	// tappable dots. A dot tap or a swipe hands control to the user for good.
+	// prefers-reduced-motion the demo sits still on settled states with tappable
+	// dots, and a dot tap or a swipe hands control to the user for good.
 	import { onMount } from 'svelte';
 	import { OnboardingProfile, type ChatCard, type GeneratedDayPlan } from '@pendi/types';
 	import { generateDayPlan } from '@pendi/engine';
@@ -32,20 +28,18 @@
 		heightBudget = null
 	}: {
 		title?: string;
-		/** Vertical px the host can spare for the WHOLE demo (frame + label +
-		 *  dots). When set, the frame shrinks continuously to fit — down to the
-		 *  phone baseline scale, below which the host scrolls instead (a smaller
-		 *  phone stops being readable). Unset keeps the fixed breakpoint sizes. */
+		/** Vertical px the host can spare for the WHOLE demo (frame + label + dots).
+		 *  The frame shrinks continuously to fit, down to the phone baseline scale,
+		 *  below which the host scrolls instead. Unset keeps the fixed breakpoint
+		 *  sizes. */
 		heightBudget?: number | null;
 	} = $props();
 
-	// The marvel iphone-x frame's natural footprint, and the demo's own chrome
-	// below it (label + dots + the gaps between) that a height budget must
-	// also cover.
+	// The frame's natural footprint, and the chrome below it that a height budget
+	// must cover too.
 	const NAT_W = 427;
 	const NAT_H = 864;
 	const CHROME_H = 84;
-	// The largest the frame ever renders: the previous fixed sizes.
 	let smUp = $state(
 		typeof window !== 'undefined' && window.matchMedia('(min-width: 640px)').matches
 	);
@@ -59,22 +53,22 @@
 	const scale = $derived.by(() => {
 		if (heightBudget == null) return maxScale;
 		const fit = (heightBudget - CHROME_H) / NAT_H;
-		// Never below the phone baseline: past that the HOST scrolls (and shows
-		// its scroll hint) rather than shrinking the demo into illegibility.
+		// Never below the phone baseline: past that the HOST scrolls rather than
+		// shrinking the demo into illegibility.
 		return Math.max(0.61, Math.min(maxScale, fit));
 	});
 
-	// A believable, fully static person. The engine is keyless and
-	// deterministic, so the day scene IS the product running — only Alex is
-	// mocked. Amenities ride the legacy string form (the schema normalizes).
+	// The engine is keyless and deterministic, so the day scene IS the product
+	// running and only Alex is mocked. Amenities ride the legacy string form, which
+	// the schema normalizes.
 	const DEMO_PROFILE = {
 		name: 'Alex',
 		age: 27,
 		sex: 'prefer_not_to_say',
 		wake: '07:00',
 		sleep: '23:00',
-		// A real label: the schema requires one, and an empty string would fail
-		// the parse and silently drop the flagship day scene (it did, once).
+		// A real label: the schema requires one, and an empty string fails the parse
+		// and silently drops the flagship day scene.
 		location: { label: 'Lisbon' },
 		essentials: {},
 		amenities: ['Gym membership', 'Running shoes', 'Guitar'],
@@ -96,8 +90,7 @@
 		]
 	};
 
-	// The demo day is a SATURDAY — no work blocks, room for the fun the engine
-	// places (gym, run, guitar) plus the meetup planned on Pendi itself.
+	// A SATURDAY: no work blocks, so there is room for what the engine places.
 	const saturday = (() => {
 		const t = today(getLocalTimeZone());
 		const jsDay = new Date(t.year, t.month - 1, t.day).getDay();
@@ -110,8 +103,8 @@
 		try {
 			const p = generateDayPlan(parsed.data, saturday.toString());
 			if (p.blocks.length < 3) return null;
-			// The Sam & Max meetup, exactly as the hangout planner would land it:
-			// clone a real block so the timestamp format matches the engine's own.
+			// Cloned from a real block, so the timestamp format matches the engine's
+			// own.
 			const ref = p.blocks[0];
 			const at = (hms: string) => ref.start.slice(0, 11) + hms + ref.start.slice(19);
 			const meetup = {
@@ -127,7 +120,6 @@
 				interest: undefined,
 				category: undefined
 			};
-			// Tonight's episode, exactly as a tracked release lands on the day.
 			const episode = {
 				...meetup,
 				id: 'demo-episode',
@@ -178,8 +170,8 @@
 		{ id: 'yours', label: 'Make it yours', title: 'Make it yours' }
 	];
 
-	// The playlist scene's pursuit-pace graphs: cumulative progress ending on
-	// the demo Saturday, so the projection reads current forever.
+	// Cumulative progress ending on the demo Saturday, so the projection reads
+	// current forever.
 	const paceDay = (back: number) => saturday.subtract({ days: back }).toString();
 	const FRIEREN_PACE = [27, 6, 5, 4, 3, 1, 0].map((back, i) => ({
 		at: paceDay(back),
@@ -193,10 +185,9 @@
 	let active = $state(0);
 	let paused = $state(false);
 	let timer: ReturnType<typeof setInterval> | undefined;
-	// The scene strip is a REAL horizontal scroller (snap-mandatory pages), so
-	// touch gets native drag-follow, momentum, and flick for free; trackpads
-	// scroll it; mouse gets the drag/flick shim below. `active` is derived FROM
-	// the scroll position, so every input converges on one source of truth.
+	// A REAL scroller, so touch gets native drag-follow, momentum and flick for
+	// free. `active` is derived FROM the scroll position, so every input converges
+	// on one source of truth.
 	let strip = $state<HTMLElement | null>(null);
 	const reducedMotion = () =>
 		typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -214,11 +205,9 @@
 		const i = Math.max(0, Math.min(scenes.length - 1, Math.round(el.scrollLeft / el.clientWidth)));
 		if (i !== active) active = i;
 	}
-	// Only advance while the demo is actually on screen. A host can stack it below
-	// another full screen (the front door does), and a carousel that keeps turning
-	// out of sight means the visitor arrives partway through a story they never saw
-	// the start of. Distinct from `paused`, which is permanent once a person takes
-	// control; this resumes when they scroll back.
+	// A carousel that turns out of sight drops the visitor partway into a story.
+	// Distinct from `paused`, which is permanent once a person takes control; this
+	// resumes when they scroll back.
 	let onScreen = $state(true);
 
 	function startTimer() {
@@ -237,8 +226,8 @@
 			io = new IntersectionObserver(
 				([entry]) => {
 					const nowVisible = entry.isIntersecting;
-					// Restart on arrival so the first scene gets its full turn rather
-					// than however much of the cycle happened to be left.
+					// Restart on arrival, so the first scene gets its full turn rather than
+					// whatever was left of the cycle.
 					if (nowVisible && !onScreen) startTimer();
 					onScreen = nowVisible;
 				},
@@ -259,12 +248,10 @@
 		paused = true;
 		scrollToScene(i);
 	}
-	// Mouse drag-to-scroll + flick. Touch and pen ride the native scroller and
-	// only hand over control here; a mouse drag moves the strip 1:1 (corrected
-	// for the frame's scale transform — scrollLeft is layout px, the pointer is
-	// visual px) and a fast release advances in the flick's direction. Snap is
-	// suspended during the drag (browsers re-snap programmatic scrolls) and
-	// restored once the release settles.
+	// Mouse only; touch and pen ride the native scroller. The drag moves the strip
+	// 1:1, corrected for the frame's scale transform — scrollLeft is layout px, the
+	// pointer is visual px — and snap is suspended for its duration, because
+	// browsers re-snap programmatic scrolls.
 	let dragging = $state(false);
 	let snapOff = $state(false);
 	let dragPointer: number | null = null;
@@ -300,35 +287,33 @@
 		dragging = false;
 		dragPointer = null;
 		const raw = strip.scrollLeft / strip.clientWidth;
-		// A flick (fast release) advances even from a small displacement; a slow
-		// release settles on the nearest page.
+		// A flick advances even from a small displacement; a slow release settles on
+		// the nearest page.
 		let i = Math.round(raw);
 		if (velocity < -0.4) i = Math.ceil(raw);
 		else if (velocity > 0.4) i = Math.floor(raw);
 		scrollToScene(Math.max(0, Math.min(scenes.length - 1, i)));
-		// Re-arm snapping once the settle scroll has landed.
 		clearTimeout(snapTimer);
 		snapTimer = setTimeout(() => (snapOff = false), 450);
 	}
 
 	const hour12 = $derived(prefs.current.clock === '12h');
-	// The wallpaper image mounts one scene ahead of its own (during 'social'),
-	// so it never weighs on first paint yet is loaded by the time it fades in.
+	// The wallpaper image mounts one scene ahead of its own, so it never weighs on
+	// first paint yet is loaded by the time it fades in.
 	let nearYours = $state(false);
 	$effect(() => {
 		const id = scenes[active].id;
 		if (id === 'social' || id === 'yours') nearYours = true;
 	});
-	// The meetup sits at 16:00 in a 07:00-23:00 day — pin the avatar chip to
-	// that point of the timeline (the demo's geometry is fixed, so this holds).
+	// The meetup sits at 16:00 in a 07:00-23:00 day, and the demo's geometry is
+	// fixed, so the avatar chip can be pinned to that point of the timeline.
 	const meetupTopPct = ((16 - 7) / (23 - 7)) * 100;
 </script>
 
 <div class="flex flex-col items-center gap-4">
-	<!-- The frame renders at natural size (427x864) and scales down; the box
-	     reserves the SCALED width and height — transforms shrink pixels, not
-	     layout, so an unsized box would keep the full 427px footprint and pan
-	     the whole page sideways on phones. -->
+	<!-- The box reserves the SCALED width and height: transforms shrink pixels, not
+	     layout, so an unsized box would keep the full 427px footprint and pan the
+	     whole page sideways on phones. -->
 	<div
 		class="overflow-hidden"
 		style="height: {Math.round(NAT_H * scale)}px; width: {Math.round(NAT_W * scale)}px"
@@ -350,15 +335,12 @@
 					<div class="shadow shadow--bl"></div>
 				</div>
 				<div class="inner-shadow"></div>
-				<!-- Inline background: devices.css hard-paints `.screen` white with
-				     higher specificity than any utility class, which reads broken in
-				     the dark themes — the style attribute outranks it. -->
+				<!-- devices.css hard-paints `.screen` white at a specificity no utility
+				     class beats, which reads broken in the dark themes; the style attribute
+				     outranks it. -->
 				<div class="screen text-left text-foreground" style="background: var(--background)">
-					<!-- The scene strip: a real snap-paged horizontal scroller. Touch
-					     drags/flicks natively, trackpads scroll it, a mouse drags it via
-					     the shim (grab cursor says so); the dots below stay the
-					     accessible control. Scrollbar hidden: the dots are the
-					     position indicator. -->
+					<!-- Scrollbar hidden: the dots below are the position indicator, and the
+					     accessible control. -->
 					<div
 						bind:this={strip}
 						class="flex h-full w-full overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden {snapOff
@@ -386,17 +368,13 @@
 										<p class="shrink-0 font-display text-2xl font-semibold tracking-tight">
 											Saturday, yours
 										</p>
-										<!-- A 16-hour day is taller than the phone: the scene PANS from
-									     the morning (gym) down to the afternoon meetup instead of
-									     hard-cutting at lunch. The pan lives inside ITS OWN clipped
-									     box below the heading, so the sliding timeline can never
-									     ride under the day name, wearing the shared scroll-edge fade
-									     so the day dissolves at both ends instead of hard-clipping
-									     mid-row. Non-interactive on purpose (a demo,
-									     not a prototype); inert, not just pointer-dead, so the
-									     timeline's window toggles are never tab-reachable either
-									     (Enter would re-window the axis and de-anchor the chip).
-									     Reduced motion parks on the meetup, the scene's point. -->
+										<!-- A 16-hour day is taller than the phone, so the scene PANS from
+										     the morning down to the afternoon meetup, inside ITS OWN clipped
+										     box so the sliding timeline can never ride under the day name.
+										     `inert` rather than merely pointer-dead: the timeline's window
+										     toggles must not be tab-reachable, since Enter would re-window the
+										     axis and de-anchor the chip. Reduced motion parks on the meetup,
+										     the scene's point. -->
 										<div
 											class="scroll-fade-y mt-4 min-h-0 flex-1 overflow-hidden [--scroll-fade:2rem]"
 										>
@@ -412,7 +390,6 @@
 													sleep={DEMO_PROFILE.sleep}
 													{hour12}
 												/>
-												<!-- The meetup Pendi planned carries its people. -->
 												<div
 													class="absolute right-1 flex -translate-y-1/2 items-center gap-1.5 rounded-full border bg-card py-1 pr-2.5 pl-1 shadow-sm"
 													style="top: {meetupTopPct}%"
@@ -482,7 +459,6 @@
 									<p class="font-display text-2xl font-semibold tracking-tight">Playlist</p>
 									{#if active === i}
 										<div class="mt-4 flex flex-col gap-2.5">
-											<!-- Today's tracked release, already on the evening timeline. -->
 											<div
 												class="demo-pop widget flex items-center gap-3"
 												style="animation-delay:.2s"
@@ -504,7 +480,6 @@
 													</p>
 												</div>
 											</div>
-											<!-- Pursuit completion graphs: the real pace projection. -->
 											<div class="demo-pop widget" style="animation-delay:.6s">
 												<div class="flex items-center gap-2.5">
 													<img
@@ -576,7 +551,6 @@
 											<p class="demo-pop bubble-me" style="animation-delay:.9s">
 												yes. letting pendi find the window
 											</p>
-											<!-- The hangout planner unfolds top-to-bottom and works it out. -->
 											<div
 												class="demo-unfold mt-1 rounded-xl border bg-card p-3"
 												style="animation-delay:1.7s"
@@ -620,16 +594,12 @@
 										</div>
 									{/if}
 								{:else if scene.id === 'yours'}
-									<!-- The home surface, made theirs: a library wallpaper under the
-									     legibility tint (the real theme-background feature), widgets on top. -->
 									<div class="absolute inset-0" aria-hidden="true">
 										{#if nearYours}
 											<img src={customizeBg} alt="" class="h-full w-full object-cover" />
 										{/if}
-										<!-- The legibility tint is the THEME's own surface (exactly how
-										     the real feature masks), so it stays readable in dusk too;
-										     the accent pulse (opacity only, active scene only) shows
-										     the tint is tunable without lying about the theme. -->
+										<!-- The tint is the THEME's own surface, exactly how the real
+								     feature masks, so it stays readable in dusk too. -->
 										<div class="demo-tint absolute inset-0"></div>
 										{#if active === i}
 											<div class="demo-tint-pulse absolute inset-0"></div>
@@ -674,8 +644,6 @@
 														{/each}
 													</div>
 												</div>
-												<!-- The wallpaper control itself, shown: a label and tint
-												     swatches, no sentence about what it does. -->
 												<div
 													class="demo-pop widget col-span-2 flex items-center justify-between"
 													style="animation-delay:1s"
@@ -727,7 +695,6 @@
 </div>
 
 <style>
-	/* Chat bubbles + tool chips, in the app's own vocabulary. */
 	:global(.bubble-me) {
 		margin-left: auto;
 		width: fit-content;
@@ -766,8 +733,7 @@
 		padding: 0.75rem;
 	}
 
-	/* Staged reveals: pop in, unfold, then the planner's three states. Under
-	   reduced motion everything lands settled — no invisible content, ever. */
+	/* Under reduced motion these all land settled — no invisible content, ever. */
 	:global(.demo-pop) {
 		opacity: 0;
 		animation: demo-pop 0.3s ease-out forwards;
@@ -793,9 +759,7 @@
 		opacity: 0;
 		animation: demo-pop 0.3s ease-out 5s forwards;
 	}
-	/* The wallpaper tint: the theme's own surface as the legibility mask (what
-	   the real feature ships), plus an opacity-only accent pulse while the
-	   scene is on — compositor-friendly, and it stops with the scene. */
+	/* The pulse is opacity only: compositor-friendly, and it stops with the scene. */
 	:global(.demo-tint) {
 		background: color-mix(in srgb, var(--background) 66%, transparent);
 	}
@@ -834,10 +798,6 @@
 			opacity: 0.16;
 		}
 	}
-	/* The day scene pans from the morning down to the afternoon meetup — a
-	   16-hour timeline cannot fit an 812px screen, and the meetup is the
-	   scene's point. Restarts on each activation; parked on the meetup under
-	   reduced motion. */
 	:global(.demo-pan) {
 		animation: demo-pan 7s ease-in-out forwards;
 	}

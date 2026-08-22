@@ -11,10 +11,9 @@
 	import { Flag, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
 
-	// One quiet line under the plate when EXACTLY one pursuit sits in the home
-	// stretch — the goal gradient is already pulling (Kivetz 2006); this just
-	// points at the door. Snoozable per pursuit; silent during the
-	// post-completion cooldown and whenever the picture is busier than one.
+	// One quiet line when EXACTLY one pursuit sits in the home stretch — the goal
+	// gradient is already pulling (Kivetz 2006), so this only points at the door.
+	// Silent during the post-completion cooldown, and when more than one qualifies.
 	let pursuits = $state<Pursuit[]>([]);
 	let snoozed = $state<Record<string, boolean>>({});
 

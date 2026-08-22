@@ -1,8 +1,7 @@
 <script lang="ts">
-	// Choosing which of your trackers counts in a comparison — the same act at
-	// both of its moments, so it is one surface: accepting an offer (which is
-	// only complete once you have picked a series) and swapping later.
-	// A ResponsiveModal, never a bare Dialog: this is an input surface.
+	// Choosing which of your trackers counts in a comparison. ONE surface for both
+	// of that act's moments — accepting an offer, and swapping later — so the two
+	// cannot come to ask differently.
 	import { untrack } from 'svelte';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Button } from '@pendi/ui/button';
@@ -29,10 +28,9 @@
 
 	let picked = $state<string | undefined>(undefined);
 
-	// Re-seed each time it opens so a rebind starts from what is bound today and
-	// an abandoned edit never leaks into the next opening. `untrack` keeps a live
-	// refetch of the bound tracker from resetting a choice mid-edit: only OPENING
-	// re-seeds this.
+	// Re-seeded on OPENING only, so an abandoned edit never leaks into the next
+	// opening and `untrack` keeps a live refetch of the bound tracker from
+	// resetting a choice mid-edit.
 	$effect(() => {
 		if (!open) return;
 		untrack(() => (picked = initialTrackerId));

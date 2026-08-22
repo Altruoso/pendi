@@ -1,11 +1,8 @@
 <script lang="ts">
 	/**
-	 * Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md).
-	 * A calm vertical list; the selected project expands in place with its
-	 * steps, the computed schedule (projected finish, honest range, buffer),
-	 * and one-tap effort logging. Everything here is the deterministic floor:
-	 * it works identically hosted, self-hosted, BYOK, and on-device with zero
-	 * AI keys.
+	 * Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md). A calm
+	 * vertical list; the selected project expands in place with its steps, the
+	 * computed schedule and one-tap effort logging.
 	 */
 	import {
 		formatCalendarDate,
@@ -67,15 +64,11 @@
 	import { ChevronDown } from '@lucide/svelte';
 	import { effectiveShelf, projectUid } from '@pendi/engine';
 
-	// Collaboration is a connected-mode feature (docs/ARCHITECTURE.md): the
-	// members surface and live refresh exist only against a server.
 	const serverBacked = () => runtime.mode() === 'hosted' || runtime.mode() === 'self-hosted';
 
-	// Two number fields on this page take minutes by hand. `min`/`max`/`step` in
-	// their markup steer the spinner and constrain nothing that is typed, so the
-	// bounds are read from `minutes-input.ts` and the page REFUSES what falls
-	// outside them — it used to clamp one and discard the other, both without a
-	// word. The log field is SIGNED: see `LOG_MINUTES` for why.
+	// `min`/`max`/`step` in the markup steer the spinner and constrain nothing
+	// that is typed, so both minute fields take their bounds from
+	// `minutes-input.ts` and REFUSE what falls outside them.
 	/** Both minute fields are `<Input type="number">`, which hands back a NUMBER
 	 *  while it parses and `undefined` the moment the field is emptied — so
 	 *  "is there anything in it" is not a comparison against `''`. */
@@ -86,18 +79,12 @@
 	let detail = $state<ProjectDetail | null>(null);
 	let membersDetail = $state<ProjectMembersDetail | null>(null);
 	let detailLoading = $state(false);
-	// The expanded card's view, and the page's top-level lens. BOTH ride the URL
-	// (`?tab=` / `?shelf=`), so a reload, a deep link and browser back/forward all
-	// land where the person was — the query params used to be read once on mount
-	// and never written back.
 	const viewTab = useSyncedTab(['steps', 'board', 'timeline'] as const, 'steps', 'tab');
 	const listTab = useSyncedTab(['active', 'resting', 'invites'] as const, 'active', 'shelf');
-	// Which step the timeline is descended INTO. `?s=` carries it, so a caller
-	// that knows the step (the focal-project widget, a notification) lands on the
-	// step's own days rather than on the whole run with the step to hunt for.
+	// So a caller that knows the step lands on its days, not on the whole run.
 	let timelineStep = $state<string | null>(null);
-	// Invites are the security boundary: nobody lands on a project roster
-	// without saying yes here first (hosted only; on-device has no groups).
+	// Invites are the security boundary: nobody lands on a project roster without
+	// saying yes here first.
 	let invites = $state<ProjectInvite[]>([]);
 	let handoffs = $state<ProjectHandoff[]>([]);
 	async function loadInvites() {
@@ -126,8 +113,6 @@
 		}
 	}
 	let pastDueOpen = $state(false);
-	// Resting and Invites only render when they hold something (no dead chrome);
-	// answering the last invite bounces back to Active.
 	const pendingCount = $derived(invites.length + handoffs.length);
 	$effect(() => {
 		if (listTab.value === 'invites' && !pendingCount) listTab.value = 'active';
@@ -145,9 +130,8 @@
 		confirmDeleteOpen = true;
 	}
 
-	// Labels for the commitment a project is paired to, so a card can read "part
-	// of Work" without opening it. A pairing whose commitment is gone simply has
-	// no label here, matching the engine's degrade-to-unpaired.
+	// A pairing whose commitment is gone simply has no label here, matching the
+	// engine's degrade-to-unpaired.
 	let commitmentLabels = $state<Record<string, string>>({});
 
 	onMount(() => {
@@ -160,31 +144,24 @@
 				(profile?.commitments ?? []).map((c) => [c.id, c.label])
 			);
 			ready = true;
-			// Deep link from a day's project block: ?p=<projectId>&tab=timeline
-			// expands that project straight onto the requested view. `tab` is
-			// already two-way through useSyncedTab; only `p` is read here.
+			// `tab` is already two-way through useSyncedTab; only `p` is read here.
 			const p = page.url.searchParams.get('p');
 			const step = page.url.searchParams.get('s');
-			// Someone with only pending invites came for the invites — land there.
 			if ((invites.length || handoffs.length) && !projectsData.items.length) {
 				listTab.value = 'invites';
 			}
 			const target = p ? projectsData.items.find((li) => li.project.id === p) : undefined;
 			if (target) {
 				pastDueOpen = true; // in case it lives on the collapsed shelf
-				// A resting/done project lives on the Resting tab — land there.
 				if (['resting', 'done'].includes(effectiveShelf(target.project, todayISO))) {
 					listTab.value = 'resting';
 				}
 				await select(target.project.id, step);
 			} else if (p && invites.some((i) => i.projectId === p)) {
-				// A deep link to a project the user was only INVITED to: the
-				// invite strip is its one surface until they say yes.
 				listTab.value = 'invites';
 			}
 		})();
 		if (!serverBacked()) return;
-		// Coarse live refresh: a co-member's change refetches the slice.
 		const reload = (projectId: string) => {
 			void projectsData.load();
 			void loadInvites();
@@ -207,17 +184,10 @@
 		};
 	});
 
-	/**
-	 * The page's whole position lives in the URL: `?p=` (which card is open) and
-	 * `?s=` (which step the timeline is descended into), beside `?tab=`/`?shelf=`
-	 * from useSyncedTab. Both used to be read once on mount and never written
-	 * back, so a reload or a back/forward lost the place.
-	 *
-	 * Built by hand rather than through URLSearchParams, matching
-	 * use-synced-tab.svelte.ts: the repo forbids the mutable built-in, and every
-	 * param on this page shares one write path so two writers cannot drop each
-	 * other's key.
-	 */
+	/** Built by hand rather than through URLSearchParams, matching
+	 *  use-synced-tab.svelte.ts: the repo forbids the mutable built-in, and every
+	 *  param on this page shares one write path so two writers cannot drop each
+	 *  other's key. */
 	function writeUrlState() {
 		const pairs: string[] = [];
 		for (const [k, v] of page.url.searchParams.entries()) {
@@ -254,8 +224,6 @@
 		timelineStep = step;
 		detailLoading = true;
 		try {
-			// The roster + division proposal feed every view (board bars, gantt
-			// hues, the People section), so it loads once alongside the detail.
 			const [d, m] = await Promise.all([
 				api.getProject(id),
 				serverBacked() ? api.getProjectMembers(id).catch(() => null) : Promise.resolve(null)
@@ -270,8 +238,7 @@
 		}
 	}
 
-	// URL → state: back/forward, and the deep links other surfaces hand off
-	// (a day block, a notification, the focal-project widget's "Open the project").
+	// URL → state: back/forward, and the deep links other surfaces hand off.
 	$effect(() => {
 		const p = page.url.searchParams.get('p');
 		const step = page.url.searchParams.get('s');
@@ -290,10 +257,8 @@
 		});
 	});
 
-	// An AI edit must land here without a reload. The SSE channel above only
-	// carries a CO-MEMBER's change, so a project the chat created or renamed
-	// never reached this page; `lifeSignal` is the in-app counterpart every other
-	// Life anchor already listens to.
+	// The SSE channel above carries only a CO-MEMBER's change, so a project the
+	// chat created or renamed reaches this page through `lifeSignal` instead.
 	$effect(() => {
 		void lifeSignal.version;
 		const touched = signalTouches('project');
@@ -302,27 +267,14 @@
 		});
 	});
 
-	// A chat card's "Edit in form" hands off here: expand the project it names,
-	// or open the create form when it names none, so an AI-created project
+	// A chat card's "Edit in form" hands off here, so an AI-created project
 	// round-trips to the manual editor (AI.md — the form is the door).
 	$effect(() => {
-		// Wait for the list before consuming, exactly as pursuits-section,
-		// rhythms-section and exam-prep-section all do. `consumeLifeIntent` is
-		// one-shot: consuming while `items` is still empty resolves nothing,
-		// dismisses the proposal for good, and drops the person on a blank create
-		// form. That is unrecoverable here in particular, because the lookup below
-		// runs inside `untrack` and so cannot re-run when the list arrives.
-		//
-		// Reachable despite this page normally loading first: a `project` preview
-		// card is producible from the ONBOARDING chat, where neither this page nor
-		// the Life section is mounted, so the intent waits in `lifeIntent.current`
-		// and is consumed on the first mount after — with an empty list.
-		//
-		// `settled`, then always consume. Waiting for `loaded` (success) instead
-		// left the intent parked for the whole session after a failed fetch, and
-		// any later successful load woke it — navigating out of whatever the
-		// person was doing, or opening a create modal on its own, long after the
-		// moment had passed. An unrequested action is worse than a failed one.
+		// `consumeLifeIntent` is one-shot and the lookup runs inside `untrack`, so
+		// consuming on an empty `items` resolves nothing and dismisses the proposal
+		// for good. `settled`, then always consume: waiting for `loaded` parks the
+		// intent for the session after a failed fetch, and a later success wakes it
+		// long after the moment has passed.
 		if (!lifeIntent.current || !projectsData.settled) return;
 		const intent = consumeLifeIntent('project');
 		if (!intent) return;
@@ -331,18 +283,13 @@
 			return;
 		}
 		untrack(() => {
-			// The preview card files `label` and never `entityId` (`previewCard()`
-			// has no id parameter at all), so branching on the id alone dropped
-			// every hand-off this button actually produces — and it arrives AFTER
-			// the card has been durably dismissed, so an empty create form in its
-			// place loses the proposal for good. Every other anchor in
-			// FORM_EDIT_ANCHORS falls back to the title; this one now does too.
+			// `previewCard()` has no id parameter, so the card files `label` and never
+			// `entityId` — the title fallback below is the path this actually takes.
 			const byId = intent.entityId
 				? projectsData.items.find((li) => li.project.id === intent.entityId)
 				: undefined;
-			// Exact, then case-folded — see the note in projects-section.svelte for
-			// why one-sided trimming was not parity, and why folding ALONE would
-			// silently pick the wrong project on a case collision.
+			// Exact, then case-folded: folding ALONE silently picks the wrong
+			// project on a case collision (see projects-section.svelte).
 			const raw = intent.label?.trim();
 			const key = raw?.toLowerCase();
 			const target =
@@ -381,9 +328,6 @@
 		editorProject = p;
 		editorOpen = true;
 	}
-	// The editor reports BOTH shapes: a freshly created detail, or the updated
-	// project row from an edit. Taking only the first argument silently dropped
-	// the edit, so a rename sat stale until the next refetch.
 	async function onProjectSaved(created: ProjectDetail | null, updated: Project | null) {
 		await projectsData.load();
 		if (created) {
@@ -392,17 +336,14 @@
 			return;
 		}
 		if (updated && detail && detail.project.id === updated.id) {
-			// Paint the new title/date immediately, then reconcile the schedule
-			// (a new target date moves the forecast, which only the server knows).
+			// The refetch below reconciles the forecast, which only the server knows.
 			detail = { ...detail, project: updated };
 		}
 		if (selected) detail = await api.getProject(selected).catch(() => detail);
 	}
 
-	// ── Recurring work: a standing charge on capacity, never a step. It has no
-	// finish, so the DAG, the buffer, the Monte Carlo and the completion figure
-	// all leave it alone (docs/PROJECTS.md). Loaded per project alongside the
-	// detail; a failure just means the list is empty, never a broken card.
+	// A standing charge on capacity, never a step: it has no finish, so the DAG,
+	// the buffer and the completion figure all leave it alone (docs/PROJECTS.md).
 	let cadences = $state<ProjectCadence[]>([]);
 	let cadenceEditorOpen = $state(false);
 	let editorCadence = $state<ProjectCadence | null>(null);
@@ -461,8 +402,6 @@
 		}
 	}
 
-	// One-tap reality: log minutes and/or flip done; the server returns the
-	// recomputed detail so health and the forecast stay honest.
 	let logNote = $state('');
 	/** `<Input type="number">` writes a number here, or `undefined` when cleared. */
 	let logCustom = $state<string | number | undefined>('');
@@ -510,21 +449,13 @@
 		}
 	}
 
-	// ── formatting ─────────────────────────────────────────────────────────
-	// One date vocabulary for the whole page, locale-aware and calendar-safe
-	// (`formatCalendarDate` is @internationalized/date under the hood). The chart
-	// inside a card renders the SAME string, so nothing says "Jul 21" above a
-	// chart saying "07/21".
 	const tz = getLocalTimeZone();
 	const fmtDate = (iso?: string | null) => (iso ? formatCalendarDate(iso) : null);
 	/**
 	 * A project the person declared LEISURE keeps every capability and loses its
-	 * counters BY DEFAULT: a completion bar and a "minutes left" figure on time
-	 * taken for its own sake is the harm docs/WELLBEING_EVIDENCE.md §4.1 measured,
-	 * and consent is not a defence there (people opted into the harmful condition
-	 * 70–93% of the time and forecast the opposite effect). `obligation` beats
-	 * `leisure` when a project carries both — owed time is kept, per the shared
-	 * `precisionFor` rule. The steps themselves stay exactly where they are.
+	 * counters BY DEFAULT — a completion bar on time taken for its own sake is the
+	 * harm docs/WELLBEING_EVIDENCE.md §4.1 measured. `obligation` beats `leisure`
+	 * when a project carries both, per the shared `precisionFor` rule.
 	 */
 	const countersOff = (p: Project) => precisionFor(p.nature) === 'window';
 	const fmtMin = (min: number) => formatDuration(min);
@@ -534,7 +465,6 @@
 		for (const p of detail?.schedule.steps ?? []) map.set(p.stepId, p);
 		return map;
 	});
-	// The first unblocked, not-done step — "up next".
 	const nextStepId = $derived(
 		detail?.steps.find((s) => s.status !== 'done' && !planFor.get(s.id)?.blocked)?.id ?? null
 	);
@@ -544,9 +474,8 @@
 		return Math.round((detail.steps.filter((s) => s.status === 'done').length / total) * 100);
 	});
 
-	// Shelves are DERIVED (docs/PROJECTS.md): a project past its date presents
-	// on its own shelf and the engine pauses its sessions; a new date brings
-	// it right back. Nothing is stored, nothing is guilt-tripped.
+	// Shelves are DERIVED and never stored, so a new date brings a past-due
+	// project right back (docs/PROJECTS.md).
 	const todayISO = $derived(today(tz).toString());
 	const active = $derived(
 		projectsData.items.filter((li) => effectiveShelf(li.project, todayISO) === 'active')
@@ -560,14 +489,11 @@
 		)
 	);
 
-	// Only ACCEPTED members appear on the board/timeline: work is never divided
-	// onto someone who hasn't said yes.
+	// Work is never divided onto someone who hasn't said yes.
 	const acceptedMembers = $derived(
 		(membersDetail?.members ?? []).filter((m) => m.status !== 'invited')
 	);
 
-	// Assignee faces for the timeline bars — fetched once per roster (presigned
-	// URLs), initials fall back when someone has no photo.
 	let memberAvatars = $state<Record<string, string | null>>({});
 	$effect(() => {
 		const withPhoto = acceptedMembers.filter(
@@ -582,16 +508,13 @@
 		}
 	});
 
-	// Finish work from ANY view — rides the same log the checkbox uses.
 	async function markStepDone(s: ProjectStep) {
 		await moveStep(s, 'done');
 	}
 
-	// Dragging a bar's start grip. LATER is a floor (the SNET date). EARLIER
-	// is a statement of intent — "work on THIS one first" — so the step also
-	// jumps the queue (owner reorder; topology still wins), and when the
-	// engine still can't land it there the reason is said out loud instead of
-	// the bar silently snapping back.
+	// LATER is a floor (the SNET date); EARLIER is a statement of intent, so the
+	// step also jumps the queue, topology still winning — and when the engine
+	// cannot land it there the reason is said out loud.
 	async function moveStepStart(s: ProjectStep, date: string) {
 		if (!detail) return;
 		const projectId = detail.project.id;
@@ -620,19 +543,12 @@
 				});
 			}
 		} catch (e) {
-			// A step write is refused for reasons a person can act on ("Only the
-			// project owner can change this."), and `errorMessage` is what digs that
-			// sentence out of a `PendiApiError` while refusing the wire text — status
-			// line, route and all — that used to arrive here as `e.message`. Every
-			// catch below that used to show `e.message` reads this way now, and its
-			// fallback lives in `projects-copy.ts`. The catches that never carried a
-			// description — unchain, assign, the project save — keep their own line.
+			// A step write is refused for reasons a person can act on, so every catch
+			// here reaches for that sentence before its own fallback.
 			toast.error(errorMessage(e, STEP_ERROR.moveStart));
 		}
 	}
 
-	// The shared finish-date editor: one small modal, reachable from the board
-	// and the timeline alike (same data, many doors).
 	let deadlineStep = $state<ProjectStep | null>(null);
 	let deadlineDraft = $state('');
 	function openDeadline(s: ProjectStep) {
@@ -653,20 +569,15 @@
 		}
 	}
 
-	// Undo a mistaken "done": the step reopens where it left off (same log
-	// the checkbox and the board ride, so nothing is lost).
 	async function reopenStep(s: ProjectStep) {
 		await moveStep(s, 'todo');
 	}
 
-	// The per-day minute pin editor: tap a day cell on a bar, declare the
-	// minutes that date gets (0 = rest day for the step), the engine
-	// auto-fills the remaining effort around the pins.
+	// A pinned day gets exactly these minutes; 0 is a rest day for the step.
 	let budgetCell = $state<{ step: ProjectStep; date: string } | null>(null);
 	/** `<Input type="number">` writes a number here, or `undefined` when cleared. */
 	let budgetDraft = $state<string | number | undefined>('');
-	/** What the typed minutes are, or why they cannot be used. Read live so the
-	 *  modal can say so before the button is pressed. */
+	/** What the typed minutes are, or why they cannot be used. */
 	const budgetMinutes = $derived(parseMinutes(budgetDraft, DAY_BUDGET_MINUTES));
 	function openDayBudget(s: ProjectStep, date: string, minutes: number) {
 		budgetCell = { step: s, date };
@@ -678,11 +589,9 @@
 		const next: Record<string, number> = { ...(cell.step.dayBudgets ?? {}) };
 		if (clear) delete next[cell.date];
 		else {
-			// Checked BEFORE the modal closes. Closing first is what turned an
-			// unusable number into a discarded one: the pin never happened and the
-			// modal was already gone, so nothing could say so. And it refuses out of
-			// range rather than clamping — quietly turning 5000 into 1440 is the
-			// silent repair PRODUCT.md rules out.
+			// Checked BEFORE the modal closes, or an unusable number is discarded with
+			// nothing left on screen to say so. And REFUSED rather than clamped:
+			// turning 5000 into 1440 is the silent repair PRODUCT.md rules out.
 			if (!budgetMinutes.ok) return;
 			next[cell.date] = budgetMinutes.minutes;
 		}
@@ -697,11 +606,9 @@
 		}
 	}
 
-	// Break periods: stepping away from a step for a stretch is first-class —
-	// zero minutes land inside a break, the plan flows around it and resumes
-	// after. One step (from a bar's menu) or a whole SELECTION (from the
-	// timeline's select mode) share the modal; steps re-resolve from the
-	// refreshed detail so the list is never stale.
+	// A declared pause: zero minutes land inside it and the plan flows around it.
+	// Held as IDS so the steps re-resolve from the refreshed detail rather than
+	// going stale, and so a bar's menu and a whole SELECTION share one modal.
 	let breakStepIds = $state<string[]>([]);
 	let breakFrom = $state('');
 	let breakTo = $state('');
@@ -745,7 +652,6 @@
 		}
 	}
 
-	// Batch moves over a timeline selection — one refresh, honest tallies.
 	async function assignMany(stepsToAssign: ProjectStep[], userId: string | null) {
 		if (!detail) return;
 		const pid = detail.project.id;
@@ -770,9 +676,7 @@
 		else if (open.length) toast.success(`${open.length} marked done.`);
 	}
 
-	// Jump from a timeline bar to that day's Today view — with the Your-day
-	// timeline OPEN (?w=your-day) and scrolled to the step's block (?focus=),
-	// so "see it on your day" lands on the block, not just the date.
+	// "See it on your day" lands on the step's own block, not just the date.
 	function openDay(d: string, step: ProjectStep) {
 		if (!detail) return;
 		const focus = encodeURIComponent(projectUid(detail.project.id, step.id));
@@ -780,8 +684,6 @@
 		void goto(`${resolve('/')}?d=${d}&w=your-day&focus=${focus}`);
 	}
 
-	// Un-chain: parallel is the default in real projects — the owner clears a
-	// step's dependencies in one tap and it stops waiting on anything.
 	async function unchainStep(s: ProjectStep) {
 		if (!detail) return;
 		try {
@@ -793,8 +695,7 @@
 		}
 	}
 
-	// Drag-to-resize on the timeline declares new EFFORT for a step; the
-	// engine recomputes the honest dates from it (owner-only, structure).
+	// Drag-to-resize declares new EFFORT, never new dates; the engine derives those.
 	async function resizeStepEffort(s: ProjectStep, estimateMin: number) {
 		if (!detail) return;
 		try {
@@ -814,9 +715,9 @@
 			membersDetail.members.find((m) => m.role === 'owner')?.user.id === meId
 	);
 
-	// Board moves: done-transitions ride the log (member-allowed, keeps the
-	// record honest); todo/in-progress ride the structure patch (owner, or the
-	// step's assignee via the server carve-out).
+	// Done-transitions ride the LOG, which any member may write; todo and
+	// in-progress ride the structure patch, which is the owner's (or the
+	// assignee's, via the server's carve-out).
 	async function moveStep(s: ProjectStep, to: ProjectStep['status']) {
 		if (!detail) return;
 		try {
@@ -848,8 +749,6 @@
 	}
 </script>
 
-<!-- The app's standard page measure. The timeline no longer needs a bespoke
-     breakpoint ladder to be readable: it fits its container at every width. -->
 <main class="mx-auto max-w-2xl px-5 py-10 pb-28">
 	{#if !ready}
 		<div class="space-y-3" aria-hidden="true">
@@ -897,10 +796,7 @@
 				<section class="rounded-xl border transition-colors {isOpen ? '' : 'hover:bg-muted/40'}">
 					<!-- The header row is the expand toggle, so Edit has to be its
 					     SIBLING rather than sit inside it — a button cannot nest in a
-					     button. Putting it here uses the dead space beside the title
-					     that was already there, and saves the expanded panel a whole
-					     row of its own. Only while open: a pencil on every collapsed
-					     row would be chrome on a list whose job is to stay calm. -->
+					     button. -->
 					<div class="flex items-center">
 						<button
 							type="button"
@@ -959,10 +855,8 @@
 								onclick={() => openEdit(p)}
 							>
 								<Pencil class="size-3.5" />
-								<!-- Label hidden on a narrow phone: this row already carries a
-								     truncating title, a health chip and a "part of X" chip, and
-								     everything but the title is shrink-0, so the label came
-								     straight out of the title's width. -->
+								<!-- Everything on this row but the title is shrink-0, so on a
+								     narrow phone the label comes out of the title's width. -->
 								<span class="sr-only sm:not-sr-only">Edit</span>
 							</Button>
 						{/if}
@@ -973,7 +867,6 @@
 							{#if detailLoading}
 								<div class="h-24 animate-pulse rounded-lg bg-muted" aria-hidden="true"></div>
 							{:else if detail}
-								<!-- The schedule, honestly: finish, range, buffer. -->
 								<div class="space-y-2">
 									{#if !countersOff(detail.project)}
 										<div class="flex items-center gap-3">
@@ -1095,9 +988,8 @@
 										{/if}
 									</Tabs.Content>
 									<Tabs.Content value="steps">
-										<!-- Steps, in working order. The `+ Add` lives in the section
-										     header (the app's one add affordance), never at the end of
-										     a list that can be pages long. -->
+										<!-- `+ Add` lives in the section header, never at the end of a
+										     list that can be pages long. -->
 										<SectionHeader
 											level={3}
 											title="Steps"
@@ -1558,7 +1450,6 @@
 	/>
 {/if}
 
-<!-- The shared finish-date editor: board and timeline both open this. -->
 <ResponsiveModal
 	open={deadlineStep !== null}
 	onOpenChange={(v) => !v && (deadlineStep = null)}
@@ -1578,7 +1469,6 @@
 	</div>
 </ResponsiveModal>
 
-<!-- The per-day minute pin editor: a tapped day cell on the timeline. -->
 <ResponsiveModal
 	open={budgetCell !== null}
 	onOpenChange={(v) => !v && (budgetCell = null)}
@@ -1613,8 +1503,6 @@
 	</div>
 </ResponsiveModal>
 
-<!-- Break periods: a declared pause — zero minutes land inside it, the plan
-     flows around it and picks back up after. -->
 <ResponsiveModal
 	open={breakSteps.length > 0}
 	onOpenChange={(v) => !v && (breakStepIds = [])}
@@ -1661,8 +1549,6 @@
 	</div>
 </ResponsiveModal>
 
-<!-- Destructive confirm: the shared ConfirmDialog, which already frames the
-     dismiss as "Keep it" — this page used to reproduce it by hand. -->
 {#if confirmDelete}
 	<ConfirmDialog
 		bind:open={confirmDeleteOpen}

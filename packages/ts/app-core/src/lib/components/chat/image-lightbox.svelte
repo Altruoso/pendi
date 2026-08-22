@@ -3,8 +3,7 @@
 	import { X, ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import type { MessageMedia } from '@pendi/types';
 
-	// Fullscreen viewer for a message's image/video attachments. Keyboard: Esc
-	// closes, ←/→ navigate. Clicking the backdrop closes.
+	// Fullscreen viewer for a message's image/video attachments.
 	let {
 		items,
 		startIndex = 0,
@@ -12,8 +11,8 @@
 	}: { items: MessageMedia[]; startIndex?: number; onclose: () => void } = $props();
 
 	let index = $state(startIndex);
-	// Clamp on read so a shrunk items[] (e.g. a live patch dropped an attachment)
-	// can never index past the end and render a blank viewer.
+	// Clamped on READ, so a live patch that drops an attachment cannot leave the
+	// index past the end and the viewer blank.
 	const current = $derived(items[Math.min(index, items.length - 1)]);
 
 	function prev() {

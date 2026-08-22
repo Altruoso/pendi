@@ -11,22 +11,20 @@ import {
 } from './todo-patch.js';
 
 /**
- * The to-do has TWO write doors — create and patch — and the bug this file was
- * written for lived in exactly one of them. `update` spread its patch, so a new
- * field reached the wire the moment the type allowed one; `add` named its nine
- * fields, so `notes` and `estimatedMin` were accepted by the signature and
- * dropped on the floor, green in `tsc` the whole way. Testing the door that
- * spreads twice would have proved nothing about the door that enumerates.
+ * The to-do has TWO write doors and they fail differently: `update` spreads its
+ * patch, so a new field reaches the wire the moment the type allows one, while
+ * `add` names its fields, so one it forgets is accepted by the signature and
+ * dropped on the floor — green in `tsc` the whole way. Testing the door that
+ * spreads proves nothing about the door that enumerates.
  *
- * The port types are IMPORTED rather than restated, so these are also
- * compile-time assertions: if `WidgetContext.todos.add` stops carrying a field,
- * the annotation below stops compiling, and `check` fails before a test runs.
+ * The port types are IMPORTED rather than restated, so these are compile-time
+ * assertions too: drop a field from `WidgetContext.todos.add` and the
+ * annotations below stop compiling before a test runs.
  */
 type PortAddOptions = NonNullable<Parameters<WidgetContext['todos']['add']>[1]>;
 type PortPatch = Parameters<WidgetContext['todos']['update']>[1];
 /** Every field the port lets a person TAKE OFF, asked of the port rather than
- *  remembered — the list only grows, and a test holding a stale copy of it is a
- *  test that stops covering the field somebody just made clearable. */
+ *  remembered: a stale copy stops covering the field just made clearable. */
 type Clearable = {
 	[K in keyof PortPatch]-?: null extends PortPatch[K] ? K : never;
 }[keyof PortPatch];
@@ -45,9 +43,9 @@ const BASE: Todo = {
 
 describe('the create door', () => {
 	it('carries EVERY option it was handed to the wire', () => {
-		// The general form of the bug, not five spot checks: anything the caller
-		// can set has to arrive. A field list that forgets one fails this without
-		// anybody remembering to add an assertion for the field they forgot.
+		// The general form rather than five spot checks: anything the caller can set
+		// has to arrive, so a field list that forgets one fails here without anybody
+		// remembering to assert on the field they forgot.
 		const opts: Required<Omit<TodoAddOptions, 'emailReminder'>> = {
 			deadline: '2026-09-01',
 			remindAt: '2026-08-12T09:00:00.000Z',
@@ -65,9 +63,8 @@ describe('the create door', () => {
 	});
 
 	it('sends the two fields the editor had no controls for', () => {
-		// Named as well as covered by the sweep above, because these two are the
-		// gate this pass exists to close: chat could write them and the form could
-		// not, so a to-do created by hand could never carry either.
+		// Named as well as swept: these two are the pair the chat path can write, so
+		// the manual form has to be able to write them as well.
 		const input = todoCreateInput('Register for CAT', { notes: 'Bring ID', estimatedMin: 45 });
 		expect(input.notes).toBe('Bring ID');
 		expect(input.estimatedMin).toBe(45);
@@ -108,10 +105,9 @@ describe('the patch door', () => {
 	});
 
 	it('REMOVES the key on a null rather than storing one', () => {
-		// Every clearable field at once, and the LIST is the port's rather than
-		// mine: `Record<Clearable, null>` will not compile until this object names
-		// every nullable field on the patch, so a ninth one added to the port and
-		// forgotten in the merge fails here rather than in production.
+		// `Record<Clearable, null>` will not compile until this object names every
+		// nullable field on the patch, so one added to the port and forgotten in the
+		// merge fails here rather than in production.
 		const cleared: Record<Clearable, null> = {
 			deadline: null,
 			remindAt: null,
@@ -122,9 +118,8 @@ describe('the patch door', () => {
 			ifThen: null,
 			appeal: null
 		};
-		// Through the real path: a port patch has subtask rows that may lack ids,
-		// so `normalizeTodoPatch` is what turns one into something the cache can
-		// take — and `tsc` refuses to skip the step.
+		// Through the real path: a port patch has subtask rows that may lack ids, so
+		// `normalizeTodoPatch` is what turns one into something the cache can take.
 		const next = applyTodoPatch(BASE, normalizeTodoPatch(cleared));
 		for (const key of Object.keys(cleared) as Clearable[]) {
 			expect(key in next).toBe(false);
@@ -133,9 +128,8 @@ describe('the patch door', () => {
 	});
 
 	it('leaves a row that still parses as a Todo', () => {
-		// The type's own answer rather than a hand-written one: `deadline` is a
-		// date string or nothing, so a stored null is a row the schema rejects —
-		// which is exactly what a plain spread produces.
+		// `deadline` is a date string or nothing, so a stored null is a row the
+		// schema rejects — which is exactly what a plain spread produces.
 		const next = applyTodoPatch(BASE, { deadline: null, estimatedMin: null, notes: null });
 		expect(Todo.safeParse(next).success).toBe(true);
 	});
@@ -194,19 +188,16 @@ describe('the patch door', () => {
 });
 
 /**
- * The third door: the checkbox.
- *
- * It writes one field on the wire and gets TWO back, because `completedAt` is
- * derived from the transition rather than sent — so the row a tick produces is
- * not the row a spread of `{ status }` produces, and for a while the store
- * believed otherwise. These tests are about the optimistic half: the row shown
- * during the round trip, which the server's answer then replaces.
+ * The third door: the checkbox. It writes one field on the wire and gets TWO
+ * back, because `completedAt` is derived from the transition rather than sent —
+ * so the row a tick produces is not the row a spread of `{ status }` produces.
+ * These cover the optimistic half: the row shown during the round trip, which
+ * the server's answer then replaces.
  */
 const AT = '2026-08-11T18:20:00.000Z';
 
 /** "Done lately", exactly as `plate-section` derives it — the read that decides
- *  whether a tick is visible at all, restated here because it is the reason the
- *  stamp on an optimistic row matters rather than a detail of one. */
+ *  whether a tick is visible at all. */
 const doneRecent = (list: Todo[]): Todo[] =>
 	list
 		.filter((t) => t.status === 'done')
@@ -215,18 +206,15 @@ const doneRecent = (list: Todo[]): Todo[] =>
 
 describe('the status door', () => {
 	it('leaves a ticked to-do carrying a completion instant', () => {
-		// The whole bug in one line: the row the person is looking at has to say
-		// WHEN it was finished, not merely that it was.
 		const next = applyTodoStatus(BASE, 'done', AT);
 		expect(next.status).toBe('done');
 		expect(next.completedAt).toBe(AT);
 	});
 
 	it('keeps the thing just ticked inside a full "Done lately"', () => {
-		// The symptom, in the shape the plate reads it: five older finishes and a
-		// list that keeps five. An unstamped row sorts on `''` — last — and falls
-		// off the end, so the one thing the person did just now is the one thing
-		// they cannot see.
+		// Five older finishes and a list that keeps five: an unstamped row sorts on
+		// `''`, last, and falls off the end — so the one thing the person did just
+		// now is the one thing they cannot see.
 		const older: Todo[] = Array.from({ length: 5 }, (_, i) => ({
 			...BASE,
 			id: `old${i}`,
@@ -238,18 +226,17 @@ describe('the status door', () => {
 	});
 
 	it('keeps the ORIGINAL instant when done is re-asserted', () => {
-		// Set-once, the same rule as the server's `completedAt = (completedAt ?? $now)`.
-		// A retry or a second tick records when the work finished, not when a write
-		// last mentioned it — otherwise it walks back to the top of "Done lately"
-		// for something that happened yesterday.
+		// Set-once, the same rule as the server's `completedAt = (completedAt ?? $now)`:
+		// a retry or a second tick records when the work finished, not when a write
+		// last mentioned it.
 		const finished: Todo = { ...BASE, status: 'done', completedAt: '2026-08-10T09:00:00.000Z' };
 		expect(applyTodoStatus(finished, 'done', AT).completedAt).toBe('2026-08-10T09:00:00.000Z');
 	});
 
 	it('REMOVES the stamp when a to-do is re-opened, rather than storing undefined', () => {
-		// The server answers a re-open with `completedAt = NONE`, so the key is gone
-		// — and `'completedAt' in row` is the difference between a row that agrees
-		// with the server and one that only looks like it does.
+		// The server answers a re-open with `completedAt = NONE`, so the key is gone.
+		// `'completedAt' in row` is the difference between a row that agrees with the
+		// server and one that only looks like it does.
 		const finished: Todo = { ...BASE, status: 'done', completedAt: AT };
 		const next = applyTodoStatus(finished, 'open', AT);
 		expect(next.status).toBe('open');
@@ -258,9 +245,8 @@ describe('the status door', () => {
 	});
 
 	it('never shows an open to-do that was finished at some time', () => {
-		// The pair a stale stamp makes reachable, stated as the invariant rather
-		// than as two cases: whichever way the checkbox goes, "is this finished"
-		// answers the same whether you ask the status or the stamp.
+		// The invariant rather than two cases: whichever way the checkbox goes, "is
+		// this finished" answers the same from the status and from the stamp.
 		for (const from of [BASE, { ...BASE, status: 'done' as const, completedAt: AT }]) {
 			for (const status of ['open', 'done'] as const) {
 				const next = applyTodoStatus(from, status, AT);
@@ -286,8 +272,8 @@ describe('the status door', () => {
 	});
 
 	it('writes a status the wire would accept', () => {
-		// The cache and the request carry the same two words: a status the store
-		// writes locally but `UpdateTodoRequest` refuses is a row nothing can save.
+		// A status the store writes locally but `UpdateTodoRequest` refuses is a row
+		// nothing can save.
 		for (const status of ['open', 'done'] as const) {
 			expect(UpdateTodoRequest.safeParse({ status }).success).toBe(true);
 			expect(applyTodoStatus(BASE, status, AT).status).toBe(status);

@@ -12,22 +12,20 @@ import {
 } from './comparison-forms.js';
 
 /**
- * These forms exist to say the WIRE's rules in Pendi's voice without keeping a
- * second copy of them, and both halves of that can fail silently.
+ * These forms say the WIRE's rules in Pendi's voice without keeping a second copy
+ * of them, and both halves of that fail silently.
  *
- * The copy half fails by stacking: zod 4 checks do not abort, so a friendly
+ * The copy half fails by STACKING: zod 4 checks do not abort, so a friendly
  * `.min(1)` layered onto a schema that already has one produces two issues for
- * one empty box, machine text first, and `Form.FieldErrors` renders every entry
- * in the array. Nothing about that is visible to `tsc`, and it is invisible to
- * casual testing too, because whitespace-only input — the case somebody thinks
- * to try — passes the wire's check and shows only the friendly message. So the
- * assertions below count issues, not just look for a message in them.
+ * one empty box, machine text first, and `Form.FieldErrors` renders every entry.
+ * So the assertions below count issues, rather than look for a message among
+ * them.
  *
- * The no-copy half fails by resolving to nothing: every limit here is reflected
- * off `@pendi/types` (`.maxLength`, a JSON Schema `maxItems`), and a reflection
- * that quietly returns `null`/`undefined` leaves the form with no ceiling at
- * all while still type-checking. So the assertions pin the reflected NUMBERS
- * against the request they came from, rather than against literals typed twice.
+ * The no-copy half fails by resolving to NOTHING: every limit is reflected off
+ * `@pendi/types` (`.maxLength`, a JSON Schema `maxItems`), and a reflection that
+ * comes back `null` leaves the form with no ceiling at all while still
+ * type-checking. So the assertions pin the reflected NUMBERS against the request
+ * they came from.
  */
 
 /** Every message zod produced for one field, in order. */
@@ -56,8 +54,8 @@ const editInput = (over: Record<string, unknown> = {}) => ({
 	...over
 });
 
-// The wire's own numbers, read the same way the forms read them — so a test
-// that passes proves the two agree, not that both match a literal typed here.
+// The wire's own numbers, read the same way the forms read them, so passing
+// proves the two agree rather than that both match a literal typed here.
 const WIRE_NAME_MAX = CreateComparisonRequest.shape.name.maxLength;
 const WIRE_UNIT_MAX = CreateComparisonRequest.shape.unit.unwrap().maxLength;
 
@@ -71,8 +69,8 @@ describe('the shared metric name', () => {
 				label === 'start' ? startInput({ name: '' }) : editInput({ name: '' })
 			);
 			expect(r.success, label).toBe(false);
-			// One entry, not two: the wire's `min(1)` must never reach the screen
-			// above ours. This is the assertion the `.pipe()` shape exists for.
+			// One entry, not two: the wire's `min(1)` must never reach the screen above
+			// ours. This is the assertion the `.pipe()` shape exists for.
 			expect(issuesFor(r, 'name'), label).toEqual(['Give this a name.']);
 		}
 	});
@@ -110,9 +108,9 @@ describe('the shared metric name', () => {
 				label === 'start' ? startInput({ name: tooLong }) : editInput({ name: tooLong })
 			);
 			expect(r.success, label).toBe(false);
-			// Exactly one message, and the NUMBER in it is the request's — a
-			// reflection that came back `null` would leave the wire's stock "Too
-			// big: expected string to have <=80 characters" here instead.
+			// The NUMBER in it is the request's — a reflection that came back `null`
+			// would leave the wire's stock "Too big: expected string to have <=80
+			// characters" here instead.
 			expect(issuesFor(r, 'name'), label).toEqual([
 				`That name is a little long — ${WIRE_NAME_MAX} characters or fewer.`
 			]);
@@ -189,8 +187,8 @@ describe('the shared daily goal', () => {
 describe('the invitation ceiling', () => {
 	it('is the number the request declares, not a copy of it', () => {
 		expect(typeof INVITE_MAX).toBe('number');
-		// Read a second way — by finding where the request itself starts refusing —
-		// so this fails if the reflection drifts from the rule it reflects.
+		// Read a second way, by finding where the request itself starts refusing, so
+		// this fails if the reflection drifts from the rule it reflects.
 		const ids = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`);
 		expect(InviteToComparisonRequest.safeParse({ userIds: ids(INVITE_MAX ?? 0) }).success).toBe(
 			true
@@ -238,8 +236,6 @@ describe('the steward’s save, assembled as the wire merge it is', () => {
 	});
 
 	it('produces something the update request itself accepts', () => {
-		// The assembly is only correct if the wire agrees, so ask it rather than
-		// eyeballing the object literal.
 		const patch = comparisonEditPatch({ name: 'Water', unit: '  cups ', emoji: '💧', target: 0 });
 		expect(patch.unit).toBe('cups');
 		expect(UpdateComparisonRequest.safeParse(patch).success).toBe(true);
@@ -250,15 +246,11 @@ describe('the steward’s save, assembled as the wire merge it is', () => {
 });
 
 /**
- * The shared daily goal, the one number typed on these surfaces.
- *
- * The clamp that used to live here (`Math.max(0, goal)`) is gone, and its
- * absence is only an improvement if what replaced it SAYS something: a refusal
- * carrying "Too small: expected number to be >=0" has stopped repairing the
- * value silently and started answering in a voice that is not ours. So these
- * assert the words, and count issues the way the rest of this file does — the
- * form's own check and the wire's `.nonnegative()` are both live, and a layered
- * pair would put zod's sentence above ours for exactly this input.
+ * The shared daily goal, the one number typed on these surfaces. Nothing clamps
+ * it: a value out of range is REFUSED, in words. So these assert the words and
+ * count issues the way the rest of this file does — the form's own check and the
+ * wire's `.nonnegative()` are both live, and a layered pair would put zod's
+ * sentence above ours for exactly this input.
  */
 describe('the shared daily goal', () => {
 	/** Zod's own words, which this field may never show a person. */
@@ -289,8 +281,8 @@ describe('the shared daily goal', () => {
 	});
 
 	it('keeps zero and fractions, which are real goals somebody meant', () => {
-		// A goal OF zero is a different statement from having none — it is the
-		// thing the old clamp silently manufactured, so it must remain sayable.
+		// A goal OF zero is a different statement from having none, so it has to
+		// stay sayable.
 		for (const v of [0, 2.5, 10000]) {
 			expect(issues({ target: v })).toHaveLength(0);
 		}

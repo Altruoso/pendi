@@ -22,9 +22,8 @@
 	import CoverPicker, { type CoverSelection } from './cover-picker.svelte';
 	import OpenToCompany from '$lib/components/media-comparisons/open-to-company.svelte';
 
-	// The watchlist's metadata + per-episode progress dialog (moved here with
-	// the tracker from the Reader page). Reads/writes through the media store
-	// so every list reflects a change instantly.
+	// The watchlist's metadata and per-episode progress dialog. Reads and writes
+	// through the media store, so every list reflects a change at once.
 	let {
 		item = $bindable(null),
 		isPursuit = () => false,
@@ -32,10 +31,7 @@
 	}: {
 		/** The tracked row to show; set to null to close. */
 		item?: TrackedMedia | null;
-		/** Is this media item already a pursuit? (hides the promote action) */
 		isPursuit?: (t: TrackedMedia) => boolean;
-		/** "Make it a pursuit" — finite items get a finish line up front;
-		 *  ongoing ones promote with an open total. */
 		onPromote?: (t: TrackedMedia) => void;
 	} = $props();
 
@@ -43,15 +39,13 @@
 	let loading = $state(false);
 	let progressBusy = $state(false);
 
-	// The live row from the store (a patch elsewhere updates this view too).
+	// The live row from the store, so a patch made elsewhere reaches this view.
 	const live = $derived(item ? (media.tracked.find((x) => x.id === item!.id) ?? item) : null);
 
-	// `item` drops to null the moment the modal reports closed, but the surface
-	// stays mounted for its whole exit animation. An emptied body would collapse
-	// the bottom-anchored, h-auto sheet to a grabber-high stub and only THEN slide
-	// it away, so hold the last row until a new one arrives: the sheet keeps its
-	// shape all the way off screen, and a reopen overwrites this before the
-	// browser paints, so no stale title ever shows.
+	// `item` drops to null the moment the modal reports closed, while the surface
+	// stays mounted for its whole exit animation — an emptied body collapses the
+	// bottom-anchored sheet to a grabber-high stub and only THEN slides it away.
+	// A reopen overwrites this before the browser paints, so no stale title shows.
 	let shown = $state<TrackedMedia | null>(null);
 	$effect(() => {
 		if (live) shown = live;
@@ -59,8 +53,8 @@
 	const t = $derived(live ?? shown);
 
 	// Keyed off the row rather than `item`, for the same reason: closing must not
-	// pull the rich detail (and with it a third of the height) out from under the
-	// exit. Only a genuinely different row reloads.
+	// pull the rich detail, and with it a third of the height, out from under the
+	// exit.
 	let loadedFor = '';
 	$effect(() => {
 		const cur = t;
@@ -110,17 +104,14 @@
 		}
 	}
 
-	// ── Cover art: "Change cover" opens the shared picker (source
-	//    alternatives + the user's library + upload); "Use source art"
-	//    UNLINKS the custom cover - the image stays in the user's library -
-	//    and "Fetch cover" adopts source art onto a row that has none. ──────
+	// "Use source art" UNLINKS the custom cover rather than deleting it — the
+	// image stays in the user's library.
 	let pickerOpen = $state(false);
 	let coverBusy = $state(false);
 
-	// A picker belongs to the row that opened it. The modal itself now holds its
-	// last row through the exit, so the picker stays mounted too (unmounting with
-	// the flag still set is what would pop it open over the next title); close it
-	// whenever the modal closes or swaps rows instead.
+	// A picker belongs to the row that opened it, and the modal holds its last row
+	// through the exit, so the picker stays mounted: leaving the flag set is what
+	// would pop it open over the next title.
 	let pickerFor = '';
 	$effect(() => {
 		const id = item?.id ?? '';
@@ -177,11 +168,9 @@
 		r?.episodes ?? x.meta?.episodes ?? 0;
 	const unitOf = (kind: MediaKind): string =>
 		kind === 'manga' || kind === 'webtoon' || kind === 'fiction' || kind === 'book' ? 'Ch' : 'Ep';
-	/** No finish line *yet* still makes a pursuit: an ongoing show promotes
-	 *  with an open total — progress logs from day one, and the finish line
-	 *  arrives whenever the show's does (or the user sets a catch-up target).
-	 *  Strictly a serialized-media state — only kinds that *publish over time*
-	 *  can be ongoing. A game or book without a total just lacks an estimate. */
+	/** Ongoing is strictly a serialized-media state: only a kind that PUBLISHES
+	 *  OVER TIME can be in it. A game or book without a total merely lacks an
+	 *  estimate. */
 	const SERIAL_KINDS = new Set<MediaKind>(['anime', 'tv', 'manga', 'webtoon', 'fiction']);
 	const ongoing = (x: TrackedMedia): boolean =>
 		SERIAL_KINDS.has(x.kind) &&
@@ -192,9 +181,8 @@
 	const unsizedGame = (x: TrackedMedia): boolean =>
 		x.kind === 'game' && x.meta?.hltbMainHours == null;
 
-	// ── "Caught up to N" + windowed chips (huge series stay light) ─────────────
 	// A 1000-chapter manga must never render a thousand toggle buttons, and
-	// catching up must be ONE patch, not one per chapter.
+	// catching up is ONE patch rather than one per chapter.
 	const CHIP_WINDOW = 24;
 
 	/** Contiguous watched prefix — the highest n with 1..n all watched. */
@@ -208,9 +196,9 @@
 	const totalEps = $derived(t ? episodeCount(t, rich) : 0);
 	const watchedPrefix = $derived(t ? prefixOf(t) : 0);
 
-	// The modal's header, hoisted out of the body: ResponsiveModal owns the
-	// title/description (and keeps them sr-only on the native sheet), so they
-	// have to resolve even while the modal is closed and `t` is null.
+	// Hoisted out of the body because `ResponsiveModal` owns the title and
+	// description, so both have to resolve while the modal is closed and `t` is
+	// null.
 	const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 	const headerTitle = $derived(rich?.title ?? t?.title ?? '');
 	const headerMeta = $derived.by(() => {
@@ -229,10 +217,8 @@
 		);
 	});
 
-	// The series' run, normalized (rich detail is freshest; the tracked row's
-	// healed meta covers providers that can't answer). While the run is open,
-	// full coverage means "caught up", never "completed" — the server applies
-	// the same rule, this just keeps the dialog honest about it.
+	// While the run is open, full coverage means "caught up" and never
+	// "completed" — the server applies the same rule.
 	const runStatus = $derived(rich?.releaseStatus ?? t?.meta?.releaseStatus ?? undefined);
 	const stillComing = $derived(runStatus === 'ongoing' || runStatus === 'upcoming');
 	const caughtUp = $derived(
@@ -245,9 +231,8 @@
 	const clampStart = (n: number, total: number): number =>
 		Math.max(1, Math.min(n, Math.max(1, total - CHIP_WINDOW + 1)));
 
-	// Re-center the chip window on the next unwatched episode and reseed the
-	// stepper when the item (or its known total, which arrives with `rich`)
-	// changes — never per toggle, so chips don't shift under a tapping finger.
+	// Re-centred when the row or its known total changes, never per toggle, so
+	// the chips don't shift under a tapping finger.
 	let centeredFor = '';
 	$effect(() => {
 		const cur = t;
@@ -274,9 +259,8 @@
 		if (!t || caughtUpTo == null || !totalEps) return;
 		const n = Math.max(0, Math.min(totalEps, Math.round(caughtUpTo)));
 		const wasComplete = Boolean(t.completedAt);
-		// Winding BACK (dropping previously watched marks) un-completes, same as
-		// Reset progress. Catching further forward on a title completed mid-run
-		// must never quietly undo that choice.
+		// Winding BACK un-completes, as Reset progress does. Catching further
+		// FORWARD on a title completed mid-run must not undo that choice.
 		const windsBack = t.watchedEpisodes.some((e) => e > n);
 		await patchProgress({
 			watchedEpisodes: Array.from({ length: n }, (_, k) => k + 1),
@@ -297,9 +281,8 @@
 			{@const eps = episodeCount(t, rich)}
 			{@const unit = unitOf(t.kind)}
 			{@const watched = new Set(t.watchedEpisodes)}
-			<!-- The row's art wins - it carries the user's pick (a linked cover or
-			     a chosen alternative); the detail probe's default only fills a
-			     genuinely art-less row. -->
+			<!-- The row's art wins: it carries the user's pick, and the detail
+			     probe's default only fills a genuinely art-less row. -->
 			{@const cover = t.imageUrl ?? rich?.imageUrl}
 			<div class="flex gap-4">
 				{#if cover}
@@ -329,9 +312,6 @@
 				</div>
 			</div>
 
-			<!-- Cover controls, kept to one quiet row: the picker holds the real
-			     choices; revert shows only while a custom cover is linked; fetch
-			     only when the row itself has no art to give the shelves. -->
 			<div class="flex flex-wrap items-center gap-2">
 				<Button
 					type="button"
@@ -383,15 +363,13 @@
 							{t.watchedEpisodes.length}/{eps}
 						</span>
 					</div>
-					<!-- Progress so far, at a glance. -->
 					<div class="flex h-1.5 overflow-hidden rounded-full bg-muted">
 						<div class="bg-primary" style="width:{(t.watchedEpisodes.length / eps) * 100}%"></div>
 					</div>
 					{#if caughtUp && stillComing}
-						<!-- All out episodes watched, run still open: caught up, not done.
-						     The timeline promise only holds where a release source exists
-						     (anime airing schedules, TV next-episodes); page media has no
-						     chapter feed, so it gets a warm line with no promise. -->
+						<!-- The timeline promise only holds where a release source exists
+						     (airing schedules, next-episode feeds); page media has none, so
+						     it gets a warm line that promises nothing. -->
 						<p
 							class="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-primary"
 						>
@@ -402,8 +380,6 @@
 							{/if}
 						</p>
 					{/if}
-					<!-- Catching up is ONE save, however far behind: set where you are and
-					     everything up to it is marked together. -->
 					<div
 						class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border p-2.5"
 					>
@@ -435,7 +411,6 @@
 						</div>
 					</div>
 					{#if eps > CHIP_WINDOW}
-						<!-- Windowed grid: only a slice around the next unwatched renders. -->
 						<div class="flex items-center justify-between gap-2 pt-1">
 							<Button
 								type="button"
@@ -498,10 +473,9 @@
 							</Button>
 						{/if}
 						{#if !t.completedAt}
-							<!-- The explicit door, for EVERY episodic row: watching everything
-							     only catches you up on an open run, and dropping a show mid-run
-							     counts as done too, whatever its status. Always available by
-							     hand; never chat-only. -->
+							<!-- On EVERY episodic row: watching everything only catches you up
+							     on an open run, and dropping a show mid-run counts as done
+							     whatever its status. -->
 							<Button
 								variant="outline"
 								size="sm"
@@ -514,7 +488,6 @@
 					</div>
 				</div>
 			{:else}
-				<!-- No episode count (movies, games, books without data): one switch. -->
 				<div class="flex items-center justify-between gap-4 rounded-lg border p-3">
 					<div class="space-y-0.5">
 						<Label for="media-completed" class="text-sm font-medium">
@@ -531,16 +504,15 @@
 				</div>
 			{/if}
 
-			<!-- Being findable on this ONE title, and whoever that finds. It sits on
-			     the title's own surface because that is the grain the consent has:
-			     per title, not per account, so somebody can be open about the show
-			     and private about the book. -->
+			<!-- On the title's own surface because that is the grain the consent
+			     has: per title and not per account, so somebody can be open about
+			     the show and private about the book. -->
 			<OpenToCompany item={t} />
 
 			{#if onPromote && !t.completedAt && !isPursuit(t)}
-				<!-- The quiet bridge into the Goals tab: tracking ≠ obligation; a
-				     pursuit is the explicit "I want to finish this". Ongoing shows
-				     promote too — open finish line, progress logged all the same. -->
+				<!-- Tracking is not obligation: a pursuit is the explicit "I want to
+				     finish this", and an ongoing show promotes with an open finish
+				     line rather than not at all. -->
 				<button
 					type="button"
 					class="group flex w-full items-center gap-2.5 rounded-xl border border-dashed p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"

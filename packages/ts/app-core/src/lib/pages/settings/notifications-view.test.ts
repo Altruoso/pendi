@@ -1,16 +1,6 @@
 /**
- * The decisions behind Settings › Notifications.
- *
- * The page cannot be mounted (`vitest.config.ts` is deliberately plugin-free),
- * so what is pinned here is everything that could quietly stop being true
- * without a single test going red:
- *
- * 1. A save carries ONE key. The whole-blob version it replaced could write a
- *    full set of factory seeds over a full set of stored answers.
- * 2. Controls are held while a read is unavailable, so a factory default is
- *    never presented as somebody's own answer.
- * 3. The chat-app section never offers a switch that is inert in both
- *    directions — and never hides one that is not.
+ * The decisions behind Settings › Notifications, which the page itself cannot be
+ * mounted to check (`vitest.config.ts` is deliberately plugin-free).
  *
  * The schema assertions run against the REAL shapes from `@pendi/types`, not
  * fixtures: the claim is about the contract the server stores and returns, and a
@@ -40,8 +30,6 @@ const KEYS = Object.keys(NotificationPrefs.shape) as (keyof NotificationPrefs)[]
 
 describe('what one flipped switch sends', () => {
 	it('sends that key alone, never the blob it came from', () => {
-		// The regression this exists to catch: swapping the patch for the whole
-		// prefs object. Anything carrying a second key fails here.
 		const patch = prefsPatch('chatNudges', true);
 		expect(patch).toEqual({ chatNudges: true });
 		expect(Object.keys(patch)).toHaveLength(1);
@@ -56,16 +44,15 @@ describe('what one flipped switch sends', () => {
 		for (const key of KEYS) {
 			const patch = prefsPatch(key, true);
 			expect(Object.keys(patch), key).toEqual([key]);
-			// And it is really a patch the API would accept, not just an object.
+			// A patch the API would really accept, not merely an object.
 			expect(UpdateNotificationPrefsRequest.parse(patch), key).toEqual({ [key]: true });
 		}
 	});
 
 	it('cannot disturb a key it was not given', () => {
-		// The actual harm, modelled the way the server resolves it: stored answers
-		// merged with the patch. Every untouched key must survive verbatim —
-		// including the ones whose stored value differs from the schema default,
-		// which are exactly the ones a whole-blob save destroyed.
+		// Modelled the way the server resolves it: stored answers merged with the
+		// patch. The fixture differs from the schema defaults on purpose — those keys
+		// are the ones a whole-blob save destroys invisibly.
 		const stored = NotificationPrefs.parse({
 			stories: false,
 			circleMessages: false,
@@ -82,8 +69,8 @@ describe('what one flipped switch sends', () => {
 	});
 
 	it('leaves a granted chat permission alone when an unrelated switch moves', () => {
-		// Named separately because it is the one whose loss is silent AND a
-		// withdrawal of consent rather than a preference: nobody is told.
+		// Named separately: losing this one is a withdrawal of consent rather than of
+		// a preference, and nobody is told.
 		const stored = NotificationPrefs.parse({ chatNudges: true });
 		for (const key of KEYS) {
 			if (key === 'chatNudges') continue;
@@ -95,9 +82,8 @@ describe('what one flipped switch sends', () => {
 
 describe('whether a group of controls may be touched', () => {
 	it('holds everything while a read has failed, loaded or not', () => {
-		// `loaded` means every read was ATTEMPTED, which is not every read having
-		// worked — so failure has to outrank it or the switches come alive at
-		// their factory positions.
+		// `loaded` means every read was ATTEMPTED, not that every read worked, so
+		// failure outranks it or the switches come alive at their factory positions.
 		expect(settingTrust(true, true)).toBe('unavailable');
 		expect(settingTrust(false, true)).toBe('unavailable');
 	});
@@ -125,14 +111,14 @@ describe('whether a group of controls may be touched', () => {
 describe('which face the chat-app section wears', () => {
 	it('offers no switch when nothing is connected and nothing was ever granted', () => {
 		// Inert in BOTH directions — the only case where the dead-toggle argument
-		// actually holds.
+		// holds.
 		expect(chatNudgeSection(0, false, false)).toBe('unlinked');
 	});
 
 	it('keeps the switch when a yes is stored but nothing is connected', () => {
-		// Turning it OFF here is a real, observable act. Hiding it would leave a
-		// granted permission that cannot be seen or withdrawn, and reconnecting
-		// would resume the messages without a fresh yes.
+		// Turning it OFF here is a real act. Hiding it would leave a granted
+		// permission that cannot be seen or withdrawn, and reconnecting would resume
+		// the messages without a fresh yes.
 		expect(chatNudgeSection(0, false, true)).toBe('switch-unlinked');
 		expect(showsChatSwitch(chatNudgeSection(0, false, true))).toBe(true);
 	});
@@ -154,10 +140,9 @@ describe('which face the chat-app section wears', () => {
 	});
 
 	it('keeps the switch when the stored opt-in could not be read', () => {
-		// The unknown is NOT a no. Coercing it to `false` would render "Nothing to
-		// message you on yet" and "this never turns itself on" at somebody who
-		// really does have a stored yes — the settled-belief-that-it-is-off harm
-		// the fourth face exists to prevent, reopened by any prefs blip.
+		// The unknown is NOT a no. Coerced to `false` it renders "Nothing to message
+		// you on yet" at somebody who really does have a stored yes — the settled
+		// belief that it is off, reopened by any prefs blip.
 		expect(chatNudgeSection(0, false, undefined)).toBe('switch-unlinked');
 	});
 
@@ -188,23 +173,23 @@ describe('what is known about this browser taking a push', () => {
 	});
 
 	it('treats a configured-off server as a real answer, not a shrug', () => {
-		// `getVapidKey()` resolving null means web push is off on this deployment.
-		// That IS knowledge, and the section may say so.
+		// `getVapidKey()` resolving null means web push is off on this deployment,
+		// which IS knowledge and the section may say so.
 		expect(webPushCapability(true, false)).toBe('none');
 	});
 
 	it('trusts the browser when it says it cannot, whatever the server says', () => {
-		// No Service Worker / Push API, or iOS Safari outside a Home Screen
-		// install. Known synchronously, so it never waits on a fetch.
+		// No Service Worker / Push API, or iOS Safari outside a Home Screen install.
+		// Known synchronously, so it never waits on a fetch.
 		expect(webPushCapability(false, undefined)).toBe('none');
 		expect(webPushCapability(false, true)).toBe('none');
 		expect(webPushCapability(false, false)).toBe('none');
 	});
 
 	it('says `unknown` while the key read is unanswered', () => {
-		// Covers BOTH in-flight and thrown. The bug this replaces collapsed a
-		// thrown read into the same falsy flag as a configured-off server, and told
-		// a capable browser it was incapable — permanently, since nothing retried.
+		// Covers BOTH in-flight and thrown, neither of which may collapse into the
+		// same falsy flag as a configured-off server: nothing retries the read, so a
+		// capable browser would be told it was incapable for the rest of the session.
 		expect(webPushCapability(true, undefined)).toBe('unknown');
 	});
 
@@ -216,7 +201,6 @@ describe('what is known about this browser taking a push', () => {
 				// An absence needs either the browser's own no, or a read that landed.
 				expect(capability === 'none', label).toBe(!supported || key === false);
 				expect(capability === 'some', label).toBe(supported && key === true);
-				// And the unread case is never mistaken for either.
 				expect(capability === 'unknown', label).toBe(supported && key === undefined);
 			}
 		}
@@ -231,9 +215,8 @@ describe('whether a transport is known to be switched on', () => {
 
 	it('is unknown while the read is in flight or after it threw', () => {
 		// `refreshWebState()` ends in `webEnabled = !!sub` after two awaits that can
-		// reject; on rejection the flag keeps its seed. Reading that seed as `off`
-		// is what put "nothing below reaches you here" in front of somebody holding
-		// a live subscription.
+		// reject, and on rejection the flag keeps its SEED — which read as `off` puts
+		// "nothing below reaches you here" in front of a live subscription.
 		expect(enablementKnowledge(settingTrust(false, false), false)).toBe('unknown');
 		expect(enablementKnowledge(settingTrust(true, true), false)).toBe('unknown');
 		// And the seed's VALUE never leaks through, either way round.
@@ -259,9 +242,8 @@ describe('whether a transport is known to be switched on', () => {
 
 describe('what the web-push switch says when it stops describing reality', () => {
 	it('says nothing at all while the read is simply in flight', () => {
-		// `unknown` covers the ordinary first-load window too. Keying the card off
-		// confidence rather than cause painted skeleton → bordered failure card →
-		// gone on every healthy load in a push-capable browser.
+		// Keyed off the CAUSE, not off confidence: `unknown` covers the ordinary
+		// first-load window too, so a card there flashes on every healthy load.
 		expect(webStateNotice('none')).toBeNull();
 	});
 
@@ -272,19 +254,15 @@ describe('what the web-push switch says when it stops describing reality', () =>
 	});
 
 	it('offers the WRITE again when a write is what failed', () => {
-		// The blocking one. `enableWebPush` subscribes the browser and only then
-		// registers the device, so a throw there leaves a live subscription with no
-		// server row. Re-running the READ asks the browser "is there a
-		// subscription?", is told yes, and turns the switch confidently ON for a
-		// device nothing can ever be delivered to — a manufactured presence, handed
-		// to somebody in the act of asking for help. Only the write heals it.
+		// `enableWebPush` subscribes the browser and only then registers the device,
+		// so a throw there leaves a live subscription with no server row. Re-running
+		// the READ asks the browser "is there a subscription?", is told yes, and
+		// turns the switch confidently ON for a device nothing can be delivered to.
 		const notice = webStateNotice('write');
 		expect(notice?.retry).toBe('write');
 	});
 
 	it('never answers a write fault with a read', () => {
-		// Stated as its own invariant because it is the one that turns a
-		// half-finished write into a confident lie.
 		for (const fault of ['none', 'read', 'write'] as WebStateFault[]) {
 			const notice = webStateNotice(fault);
 			expect(notice?.retry === 'read', fault).toBe(fault === 'read');
@@ -293,8 +271,8 @@ describe('what the web-push switch says when it stops describing reality', () =>
 	});
 
 	it('does not tell a failed write that something is still loading', () => {
-		// The value on screen was read correctly at mount; what is wrong is the
-		// world, not our knowledge of it. "until this loads" would be false.
+		// The value on screen was read correctly at mount: what is wrong is the world,
+		// not our knowledge of it, so "until this loads" would be false.
 		const notice = webStateNotice('write');
 		expect(notice?.body).not.toMatch(/until this loads|showing a default/i);
 		expect(notice?.title).not.toMatch(/couldn'?t tell/i);
@@ -360,7 +338,6 @@ describe('why this device cannot show a notification', () => {
 
 	it('blames the server where the server is the reason', () => {
 		expect(DEVICE_COPY.serverOff).toMatch(/server/i);
-		// And does not tell them their device is incapable, because it is not.
 		expect(DEVICE_COPY.serverOff).not.toMatch(/this device can'?t/i);
 	});
 
@@ -454,20 +431,18 @@ describe('what the chat-app section is allowed to say', () => {
 
 	it('admits the two clocks are different where both are on screen', () => {
 		// The device zone and a link's zone are resolved from different rows and can
-		// genuinely differ. `clockNote` states the chat one in its own section; this
-		// is what stops the quiet-hours section from presenting the device zone as
-		// the whole answer while `clockNote` says otherwise a screen away.
+		// genuinely differ, so the quiet-hours section may not present the device one
+		// as the whole answer while `clockNote` says otherwise a screen away.
 		expect(CHAT_NUDGE_COPY.zoneSplitNote).toMatch(/chat apps/i);
 		expect(CHAT_NUDGE_COPY.zoneSplitNote).toMatch(/zone/i);
-		// It describes chat only — the device half is the sentence beside it, and
-		// two sentences both claiming to be "the" clock is the bug being fixed.
+		// Chat only: two sentences both claiming to be "the" clock is the fault.
 		expect(CHAT_NUDGE_COPY.zoneSplitNote).not.toMatch(/\bdevice/i);
 	});
 
 	it('names the clock, because only the window is shared', () => {
 		// "Same quiet hours" is true of the window and false of the clock: the chat
-		// path judges against the zone captured on the link, not a device's. For a
-		// chat-only person that difference is why their nights are protected at all.
+		// path judges against the zone captured on the link, not a device's, and for
+		// a chat-only person that is why their nights are protected at all.
 		expect(clockNote).toMatch(/time zone/i);
 		expect(clockNote).toMatch(/connected/i);
 	});
@@ -478,9 +453,8 @@ describe('what the chat-app section is allowed to say', () => {
 	});
 
 	it('never sells the channel', () => {
-		// PRODUCT.md's anti-references as a regex. This row hands somebody a
-		// choice; the moment it recommends the choice it is growth-hacking a
-		// person into a DM channel they did not ask for.
+		// PRODUCT.md's anti-references as a regex: this row hands somebody a choice,
+		// and recommending the choice is growth-hacking a person into a DM channel.
 		const SELLING =
 			/\b(unlock|upgrade|premium|pro\b|boost|supercharge|never miss|don'?t miss|missing out|hurry|limited time|act now|maximi[sz]e|streak|best way|why not)\b|!/i;
 		for (const line of Object.values(CHAT_NUDGE_COPY)) {
@@ -528,9 +502,9 @@ describe('what the page says when a read failed', () => {
 	});
 
 	it('tells the quiet-hours case what saving would cost', () => {
-		// `setQuietHours` takes the window whole — no patch equivalent — so this is
-		// the one place on the page where acting on a factory default destroys
-		// something unrecoverable.
+		// `setQuietHours` takes the window whole — there is no patch equivalent — so
+		// this is the one place on the page where acting on a factory default
+		// destroys something unrecoverable.
 		expect(UNAVAILABLE_COPY.quietBody).toMatch(/write over|overwrite/i);
 	});
 

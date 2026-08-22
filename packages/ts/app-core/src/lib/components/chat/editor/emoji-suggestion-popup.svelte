@@ -1,7 +1,6 @@
 <script lang="ts">
-	// Renders the `:`-autocomplete dropdown for the TipTap composer, positioned at
-	// the caret via floating-ui. Reads the shared reactive suggestion controller
-	// (driven by the @tiptap/suggestion render() hooks).
+	// The `:`-autocomplete dropdown for the composer, positioned at the caret. All
+	// of its state comes from `emojiSuggestion`, which TipTap drives.
 	import { computePosition, flip, shift, offset } from '@floating-ui/dom';
 	import { emojiSuggestion } from './emoji-suggestion.svelte.js';
 

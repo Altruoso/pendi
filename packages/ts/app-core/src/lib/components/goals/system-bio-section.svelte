@@ -1,19 +1,11 @@
 <script lang="ts">
-	// "Pendi's read on you" — an editable view of the AI-authored `understanding`
-	// (summary + notes). Bound to the shared profile form so edits autosave like
-	// every other Me-tab section. The auto-generation is AI-only; the manual
-	// summary/notes stay editable for everyone (never hide the user's data).
+	// "Pendi's read on you" — an editable view of the AI-authored `understanding`.
 	//
-	// That shared form is the whole Life tab's, and the profile saves as one row,
-	// so anything invalid here holds every other section's edits too. Two rules
-	// follow: a new note is composed in a draft below and only joins the profile
-	// once it has words (an empty one fails `UnderstandingNote.text.min(1)`), and
-	// every field that CAN go invalid renders its own error.
-	//
-	// Composing in a draft is the one place this tab asks for a button, so the
-	// button is not the only way through it: a draft with words in it is kept when
-	// focus leaves the field and when the section is closed, and only Cancel or
-	// Escape throws it away.
+	// The form it binds is the whole Life tab's and the profile saves as ONE row,
+	// so anything invalid here holds every other section's edits too. Hence a new
+	// note is composed in a draft below and only joins the profile once it has
+	// words (an empty one fails `UnderstandingNote.text.min(1)`), and every field
+	// that can go invalid renders its own error.
 	import { onDestroy, tick } from 'svelte';
 	import type { SuperForm } from 'sveltekit-superforms';
 	import type { OnboardingProfile } from '@pendi/types';
@@ -41,8 +33,8 @@
 	/** Non-null once the list is full: the reason, shown rather than implied. */
 	const capReason = $derived(capNotice(notes.length, NOTE_CAP, 'notes'));
 
-	// Create the store lazily on the FIRST real edit only — never on mount (an
-	// empty understanding would churn the profile save on every page load).
+	// On the FIRST real edit only, never on mount: an empty understanding would
+	// churn the profile save on every page load.
 	function ensure() {
 		if (!$formData.understanding) $formData.understanding = { notes: [] };
 		return $formData.understanding;
@@ -51,9 +43,9 @@
 		ensure().summary = v;
 	}
 
-	// The draft note. It lives HERE and not in `$formData` on purpose: an empty
-	// row in the profile is an invalid profile, and an invalid profile stops the
-	// entire Life tab autosaving with the offending row three sections away.
+	// The draft lives HERE and not in `$formData`: an empty row is an invalid
+	// profile, and that stops the entire Life tab autosaving with the offending
+	// row three sections away.
 	let composing = $state(false);
 	let draft = $state('');
 	let draftError = $state('');
@@ -63,8 +55,7 @@
 
 	function startNote() {
 		if (capReason) return;
-		// Already composing: take them back to what they were typing rather than
-		// wiping it.
+		// Back to what they were typing, rather than wiping it.
 		if (composing) {
 			draftEl?.focus();
 			return;
@@ -86,8 +77,8 @@
 			draftError = problem;
 			return;
 		}
-		// The opener is disabled at the cap, but Pendi can add a note from chat
-		// while this draft is open — say so rather than dropping the tap.
+		// The opener is disabled at the cap, but Pendi can add a note from chat while
+		// this draft is open — so say so rather than dropping the tap.
 		if (capReason) {
 			draftError = capReason;
 			return;
@@ -109,28 +100,25 @@
 			cancelNote();
 		}
 	}
-	// The rest of this tab promises that an edit just sticks, and the draft is the
-	// one surface on it with a button to press — so pressing it must not be the
-	// only way to keep what you typed. Words in the draft are kept when focus
-	// leaves the field, and again if the section is collapsed or the tab switched
-	// out from under it. Cancel and Escape stay the way to throw them away, and an
-	// empty draft is left exactly as it is, so tapping Add still explains itself
-	// rather than quietly closing.
+	// The rest of this tab promises an edit just sticks, and the draft is the one
+	// surface on it with a button, so pressing it must not be the only way to keep
+	// what you typed. Cancel and Escape stay the way to throw it away; an EMPTY
+	// draft is left as it is, so tapping Add still explains itself.
 	function keepDraft() {
 		if (composing && draft.trim()) commitNote();
 	}
 	function onDraftBlur() {
-		// Cancel blurs this input on its way to being clicked — and Safari never
-		// moves focus to a button at all, so `relatedTarget` cannot be asked.
-		// Its pointerdown has already claimed the tap; honour that and stand down.
+		// Cancel blurs this input on its way to being clicked, and Safari never moves
+		// focus to a button at all, so `relatedTarget` cannot be asked. Its
+		// pointerdown has already claimed the tap; honour that and stand down.
 		if (discarding) {
 			discarding = false;
 			return;
 		}
 		keepDraft();
 	}
-	// Collapsing the section or leaving the sub-tab destroys this component with
-	// the field still focused, and removing a focused element fires no blur.
+	// Collapsing the section or leaving the sub-tab destroys this component with the
+	// field still focused, and removing a focused element fires no blur.
 	onDestroy(keepDraft);
 	function removeNote(id: string) {
 		if (!$formData.understanding) return;
@@ -138,9 +126,8 @@
 	}
 </script>
 
-<!-- The reason renders under the header below, but this button stays put when the
-     section is collapsed and that line is not on screen to read — so it carries
-     the reason itself rather than going quietly dead. -->
+<!-- This button stays put when the section is collapsed and the line below is not
+     on screen, so it carries the reason itself rather than going quietly dead. -->
 {#snippet addBtn()}
 	<Button
 		type="button"
@@ -165,8 +152,8 @@
 		{@render addBtn()}
 	{/snippet}
 
-	<!-- Directly under the header, because that is where "Add note" is: a reason
-	     for a disabled control forty rows below it is a reason nobody reads. -->
+	<!-- Directly under the header, because that is where "Add note" is: a reason for
+	     a disabled control forty rows below it is a reason nobody reads. -->
 	{#if capReason}
 		<p class="mb-3 text-xs text-muted-foreground">{capReason}</p>
 	{/if}

@@ -1,11 +1,10 @@
 <script lang="ts" module>
 	import type { GoalCategory } from '@pendi/types';
 
-	/** Which activity kinds get a searchable media catalog (cover art + metadata),
-	 *  and what amenity category a pick is stored as. Games are the only media
-	 *  kind today — adding "music albums" later is a new ENTRY here, never a new
-	 *  code branch. `category:'game'` is load-bearing: five surfaces key on it
-	 *  (game list, pursuit reverse-suggest, rhythm seeding), so picks must keep it. */
+	/** Which activity kinds get a searchable media catalog, and what amenity
+	 *  category a pick is stored as. A new kind is a new ENTRY here, never a new
+	 *  code branch; and `pushCategory` is load-bearing, since the game list, the
+	 *  pursuit reverse-suggest and rhythm seeding all key on it. */
 	export const MEDIA_SEEDS: Partial<Record<GoalCategory, { kind: 'game'; pushCategory: 'game' }>> =
 		{
 			play: { kind: 'game', pushCategory: 'game' }
@@ -22,10 +21,8 @@
 	import { media } from '$lib/media-store.svelte.js';
 	import SuggestionChip from './suggestion-chip.svelte';
 
-	// A searchable catalog for ONE activity kind, pushing picks into the flat,
-	// capability-tagged amenity list (game picks keep `category:'game'`). Renders
-	// nothing for activity kinds without a media catalog — the seeded preset chips
-	// and the manual input (owned by the parent) cover those.
+	// Renders nothing for an activity kind with no media catalog: the parent's
+	// preset chips and manual input cover those.
 	let { form, category }: { form: SuperForm<OnboardingProfile>; category: GoalCategory } = $props();
 	const { form: formData } = form;
 
@@ -38,7 +35,7 @@
 		$formData.amenities = [...$formData.amenities, a];
 	}
 
-	// ── Media search (IGDB w/ cover art; absent without keys) ──────────────────
+	// The catalog is absent without keys, hence `available`.
 	let query = $state('');
 	let results = $state<MediaSearchResult[]>([]);
 	let searching = $state(false);
@@ -70,8 +67,6 @@
 		}, 350);
 	}
 
-	/** One quiet cross-suggestion after adding: track it in the gamelist too
-	 *  (releases/patches → timeline; finite ones → pursuits). */
 	let trackSuggestion = $state<MediaSearchResult | null>(null);
 
 	function add(r: MediaSearchResult) {
@@ -86,8 +81,8 @@
 		query = '';
 		results = [];
 		trackSuggestion = r;
-		// Let the AI/heuristics figure out what it's *for* (cardio, relax…) —
-		// and whether it's open-ended (a setup, never a finish line).
+		// Both refinements are best-effort on top of the pick that already landed:
+		// what it is FOR, and whether it is open-ended rather than finishable.
 		void api
 			.enrichAmenity(r.title)
 			.then(({ tags }) => {
@@ -112,8 +107,8 @@
 		if (!r) return;
 		trackSuggestion = null;
 		try {
-			// Track via the shared media store so the Goals → Lists tab reflects it
-			// immediately (the store refreshes `media.tracked`, which that tab renders).
+			// Through the shared store rather than the api, so the Goals → Lists tab
+			// reflects it immediately.
 			await media.track(r);
 			toast.success(`Tracking "${r.title}". It's in your Goals lists now.`);
 		} catch {

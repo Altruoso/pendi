@@ -41,11 +41,8 @@
 	import { runtime } from '$lib/runtime.js';
 	import { prefs } from '$lib/prefs.svelte.js';
 
-	// Imported calendars are the day's FIXED ANCHORS — the same role commitments
-	// play — so this editor sits beside Commitments and Amenities in "your world".
-	// It is a plain manual form end to end: pick a file or paste a link, name it,
-	// toggle it. No AI anywhere in this flow (AI.md — a capability is never behind
-	// the LLM), and no page-level Save; each action persists as you take it.
+	// Imported calendars are the day's FIXED ANCHORS, the same role commitments
+	// play. No page-level Save: each action persists as it is taken.
 	let {
 		title,
 		subtitle,
@@ -56,17 +53,14 @@
 		icon?: typeof LucideIcon;
 	} = $props();
 
-	// Subscription URLs are polled by a server on a schedule; standalone modes
-	// have no server to poll with. FILE IMPORT STILL WORKS THERE — it is parsed
-	// and stored fully on-device — so instead of showing a dead control we simply
-	// don't offer the link option, and say why once.
+	// Subscription URLs need a server to poll them; standalone modes have none.
+	// FILE IMPORT STILL WORKS THERE, parsed and stored on-device, so the link
+	// option is withheld rather than offered dead.
 	const mode: ConnectivityMode = runtime.mode();
 	const serverBacked = mode === 'hosted' || mode === 'self-hosted';
 
-	// Offered kinds, and the default: the FIRST offered one. A new
-	// `CalendarSourceKind` becomes available by gaining a row here (a label is
-	// data); nothing below branches on a literal kind, it all keys off
-	// `isPollableCalendarSource`.
+	// A new `CalendarSourceKind` becomes available by gaining a row here; nothing
+	// below branches on a literal kind, it all keys off `isPollableCalendarSource`.
 	const KIND_ITEMS = serverBacked
 		? [
 				{ value: 'ics_url', label: 'Paste a link', icon: Link2 },
@@ -86,11 +80,10 @@
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let refreshing = $state<string | null>(null);
 
-	// The form schema EXTENDS the shared request schema rather than restating it,
-	// so the wire contract and the form can't drift. The extra keys are the two
-	// things the request pair carries separately: the edit target (`sourceId`,
-	// which is also `ImportCalendarFileRequest`'s import target) and the picked
-	// file's text (`ics`, that request's payload).
+	// EXTENDS the shared request schema rather than restating it, so the wire
+	// contract and the form cannot drift. The extra keys are what the request pair
+	// carries separately: the edit/import target (`sourceId`) and the picked
+	// file's text (`ics`).
 	const CalendarSourceForm = CreateCalendarSourceRequest.extend({
 		name: z
 			.string()
@@ -103,8 +96,7 @@
 		ics: z.string().optional(),
 		fileName: z.string().optional()
 	}).superRefine((v, ctx) => {
-		// The one axis this form branches on: can this kind be polled (so it needs
-		// a link) or not (so it needs a file)? Never `kind === 'ics_url'` — a new
+		// The one axis this form branches on. Never `kind === 'ics_url'`: a new
 		// pollable kind must be a data change, never a code change.
 		if (isPollableCalendarSource(v.kind)) {
 			const url = v.url?.trim() ?? '';
@@ -150,11 +142,10 @@
 			if (!f.valid) return;
 			const d = f.data;
 			const name = d.name.trim();
-			// The browser is the only reliable read of the user's real zone (no
-			// device row on web, and a hand-typed profile city is never geocoded),
-			// so the server would otherwise resolve zoned/UTC ICS times against UTC
-			// and shift every event. Captured here and persisted on the source so
-			// the background poller reuses it.
+			// The browser is the only reliable read of the user's real zone — no
+			// device row on web, and a hand-typed profile city is never geocoded —
+			// and without it the server resolves ICS times against UTC and shifts
+			// every event. Persisted on the source so the poller reuses it.
 			const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
 			const url = d.url?.trim() ?? '';
 			const target = editing;
@@ -167,8 +158,8 @@
 							...(isPollableCalendarSource(target.kind) ? { url } : {})
 						})
 					);
-					// A replacement file re-imports over the same source, so its events
-					// swap in place instead of arriving as a second calendar.
+					// Re-importing over the same source swaps its events in place instead
+					// of arriving as a second calendar.
 					if (d.ics) {
 						applyResult(
 							await api.importCalendarFile({ sourceId: target.id, ics: d.ics, timeZone })
@@ -189,8 +180,8 @@
 				}
 				open = false;
 			} catch (e) {
-				// Say it where the problem is. A subscription link in a standalone
-				// mode is a fact about the link field, not a mystery about the form.
+				// Said where the problem is: a subscription link in a standalone mode
+				// is a fact about the link FIELD, not a mystery about the form.
 				if (e instanceof ServerRequiredError) {
 					setError(
 						f,
@@ -233,18 +224,15 @@
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
 		if (!file) return;
-		// The file's TEXT is the form value — that is what `importCalendarFile`
-		// takes, and holding it here means submit never has to re-read the disk.
+		// The file's TEXT is the form value, so submit never has to re-read the disk.
 		$formData.ics = await file.text();
 		$formData.fileName = file.name;
-		// Name the calendar after the file the first time, so the common path is
-		// pick-and-done; anything the user typed always wins.
+		// Anything the user typed always wins.
 		if (!$formData.name.trim()) {
 			$formData.name = file.name.replace(/\.ics$/i, '').slice(0, 120);
 		}
 	}
 
-	/** Fold a sync/import result into the list, reporting honestly either way. */
 	function applyResult(result: CalendarSyncResult) {
 		upsertLocal(result.source);
 		if (result.status === 'ok') {
@@ -269,8 +257,8 @@
 		if (refreshing) return;
 		refreshing = s.id;
 		try {
-			// Send the browser's zone so a refresh corrects a source connected
-			// before we captured one — refresh should heal, not just re-fetch.
+			// Sent again so a refresh HEALS a source connected before the zone was
+			// captured, rather than just re-fetching it.
 			const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
 			applyResult(await api.syncCalendarSource(s.id, timeZone));
 		} catch {
@@ -291,10 +279,10 @@
 		}
 	}
 
-	// Removing a calendar drops every event it put on your days, so it gets the
-	// warm Undo pattern rather than a blocking confirm: the row leaves at once and
-	// the real delete is held for the life of the toast. Leaving the page commits
-	// whatever is still pending — the list must never lie about what is stored.
+	// Removing a calendar drops every event it put on your days, so the row leaves
+	// at once and the real delete is held for the life of the toast. Leaving the
+	// page COMMITS whatever is still pending: the list must never lie about what
+	// is stored.
 	const UNDO_MS = 6000;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	const pending = new Map<string, ReturnType<typeof setTimeout>>();
@@ -339,7 +327,6 @@
 		pending.clear();
 	});
 
-	// User-facing dates go through @internationalized/date, never raw Date math.
 	const hour12 = $derived(prefs.current.clock === '12h');
 	const timeFmt = $derived(new DateFormatter('en', { hour: 'numeric', minute: '2-digit', hour12 }));
 	const dayFmt = new DateFormatter('en', { month: 'short', day: 'numeric' });
@@ -358,8 +345,8 @@
 		}
 	}
 	const statusLine = (s: CalendarSource): string => {
-		// Honest, never alarming: an unreachable calendar is a fact, not a failing,
-		// and the events already imported keep working in the meantime.
+		// An unreachable calendar is a fact, not a failing, and the events already
+		// imported keep working in the meantime.
 		if (s.lastSyncStatus === 'error') {
 			return "Pendi couldn't reach this one last time — still using what it has.";
 		}

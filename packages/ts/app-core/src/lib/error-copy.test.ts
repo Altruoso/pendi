@@ -1,28 +1,14 @@
 /**
- * The sentences twenty-two catch blocks fall back to when a call fails.
- *
- * Those catches used to render `e.message`, which for a `PendiApiError` is the
- * wire line — `"Pendi API 403 Forbidden for /library/x: …"` — status code and
- * route included. `errorMessage` is the shared refusal; these are the sentences
- * it falls back TO. So what is worth pinning is the pair: that each sentence
- * still says which act failed, and that the wire never gets past it to a person.
- *
- * ## Why the copy lives in modules at all
- *
- * `vitest.config.ts` here is deliberately plugin-free and mounts nothing, so a
- * `.svelte` call site cannot be tested directly — asserting on one would mean
- * writing a test that never loads the file it claims to cover. The copy is
- * therefore extracted into pure modules that a test CAN read, and those modules
- * are the only thing this file makes claims about. What it CANNOT prove is that
- * a given `.svelte` file passes the right key to the right catch; that is what
- * `check` and review are for.
- *
- * ## Where the fixtures come from
+ * The sentences twenty-two catch blocks fall back to, and the pair worth pinning:
+ * that each still says which act failed, and that the wire line never gets past
+ * `errorMessage` to a person. This package's vitest mounts nothing, so the copy
+ * lives in pure modules and those are the only thing this file claims about;
+ * whether a `.svelte` file passes the right key to the right catch is review's.
  *
  * Every server string quoted below is a real one, grepped out of
- * `apps/pendi/api/src` or out of Better Auth's own `BASE_ERROR_CODES` — a
- * fixture that invents kinder copy than the software actually sends is testing a
- * product that does not exist.
+ * `apps/pendi/api/src` or Better Auth's `BASE_ERROR_CODES` — a fixture that
+ * invents kinder copy than the software sends is testing a product that does not
+ * exist.
  */
 import { describe, expect, it } from 'vitest';
 import { PendiApiError } from '@pendi/client';
@@ -34,15 +20,10 @@ import { EDITOR_ERROR } from './components/projects/editor-copy.js';
 import { INVITE_ERROR } from './pages/invite-copy.js';
 
 /**
- * The word each sentence has to keep, one per act. Deliberately a word and not
- * the whole sentence: rewording is fine and a snapshot would only make it
- * annoying, but a fallback that stops naming its act — the "Something went
- * wrong" the signup form actually shipped, and that every error map drifts
- * towards — is the regression worth catching.
- *
- * Each is typed as a total record over its module's keys, so adding a sentence
- * without saying what it has to name fails `check` rather than quietly skipping
- * the rule.
+ * The word each sentence has to keep, one per act. A word and not a snapshot,
+ * because rewording is fine and the regression worth catching is a fallback that
+ * stops naming its act. Each is a TOTAL record over its module's keys, so adding a
+ * sentence without saying what it has to name fails `check`.
  */
 const ACCOUNT_NAMES: Record<keyof typeof ACCOUNT_ERROR, RegExp> = {
 	createAccount: /\bcreate your account\b/,
@@ -85,11 +66,9 @@ const INVITE_NAMES: Record<keyof typeof INVITE_ERROR, RegExp> = {
 /** The display names the four provider buttons actually render. */
 const PROVIDERS = ['Apple', 'Discord', 'Google', 'GitHub'] as const;
 
-/**
- * Every sentence in the sweep, flattened to `[label, sentence]`. The
- * provider-keyed ones are evaluated once per real provider, because "the
- * provider name reaches the sentence" is part of what is being claimed.
- */
+/** Every sentence in the sweep. The provider-keyed ones are evaluated once per
+ *  real provider, because "the provider name reaches the sentence" is part of
+ *  what is being claimed. */
 const SENTENCES: [label: string, sentence: string, names: RegExp][] = [
 	...Object.entries(ACCOUNT_ERROR).map(
 		([k, s]) =>
@@ -143,11 +122,9 @@ const SENTENCES: [label: string, sentence: string, names: RegExp][] = [
 	)
 ];
 
-/**
- * Vocabulary a person did not come here for: the machine's nouns, and the alarm
- * DESIGN.md rules out. `errorMessage` keeps the API's version of this out of a
- * toast; nothing but a test keeps OURS out.
- */
+/** Vocabulary a person did not come here for: the machine's nouns, and the alarm
+ *  DESIGN.md rules out. `errorMessage` keeps the API's version of this out of a
+ *  toast; nothing but a test keeps OURS out. */
 const NOT_OUR_VOICE =
 	/\b(error|fail|failed|failure|invalid|unable|exception|api|http|status|null|undefined|oops|sorry)\b|went wrong|!/i;
 
@@ -168,12 +145,9 @@ describe('the fallback sentences', () => {
 	});
 
 	it('gives every act its own sentence', () => {
-		// Near-identical strings in one object are exactly the shape a copy-paste
-		// survives unnoticed, and two acts sharing a sentence would tell a person
-		// the wrong thing failed. Checked across the WHOLE sweep, not per module:
-		// "Couldn't save that project just now." and "Couldn't save that step just
-		// now." live in one file, but the library's and the journal's uploads did
-		// not, and both said "Upload failed" before this change.
+		// Two acts sharing a sentence would tell a person the wrong thing failed.
+		// Checked across the WHOLE sweep, not per module: the copy-paste that does
+		// this most often is between two files.
 		const all = SENTENCES.map(([, s]) => s);
 		expect(new Set(all).size).toBe(all.length);
 	});
@@ -188,12 +162,8 @@ describe('the fallback sentences', () => {
 });
 
 describe('what a failed call says', () => {
-	/**
-	 * Nest answers a route it does not have by reading the route back —
-	 * `NotFoundException(\`Cannot ${method} ${url}\`)` — which is what a web deploy
-	 * or a store binary one version ahead of its API gets for a few minutes of
-	 * every rollout.
-	 */
+	/** Nest answers a route it does not have by reading the route back, which is
+	 *  what a client one version ahead of its API gets during a rollout. */
 	const routeReadBack = new PendiApiError(
 		404,
 		'Pendi API 404 Not Found for /library: Cannot POST /api/library',
@@ -210,12 +180,9 @@ describe('what a failed call says', () => {
 	/** A dropped connection: the request never reached the API at all. */
 	const offline = new TypeError('Failed to fetch');
 
-	/**
-	 * A no-argument Nest exception — `auth.guard.ts` throws
-	 * `new UnauthorizedException()` — whose whole body message is the status code
-	 * read aloud. Every account surface below can produce one by holding a stale
-	 * session, so it is not a hypothetical.
-	 */
+	/** A no-argument Nest exception (`auth.guard.ts`), whose whole body message is
+	 *  the status code read aloud. Every account surface below produces one by
+	 *  holding a stale session. */
 	const bareStatusPhrase = new PendiApiError(401, 'Pendi API 401 Unauthorized for /account', {
 		detail: 'Unauthorized'
 	});
@@ -228,11 +195,8 @@ describe('what a failed call says', () => {
 		}
 	});
 
-	/**
-	 * The fallbacks are the FLOOR, not a gag: where the API wrote a sentence for
-	 * this refusal, that sentence is what shows. One real message per surface,
-	 * each grepped from `apps/pendi/api/src`.
-	 */
+	/** The fallbacks are the FLOOR, not a gag: where the API wrote a sentence for
+	 *  this refusal, that sentence is what shows. */
 	const AUTHORED: [reason: string, fallback: string][] = [
 		// profile.controller.ts:145 — the profile photo upload.
 		['Image must be 2 MB or smaller', ACCOUNT_ERROR.savePhoto],
@@ -263,14 +227,11 @@ describe('what a failed call says', () => {
 		}
 	});
 
-	/**
-	 * The account family is the one place the thrown value is NOT a
-	 * `PendiApiError`: `auth.svelte.ts` re-wraps Better Auth's `{ error }` result
-	 * as a plain `Error`, which carries neither `status` nor `detail`. So those
-	 * catches get `errorMessage`'s rules 1–3 only, and this pins what that means
-	 * in both directions — because "route it through the helper" would be an empty
-	 * claim if the helper turned out to pass everything.
-	 */
+	/** The account family is the one place the thrown value is NOT a
+	 *  `PendiApiError`: `auth.svelte.ts` re-wraps Better Auth's result as a plain
+	 *  `Error` carrying neither `status` nor `detail`, so those catches get rules
+	 *  1–3 only. Pinned in BOTH directions, because "route it through the helper"
+	 *  is an empty claim if the helper passes everything. */
 	it('reads Better Auth’s reason but not its status phrases', () => {
 		// BASE_ERROR_CODES.FAILED_TO_UNLINK_LAST_ACCOUNT — the one refusal on the
 		// linked-accounts page a person genuinely needs, and cannot act on unseen.
@@ -280,12 +241,11 @@ describe('what a failed call says', () => {
 				PROVIDER_ERROR.disconnect('Google')
 			)
 		).toBe("You can't unlink your last account");
-		// A gateway rewriting the same call to its status line, or our own API
-		// answering a stale session with a no-argument Nest exception.
+		// A gateway rewriting the same call to its status line.
 		expect(errorMessage(new Error('Unauthorized'), ACCOUNT_ERROR.setPassword)).toBe(
 			ACCOUNT_ERROR.setPassword
 		);
-		// Whatever the platform threw when the request never left the device.
+		// The request never left the device.
 		expect(errorMessage(new TypeError('Failed to fetch'), PROVIDER_ERROR.signIn('Apple'))).toBe(
 			PROVIDER_ERROR.signIn('Apple')
 		);

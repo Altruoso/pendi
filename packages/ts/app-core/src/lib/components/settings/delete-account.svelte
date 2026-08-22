@@ -27,12 +27,10 @@
 
 	let open = $state(false);
 
-	// Store-billing awareness: deleting the Pendi account CANNOT cancel an App
-	// Store / Google Play subscription — only the user can, in their store
-	// account — so a store-billed user gets a loud warning (never a block:
-	// deletion stays available, per Apple 5.1.1(v)). Hydrate fresh entitlement
-	// and probe which store THIS device buys through (the in-app manage sheet
-	// may only open for the matching platform). Hosted accounts only.
+	// Deleting the Pendi account CANNOT cancel a store subscription — only the user
+	// can, in their store account — so a store-billed user gets a loud warning and
+	// never a block (Apple 5.1.1(v)). The device platform is probed because the
+	// in-app manage sheet may only open for the matching one.
 	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
 	onMount(() => {
 		if (onDevice) return;
@@ -63,10 +61,9 @@
 		}
 	}
 
-	// Whether the account has a password (a `credential` provider) decides which
-	// confirmation the dialog asks for. On any error, assume it does — so the
-	// weaker typed-phrase path is never offered to someone who has a password.
-	// On-device skips the (server) check entirely and always uses the typed phrase.
+	// Which confirmation the dialog asks for. On any error assume the account HAS a
+	// password, so the weaker typed-phrase path is never offered to someone who
+	// has one.
 	const passwordCheck = onDevice
 		? Promise.resolve(false)
 		: auth
@@ -80,28 +77,24 @@
 		await goto(resolve('/'));
 	}
 
-	// Local wipe: erase the embedded db + forget the profile, then land on a
-	// fresh /welcome. Best-effort — surface any failure rather than silently no-op.
+	// Local wipe: erase the embedded db + forget the profile. Any failure is
+	// surfaced rather than silently no-op'd.
 	async function eraseDevice() {
 		try {
 			await runtime.wipeLocal()?.();
 			open = false;
 			toast.success('Everything on this device has been erased.');
-			// conn is cleared (mode=null) inside wipeLocal, so the native shell
-			// funnels '/' to a fresh /welcome (no "Continue as …" resume).
+			// `wipeLocal` clears conn (mode=null), so the native shell funnels '/' to a
+			// fresh /welcome with no "Continue as …" resume.
 			await goto(resolve('/'));
 		} catch (e) {
 			toast.error(errorMessage(e, ACCOUNT_ERROR.eraseDevice));
 		}
 	}
 
-	// ── Password path: accounts with a `credential` (email/password) ───────────
-	//
-	// Both delete paths read the reason through `errorMessage`. Re-entering a
-	// password here is a CONFIRMATION, not a login: the session already proves who
-	// this is, so "Invalid password" tells the owner they mistyped and tells an
-	// attacker nothing they did not already have. The freshness refusals get warm
-	// copy in `auth.svelte.ts` before they ever reach this catch.
+	// Re-entering a password here is a CONFIRMATION, not a login: the session
+	// already proves who this is, so "Invalid password" tells the owner they
+	// mistyped and tells an attacker nothing they did not already have.
 	const PasswordForm = z.object({
 		password: z.string().min(1, 'Enter your password to confirm')
 	});
@@ -123,7 +116,7 @@
 	});
 	const { form: pwData, enhance: pwEnhance, submitting: pwSubmitting } = pwForm;
 
-	// ── Typed-phrase path: OAuth-only accounts with no password ────────────────
+	// The typed-phrase path: OAuth-only accounts, and on-device.
 	const ConfirmForm = z.object({
 		confirmation: z.string().refine((v) => v.trim().toLowerCase() === DELETE_ACCOUNT_PHRASE, {
 			message: `Type "${DELETE_ACCOUNT_PHRASE}" to confirm.`
@@ -171,11 +164,8 @@
 	</Button>
 </div>
 
-<!-- A form, not a bare confirm: it asks the owner to author a password or the
-     confirmation phrase, validates what they typed, and — when a store sub is
-     in play — carries a warning and its own action button too. Typed fields and
-     a body that can outgrow a short screen are exactly what the platform-aware
-     shell is for (AI.md), so this is a ResponsiveModal and not a Dialog. -->
+<!-- A ResponsiveModal and not a Dialog: this asks the owner to type a password or
+     the confirmation phrase, which makes it an input surface (AI.md). -->
 <ResponsiveModal
 	bind:open
 	title={onDevice ? 'Erase this device?' : 'Delete your account?'}
@@ -186,8 +176,7 @@
 >
 	<div class="space-y-4">
 		{#if storeBilled}
-			<!-- Warns, never blocks (Apple 5.1.1(v)): we cannot cancel a store sub
-			     for the user, so say it plainly before the account disappears. -->
+			<!-- Warns, never blocks (Apple 5.1.1(v)). -->
 			<Notice variant="warning">
 				<p class="text-sm">
 					Your Pendi AI subscription is billed through {storeName}. Deleting your Pendi account does
@@ -211,9 +200,9 @@
 		{#await passwordCheck}
 			<p class="text-sm text-muted-foreground">One moment…</p>
 		{:then hasPassword}
-			<!-- Which confirmation we ask for is only known once the account's
-			     providers are in, so this line lives with the field it describes
-			     rather than in the header, which takes a resolved string. -->
+			<!-- Which confirmation is asked for is only known once the account's
+			     providers are in, so this line lives with the field rather than in the
+			     header, which takes a resolved string. -->
 			<p class="text-sm text-muted-foreground">
 				{#if hasPassword}
 					Enter your password to confirm.

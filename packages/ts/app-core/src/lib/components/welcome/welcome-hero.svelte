@@ -1,12 +1,9 @@
 <script lang="ts">
-	// The signed-out front door both shells share: the rotating headline in a
-	// reserved two-line box, the product demo, and the host's calls-to-action
-	// underneath (the `footer` snippet). The demo frame is the adjusting
-	// entity — measure what the words and the CTA actually take, hand the demo
-	// the rest as its height budget, and it shrinks to fit, so a normal screen
-	// never scrolls. The demo floors at its phone baseline; when even that
-	// overflows (a genuinely short screen), the page scrolls and the hint
-	// below says so.
+	// The signed-out front door both shells share. The DEMO is the adjusting
+	// entity: measure what the words and the CTA take, hand it the rest as a
+	// height budget, and it shrinks to fit, so a normal screen never scrolls. It
+	// floors at its phone baseline, and when even that overflows the page scrolls
+	// and the hint below says so.
 	import { onMount, type Snippet } from 'svelte';
 	import { ChevronDown } from '@lucide/svelte';
 	import { cn } from '@pendi/ui';
@@ -16,13 +13,13 @@
 		footer,
 		class: className
 	}: {
-		/** The calls-to-action under the demo — each shell brings its own. */
+		/** Each shell brings its own. */
 		footer: Snippet;
-		/** Extra classes for the page container (e.g. safe-area-aware paddings). */
+		/** For the page container — the native shell passes safe-area paddings. */
 		class?: string;
 	} = $props();
 
-	// The headline belongs to the scene on screen; the demo drives it.
+	// The headline belongs to the scene on screen, so the demo drives it.
 	let title = $state('Become the best you.');
 
 	let mainEl = $state<HTMLElement | null>(null);
@@ -38,23 +35,21 @@
 		const doc = document.documentElement;
 		nearBottom = window.scrollY >= doc.scrollHeight - window.innerHeight - 24;
 		// The hint is `fixed`, so it must not float over whatever a host stacks
-		// above us (the front door puts a full-viewport splash there). Standalone,
-		// our top is 0 and this is always true, so behaviour is unchanged.
+		// above this (the front door puts a full-viewport splash there).
 		heroInView = (mainEl?.getBoundingClientRect().top ?? 0) < window.innerHeight * 0.5;
 	}
 	function remeasure() {
-		// Read the paddings as laid out, so a host that swaps them for
-		// safe-area-aware values (the native shell) stays budget-correct.
+		// Read as LAID OUT, so a host that swaps them for safe-area-aware values
+		// stays budget-correct.
 		const pad = mainEl
 			? parseFloat(getComputedStyle(mainEl).paddingTop) +
 				parseFloat(getComputedStyle(mainEl).paddingBottom)
 			: 0;
 		const used = (headerEl?.offsetHeight ?? 0) + (footerEl?.offsetHeight ?? 0) + pad + STACK_GAPS;
 		heightBudget = Math.max(0, window.innerHeight - used);
-		// Overflow is judged AFTER the new budget has laid out, and against OUR OWN
-		// height rather than the document's — a host that stacks anything above us
-		// would otherwise make the document taller than the viewport forever, and
-		// the hint would claim a short screen on every screen.
+		// Judged AFTER the new budget has laid out, and against this element's own
+		// height rather than the document's: a host that stacks anything above it
+		// would otherwise make the hint claim a short screen on every screen.
 		requestAnimationFrame(() => {
 			overflowing = (mainEl?.scrollHeight ?? 0) > window.innerHeight + 4;
 			onScroll();
@@ -85,8 +80,8 @@
 	)}
 >
 	<div bind:this={headerEl}>
-		<!-- The headline box reserves two lines: a rotating title that reflows the
-		     page every cycle is continuous layout shift on the front door. -->
+		<!-- Two lines reserved: a rotating title that reflows the page every cycle
+		     is continuous layout shift on the front door. -->
 		<div class="flex min-h-24 items-center justify-center sm:min-h-32">
 			{#key title}
 				<h1 class="demo-pop font-display text-4xl font-semibold tracking-tight sm:text-5xl">
@@ -107,8 +102,8 @@
 </main>
 
 {#if overflowing && !nearBottom && heroInView}
-	<!-- Shown only when the screen is genuinely too short for the whole page
-	     (the demo already shrunk to its floor): the rest is one scroll away. -->
+	<!-- Only once the demo has already shrunk to its floor and the screen is
+	     still too short. -->
 	<div
 		class="pointer-events-none fixed inset-x-0 z-40 flex justify-center"
 		style="bottom: calc(0.75rem + var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)))"

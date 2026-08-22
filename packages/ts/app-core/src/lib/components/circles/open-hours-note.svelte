@@ -1,12 +1,8 @@
 <script lang="ts">
-	// One calm line under a "share my free time" switch, answering the question
-	// the switch quietly leaves open: what will they actually see?
-	//
-	// Sharing hands over the free time in your day plan, but your open hours
-	// NARROW it first — set 6–9 PM on weekdays and a wide-open Tuesday afternoon
-	// is shared as nothing at all. That clipping used to be invisible, which
-	// reads as a broken graph rather than as a setting doing its job. So say it,
-	// and put the way to change it one tap away.
+	// One calm line under a "share my free time" switch. Sharing hands over the free
+	// time in your day plan, but your open hours NARROW it first — 6–9 PM on weekdays
+	// shares a wide-open Tuesday afternoon as nothing at all, which reads as a broken
+	// graph rather than as a setting doing its job.
 	import type { AvailabilityWindow, Weekday } from '@pendi/types';
 	import { resolve } from '$app/paths';
 	import { api } from '$lib/api.js';
@@ -30,9 +26,9 @@
 		};
 	});
 
-	// Only weekly windows with no circle attached restrict the baseline (a
-	// one-time or circle-committed window ADDS time instead) — mirroring
-	// AvailabilityService.windowedFreeIntervals, which is the authority here.
+	// Only weekly windows with no circle attached RESTRICT the baseline; a one-time
+	// or circle-committed one adds time instead. The authority is
+	// AvailabilityService.windowedFreeIntervals.
 	const restricting = $derived(
 		(windows ?? []).filter((w) => (w.kind ?? 'weekly') === 'weekly' && !w.circleId)
 	);

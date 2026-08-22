@@ -1,9 +1,7 @@
 <script lang="ts">
-	// One link-preview card, shared by every chat surface (DM + circle bubbles AND
-	// the Pendi AI chat) so an embed renders IDENTICALLY everywhere. Renders a real
-	// video/audio player when `embed.embedUrl` is set (an iframe whose src is an
-	// allowlist-computed URL — never raw user/model text), else an OG thumbnail +
-	// title/description card. Purely presentational.
+	// One link-preview card, shared by every chat surface so an embed renders
+	// IDENTICALLY everywhere. The player's iframe src is an allowlist-computed URL,
+	// never raw user or model text.
 	import type { MessageEmbed } from '@pendi/types';
 	import { X } from '@lucide/svelte';
 
@@ -13,14 +11,14 @@
 		onclear
 	}: {
 		embed: MessageEmbed;
-		/** Show the "remove preview" affordance (only the author, DM/circle side). */
+		/** The author's side of a DM or circle only. */
 		isOwn?: boolean;
 		onclear?: () => void;
 	} = $props();
 </script>
 
-<!-- The embed's href is an absolute external URL (target=_blank), not an app
-     route, so resolve() doesn't apply — same false positive as message-bubble. -->
+<!-- The href is an absolute external URL, not an app route, so `resolve()` does not
+     apply — the same false positive as message-bubble. -->
 <!-- eslint-disable svelte/no-navigation-without-resolve -->
 
 <div
@@ -36,8 +34,6 @@
 			<X class="size-3.5" />
 		</button>
 	{/if}
-	<!-- Media on top (card convention): no awkward empty band between the header
-	     text and the thumbnail. -->
 	{#if embed.embedUrl}
 		<div class="aspect-video w-full bg-muted">
 			<iframe
@@ -60,8 +56,8 @@
 			class="aspect-video w-full object-cover"
 		/>
 	{/if}
-	<!-- Only render the text block when there's actual OG/oEmbed data, so a
-	     metadata-less embed doesn't leave an empty band. -->
+	<!-- Only where there is real OG/oEmbed data, so a metadata-less embed does not
+	     leave an empty band. -->
 	{#if embed.siteName || embed.title || embed.description}
 		<div class="px-2.5 py-2">
 			{#if embed.title}

@@ -1,8 +1,7 @@
-// Bridges the app to the standalone, cross-origin-isolated Tree Studio page. The
-// studio runs the FloraSynth wasm (which the main app deliberately never loads),
-// bakes a tree, and drops it in IndexedDB; on return the app picks it up here and
-// persists it to the library in a mode-aware way (hosted → S3 via the API). See
-// @pendi/florasynth handoff.ts for the shared IndexedDB contract.
+// Bridges the app to the standalone, cross-origin-isolated Tree Studio page: it
+// runs the FloraSynth wasm (which the main app deliberately never loads), bakes a
+// tree and drops it in IndexedDB, and on return this persists it to the library.
+// The shared IndexedDB contract is @pendi/florasynth's handoff.ts.
 import { takeHandoff, writeHandoff, type TreeHandoff } from '@pendi/florasynth';
 import type { LibraryItem, TreeSpec } from '@pendi/types';
 import { dashboards } from '@pendi/widgets';
@@ -11,40 +10,28 @@ import { auth } from './auth.svelte.js';
 import { runtime } from './runtime.js';
 import { treeLibrary } from './tree-library.svelte.js';
 
-/** The canonical studio url (explicit index.html — static hosts don't all resolve
- *  a bare directory). It is a separate top-level page, not an app route. */
+/** A separate top-level page, not an app route. Explicit index.html because
+ *  static hosts don't all resolve a bare directory. */
 export const TREE_STUDIO_URL = '/tree-studio/index.html';
 
-/**
- * The link the browser hands back to the native app after a tree is grown/saved.
- * An https App Link on the CURRENT origin: on prod (app.pendi.io) a verified
- * Android App Link opens the app directly — no custom-scheme gesture gate — while
- * everywhere else (dev tunnels, self-hosted, desktop, unverified/iOS) the URL just
- * loads the `/link/tree/planted` page, which re-emits `pendi://tree/planted` as the
- * universal fallback. So this is strictly an upgrade over the raw custom scheme.
- */
+/** The link the browser hands back to the native app. An https App Link on the
+ *  CURRENT origin, so prod opens the app directly with no custom-scheme gesture
+ *  gate and everywhere else falls through to `pendi://tree/planted`. */
 export function treeReturnHref(itemId: string): string {
 	return `${location.origin}/link/tree/planted?item=${encodeURIComponent(itemId)}`;
 }
 
-// Which placement launched the studio ("configure → grow new"), so the return
-// trip fills THAT widget instead of guessing. localStorage (not session) so it
-// survives the mobile round trip: the studio runs in the SYSTEM browser and the
-// result comes back via a `pendi://` deep link that can cold-relaunch the app;
-// the TTL + overwrite-on-open keep it from going stale.
+// localStorage rather than session, because the studio runs in the SYSTEM browser
+// and the result comes back via a deep link that can cold-relaunch the app.
 const SOURCE_WIDGET_KEY = 'pendi_tree_studio_source_widget';
 const SOURCE_WIDGET_TTL_MS = 60 * 60 * 1000; // an hour-old record is an abandoned session
 
-// A tree grow is in flight in the system browser (the mobile handoff). Lets the
-// app place the result even if the user returns WITHOUT tapping the deep link —
-// the poll fallback finds the freshly uploaded tree. Set only on the external
-// (mobile) path, so it's inert on web/desktop.
+// Set only on the external (mobile) path, so it is inert on web/desktop.
 const PENDING_GROW_KEY = 'pendi_tree_grow_pending';
 const PENDING_GROW_TTL_MS = 60 * 60 * 1000;
 
-// A tree grown FOR this device in another browser (the mobile web handoff hands
-// the saved item id back via pendi://tree/planted). Written synchronously by the
-// deep-link handler so it survives the armed return-reload racing it.
+// Written synchronously by the deep-link handler, so it survives the armed
+// return-reload racing it.
 const PENDING_PLACEMENT_KEY = 'pendi_pending_tree_placement';
 const PENDING_PLACEMENT_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -64,44 +51,32 @@ function clearPendingGrow(): void {
 }
 
 /** Navigate to the studio. `returnUrl` defaults to the current location so the
- *  user lands back where they were; an existing `spec` prefills it for editing.
- *  Awaits a board flush first: a just-added empty Tree widget must reach the
- *  server BEFORE this same-tab navigation tears the app down, or the return
- *  trip's server reconcile drops it (its debounced save dies with the page). */
+ *  user lands back where they were; an existing `spec` prefills it for editing. */
 export async function openTreeStudio(opts?: {
 	spec?: TreeSpec;
 	returnUrl?: string;
 	sourceWidgetUid?: string;
 }): Promise<void> {
-	// Remember which widget launched this, up front so BOTH paths record it (the
-	// mobile handoff hands off before it could otherwise). The return trip — a
-	// same-tab nav on desktop, a deep link from the browser on mobile — fills THAT
-	// widget.
+	// Up front, so BOTH paths record it.
 	try {
 		if (opts?.sourceWidgetUid)
 			localStorage.setItem(
 				SOURCE_WIDGET_KEY,
 				JSON.stringify({ uid: opts.sourceWidgetUid, at: Date.now() })
 			);
-		// No source (e.g. the library page): clear any stale record from an
-		// abandoned session so it can't misdirect this trip's fill.
+		// Cleared and not left, so an abandoned session cannot misdirect this fill.
 		else localStorage.removeItem(SOURCE_WIDGET_KEY);
 	} catch {
 		/* best-effort */
 	}
 
-	// Flush the board so a just-added empty Tree widget reaches the server BEFORE we
-	// hand off — on desktop before the same-tab nav tears the app down, and on
-	// MOBILE before the browser handoff. Otherwise a cold deep-link/App-Link return
-	// (or the visibility reload) reconciles the unsynced widget away, and the
-	// recorded source-widget uid then points at a widget that no longer exists, so
-	// the tree lands on a fresh tile instead of the one it was grown from.
+	// A just-added empty Tree widget must reach the server BEFORE the handoff tears
+	// the app down: its debounced save dies with the page, the return trip's
+	// reconcile drops it, and the recorded uid then points at nothing.
 	await dashboards.flush();
 
-	// Mobile (iOS + Android) can't run the FloraSynth engine, so the native shell
-	// provides a handoff that opens the studio in the hosted web portal (logged
-	// in) instead. When present it owns the whole flow — never fall through to the
-	// inline studio.
+	// Mobile can't run the FloraSynth engine. When the shell offers a handoff it
+	// owns the whole flow — never fall through to the inline studio.
 	const external = runtime.openTreeStudioExternal();
 	if (external) {
 		setPendingGrow(); // the browser bakes + uploads; the app places on return
@@ -129,14 +104,9 @@ export function takeTreeStudioSourceWidget(): string | null {
 	}
 }
 
-/**
- * Fill-else-add placement of a saved tree onto THIS device's boards.
- * Prefers the exact widget the studio was launched from (any board — the active
- * board can re-resolve while the user is away), whether it's empty (first grow)
- * or already holds a tree (a regrow REPLACES it); then any empty Tree widget on
- * the active board, else a new tile. Idempotent: replays (a deep-link
- * redelivery, a double mount) never plant the same tree twice.
- */
+/** Fill-else-add placement, in that order: the launching widget on any board (a
+ *  regrow REPLACES what it holds), then any empty Tree widget on the active
+ *  board, else a new tile. Idempotent against a redelivery or a double mount. */
 export async function placeSavedTree(
 	itemId: string,
 	opts?: { sourceWidgetUid?: string | null }
@@ -146,11 +116,7 @@ export async function placeSavedTree(
 		(w.config as { treeItemId?: string } | undefined)?.treeItemId;
 	if (dashboards.all.some((d) => d.widgets.some((w) => w.type === 'tree' && cfgId(w) === itemId)))
 		return;
-	// Fill the EXACT widget the studio was launched from, on whichever board holds
-	// it — empty (first grow) or already populated (regrow: overwrite). The
-	// placement only points at the tree entity (growth/settings live there, shared
-	// by every placement), so repointing an occupied widget is safe and is what the
-	// user asked for; the idempotency guard above stops a redelivery re-placing it.
+	// A placement only points AT the tree entity, so repointing one is safe.
 	const src = opts?.sourceWidgetUid
 		? dashboards.all
 				.flatMap((d) => d.widgets)
@@ -162,9 +128,6 @@ export async function placeSavedTree(
 	else dashboards.add('tree', 'tile', { treeItemId: itemId });
 }
 
-/** Record a deep-linked tree for placement. Synchronous localStorage write so it
- *  survives the handoff's armed return-reload firing before the async placement
- *  runs — the reloaded Today page picks it up. */
 export function stashTreePlacement(itemId: string): void {
 	try {
 		localStorage.setItem(PENDING_PLACEMENT_KEY, JSON.stringify({ id: itemId, at: Date.now() }));
@@ -173,16 +136,13 @@ export function stashTreePlacement(itemId: string): void {
 	}
 }
 
-/** Read-and-clear the deep-link stash and place it. Returns whether a tree was
- *  placed (so the caller can toast). Safe to call on every mount. Consumes only
- *  once the session is restored and signed in — a stash always comes from the
- *  HOSTED web handoff, and placing it earlier would mutate the un-reconciled
- *  (or default) board and be dropped by the server load; left in place, the
- *  next signed-in mount picks it up (24 h TTL). */
+/** Safe to call on every mount, and consumes ONLY once signed in: placing earlier
+ *  mutates the un-reconciled board and is dropped by the server load, where left
+ *  in place the next signed-in mount picks it up (24 h TTL). */
 export async function consumeStashedTreePlacement(): Promise<boolean> {
 	if (!auth.loaded || !auth.isLoggedIn) return false;
-	// Read-and-clear inside its own try: a storage/JSON failure means "no
-	// stash", never a failed placement (placeSavedTree errors must propagate).
+	// Its own try, so a storage failure means "no stash" and never a failed
+	// placement — `placeSavedTree` errors must propagate.
 	const readStash = (): string | null => {
 		try {
 			const raw = localStorage.getItem(PENDING_PLACEMENT_KEY);
@@ -203,14 +163,9 @@ export async function consumeStashedTreePlacement(): Promise<boolean> {
 	return true;
 }
 
-/**
- * Fallback for when the user returns to the app WITHOUT the deep link firing
- * (they switch back manually): the item id never arrives, so find the freshest
- * tree in the library — the browser already uploaded it — and place it on the
- * launching widget. Only acts while a grow is pending (set on the mobile handoff),
- * so it's inert on web/desktop and on ordinary mounts. Idempotent with the
- * deep-link path: {@link placeSavedTree} no-ops if the tree is already placed.
- */
+/** Fallback for a return WITHOUT the deep link firing, so no item id arrives.
+ *  Acts only while a grow is pending, and {@link placeSavedTree} keeps it
+ *  idempotent with the deep-link path. */
 export async function consumePendingGrowFallback(): Promise<boolean> {
 	if (!auth.loaded || !auth.isLoggedIn) return false;
 	let startedAt: number;
@@ -229,8 +184,8 @@ export async function consumePendingGrowFallback(): Promise<boolean> {
 	let newest: LibraryItem | undefined;
 	try {
 		const trees = await api.listLibraryItems(['tree']);
-		// Only a tree created since the grow started, newest first — never re-place
-		// an older tree if the bake never finished. Small skew for clock drift.
+		// Only a tree created since the grow started, so a bake that never finished
+		// does not re-place an older one. The skew is for clock drift.
 		newest = trees
 			.filter((t) => t.owned && Date.parse(t.createdAt) >= startedAt - 60_000)
 			.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
@@ -244,13 +199,10 @@ export async function consumePendingGrowFallback(): Promise<boolean> {
 	return true;
 }
 
-// The "Return to Pendi" doorway when a page OTHER than Today consumed an
-// app-origin handoff (the library page can win the exactly-once take): the
-// consumer records the saved item here and routes home; Today shows the card.
+// Where a page OTHER than Today puts an app-bound handoff it won the
+// exactly-once take of, so Today can still offer the return.
 const RETURN_OFFER_KEY = 'pendi_tree_return_offer';
 
-/** Record that a web-grown, app-bound tree was just saved — Today turns this
- *  into the "Return to Pendi" card. */
 export function offerTreeReturn(itemId: string): void {
 	try {
 		sessionStorage.setItem(RETURN_OFFER_KEY, JSON.stringify({ id: itemId, at: Date.now() }));
@@ -274,22 +226,16 @@ export function takeTreeReturnOffer(): string | null {
 	}
 }
 
-/** A consumed studio handoff: the saved library item, plus where the studio
- *  session came from (`origin: 'app'` = the mobile web handoff — the widget
- *  belongs on the phone's board, not this browser's). */
+/** A consumed studio handoff. `origin: 'app'` is the mobile web handoff — the
+ *  widget belongs on the phone's board, not this browser's. */
 export interface ConsumedTree {
 	item: LibraryItem;
 	origin?: 'app';
 }
 
-/**
- * If the studio left a baked tree in IndexedDB, persist it and create the library
- * item. {@link api.saveTree} is mode-agnostic: hosted/self-hosted upload the blob
- * + thumbnail to S3, on-device stores them inline. Returns the new item (and
- * primes the resolver), or null when there's nothing pending. The handoff is
- * REMOVED atomically up front, so a double mount or two pages calling this can't
- * each save the same tree — only the first sees it. Safe to call on every mount.
- */
+/** Persist whatever the studio left in IndexedDB; null when nothing is pending.
+ *  Safe to call on every mount: the handoff is REMOVED atomically up front, so of
+ *  a double mount or two pages calling this, only the first sees it. */
 export async function consumePendingTree(): Promise<ConsumedTree | null> {
 	let handoff: TreeHandoff | null;
 	try {
@@ -309,9 +255,8 @@ export async function consumePendingTree(): Promise<ConsumedTree | null> {
 		return { item, origin: handoff.origin };
 	} catch (err) {
 		if (err instanceof ServerRequiredError) {
-			// A mode with no library storage at all (e.g. byok on the web shell, which
-			// has no local store) — put the baked tree back so it survives until the
-			// user connects somewhere that can hold it.
+			// No library storage in this mode: put the baked tree back so it survives
+			// until the user connects somewhere that can hold it.
 			await writeHandoff(handoff).catch(() => undefined);
 			console.info('Tree save deferred: this mode has no library storage.');
 			return null;
