@@ -17,7 +17,6 @@ export interface FeedPreset {
 }
 
 export const FEED_PRESETS: FeedPreset[] = [
-  // ── Anime & manga ──────────────────────────────────────────────────────────
   {
     id: "feed-ann",
     title: "Anime News Network",
@@ -33,7 +32,6 @@ export const FEED_PRESETS: FeedPreset[] = [
     siteUrl: "https://myanimelist.net",
     tags: ["anime", "manga"],
   },
-  // ── Gaming ─────────────────────────────────────────────────────────────────
   {
     id: "feed-polygon",
     title: "Polygon",
@@ -55,7 +53,6 @@ export const FEED_PRESETS: FeedPreset[] = [
     siteUrl: "https://www.rockpapershotgun.com",
     tags: ["gaming", "pc"],
   },
-  // ── Tech ───────────────────────────────────────────────────────────────────
   {
     id: "feed-verge",
     title: "The Verge",
@@ -77,7 +74,6 @@ export const FEED_PRESETS: FeedPreset[] = [
     siteUrl: "https://news.ycombinator.com",
     tags: ["tech", "programming", "focus"],
   },
-  // ── Science & ideas ────────────────────────────────────────────────────────
   {
     id: "feed-quanta",
     title: "Quanta Magazine",
@@ -93,7 +89,6 @@ export const FEED_PRESETS: FeedPreset[] = [
     siteUrl: "https://www.nasa.gov",
     tags: ["science", "space"],
   },
-  // ── Art & making ───────────────────────────────────────────────────────────
   {
     id: "feed-colossal",
     title: "Colossal",
@@ -102,7 +97,6 @@ export const FEED_PRESETS: FeedPreset[] = [
     tags: ["art", "create"],
     blurb: "Daily art and visual culture — fuel for your own work.",
   },
-  // ── Fitness & wellbeing ────────────────────────────────────────────────────
   {
     id: "feed-nerd-fitness",
     title: "Nerd Fitness",
@@ -110,7 +104,6 @@ export const FEED_PRESETS: FeedPreset[] = [
     siteUrl: "https://www.nerdfitness.com",
     tags: ["fitness", "exercise"],
   },
-  // ── News (general) ─────────────────────────────────────────────────────────
   {
     id: "feed-bbc-world",
     title: "BBC News (World)",
@@ -125,7 +118,6 @@ export const FEED_PRESETS: FeedPreset[] = [
     siteUrl: "https://www.aljazeera.com",
     tags: ["news"],
   },
-  // ── India ──────────────────────────────────────────────────────────────────
   {
     id: "feed-the-hindu",
     title: "The Hindu — National",

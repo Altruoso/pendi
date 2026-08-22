@@ -35,7 +35,6 @@ const PROFILE: OnboardingProfile = {
 
 function fakeCtx() {
   const profile = { ...PROFILE };
-  // ── write ports (must NOT fire on a preview pass) ──
   const save = vi.fn(async (_u: string, p: OnboardingProfile) => p);
   const appendVersion = vi.fn(async () => undefined);
   const applyOverride = vi.fn(async () => undefined);
@@ -71,7 +70,6 @@ function fakeCtx() {
   }));
   const examsConfirm = vi.fn(async () => ({ id: "e1", label: "CAT" }));
 
-  // ── read ports (used to resolve the preview target) ──
   const pursuitsList = vi.fn(async () => [
     {
       id: "p1",

@@ -33,8 +33,6 @@ import { LOCAL_USER } from './local-core';
  * render time, so on-device never ships the heavy `sanitize-html`.
  */
 export function makeLocalReader(repos: PendiRepositories, fetchImpl: typeof globalThis.fetch) {
-	// ── XML → NormalizedRawItem helpers (RSS 2.0 / RDF + Atom) ─────────────────
-
 	/** Direct-child elements whose qualified OR local name matches. */
 	const childrenNamed = (parent: Element, name: string): Element[] =>
 		Array.from(parent.children).filter((c) => c.tagName === name || c.localName === name);
@@ -185,8 +183,6 @@ export function makeLocalReader(repos: PendiRepositories, fetchImpl: typeof glob
 		};
 	};
 
-	// ── Shared orchestration over @pendi/data repos ────────────────────────────
-
 	const ports: ReaderPorts = {
 		feeds: {
 			upsertByUrl: (feed) => repos.feeds.upsertByUrl(feed),
@@ -290,8 +286,6 @@ export function makeLocalReader(repos: PendiRepositories, fetchImpl: typeof glob
 		markFeedItemsRead: (guids: string[] | 'all'): Promise<void> =>
 			reader.markRead(LOCAL_USER, guids),
 
-		// ── Folder / subscription CRUD — wired straight to the repos (the same
-		//    operations the hosted controller performs directly, no service) ──────
 		unsubscribeFeed: (feedId: string): Promise<void> => repos.feedSubs.remove(LOCAL_USER, feedId),
 		updateSubscription: (
 			feedId: string,

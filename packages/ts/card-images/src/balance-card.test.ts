@@ -48,8 +48,6 @@ function boxPaths(
 const bars = (svg: string) => boxPaths(svg).filter((p) => p.height === 10);
 
 describe("the balance card", () => {
-  // ── The tense is words, never geometry ──────────────────────────────────
-
   // docs/GOALS.md fixes three tenses and the reflection seam enforces them
   // against the model as Rule One. Nothing in the codebase draws a partial day,
   // and this card must not invent one — a cycle in progress is its full shape,
@@ -81,8 +79,6 @@ describe("the balance card", () => {
     );
   });
 
-  // ── Past a ceiling is not a state ───────────────────────────────────────
-
   // "past the ceiling — an honest day, not a failing one". The bar must be the
   // same colour whether the cycle sits under its ceiling or over it, so this
   // renders the same row twice and compares the drawn ink.
@@ -109,8 +105,6 @@ describe("the balance card", () => {
       );
     }
   });
-
-  // ── The rows are the engine's ───────────────────────────────────────────
 
   // The order is the engine's editorial one and is never sorted by value — a
   // chart that reordered itself by how well each need did would rank a person's
@@ -174,8 +168,6 @@ describe("the balance card", () => {
     expect(alt).not.toContain("Sleep slept 7½h of 8h (a ceiling)");
   });
 
-  // ── Geometry ────────────────────────────────────────────────────────────
-
   // One shared scale across every row, so the bars are comparable to each other
   // rather than each being a proportion of its own target.
   it("draws every row against one shared scale", async () => {
@@ -215,8 +207,6 @@ describe("the balance card", () => {
     expect(card.svg.match(/stroke-dasharray/g) ?? []).toHaveLength(0);
   });
 
-  // ── Legibility of the kind family ───────────────────────────────────────
-
   // The card must draw the CORRECTED hue, not the raw token, or Dawn's lightest
   // kinds ship below 3:1. `kind-break` on Dawn is the worst pairing at 2.49:1.
   it("draws the corrected kind hue, not the raw token", async () => {
@@ -243,8 +233,6 @@ describe("the balance card", () => {
     expect(fills).toContain(corrected);
     expect(fills).not.toContain(raw);
   });
-
-  // ── Honest emptiness ────────────────────────────────────────────────────
 
   // The shipped words, and never a bare count of what is not there.
   it("meets an empty cycle warmly", async () => {

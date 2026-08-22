@@ -15,18 +15,13 @@ import type {
   RefundOpts,
 } from "../billing-provider";
 
-/** The Dodo webhook `data` fields we read — a structural subset across the
- *  payload families the handlers receive. `payload_type` is Dodo's own
- *  discriminant for WHICH object this is: only a `"Subscription"` object is a
- *  full subscription snapshot (carries the billing dates); a `"Payment"` /
- *  `"Refund"` / `"Dispute"` / `"DunningAttempt"` object is NOT (it has a flat
- *  `payment_id`/`refund_id`/`dispute_id`/`customer_id`, its own unrelated
- *  `status`, and no subscription dates). We branch on it so a non-subscription
- *  payload is never mistaken for a subscription snapshot. */
+/** A structural subset across the payload families the handlers receive. Only a
+ *  `"Subscription"` object is a full snapshot carrying the billing dates; every
+ *  other family has a flat id, its own unrelated `status`, and no dates — hence
+ *  the branch on `payload_type`. */
 interface DodoSubscription {
-  /** Dodo's object discriminant. Present on every real webhook payload; a
-   *  reconcile-via-GET retrieves a Subscription, so its absence is treated as a
-   *  subscription snapshot (back-compat with older payloads / test fixtures). */
+  /** Present on every real webhook payload. ABSENT is treated as a subscription
+   *  snapshot, which is what a reconcile-via-GET retrieves. */
   payload_type?:
     | "Subscription"
     | "Payment"
@@ -41,39 +36,34 @@ interface DodoSubscription {
   previous_billing_date?: string | null;
   trial_period_days?: number | null;
   customer?: { customer_id?: string };
-  /** DunningAttempt payloads: the customer id arrives FLAT, not nested. */
+  /** On a DunningAttempt the customer id arrives FLAT, not nested. */
   customer_id?: string;
   payment_id?: string | null;
   refund_id?: string | null;
   dispute_id?: string | null;
   metadata?: Record<string, string> | null;
-  /** Charge amount in MINOR units (Dodo already reports minor units, unlike RC).
-   *  Timeline/observability only — never read for entitlement. */
+  /** MINOR units. Timeline and observability only — NEVER read for entitlement. */
   total_amount?: number | null;
   recurring_pre_tax_amount?: number | null;
   currency?: string | null;
 }
 
-/** A Dodo webhook envelope (Better Auth plugin hands the parsed payload to us). */
 interface DodoWebhookPayload {
   type?: string;
   timestamp?: string;
   data?: DodoSubscription;
 }
 
-/** Grace/dunning window bound. Dodo exposes no explicit dunning deadline, so we
- *  bound grace to a fixed window from each dunning webhook; a definitive
- *  expired/failed webhook (or this window elapsing, via the expiry cron) closes
- *  it. Prevents an unbounded `grace` source that would grant access forever. */
+/** The provider exposes no explicit dunning deadline, so grace is bounded to a
+ *  fixed window from each dunning webhook — without one, a `grace` source
+ *  grants access forever. */
 const DODO_GRACE_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
- * The Dodo (web/desktop) provider — the first real `BillingProvider`. Structured
- * so a future `StripeBillingProvider` is a drop-in: no billing logic lives
- * outside this adapter. Checkout + portal are served by the `@dodopayments/
- * better-auth` plugin (client-side); this class owns reconcile-via-GET, the
- * webhook → `NormalizedSubEvent` mapping, cancel, and the portal link used by
- * `sendManagementLink`.
+ * The web/desktop provider. No billing LOGIC lives outside an adapter, so a
+ * second web provider is a drop-in. Checkout and the portal are served by the
+ * vendor's own client-side plugin; this owns reconcile-via-GET, the webhook →
+ * `NormalizedSubEvent` mapping, cancel, and the portal link.
  */
 export class DodoBillingProvider implements BillingProvider {
   readonly kind = "dodo" as const;
@@ -101,15 +91,14 @@ export class DodoBillingProvider implements BillingProvider {
             this.config.get<string>("DODO_ENV") === "live"
               ? "live_mode"
               : "test_mode",
-          // Bound each request so a degraded Dodo can't stall a webhook handler
-          // past the per-user apply lock's TTL (which would re-open the race the
-          // lock closes). Calls normally return in well under a second.
+          // A degraded provider must not stall a webhook handler past the
+          // per-user apply lock's TTL, which would re-open the race it closes.
           timeout: 20_000,
         })
       : null;
   }
 
-  /** The SDK client (reused by the Better Auth plugin), or null when unconfigured. */
+  /** Null when unconfigured. */
   get client(): DodoPayments | null {
     return this._client;
   }
@@ -117,8 +106,8 @@ export class DodoBillingProvider implements BillingProvider {
     return this._client !== null;
   }
 
-  /** Reconcile-via-GET: retrieve the authoritative subscription. Throws on a
-   *  transient API failure so `applyEvent` releases its claim and Dodo retries. */
+  /** THROWS on a transient failure, so `applyEvent` releases its claim and the
+   *  provider retries. */
   async getRemoteState(userId: string): Promise<NormalizedSubEvent | null> {
     if (!this._client) return null;
     const rec = await this.subs.get(userId);
@@ -127,13 +116,10 @@ export class DodoBillingProvider implements BillingProvider {
     const s = (await this._client.subscriptions.retrieve(
       subId,
     )) as DodoSubscription;
-    // A reconcile pulls the authoritative Subscription snapshot (full state, no
-    // webhook type). Timeline classification defers to the capture heuristic —
-    // or, for a webhook that reconciled through here, to the class the original
-    // event carried (applyEvent preserves it across the reconcile). The eventId
-    // mirrors RC's per-user/per-period reconcile id (`rc-reconcile-<user>-<exp>`)
-    // — never a global constant, so it can never collide across users if a
-    // reconcile is ever routed through the (globally-keyed) event-claim gate.
+    // Full state, but no webhook type, so timeline classification defers to the
+    // heuristic or to the class the original event carried. The eventId is
+    // per-user and per-period, never a global constant, so it cannot collide
+    // across users if a reconcile is ever routed through the event-claim gate.
     const period = s.next_billing_date
       ? new Date(s.next_billing_date).toISOString()
       : "na";
@@ -147,16 +133,12 @@ export class DodoBillingProvider implements BillingProvider {
   }
 
   /**
-   * Map a Dodo webhook payload to a normalized event. The webhook TYPE is the
-   * authoritative signal (mirroring RevenueCat's event-type-driven mapping):
-   * `DODO_EVENT[type]` supplies the timeline class, the sticky-reversal flag,
-   * and — for the NON-subscription payloads (`payment.*` / `refund.*` /
-   * `dispute.*` / `dunning.*`), whose own `status` field is unrelated to a
-   * subscription — the entitlement status itself. A `"Subscription"` payload is
-   * a full snapshot: its status is read from the object and it rewrites the
-   * whole source; every other payload is a PARTIAL status assertion that never
-   * fabricates the subscription dates it doesn't carry. Resolves our userId from
-   * the Dodo customer id (or metadata).
+   * **The webhook TYPE is the authoritative signal.** `DODO_EVENT[type]` gives
+   * the timeline class, the sticky-reversal flag, and — for the NON-subscription
+   * payloads, whose own `status` is unrelated to a subscription — the
+   * entitlement status itself. A `"Subscription"` payload is a full snapshot and
+   * rewrites the whole source; every other is a PARTIAL status assertion that
+   * never fabricates dates it does not carry.
    */
   async buildEvent(
     payload: DodoWebhookPayload,
@@ -164,17 +146,14 @@ export class DodoBillingProvider implements BillingProvider {
     const sub = payload.data;
     const type = payload.type;
     if (!sub || !type) return null;
-    // Only mapped types carry an entitlement transition; everything else
-    // (subscription.trial_ending / .upcoming_renewal, payment.processing,
-    // license_key / credit / abandoned_checkout events) is informational —
-    // ignore it, exactly as RC drops its unmapped types.
+    // Only mapped types carry an entitlement transition; everything else is
+    // informational and ignored.
     const spec = DODO_EVENT[type];
     if (!spec) return null;
-    // `timestamp` arrives as a Date from the better-auth transform; stringify it
-    // consistently so the same event never mints two different eventIds. The id
-    // anchor falls back across the payload families (subscription → payment →
-    // refund → dispute), so a payment/refund/dispute event — which carries no
-    // subscription_id — still gets a stable, non-colliding id.
+    // `timestamp` arrives as a Date from the plugin's transform; stringify it
+    // consistently or one event mints two different eventIds. The id anchor
+    // falls back across the payload families, so an event carrying no
+    // subscription id still gets a stable, non-colliding one.
     const ts = payload.timestamp
       ? new Date(payload.timestamp).toISOString()
       : "";
@@ -187,11 +166,10 @@ export class DodoBillingProvider implements BillingProvider {
     const eventId = `dodo:${type}:${anchor}:${ts}`;
     const userId = await this.resolveUserId(sub);
     if (!userId) {
-      // A REVOCATION we cannot attribute is money moving with no entitlement
-      // change — the one failure that must NOT be quietly dropped. Throw so the
-      // webhook returns non-2xx and Dodo keeps retrying (a later retry may
-      // resolve once the customer mapping lands); the caller also persists a
-      // billing_alert row so an admin sees it while the retries run.
+      // A REVOCATION nobody can attribute is money moving with no entitlement
+      // change — the one failure that must NOT be quietly dropped. Throwing
+      // returns non-2xx so the provider keeps retrying, and the caller persists
+      // a `billing_alert` row for an admin to see meanwhile.
       if (spec.status === "refunded" || spec.status === "disputed") {
         throw new DodoOrphanedRevocationError(
           type,
@@ -202,10 +180,9 @@ export class DodoBillingProvider implements BillingProvider {
       this.log.warn(`Dodo webhook ${type}: no user for customer.`);
       return null;
     }
-    // First-charge decline guard: a payment.failed for a user with NO stored
-    // Dodo source is checkout noise — `subscription.failed` owns that outcome.
-    // Applying it would write a phantom grace source for a user who never had
-    // a subscription. Once a source exists, payment.failed maps to dunning.
+    // A failed FIRST charge is checkout noise — `subscription.failed` owns that
+    // outcome — and applying it writes a phantom grace source for somebody who
+    // never had a subscription. Once a source exists it maps to dunning.
     if (type === "payment.failed" && !(await this.hasStoredSource(userId))) {
       this.log.debug(
         `Dodo payment.failed for ${userId} with no stored source — first-charge decline, ignored.`,
@@ -215,26 +192,21 @@ export class DodoBillingProvider implements BillingProvider {
     return this.normalizeEvent(sub, userId, eventId, type, spec);
   }
 
-  /** Whether the payload is a full subscription snapshot (carries the billing
-   *  dates) vs a Payment/Refund/Dispute/DunningAttempt object. `payload_type` is
-   *  Dodo's own discriminant and authoritative; when it's absent (older payloads
-   *  / a reconcile-retrieved subscription / a test fixture) we treat a
-   *  subscription_id + a billing date as a snapshot. */
+  /** `payload_type` is authoritative. When it is absent, a subscription id plus
+   *  a billing date counts as a snapshot. */
   private isSubscriptionSnapshot(s: DodoSubscription): boolean {
     if (s.payload_type) return s.payload_type === "Subscription";
     return !!s.subscription_id && s.next_billing_date != null;
   }
 
-  /** The subscription's normalized STATUS, read from the authoritative
-   *  Subscription object — trial-vs-paid and cancel-scheduled come from the
-   *  payload, never a per-handler guess. Unknown/terminal statuses fail safe to
-   *  `expired` (revoke), never `active`. */
+  /** Read from the authoritative Subscription object: trial-vs-paid and
+   *  cancel-scheduled come from the PAYLOAD, never a per-handler guess. An
+   *  unknown or terminal status fails safe to `expired`, never `active`. */
   private subscriptionStatus(s: DodoSubscription): SubStatus {
     const trialDays = s.trial_period_days ?? 0;
-    // Trial = has a trial period and hasn't been charged yet. Honoring the
-    // payload (not a handler hint) keeps an immediate PAID activation from being
-    // mislabeled a trial (which would burn the one free trial + deny a charged
-    // user).
+    // Trial = has trial days AND has never been charged. Honouring the payload
+    // rather than a handler hint is what stops an immediate PAID activation
+    // being mislabelled a trial, which burns the one free window.
     const trialActive = trialDays > 0 && !s.previous_billing_date;
     if (s.status === "active" || s.status === "pending") {
       return s.cancel_at_next_billing_date
@@ -244,17 +216,13 @@ export class DodoBillingProvider implements BillingProvider {
           : "active";
     }
     if (s.status === "on_hold") return "grace";
-    // cancelled / expired / failed (and any unknown) all end access.
     return "expired";
   }
 
   /**
-   * Build the normalized event. A subscription snapshot writes the full source
-   * (period-end, cancel, trial); a non-snapshot payload is a `partial`
-   * status-only assertion — the writer merges just the status (+ the bounded
-   * grace window) and never wipes the dates the payload doesn't carry, so an
-   * incomplete `payment.succeeded`/`dunning.recovered` delivery can no longer
-   * delete a known `expiresAt` or un-schedule a cancel.
+   * A snapshot writes the full source; a non-snapshot payload is a `partial`
+   * status-only assertion, so the writer merges just the status and the bounded
+   * grace window and never wipes dates the payload does not carry.
    */
   private normalizeEvent(
     s: DodoSubscription,
@@ -268,9 +236,8 @@ export class DodoBillingProvider implements BillingProvider {
       ? this.subscriptionStatus(s)
       : (spec.status ?? "active");
 
-    // The billing dates live ONLY on a Subscription snapshot (a Date leaks in
-    // from the better-auth transform → normalize to ISO). Partial payloads leave
-    // them undefined and the writer never persists them.
+    // ONLY on a snapshot, and normalized to ISO because the plugin's transform
+    // leaks a `Date` in. Partial payloads leave them undefined.
     const nextBilling =
       isSnapshot && s.next_billing_date
         ? new Date(s.next_billing_date).toISOString()
@@ -278,32 +245,25 @@ export class DodoBillingProvider implements BillingProvider {
     const trialDays = s.trial_period_days ?? 0;
     const trialActive = isSnapshot && trialDays > 0 && !s.previous_billing_date;
 
-    // Grace carries a bounded end so `isSourceActive` (graceUntil ?? expiresAt)
-    // can't treat a dunning source with no period-end as active forever, and
-    // `findExpiredGrace` (keyed on graceUntil) can close it.
+    // A bounded end, or `isSourceActive` reads a dunning source with no
+    // period-end as active forever and `findExpiredGrace` can never close it.
     const graceUntil =
       status === "grace"
         ? new Date(Date.now() + DODO_GRACE_WINDOW_MS).toISOString()
         : undefined;
 
-    // Timeline classification is TYPE-driven, like RC (subscription.active →
-    // purchase, subscription.renewed → renewal, …). The re-affirmation
-    // deliveries that ride along with one charge (`payment.succeeded`, generic
-    // `subscription.updated`) assert no distinct transition — suppress their
-    // timeline row so a single cycle can't split into purchase + renewal; the
-    // lifecycle event owns the row.
+    // TYPE-driven. The re-affirmation deliveries riding along with one charge
+    // assert no distinct transition, so their row is suppressed and a single
+    // cycle cannot split into purchase + renewal.
     const chargeBearing = status === "active" || status === "trialing";
     const suppress =
       chargeBearing &&
       (type === "payment.succeeded" || type === "subscription.updated");
 
-    // Amount rides a charge-bearing WEBHOOK event; Dodo already reports MINOR
-    // units (unlike RC's major units). A reconcile-via-GET is a state sync, not a
-    // charge — its snapshot's `recurring_pre_tax_amount` is the recurring PLAN
-    // price, not a charge that just posted — so omit it there, matching RC's
-    // getRemoteState (which carries no amount); the real charge already rode the
-    // webhook, and applyEvent preserves it across the reconcile. Observability
-    // only — never read for entitlement.
+    // Only on a charge-bearing WEBHOOK, in MINOR units. A reconcile-via-GET is
+    // a state sync rather than a charge — its `recurring_pre_tax_amount` is the
+    // PLAN price, not a charge that posted — so it carries none, and the real
+    // charge already rode the webhook.
     const rawAmount = s.total_amount ?? s.recurring_pre_tax_amount;
     const amount =
       chargeBearing && type !== "reconcile" && typeof rawAmount === "number"
@@ -317,10 +277,9 @@ export class DodoBillingProvider implements BillingProvider {
       currentPeriodEnd: nextBilling,
       expiresAt: nextBilling,
       graceUntil,
-      // `trialActive` (has trial days AND never charged), not the derived status:
-      // cancelling auto-renew mid-trial yields `canceled`, and the
-      // one-trial-window verdict in writeFromEvent must still see the uncharged
-      // trial or a cancel-during-trial bypasses noFreeTrial.
+      // `trialActive`, not the derived status: cancelling auto-renew mid-trial
+      // yields `canceled`, and the one-window verdict must still see the
+      // uncharged trial or a cancel-during-trial bypasses `noFreeTrial`.
       trialEndsAt: trialActive ? nextBilling : undefined,
       cancelAtPeriodEnd: isSnapshot
         ? !!s.cancel_at_next_billing_date
@@ -328,8 +287,8 @@ export class DodoBillingProvider implements BillingProvider {
       customerId: s.customer?.customer_id ?? s.customer_id,
       subId: s.subscription_id ?? undefined,
       eventId,
-      // Dodo test/live is a server-config split, not a per-event flag; the key
-      // itself is scoped to one mode, so treat every event as production.
+      // Test-vs-live is a server-config split here rather than a per-event
+      // flag — the key is scoped to one mode — so every event is production.
       environment: "production",
       amount,
       currency: amount != null ? (s.currency ?? undefined) : undefined,
@@ -338,20 +297,18 @@ export class DodoBillingProvider implements BillingProvider {
       // dispute won / dispute withdrawn are the ONLY signals that lift a sticky
       // disputed source and clear the abuse flag (a routine renewal never does).
       reversal: spec.reversal || undefined,
-      // A non-snapshot payload is a status-only assertion — the writer must not
-      // rebuild (and so wipe) the subscription dates it doesn't carry.
+      // A status-only assertion: the writer must not rebuild, and so wipe, the
+      // dates it does not carry.
       partial: isSnapshot ? undefined : true,
     };
   }
 
-  /** Whether this user already has a stored Dodo source (any status). */
   async hasStoredSource(userId: string): Promise<boolean> {
     const rec = await this.subs.get(userId);
     return !!rec?.sources?.dodo;
   }
 
-  /** Resolve OUR userId from any webhook payload (dedicated handlers that never
-   *  build a normalized event, e.g. refund.failed, still need the user). */
+  /** Handlers that never build a normalized event still need the user. */
   async resolveWebhookUser(
     payload: DodoWebhookPayload,
   ): Promise<string | null> {
@@ -361,9 +318,8 @@ export class DodoBillingProvider implements BillingProvider {
   private async resolveUserId(sub: DodoSubscription): Promise<string | null> {
     const fromMeta = sub.metadata?.userId ?? sub.metadata?.referenceId;
     if (fromMeta) return fromMeta;
-    // Subscription/Payment/Refund/Dispute payloads nest the customer;
-    // DunningAttempt payloads carry a flat customer_id — read both, or the
-    // dunning handlers can never resolve a user.
+    // Most families nest the customer; DunningAttempt carries a flat id. Read
+    // BOTH, or the dunning handlers can never resolve a user.
     const cid = sub.customer?.customer_id ?? sub.customer_id;
     return cid ? this.users.byDodoCustomerId(cid) : null;
   }
@@ -376,21 +332,18 @@ export class DodoBillingProvider implements BillingProvider {
     reversal = false,
     eventType?: string,
   ): NormalizedSubEvent {
-    // `@dodopayments/better-auth` zod-transforms these into Date objects before
-    // the handler runs, but our fields (and the stored source) are ISO strings —
-    // normalize once so a Date can't leak into persistence or the eventId.
+    // The plugin zod-transforms these into `Date`s before the handler runs, and
+    // the stored source is ISO strings — normalize once, or a Date leaks into
+    // persistence and into the eventId.
     const nextBilling = s.next_billing_date
       ? new Date(s.next_billing_date).toISOString()
       : undefined;
     const trialDays = s.trial_period_days ?? 0;
-    // Trial = has a trial period and hasn't been charged yet. The payload alone
-    // decides this — the onSubscriptionActive handler hardcodes a 'trialing' hint,
-    // so honoring the hint here would mislabel an immediate PAID activation as a
-    // trial (burning the customer's one free trial + denying a just-charged user).
+    // The PAYLOAD alone decides this: the active handler hardcodes a `trialing`
+    // hint, so honouring it mislabels an immediate PAID activation as a trial.
     const trialActive = trialDays > 0 && !s.previous_billing_date;
     let status: SubStatus;
     if (statusHint && statusHint !== "active" && statusHint !== "trialing") {
-      // Definitive hints (cancelled/expired/grace/refunded/disputed) win.
       status = statusHint;
     } else if (s.status === "active" || s.status === "pending") {
       status = s.cancel_at_next_billing_date
@@ -407,25 +360,17 @@ export class DodoBillingProvider implements BillingProvider {
     } else {
       status = statusHint ?? "active";
     }
-    // Grace must carry a bounded end so `isSourceActive` (graceUntil ?? expiresAt)
-    // can't treat a dunning source with no next_billing_date as active forever,
-    // and so `findExpiredGrace` (keyed on graceUntil) can close it.
+    // Bounded, for the reason `normalizeEvent` gives.
     const graceUntil =
       status === "grace"
         ? new Date(Date.now() + DODO_GRACE_WINDOW_MS).toISOString()
         : undefined;
-    // Timeline classification (money-agnostic concept). The non-active statuses
-    // read straight off `status`. For active/trialing, purchase-vs-renewal keys
-    // off the WEBHOOK TYPE — like RC's INITIAL_PURCHASE vs RENEWAL — NOT
-    // `previous_billing_date`: Dodo populates that even on a NEW subscription's
-    // first charge, so the old heuristic mislabeled every activation (incl. a
-    // rebuy after expiry) as a renewal. `subscription.active` = a subscription
-    // becoming active (new sub / rebuy) = purchase; `subscription.renewed` = a
-    // recurring renewal. The redundant re-affirmation deliveries that ride along
-    // with one charge (`payment.succeeded`, generic `subscription.updated`) don't
-    // assert either — suppress their timeline row so a single cycle can't split
-    // into purchase + renewal; the lifecycle event owns the row. Reconcile-via-
-    // GET (no webhook type) defers to the engine's prior-status classifier.
+    // The non-active statuses read straight off `status`. For active/trialing,
+    // purchase-vs-renewal keys off the WEBHOOK TYPE and **never**
+    // `previous_billing_date`, which the provider populates even on a new
+    // subscription's first charge — so that heuristic calls every activation, a
+    // rebuy included, a renewal. Re-affirmation deliveries assert neither and
+    // have their row suppressed, so one cycle cannot split in two.
     const chargeBearing = status === "active" || status === "trialing";
     const isRedundantActive =
       chargeBearing &&
@@ -441,12 +386,12 @@ export class DodoBillingProvider implements BillingProvider {
       if (reversal) timelineType = "uncancel";
       else if (eventType === "subscription.renewed") timelineType = "renewal";
       else if (eventType === "subscription.active") timelineType = "purchase";
-      // payment.succeeded / subscription.updated → suppressed below; anything
-      // else (reconcile) stays undefined so the engine classifies by prior state.
+      // Anything else — a reconcile — stays undefined, so the engine classifies
+      // by prior state.
     }
     const rawAmount = s.total_amount ?? s.recurring_pre_tax_amount;
-    // Amount rides any charge-bearing event, not the derived timelineType (which
-    // may now be undefined/deferred for a rebuy the engine will call a purchase).
+    // Keyed on charge-bearing, NOT on the derived `timelineType`, which is
+    // deferred for a rebuy the engine will call a purchase.
     const amount =
       chargeBearing && typeof rawAmount === "number" ? rawAmount : undefined;
     return {
@@ -456,29 +401,24 @@ export class DodoBillingProvider implements BillingProvider {
       currentPeriodEnd: nextBilling,
       expiresAt: nextBilling,
       graceUntil,
-      // `trialActive` (has trial days AND never charged), not the derived
-      // status: cancelling auto-renew mid-trial yields status `canceled`, and
-      // the one-trial-window verdict in writeFromEvent must still see the
-      // uncharged trial or a cancel-during-trial bypasses noFreeTrial.
+      // `trialActive`, for the reason `normalizeEvent` gives.
       trialEndsAt: trialActive ? nextBilling : undefined,
       cancelAtPeriodEnd: !!s.cancel_at_next_billing_date,
       customerId: s.customer?.customer_id ?? s.customer_id,
       subId: s.subscription_id ?? undefined,
       eventId,
-      // Dodo test/live is a server-config split, not a per-event flag; the key
-      // itself is scoped to one mode, so treat every event as production.
+      // A server-config split, for the reason `normalizeEvent` gives.
       environment: "production",
       amount,
       currency: amount != null ? (s.currency ?? undefined) : undefined,
       timelineType,
       timelineSuppress: isRedundantActive || undefined,
-      // Only the dispute-won handler passes reversal=true; it alone may lift a
-      // sticky disputed source (a bare reconcile never sets this).
+      // Only the dispute-won handler passes this; a bare reconcile never does.
       reversal: reversal || undefined,
     };
   }
 
-  /** Cancel a sub we control. Trial → immediate; Paid → at period end. */
+  /** Trial cancels immediately; paid cancels at period end. */
   async cancel(ref: BillingRef, mode: CancelMode): Promise<void> {
     if (!this._client || !ref.subId) return;
     try {
@@ -492,14 +432,11 @@ export class DodoBillingProvider implements BillingProvider {
         });
       }
     } catch (e) {
-      // Idempotency WITHOUT guessing from the error string: a webhook retry (the
-      // duplicate backstop re-runs applyEvent if a prior attempt cancelled but
-      // failed to commit) can re-issue this cancel after the sub is already gone.
-      // VERIFY the real state instead of pattern-matching the error (a 422 on a
-      // state-transition rejection, or the cancel endpoint's own "cancel"-worded
-      // error body, must NOT be mistaken for success — that would silently skip a
-      // needed cancel and double-bill). Swallow ONLY if the sub is genuinely
-      // absent or already terminal; otherwise rethrow so the provider retries.
+      // Idempotency WITHOUT guessing from the error string. A retry can re-issue
+      // this after the sub is gone, so VERIFY the real state: a 422 on a
+      // state-transition rejection, or a "cancel"-worded error body, must not be
+      // read as success — that skips a needed cancel and double-bills. Swallow
+      // only a genuinely absent or terminal sub; otherwise rethrow to retry.
       let alreadyDone = false;
       try {
         const s = (await this._client.subscriptions.retrieve(
@@ -510,8 +447,8 @@ export class DodoBillingProvider implements BillingProvider {
           s.status === "expired" ||
           s.status === "failed";
       } catch (re) {
-        // Only a definitive 404 (the sub is gone) counts as already-cancelled;
-        // any other retrieve error is inconclusive → fall through to rethrow.
+        // Only a definitive 404 counts as already-cancelled; anything else is
+        // inconclusive, so fall through and rethrow.
         if ((re as { status?: number })?.status === 404) alreadyDone = true;
       }
       if (alreadyDone) {
@@ -525,20 +462,18 @@ export class DodoBillingProvider implements BillingProvider {
   }
 
   /**
-   * Refund the latest SUCCEEDED charge of this subscription — full, or partial
-   * (`opts.amount`, in minor units, applied to the first refundable line item).
-   * `refunds.create` has no top-level amount, so a partial refund resolves the
-   * line item's `items_id` via `retrieveLineItems` and refunds against it,
-   * capped to its `refundable_amount`. The `refund.succeeded` webhook does the
-   * authoritative revoke + abuse flag; this only ISSUES the refund. Idempotent:
-   * a fully-refunded latest charge is a no-op, and an already-refunded race is
-   * verified-and-swallowed so a retry never double-refunds.
+   * The latest SUCCEEDED charge, in full or by `opts.amount` in MINOR units.
+   * `refunds.create` takes no top-level amount, so a partial refund resolves the
+   * first refundable line item and caps to its `refundable_amount`.
+   *
+   * This only ISSUES the refund — the webhook does the authoritative revoke.
+   * Idempotent: a fully-refunded charge is a no-op, and an already-refunded race
+   * is verified and swallowed, so a retry never double-refunds.
    */
   async refund(ref: BillingRef, opts?: RefundOpts): Promise<void> {
     if (!this._client) throw new Error("Dodo is not configured.");
     if (!ref.subId) throw new Error("No Dodo subscription id to refund.");
     const client = this._client;
-    // Newest-first page of this subscription's charges; pick the latest succeeded.
     const page = await client.payments.list({ subscription_id: ref.subId });
     const target = (page.items ?? [])
       .filter((c) => c.status === "succeeded")
@@ -582,9 +517,8 @@ export class DodoBillingProvider implements BillingProvider {
         });
       }
     } catch (e) {
-      // A retry after a partially-committed refund could hit an already-refunded
-      // charge. VERIFY the real state (never guess from the error string) and
-      // swallow ONLY if the charge is now fully refunded; else rethrow to retry.
+      // VERIFY, never guess from the error string: swallow ONLY if the charge is
+      // now fully refunded, else rethrow to retry.
       try {
         const re = (await client.payments.retrieve(target.payment_id)) as {
           refund_status?: string | null;
@@ -602,14 +536,12 @@ export class DodoBillingProvider implements BillingProvider {
     }
   }
 
-  /** Dodo exposes no customer-delete; an immediate cancel already stops billing,
-   *  so this is a no-op kept for interface symmetry (money-safety = the cancel). */
+  /** The provider exposes no customer-delete, and an immediate cancel already
+   *  stops billing — so this is a no-op kept for interface symmetry. */
   async deleteCustomer(_ref: BillingRef): Promise<void> {
     return;
   }
 
-  /** A customer-portal session URL — used by `sendManagementLink` (the iOS
-   *  Dodo-sub escape hatch) and web card management. */
   async openPortal(userId: string): Promise<PortalRef> {
     if (!this._client) throw new Error("Dodo is not configured.");
     const rec = await this.subs.get(userId);
@@ -622,10 +554,9 @@ export class DodoBillingProvider implements BillingProvider {
   }
 }
 
-/** A Dodo refund/dispute whose user could not be resolved: money moved with NO
- *  entitlement revoked. Thrown from `buildEvent` so the webhook returns non-2xx
- *  (Dodo retries; a later retry may resolve); the webhook plugin also persists
- *  a `billing_alert` row so an admin sees it while the retries run. */
+/** Money moved with NO entitlement revoked. Thrown so the webhook returns
+ *  non-2xx and the provider retries; a `billing_alert` row is persisted too, so
+ *  an admin sees it meanwhile. */
 export class DodoOrphanedRevocationError extends Error {
   constructor(
     readonly eventType: string,
@@ -640,46 +571,41 @@ export class DodoOrphanedRevocationError extends Error {
   }
 }
 
-/** One Dodo webhook TYPE → its normalized meaning — the single source of truth
- *  for Dodo, exactly as RC's event type drives `RC_STATUS`/`RC_TIMELINE`.
- *  `timeline` is the money-agnostic timeline class; `reversal` marks the
- *  explicit signals that lift a sticky refunded/disputed source; `status` is the
- *  entitlement status for the NON-subscription payloads (payment/refund/dispute/
- *  dunning), whose own `status` field is unrelated to a subscription.
- *  Subscription-lifecycle events omit `status` — it's read from the authoritative
- *  Subscription snapshot. A type absent from this map is informational and
- *  ignored. Adding a provider event is a new row here, not a new code branch. */
+/** One webhook TYPE → its normalized meaning, and the single source of truth
+ *  for this provider. `reversal` marks the explicit signals that lift a sticky
+ *  refunded/disputed source. `status` is the entitlement status for the
+ *  NON-subscription payloads only — a lifecycle event omits it, because the
+ *  snapshot is authoritative. A type absent from this map is informational and
+ *  ignored, so **adding a provider event is a new ROW here, never a new
+ *  branch.** */
 interface DodoEventSpec {
   status?: SubStatus;
   timeline?: BillingTimelineType;
   reversal?: boolean;
 }
 const DODO_EVENT: Record<string, DodoEventSpec> = {
-  // ── Subscription lifecycle — data is a Subscription snapshot; status is read
-  //    from the object, the TYPE only classifies the timeline. ──
+  // Lifecycle: the data is a snapshot, so the TYPE only classifies the timeline.
   "subscription.active": { timeline: "purchase" },
   "subscription.renewed": { timeline: "renewal" },
   "subscription.plan_changed": { timeline: "product_change" },
-  // A generic re-affirmation; status comes from the snapshot, and its row is
-  // suppressed when it lands active/trialing (the lifecycle event owns it).
+  // A generic re-affirmation; its row is suppressed when it lands
+  // active/trialing, because the lifecycle event owns it.
   "subscription.updated": {},
   "subscription.on_hold": { timeline: "grace" },
   "subscription.cancellation_scheduled": { timeline: "cancel" },
   "subscription.cancelled": { timeline: "expire" },
   "subscription.expired": { timeline: "expire" },
   "subscription.failed": { timeline: "expire" },
-  // ── Charge / dunning — data is a Payment / DunningAttempt (NOT a subscription
-  //    snapshot), so the entitlement status comes from the TYPE. ──
+  // Charge and dunning: NOT a snapshot, so the status comes from the TYPE.
   "payment.succeeded": { status: "active" }, // redundant charge → row suppressed
   "payment.failed": { status: "grace", timeline: "grace" },
   "dunning.started": { status: "grace", timeline: "grace" },
   "dunning.recovered": { status: "active", timeline: "renewal" },
-  // ── Refund / dispute — data is a Refund / Dispute: payment-level revocations
-  //    the subscription snapshot does not reflect. ──
+  // Payment-level revocations the subscription snapshot does not reflect.
   "refund.succeeded": { status: "refunded", timeline: "refund" },
   "dispute.opened": { status: "disputed", timeline: "dispute" },
-  // The only signals that lift a sticky disputed source + clear the abuse flag:
-  // the merchant WON, or the customer WITHDREW the dispute.
+  // The merchant WON, or the customer WITHDREW — the only two that lift a
+  // sticky disputed source and clear the abuse flag.
   "dispute.won": { status: "active", timeline: "uncancel", reversal: true },
   "dispute.cancelled": {
     status: "active",

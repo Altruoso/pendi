@@ -74,7 +74,6 @@ export function makeLocalToolCtx(
 		profile,
 		health,
 
-		// ── Logic-bearing ports → the shared on-device core ──────────────────
 		plans: {
 			generateForDate: (_userId, date, opts) =>
 				core.planFor(opts.profile ?? profile, date, opts.health ?? health),
@@ -114,7 +113,6 @@ export function makeLocalToolCtx(
 			logStep: (_userId, id, sid, req, source) => projects.logProjectStep(id, sid, req, source)
 		},
 
-		// ── Single-repo ports → @pendi/data classes verbatim ─────────────────
 		overrides: repos.overrides,
 		releases: repos.mediaReleases,
 		trackedMedia: repos.trackedMedia,
@@ -123,7 +121,6 @@ export function makeLocalToolCtx(
 		profiles: repos.profiles,
 		rhythms: repos.rhythms,
 
-		// ── Provider-backed ports → shared release fan-out ───────────────────
 		releaseSync: {
 			// Fetch + persist upcoming releases for the given items right away —
 			// the same @pendi/media-providers fan-out the server's ReleaseSync

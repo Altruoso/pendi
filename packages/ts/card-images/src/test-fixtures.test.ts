@@ -1,22 +1,11 @@
-// The fixtures are held to the grammar their producers can actually emit.
+// The fixtures are held to the GRAMMAR their producers can actually emit,
+// because the mistake they keep making is encoding a belief about what another
+// package writes.
 //
-// **Four separate findings on this track were fixture fidelity**, every one of
-// them the same mistake in a different field: a fixture encoded a BELIEF about
-// what some other package writes, and the belief was wrong. Invented `src`
-// values, an `amount` carrying minutes that `hoursish` cannot produce, two
-// vulgar fractions nothing emits, and a last-watched label that was a weekday
-// where the app writes a date.
-//
-// The obvious fix — call the producers and derive the fixtures — was tried and
-// reverted: `cycleDonutModel` needs `@pendi/engine` as a devDependency here, and
-// adding it renormalised the whole lockfile (6,132 insertions, 10,930 deletions)
-// which is both outside this package's territory and a merge hazard;
-// `lastWatchedLabel` lives in a Svelte package this one must never depend on.
-//
-// So the defence is grammar instead of derivation. It is weaker — it cannot know
+// Grammar rather than derivation, since deriving them needs dependencies this
+// package must not take (see `test-fixtures.ts`). It is weaker — it cannot know
 // that Sleep's band is 420–540 — but it is exactly as strong where the failures
-// actually happened, it costs no dependency, and it would have caught three of
-// the four findings on its own. What it cannot check is listed at the bottom.
+// actually happen, and what it CANNOT check is listed at the bottom.
 
 import { describe, expect, it } from "vitest";
 import {

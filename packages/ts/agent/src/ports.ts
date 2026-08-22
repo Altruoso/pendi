@@ -1,11 +1,8 @@
 /**
- * The runtime-agnostic `ToolCtx` port. The tools call exactly these methods
- * — never anything NestJS-specific — so both runtimes satisfy this interface:
- *  - the SERVER wires its NestJS services in (they match these signatures
- *    structurally, so no service edits are needed);
- *  - the on-device CLIENT wires `@pendi/data` repos + `@pendi/engine` in
- *    (reusing the local-api closures).
- * Signatures are copied from the real services so both sides type-check.
+ * The runtime-agnostic `ToolCtx` port. Signatures are copied from the real
+ * services, so BOTH runtimes satisfy this interface structurally and neither
+ * needs an adapter — the server wires its own services in, the on-device client
+ * wires repos and the engine in.
  */
 import type Anthropic from "@anthropic-ai/sdk";
 import type {
@@ -106,15 +103,13 @@ export interface TrackedMediaPort {
   track(userId: string, req: TrackMediaRequest): Promise<TrackedMedia>;
   listByUser(userId: string): Promise<TrackedMedia[]>;
   untrack(userId: string, id: string): Promise<void>;
-  /** Merge refreshed provider metadata (episode counts, runtime) onto a row —
-   *  the persist half of the shared count heal (`@pendi/engine` media-heal). */
+  /** The persist half of the shared count heal (`@pendi/engine` media-heal). */
   setMeta(
     userId: string,
     id: string,
     meta: TrackedMedia["meta"],
   ): Promise<void>;
-  /** Patch watch progress (the watchlist checkboxes' write); `captureDay` is
-   *  the user's LOCAL day for the "episodes watched/day" ambient counter. */
+  /** `captureDay` is the user's LOCAL day, for the ambient counter. */
   updateProgress(
     userId: string,
     id: string,
@@ -127,24 +122,18 @@ export interface TodosPort {
   createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo>;
   listByUser(userId: string): Promise<Todo[]>;
   /**
-   * The implementation also owns the LINKED REMINDER's lifecycle: completing a
-   * todo, clearing its `remindAt` (explicit null), or moving it updates the cue
-   * to match. That is why it lives in the repository rather than the HTTP
-   * layer — these tools are a second door onto the same data, and a rule
-   * enforced only in the controller would be bypassed here.
+   * The implementation also owns the LINKED REMINDER's lifecycle, which is why
+   * it lives in the repository rather than the HTTP layer: these tools are a
+   * SECOND door onto the same data, and a rule enforced in a controller would be
+   * bypassed here.
    *
-   * The nullable half mirrors `UpdateTodoRequest`'s clearable fields exactly,
-   * so `update_todo` can hand a parsed request straight through with no cast —
-   * see `TodoPatch` in `@pendi/data`, which this port is the structural twin
-   * of. Absent leaves the stored value; `null` REMOVES it. `priority` is
-   * pointedly not in the list: an absent priority IS the default, so it has no
-   * removed state to reach.
-   *
-   * `completedAt` is omitted for a different reason: it is not a field anyone
-   * hands in at all. The implementation DERIVES it from the status transition
-   * (stamping on done, unsetting on re-open) and discards any that arrives, so
-   * a key here would be accepted by the type and dropped by the runtime —
-   * exactly the drift the twin above exists to prevent.
+   * Absent leaves the stored value; `null` REMOVES it. The nullable half mirrors
+   * `UpdateTodoRequest`'s clearable fields exactly, so a parsed request passes
+   * straight through with no cast. `priority` is pointedly absent from that
+   * list — an absent priority IS the default, so it has no removed state — and
+   * `completedAt` is absent because nobody hands it in at all: the
+   * implementation derives it from the status transition and discards any that
+   * arrives.
    */
   patch(
     userId: string,
@@ -162,7 +151,7 @@ export interface TodosPort {
       | "appeal"
       | "completedAt"
     > & {
-      /** `null` clears the reminder time AND drops the linked reminder. */
+      /** `null` clears the time AND drops the linked reminder. */
       remindAt?: string | null;
       deadline?: string | null;
       notBefore?: string | null;
@@ -184,10 +173,8 @@ export interface RemindersPort {
 
 export interface ProjectsPort {
   list(userId: string): Promise<ProjectListItem[]>;
-  /** Every step the person owns, across every project, in ONE read. The
-   *  per-turn context needs steps to name what comes NEXT
-   *  (`projectContextFor`), and `detail()` per project would be N round-trips
-   *  that each recompute a whole schedule to throw it away. */
+  /** ONE read across every project. `detail()` per project would be N round
+   *  trips, each recomputing a whole schedule to throw it away. */
   listSteps(userId: string): Promise<ProjectStep[]>;
   detail(userId: string, id: string): Promise<ProjectDetail>;
   create(userId: string, req: CreateProjectRequest): Promise<ProjectDetail>;
@@ -264,8 +251,7 @@ export interface ExamsPort {
   remove(userId: string, planId: string): Promise<void>;
 }
 
-/** The "pick it back up" tracker. Mirrors RhythmRepository so both runtimes
- *  satisfy it structurally — `track_rhythm` upserts by label over these. */
+/** Mirrors `RhythmRepository`, so both runtimes satisfy it structurally. */
 export interface RhythmsPort {
   listByUser(userId: string): Promise<Rhythm[]>;
   createFor(userId: string, rhythm: Omit<Rhythm, "id">): Promise<Rhythm>;
@@ -277,13 +263,12 @@ export interface RhythmsPort {
   remove(userId: string, id: string): Promise<void>;
 }
 
-/** Cross-provider title search, so "add Dune to my watchlist" can resolve the
- *  provider ids `track_media` requires (the chat twin of the search modal). */
+/** Resolves the provider ids `track_media` requires — the chat twin of the
+ *  search modal. */
 export interface MediaSearchPort {
   search(query: string, kind?: MediaKind): Promise<MediaSearchResponse>;
-  /** Provider-backed rich detail (episode counts, runtime); null when the
-   *  provider has no detail API — `track_media` heals counts through this,
-   *  the same lookup the manual track endpoint runs. */
+  /** Null when the provider has no detail API. The same lookup the manual track
+   *  endpoint runs. */
   detail(
     provider: string,
     externalId: string,
@@ -295,8 +280,8 @@ export interface GameClassifierPort {
   classify(title: string): Promise<ClassifyGameResponse>;
 }
 
-/** Named metrics and their series. `log` moves ONE day by a signed amount in a
- *  single transaction — never read-modify-write, which loses concurrent taps. */
+/** `log` moves ONE day by a signed amount in a SINGLE transaction — never
+ *  read-modify-write, which loses concurrent taps. */
 export interface TrackersPort {
   list(userId: string): Promise<Tracker[]>;
   log(
@@ -307,13 +292,9 @@ export interface TrackersPort {
 }
 
 /**
- * The live pomodoro. Start and stop only — deliberately no pause/resume.
- *
- * Every tool needs a manual door, but not every manual action needs a tool: a
- * pause is a sub-second press on a timer the person is already looking at, and
- * routing it through a language model adds a round trip, a confirmation and a
- * whole class of misunderstanding to a gesture that was instant. See docs/BOT.md
- * § "Why there will be no pause_focus LLM tool".
+ * Start and stop only — deliberately no pause or resume. Every tool needs a
+ * manual door, but not every manual action needs a tool; docs/BOT.md § "Why
+ * there will be no `pause_focus` LLM tool" argues it.
  */
 export interface FocusPort {
   get(userId: string): Promise<LiveFocusSession | null>;
@@ -322,14 +303,11 @@ export interface FocusPort {
 }
 
 /**
- * What a runtime throws from a port it cannot actually serve — today only
- * {@link FocusPort}, on a standalone profile with no Pendi server behind it.
- *
- * It exists so that "this device can't do that" and "that went wrong" stay
- * distinguishable. The focus tools catch exactly THIS and answer in words; a
- * blanket try/catch in its place would swallow the errors that carry real
+ * What a runtime throws from a port it cannot serve, so that "this device can't
+ * do that" and "that went wrong" stay distinguishable. Tools catch exactly THIS
+ * and answer in words; a blanket try/catch would swallow errors carrying real
  * meaning — a `FOCUS_ALREADY_ACTIVE` conflict is something the model must hear
- * and relay, not something to paper over with an apology about connectivity.
+ * and relay, not paper over with an apology about connectivity.
  */
 export class PortUnavailableError extends Error {
   constructor(message = "That needs a Pendi server connection.") {
@@ -338,8 +316,8 @@ export class PortUnavailableError extends Error {
   }
 }
 
-/** Friends, and when two people are both free. Free/busy only — never a block
- *  title, because "when are you free" must not become "what are you doing". */
+/** Free/busy ONLY, never a block title: "when are you free" must not become
+ *  "what are you doing". */
 export interface SocialAvailabilityPort {
   listFriends(userId: string): Promise<Array<{ id: string; name: string }>>;
   mutualAvailability(
@@ -356,24 +334,20 @@ export interface WeatherPort {
   ): Promise<WeatherSummary | undefined>;
 }
 
-/** The browser's wall clock, shipped with each turn. */
 export interface ClientClock {
   localTime: string; // "YYYY-MM-DD HH:MM"
   weekday: string;
   timezone: string;
 }
 
-/**
- * Everything a tool's `run` can touch. `userId`/`profile`/`health` are bound by
- * whoever builds the ctx (the server per-request; the client to LOCAL_USER).
- */
+/** Everything a tool's `run` can touch. */
 export interface ToolCtx {
   userId: string;
   profile: OnboardingProfile;
   health?: HealthSnapshot;
-  /** The user's wall clock when the runtime knows it (the server's containers
-   *  run UTC, so their local DAY can differ). Tools stamping a per-day capture
-   *  read this first and fall back to process-local time. */
+  /** Present when the runtime knows it. The server's containers run UTC, so
+   *  their local DAY can differ — a tool stamping a per-day capture reads this
+   *  FIRST and falls back to process-local time. */
   clock?: ClientClock;
   plans: PlansPort;
   overrides: OverridesPort;

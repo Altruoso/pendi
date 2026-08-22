@@ -59,8 +59,6 @@ function fmtDays(days: readonly string[]): string {
  *   calls it; these are the on-device doors.
  */
 export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
-	// ── Referential checks (the same ones the hosted services run) ───────────
-
 	const assertContainer = async (container: TimeSliceContainer): Promise<void> => {
 		if (container.kind === 'commitment') {
 			const profile = await repos.profiles.get(LOCAL_USER).catch(() => null);
@@ -158,8 +156,6 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 	};
 
 	return {
-		// ── Time slices: the declared split of time already committed ─────────
-
 		getTimeSlices: async (containerId?: string): Promise<TimeSlice[]> =>
 			containerId
 				? repos.timeSlices.listByContainer(LOCAL_USER, containerId)
@@ -208,8 +204,6 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 		removeSlicesForTarget: async (targetId: string): Promise<void> => {
 			await repos.timeSlices.removeByTarget(LOCAL_USER, targetId);
 		},
-
-		// ── Cadences: recurring work that never becomes a step ────────────────
 
 		getProjectCadences: async (projectId: string): Promise<ProjectCadence[]> => {
 			if (!(await repos.projects.get(LOCAL_USER, projectId))) throw new Error('No such project');
@@ -260,8 +254,6 @@ export function makeLocalCohesion(repos: PendiRepositories, core: LocalCore) {
 		removeCadencesForProject: async (projectId: string): Promise<void> => {
 			await repos.projectCadences.removeByProject(LOCAL_USER, projectId);
 		},
-
-		// ── The ledger: what moved, and what it produced ──────────────────────
 
 		getProgressEvents: async (opts: {
 			subjectId?: string;
