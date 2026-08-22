@@ -13,19 +13,14 @@ import {
 
 /**
  * The DECISION: whether Finish may submit at all, and given what came back wrong,
- * which screen owns it. Finish submits a form whose `onUpdate` returns on
- * `!f.valid`, so an invalid answer four screens back is a button that does nothing
- * and says nothing.
- *
- * The wiring — Finish calling this, the sentence appearing, the act changing —
- * lives in markup, and this package's vitest mounts nothing, so that half is stated
- * in the component rather than pretended at with a test that cannot fail.
+ * which screen owns it. The wiring lives in markup, and this package's vitest mounts
+ * nothing, so that half is stated in the component rather than pretended at with a
+ * test that cannot fail.
  */
 /** What both shells pass. The last act is the sample-day preview. */
 const ACT_COUNT = 4;
 
-/** The act-1 micro-step numbers the wizard renders, by name, so a test says which
- *  SCREEN it means rather than an index. */
+/** By name, so a test says which SCREEN it means rather than an index. */
 const SCREEN = {
 	name: 1,
 	rhythm: 2,
@@ -34,12 +29,12 @@ const SCREEN = {
 	extras: 5
 } as const;
 
-/** A profile that answers everything act 1 insists on beyond the schema, so a
- *  test about routing is only ever about routing. */
+/** Answers everything act 1 insists on beyond the schema, so a test about routing
+ *  is only about routing. */
 const ANSWERED: Partial<OnboardingProfile> = { dob: '2000-01-01' };
 
-/** A refused Finish: the form did not validate, and every extra question is
- *  answered unless a test says otherwise. */
+/** The form did not validate, and every extra question is answered unless a test
+ *  says otherwise. */
 const refuse = (errors: unknown, actCount = ACT_COUNT, data = ANSWERED) =>
 	finishRefusal({ valid: false, errors, data, actCount });
 
@@ -48,8 +43,8 @@ const stopOf = (errors: unknown, actCount = ACT_COUNT, data = ANSWERED) =>
 
 describe('finishRefusal — where a refusal puts the person', () => {
 	it('sends a too-long bio to the screen that renders it, not to the start', () => {
-		// The reachable case: `bio` is act 1's LAST screen and is not one of the
-		// fields Continue gates on, so nothing before act 4 ever looks at it.
+		// `bio` is act 1's LAST screen and not a field Continue gates on, so nothing
+		// before act 4 ever looks at it.
 		expect(stopOf({ bio: ['Too big: expected string to have <=500 characters'] })) //
 			.toEqual({ act: 1, sub: SCREEN.extras });
 	});
@@ -103,9 +98,8 @@ describe('finishRefusal — where a refusal puts the person', () => {
 	});
 
 	it('falls back to the start for a field no screen asks about', () => {
-		// Breaks, quotas and Pendi's own read of the user are set elsewhere in the app,
-		// so no screen here would paint them. The caller's sentence is what stops the
-		// refusal being silent, and the start is where the fixable answers are.
+		// No screen here would paint them, so the caller's sentence is what stops the
+		// refusal being silent — and the start is where the fixable answers are.
 		expect(stopOf({ essentials: { breaks: [{ label: ['Fill this in.'] }] } })) //
 			.toEqual(WIZARD_START);
 		expect(stopOf({ quotas: { sleepMin: ['Too small'] } })).toEqual(WIZARD_START);
@@ -115,8 +109,8 @@ describe('finishRefusal — where a refusal puts the person', () => {
 	it('falls back to the start when a refusal has nothing to point at', () => {
 		expect(stopOf({})).toEqual(WIZARD_START);
 		expect(stopOf(undefined)).toEqual(WIZARD_START);
-		// An error store that has been emptied rather than deleted: superforms
-		// leaves the key with no messages under it, which is not a failure.
+		// Emptied rather than deleted: superforms leaves the key with no messages under
+		// it, which is not a failure.
 		expect(stopOf({ bio: [] })).toEqual(WIZARD_START);
 	});
 });
@@ -128,11 +122,10 @@ describe('finishRefusal — whether Finish may submit at all', () => {
 	});
 
 	it('refuses a schema-valid profile that never answered a question act 1 asks', () => {
-		// `dob` is optional on `OnboardingProfile` for the profiles that predate it, so
-		// nothing in the schema refuses an empty picker. Continue does, and if Finish
-		// did not, the two gates in front of one save would disagree about what a
-		// finished profile is — while act 1's gate only runs for someone who walked
-		// through act 1, which `initialAct` may skip.
+		// `dob` is optional on `OnboardingProfile` for profiles that predate it, so
+		// nothing in the schema refuses an empty picker. Continue does, and if Finish did
+		// not, the two gates in front of one save would disagree about what a finished
+		// profile is.
 		const refusal = finishRefusal({ valid: true, errors: {}, data: {}, actCount: ACT_COUNT });
 		expect(refusal?.stop).toEqual({ act: 1, sub: SCREEN.birth });
 		expect(refusal?.missing?.field).toBe('dob');
@@ -140,20 +133,20 @@ describe('finishRefusal — whether Finish may submit at all', () => {
 	});
 
 	it('hands back the question to paint, because the schema left no error to show', () => {
-		// The caller paints this itself: a whole-form validate has just repainted
-		// every field FROM the schema, and the schema has nothing to say here.
+		// The caller paints this itself: a whole-form validate has just repainted every
+		// field FROM the schema, which has nothing to say here.
 		expect(refuse({ bio: ['Too long'] }, ACT_COUNT, {})?.missing?.field).toBe('dob');
 		expect(refuse({ bio: ['Too long'] })?.missing).toBeNull();
 	});
 
 	it('weighs an unanswered question against an invalid value by screen order', () => {
-		// Later than the question: the question wins, because it comes first.
+		// Later than the question, so the question wins.
 		expect(stopOf({ amenities: { _errors: ['Too many'] } }, ACT_COUNT, {})).toEqual({
 			act: 1,
 			sub: SCREEN.birth
 		});
-		// Earlier than the question: the value wins — but the question is still
-		// handed back, so its field is painted for when they reach it.
+		// Earlier: the value wins, but the question is still handed back so its field is
+		// painted for when they reach it.
 		const earlier = refuse({ name: ['Fill this in.'] }, ACT_COUNT, {});
 		expect(earlier?.stop).toEqual({ act: 1, sub: SCREEN.name });
 		expect(earlier?.missing?.field).toBe('dob');
@@ -173,8 +166,7 @@ describe('the questions act 1 asks that the schema will not', () => {
 		expect(missingAnswerOn(SCREEN.name, {})).toBeNull();
 		expect(missingAnswerOn(SCREEN.extras, {})).toBeNull();
 		expect(missingAnswerOn(SCREEN.birth, ANSWERED)).toBeNull();
-		// A `sub` from a resumed draft that no longer exists asks nothing rather
-		// than reading past the end of the list.
+		// A `sub` from a resumed draft that no longer exists reads nothing past the end.
 		expect(missingAnswerOn(99, {})).toBeNull();
 	});
 
@@ -195,8 +187,8 @@ describe('subFor', () => {
 	});
 
 	it('answers with the first screen for a field it does not know', () => {
-		// The caller assigns this straight to `sub`, and `ACT1_STEPS[sub - 1]` is
-		// read on the very next render: a 0 here would be a crash, not a misroute.
+		// `ACT1_STEPS[sub - 1]` is read on the very next render, so a 0 here would be a
+		// crash rather than a misroute.
 		expect(subFor('essentials')).toBe(1);
 	});
 });
@@ -217,8 +209,8 @@ describe('the act-1 screens', () => {
 
 	it('gates the required answers, in the order the screens are shown', () => {
 		expect([...ACT1_FIELDS]).toEqual(['name', 'wake', 'sleep', 'dob', 'sex', 'location.label']);
-		// Which is the order the screens themselves run in — the whole-act safety
-		// validate reports the earliest unanswered question, not an arbitrary one.
+		// The order the screens run in, so the whole-act validate reports the EARLIEST
+		// unanswered question rather than an arbitrary one.
 		const subs = ACT1_FIELDS.map((f) => subFor(f));
 		expect(subs).toEqual([...subs].sort((a, b) => a - b));
 	});

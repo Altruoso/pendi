@@ -72,7 +72,7 @@
 		schedule: ProjectSchedule;
 		members?: ProjectMember[];
 		targetDate?: string | null;
-		/** The user's LOCAL today. Defaults to it — never a UTC slice. */
+		/** The user's LOCAL today, never a UTC slice. */
 		refDate?: string;
 		/** The project's declared register. `leisure` (without `obligation`)
 		 *  suppresses the per-day load texture at L0 — an ungated counter on time
@@ -83,11 +83,10 @@
 		 *  picked up. */
 		isOwner?: boolean;
 		meId?: string | null;
-		/** Resolved avatar URLs per userId (null/absent → initials fallback). */
+		/** Per userId; null or absent falls back to initials. */
 		avatarUrls?: Record<string, string | null>;
 		/** Minutes one working day holds — the drag's day→effort conversion. */
 		dayCapacityMin?: number;
-		/** The descended step; `null` is the whole run. */
 		openStepId?: string | null;
 		onAssign?: (step: ProjectStep, userId: string | null) => Promise<void>;
 		/** Jump to that day's Today view, landed on this step's block. */
@@ -104,7 +103,6 @@
 		/** Declare/clear the step's BREAK periods — days that get literally zero
 		 *  minutes; the plan flows around them and resumes after. */
 		onEditBreaks?: (step: ProjectStep) => void;
-		/** Batch moves over a SELECTION of steps (the timeline's select mode). */
 		onBreakMany?: (steps: ProjectStep[]) => void;
 		onAssignMany?: (steps: ProjectStep[], userId: string | null) => Promise<void>;
 		onMarkDoneMany?: (steps: ProjectStep[]) => Promise<void>;
@@ -185,7 +183,6 @@
 		}
 		return out;
 	}
-	/** Measured width per layer, so axis density follows the real box. */
 	let widths = $state<Record<string, number>>({});
 
 	let selecting = $state(false);
@@ -291,7 +288,7 @@
 
 	const sessionMinutesOn = (plan: ProjectStepPlan | undefined, date: string): number =>
 		plan?.sessions.find((x) => x.date === date)?.minutes ?? 0;
-	/** The share of the day's capacity a cell claims — how hot it reads. */
+	/** The share of the day's capacity a cell claims. */
 	const dayLoad = (minutes: number) => Math.min(1, minutes / Math.max(dayCapacityMin, 1));
 	const pinnedDatesIn = (s: ProjectStep, from: string, to: string): string[] =>
 		Object.keys(s.dayBudgets ?? {}).filter((d) => d >= from && d <= to);
@@ -352,8 +349,7 @@
 		return accepted != null ? meId != null && accepted === meId : isOwner;
 	}
 
-	/** Only the badges that change what you would do next; the rest is one layer
-	 *  down. */
+	/** Only the badges that change what you would do next. */
 	function badgesFor(s: ProjectStep): string[] {
 		const plan = planFor.get(s.id);
 		const out: string[] = [];
@@ -466,14 +462,8 @@
 {/snippet}
 
 <div class="flex flex-col gap-3">
-	<!-- No breadcrumb here, deliberately.
-	     It was a filled `secondary` Button reading "The whole run" sitting
-	     directly above an <h3> reading "The whole run" — a control pointing at
-	     where you already were, and the one solid pill in a surface built from
-	     quiet groupings, which is why it read as belonging to a different app.
-	     Descended it was no better: the L1 section header carries its own back
-	     chevron and the step's title, so the trail restated both.
-	     What is left is the one control that does something. -->
+	<!-- No breadcrumb here, deliberately: the L1 section header already carries
+	     its own back chevron and the step's title, so a trail restates both. -->
 	{#if canSelect && !openStep}
 		<div class="flex items-center gap-2">
 			{#if selecting}

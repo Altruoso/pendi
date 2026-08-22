@@ -23,8 +23,6 @@ const SAVED: Pursuit = {
 	createdAt: '2026-08-01T00:00:00.000Z'
 };
 
-/** The form as it stands after opening the editor on `SAVED` and touching
- *  nothing — the real starting point for every "emptied" case below. */
 const untouched = (): CreatePursuitRequest => pursuitFormSeed(SAVED, null);
 
 describe('the seeding, which is what makes an empty box mean anything', () => {
@@ -78,15 +76,10 @@ describe('the seeding, which is what makes an empty box mean anything', () => {
 	});
 });
 
-/**
- * The three fields, each read through its own lens so the assertions stay typed
- * rather than indexing the patch by a string.
- *
- * `empty` is what the CONTROL actually produces on a clear — `undefined` from
- * the DateField's clear button, from the practice picker's "None", and from
- * deselecting an appeal chip — which a merge would otherwise read as "I didn't
- * touch this".
- */
+/** `empty` is what the CONTROL actually produces on a clear — `undefined` from
+ *  the DateField's clear button, from the practice picker's "None", and from
+ *  deselecting an appeal chip — which a merge would otherwise read as "I didn't
+ *  touch this". */
 const CLEARABLE: {
 	name: string;
 	was: unknown;
@@ -249,7 +242,7 @@ describe('pursuitFormSeed', () => {
 	});
 
 	it('never seeds the cover url', () => {
-		// Same reason it is never sent: on an edit it is a derived presigned url.
+		// The same reason it is never sent.
 		expect(
 			pursuitFormSeed({ ...SAVED, imageUrl: 'https://example.test/art.png' }, null).imageUrl
 		).toBeUndefined();

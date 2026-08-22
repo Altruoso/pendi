@@ -72,8 +72,6 @@
 		wideVp.current && (dashboards.active.type === 'desktop' || dashboards.active.type === 'tablet')
 	);
 
-	// Viewport-fit two-pane mode, and only where the panes actually render: the
-	// guest and empty states keep normal page flow.
 	const paneFit = $derived(view === 'ready' && reader.subs.length > 0);
 
 	let itemsByFeed = $state<Record<string, FeedItem[]>>({});
@@ -176,7 +174,7 @@
 	const unreadOf = (urls: string[]) => urls.reduce((n, u) => n + (unreadByUrl[u] ?? 0), 0);
 	const hasScopeChips = $derived(reader.folders.length > 0 || reader.subs.length > 1);
 
-	/** Pages newest-first over `publishedAt`; `reset` starts a fresh stream. */
+	/** Newest-first over `publishedAt`; `reset` starts a fresh stream. */
 	async function loadItems(reset = false) {
 		if (loadingMore) return;
 		if (!reset && !hasMore) return;
@@ -224,7 +222,6 @@
 		}
 	}
 
-	// The scroll container on md+, and the sentinel observer's root.
 	let listPane = $state<HTMLElement | null>(null);
 
 	// One-shot restore, once the first page has rendered and the pane has the
@@ -680,8 +677,6 @@
 				<FolderPlus class="size-3.5" /> Folder
 			</Button>
 		</div>
-		<!-- The padding clears the fade zone, so the resting first and last rows
-		     stay fully opaque. -->
 		<div
 			class={`scroll-fade-y flex-1 space-y-0.5 overflow-y-auto pt-3 [--scroll-fade:0.75rem] ${inPane ? 'pb-[max(2rem,calc(var(--sysnav-inset-bottom,env(safe-area-inset-bottom))+1rem))]' : 'pb-3'}`}
 		>
@@ -809,7 +804,6 @@
 		</div>
 	{:else if view === 'ready'}
 		<header class={boardWide ? 'mb-6 max-w-2xl md:shrink-0' : 'mx-auto mb-6 max-w-2xl md:shrink-0'}>
-			<!-- Reached from the account menu, so give it a way back out. -->
 			<BackButton fallback="/" text="Back" class="mb-2 -ml-2" />
 			<div class="space-y-1">
 				<h1 class="font-display text-3xl font-semibold tracking-tight">Reader</h1>

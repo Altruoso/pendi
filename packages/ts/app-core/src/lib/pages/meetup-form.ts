@@ -48,8 +48,7 @@ const COPY: CopyMap = {
 	'durationMin:too_big': 'Twelve hours is the longest one of these can be.'
 };
 
-/** The invite these fields describe, unparsed. Trimmed so a title of nothing but
- *  spaces is empty rather than valid. */
+/** Trimmed, so a title of nothing but spaces is empty rather than valid. */
 function requestOf(d: MeetupFormData): unknown {
 	return {
 		friendUserId: d.friendUserId,
@@ -68,7 +67,6 @@ export function meetupRequestOf(d: MeetupFormData): FormResult<ProposeMeetupRequ
 	return { ok: false, issues: issuesFrom(parsed.error.issues, candidate, COPY) };
 }
 
-/** The modal's schema: the fields, judged by the wire contract. */
 export const MeetupForm = MeetupFields.superRefine((d, ctx) => {
 	const checked = meetupRequestOf(d);
 	if (checked.ok) return;

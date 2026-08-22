@@ -1,16 +1,13 @@
 <script lang="ts">
-	// One title, watched together — the full view: everyone in it, where each of them
-	// is, and every act that changes the arrangement.
+	// One title, watched together — the full view.
 	//
-	// Deliberately without a chart (a position is not a series — the pace question
-	// belongs to a tracker comparison, which has a real axis behind it), without an
-	// ordering control (every ordering of these rows is a ranking), and with nothing
-	// at the finish line about anybody but the person reading it.
+	// Deliberately without a chart (a position is not a series), without an ordering
+	// control (every ordering of these rows is a ranking), and with nothing at the
+	// finish line about anybody but the person reading it.
 	//
 	// The TITLE'S IDENTITY is not patchable by anyone, ever: a different title is a
-	// different comparison in exactly the way a different audience is, so swapping it
-	// would retarget every other member's consent at something they never agreed to
-	// watch. The steward edits the shared DISPLAY and nothing else.
+	// different comparison the way a different audience is, so swapping it would
+	// retarget every other member's consent at something they never agreed to watch.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -53,8 +50,8 @@
 
 	onMount(() => {
 		void media.load();
-		// Idempotent, and what makes an open page follow everybody else's marks and
-		// membership changes rather than only the viewer's own.
+		// Idempotent, and what makes an open page follow everybody else's changes rather
+		// than only the viewer's own.
 		mediaComparisons.start();
 	});
 
@@ -62,20 +59,18 @@
 	const me = $derived(auth.user?.id ?? '');
 
 	const pending = $derived(!!c && isPendingFor(c, me));
-	/** Accepted, and their row points at a copy that no longer exists. NOT the same
-	 *  page-state as `pending`, and deliberately never folded into one predicate with
-	 *  it: one of them is not in yet, the other is already in with a broken pointer,
-	 *  and joining them costs a dangling member the exit and the member list. */
+	/** Accepted, and their row points at a copy that no longer exists. Deliberately
+	 *  never folded into one predicate with `pending`: one of them is not in yet, the
+	 *  other is already in, and joining them costs a dangling member the exit. */
 	const dangling = $derived(!!c && needsTheirCopy(c, me));
 	const watchingOnly = $derived(!!c && isWatchingOnly(c, me));
 	const asWatcher = $derived(!!c && pending && invitedAs(c, me) === 'watcher');
 	// Stewardship, never `c.owner`: the creator field is historical and happily names
 	// somebody who has since left.
 	const steward = $derived(!!c && isOwnedBy(c, me));
-	/** Whether stepping out is offered at all. The server refuses it to the CREATOR
-	 *  alone, who ends it instead, so `canStepOut` reads `owner` — the one question
-	 *  on this page that field is the right answer to, and deliberately not the
-	 *  stewardship above, which an heir also has. */
+	/** The server refuses the exit to the CREATOR alone, who ends it instead, so
+	 *  `canStepOut` reads `owner` — the one question on this page that field answers,
+	 *  and deliberately not the stewardship above, which an heir also has. */
 	const canLeave = $derived(!!c && canStepOut(c, me));
 	const waiting = $derived(c ? notInYet(c).filter((m) => m.user.id !== me) : []);
 	const withWhom = $derived(c ? withWhomLabel(c, me) : '');
@@ -198,11 +193,10 @@
 </script>
 
 {#snippet putYoursIn()}
-	<!-- The one direction that moves, and deliberately without a control for the
-	     reverse: everybody else agreed to an arrangement with a known set of people
-	     showing their progress, so quietly stopping while carrying on reading changes
-	     that for all of them without anyone being asked. Stepping out is the honest
-	     exit, at the bottom of this page with everything else that ends something. -->
+	<!-- Deliberately without a control for the reverse: everybody else agreed to an
+	     arrangement with a known set of people showing their progress, so quietly
+	     stopping while carrying on reading changes that for all of them without anyone
+	     being asked. Stepping out is the honest exit. -->
 	<Button size="sm" variant="ghost" class="gap-1.5" onclick={() => (bindOpen = true)}>
 		<Plus class="size-3.5" /> Put yours in
 	</Button>
@@ -214,8 +208,7 @@
 	{#if c === undefined}
 		<div class="h-40 animate-pulse rounded-xl bg-muted"></div>
 	{:else if c === null}
-		<!-- Gone, or the viewer is no longer in it. Nothing here says which: a member
-		     removed and a comparison deleted read the same, on purpose. -->
+		<!-- A member removed and a comparison deleted read the same, on purpose. -->
 		<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 			This one isn't here any more.
 		</p>
@@ -252,11 +245,10 @@
 
 		<!-- **PENDING is the only state that replaces the page; a DANGLING binding adds
 		     to it.** Somebody who has not answered has no business reading anybody's
-		     progress, so an unanswered offer is the whole page. Somebody whose copy came
-		     loose is already IN, and their power over their own row is total regardless
-		     (docs/COMPARISONS.md) — hiding the page from them takes away the exit, the
-		     end-it control if they are the steward, and the sight of everyone they are
-		     in it with, over a broken pointer they may not even want to repair. -->
+		     progress. Somebody whose copy came loose is already IN, and their power over
+		     their own row is total regardless (docs/COMPARISONS.md), so hiding the page
+		     from them would take away the exit and the sight of everyone they are in it
+		     with, over a pointer they may not even want to repair. -->
 		{#if pending}
 			<div class="space-y-2.5 rounded-xl border p-4">
 				<p class="text-sm text-muted-foreground">
@@ -282,11 +274,9 @@
 			</div>
 		{:else}
 			{#if dangling}
-				<!-- The repair, offered ALONGSIDE everything else rather than instead of it.
-				     The cause is stated only where it is known, so the sentence turns on
-				     whether there is a row to point at (as `bind-media-modal.svelte` does):
-				     naming a re-add to somebody who simply untracked the title describes a
-				     thing they did not do. -->
+				<!-- The cause is stated only where it is KNOWN, so the sentence turns on
+				     whether there is a row to point at: naming a re-add to somebody who simply
+				     untracked the title describes a thing they did not do. -->
 				<div class="space-y-2.5 rounded-xl border p-4">
 					<p class="text-sm text-muted-foreground">
 						{#if ownRow}
@@ -305,12 +295,11 @@
 				<h2 class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 					Where everyone is
 				</h2>
-				<!-- In the server's own order, with no way to add a sort control:
-				     `memberRows` returns a readonly array, so an ordering is a type error
-				     rather than a review comment. -->
-				<!-- `mineAction` is passed CONDITIONALLY rather than gated inside the
-				     snippet: a snippet prop is truthy whatever its body emits, so one that
-				     rendered nothing would still make the row reserve a slot for it. -->
+				<!-- In the server's own order, and `memberRows` returns a readonly array, so
+				     an ordering is a type error rather than a review comment. -->
+				<!-- Passed CONDITIONALLY rather than gated inside the snippet: a snippet prop
+				     is truthy whatever its body emits, so one rendering nothing would still
+				     make the row reserve a slot. -->
 				<MediaPositions
 					comparison={c}
 					currentUserId={me}
@@ -318,8 +307,7 @@
 					mineAction={watchingOnly ? putYoursIn : undefined}
 				/>
 				{#if waiting.length}
-					<!-- A neutral fact about people who owe nobody an answer: they are not in
-					     yet, and they are not late. -->
+					<!-- They are not in yet; they are not late. -->
 					<p class="text-xs text-muted-foreground">
 						{waiting.length === 1
 							? `${waiting[0].user.name.trim().split(/\s+/)[0]} is`
@@ -328,16 +316,14 @@
 				{/if}
 			</div>
 
-			<!-- A toolbar renders only when it has something to offer, so the creator of
-			     a comparison nobody has joined yet is not handed a rule above nothing. -->
+			<!-- Only when it has something to offer, so the creator of a comparison nobody
+			     has joined is not handed a rule above nothing. -->
 			{#if canLeave || steward}
 				<div class="flex flex-wrap justify-end gap-2 border-t pt-4">
-					<!-- One tap away, and it never asks why — including for an HEIR steward, who
-					     can look after this one but never asked to. NOT offered to the creator:
-					     the server refuses them the exit and tells them to end it instead, so the
-					     button could only ever fail, and a 400 nobody can act on is worse than no
-					     button. The tracker comparison page carries the same pair under the same
-					     rule, and `canStepOut` holds it for both so the two cannot drift. -->
+					<!-- Offered to an HEIR steward, who can look after this one but never asked
+					     to, and NOT to the creator: the server refuses them the exit and tells
+					     them to end it instead, so the button could only ever fail. `canStepOut`
+					     holds the rule for the tracker page too, so the two cannot drift. -->
 					{#if canLeave}
 						<Button
 							variant="ghost"

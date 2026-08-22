@@ -14,7 +14,6 @@ import { createAuthClient } from 'better-auth/client';
 import { ALREADY_REGISTERED, authError, signupReason } from './auth-error.js';
 import { errorMessage } from './error-message.js';
 
-/** The surface's own sentence — what a person reads when nothing else may be said. */
 const FALLBACK = "Couldn't do that just now.";
 
 /**
@@ -101,8 +100,6 @@ describe('authError', () => {
 	});
 
 	it('is still an ordinary Error, for the catches that test for one', () => {
-		// The catch blocks reading this store are `e instanceof Error ? e.message :
-		// …`, so whatever else the shape gains it may not stop being an Error.
 		const e = authError('Could not reset password', { status: 400 });
 		expect(e).toBeInstanceOf(Error);
 		expect(e.message).toBe('Could not reset password');
@@ -115,13 +112,11 @@ describe('authError', () => {
 
 describe('what routing an auth failure through errorMessage can reveal', () => {
 	/**
-	 * The security argument for twenty of the store's twenty-one throw sites, as a
-	 * sweep: for every reason and every status the answer must be either what the
-	 * shape rules alone would say or the surface's own fallback — never a third
-	 * thing. That is the precise form of "discloses no more than before", and it
-	 * is asserted over the whole corpus because the failure mode is a string
-	 * nobody thought to write a case for. `login()` is the twenty-first and moved
-	 * the other way; it has its own test below.
+	 * The security argument for twenty of the store's twenty-one throw sites: for
+	 * every reason and every status the answer must be what the shape rules alone
+	 * would say, or the surface's own fallback — never a third thing. Over the
+	 * whole corpus, because the failure mode is a string nobody thought to write a
+	 * case for. `login()` is the twenty-first and has its own test below.
 	 */
 	it('says what it said before, or says nothing — never something new', () => {
 		for (const [code, reason] of Object.entries(REASONS)) {
@@ -135,14 +130,13 @@ describe('what routing an auth failure through errorMessage can reveal', () => {
 	});
 
 	/**
-	 * `login()` is the exception to the sweep above, and stating it is what keeps
-	 * the rest honest: it carries `status` and `code` but no `detail`, which puts
-	 * it on `errorMessage`'s response-borne branch, so adding `detail` is a
+	 * The exception to the sweep, and stating it is what keeps the rest honest:
+	 * `login()` carries `status` and `code` but no `detail`, so adding one is a
 	 * WIDENING rather than a subset. Not a disclosure — `login.svelte` writes its
-	 * own sentence from `status` and reads neither field, and the newly-passable
-	 * text carries no enumeration signal anyway (`INVALID_EMAIL_OR_PASSWORD` at
-	 * 401 answers an unknown address and a wrong password alike). Pinned so that
-	 * whoever DOES route login through the helper meets this first.
+	 * own sentence from `status` and reads neither field, and
+	 * `INVALID_EMAIL_OR_PASSWORD` at 401 answers an unknown address and a wrong
+	 * password alike. Pinned so whoever DOES route login through the helper meets
+	 * it first.
 	 */
 	it('widens login, which was on the no-detail branch before', () => {
 		const reason = REASONS.INVALID_EMAIL_OR_PASSWORD;
@@ -168,9 +162,8 @@ describe('what routing an auth failure through errorMessage can reveal', () => {
 	});
 
 	it('still shows the one refusal a person has to see', () => {
-		// The other direction is the real risk: clamping down until the settings
-		// page stops explaining itself. Without this reason, a person meets a
-		// Disconnect that silently does nothing and presses it again.
+		// The other direction is the real risk: without this reason a person meets a
+		// Disconnect that silently does nothing, and presses it again.
 		expect(
 			errorMessage(
 				authError(REASONS.FAILED_TO_UNLINK_LAST_ACCOUNT, {
@@ -183,13 +176,11 @@ describe('what routing an auth failure through errorMessage can reveal', () => {
 	});
 
 	it('does not newly expose the codes that would name an account', () => {
-		// The enumeration pair: a surface showing one and not the other tells a
-		// stranger which addresses are registered. The honest claim is NOT that
-		// this module hides them — their text passes the shape rules at a 4xx
-		// exactly as a bare `Error` does. The protection lives one level up
-		// (`login.svelte` writes its ambiguous sentence from `status` alone;
-		// forgot-password swallows every rejection), and what is pinned here is
-		// that this layer is no way around it.
+		// The honest claim is NOT that this module hides the enumeration pair: their
+		// text passes the shape rules at a 4xx exactly as a bare `Error` does. The
+		// protection lives one level up — `login.svelte` writes its ambiguous
+		// sentence from `status` alone — and this pins that the layer is no way
+		// around it.
 		for (const key of ['USER_NOT_FOUND', 'CREDENTIAL_ACCOUNT_NOT_FOUND'] as const) {
 			const reason = REASONS[key];
 			const before = errorMessage(new Error(reason), FALLBACK);
@@ -205,10 +196,9 @@ describe('what routing an auth failure through errorMessage can reveal', () => {
 
 describe('signupReason', () => {
 	it('answers a taken address in Pendi’s voice, with the right next step', () => {
-		// The person is a returning owner, and a second account is the last thing
-		// they want. The API already mails that address "You already have a Pendi
-		// account" with a log-in button (duplicate-signup-notice.plugin.ts); this
-		// is the screen agreeing with it.
+		// The API already mails that address "You already have a Pendi account" with
+		// a log-in button (duplicate-signup-notice.plugin.ts); this is the screen
+		// agreeing with it.
 		for (const code of ['USER_ALREADY_EXISTS', 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL']) {
 			expect(signupReason({ code, message: REASONS[code] }, 'fallback'), code).toBe(
 				ALREADY_REGISTERED
@@ -217,10 +207,9 @@ describe('signupReason', () => {
 	});
 
 	it('discloses exactly what the library already disclosed, and no more', () => {
-		// The bar for touching this sentence at all: same fact, different words. If
-		// the server takes the anti-enumeration path instead
-		// (`requireEmailVerification: true` → a synthetic user and no error), no
-		// code arrives and this never runs.
+		// The bar for touching this sentence at all: same fact, different words. Take
+		// the anti-enumeration path instead (`requireEmailVerification: true` → a
+		// synthetic user, no error) and no code arrives, so this never runs.
 		expect(REASONS.USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL).toMatch(/already exists/i);
 		expect(ALREADY_REGISTERED).toMatch(/already has a Pendi account/i);
 		expect(ALREADY_REGISTERED).not.toMatch(/password|verified|provider|Google|Discord|created/i);

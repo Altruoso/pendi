@@ -86,11 +86,10 @@
 		const explicitFail = (!!status && !SUCCESS.has(status)) || !!errMsg;
 		const explicitOk = !!status && SUCCESS.has(status);
 
-		// Where checkout began decides the celebration: a re-subscription routes to
-		// the Pendi tab and lets it throw the confetti, so the user lands on what
-		// they unlocked; onboarding celebrates here and continues. An unknown origin
-		// takes the onboarding branch, which never yanks a first-timer out of the
-		// wizard.
+		// A re-subscription routes to the Pendi tab and lets it throw the confetti,
+		// so the user lands on what they unlocked; onboarding celebrates here. An
+		// unknown origin takes the onboarding branch, which never yanks a first-timer
+		// out of the wizard.
 		const celebrateSuccess = async () => {
 			const origin = readCheckoutOrigin();
 			clearCheckoutOrigin();
@@ -106,14 +105,12 @@
 			phase = 'celebrating';
 			celebrate();
 			await new Promise((r) => setTimeout(r, 2200));
-			// Onboarding is not finished — re-enter it. Its mount restores the saved
-			// draft and resumes where the user was, with AI now on.
+			// Its mount restores the saved draft and resumes where the user was.
 			await goto(resolve('/onboarding'));
 		};
 
-		// SUCCESS requires a POSITIVE signal: entitlement already landed, or an
-		// explicit success status came back. No signal at all is not success — that
-		// would celebrate a user who never actually paid.
+		// SUCCESS requires a POSITIVE signal. No signal at all is not one: that would
+		// celebrate a user who never actually paid.
 		if (subscription.aiEntitled || explicitOk) {
 			await celebrateSuccess();
 			return;
@@ -164,7 +161,6 @@
 	async function tryAgain() {
 		retrying = true;
 		try {
-			// The same origin, so a retry celebrates the way the first attempt would.
 			const origin = readCheckoutOrigin() === 'onboarding' ? 'onboarding' : 'resub';
 			// Navigates the tab away on success; it only returns here — and resets the
 			// button — if nothing opened.

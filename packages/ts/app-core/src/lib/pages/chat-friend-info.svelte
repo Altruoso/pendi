@@ -262,7 +262,6 @@
 
 		<Separator class="my-6" />
 
-		<!-- Sharing -->
 		<section class="space-y-2">
 			<div class="flex items-center gap-2">
 				<Switch id="share-{id}" checked={friend.iShare} onCheckedChange={(v) => setSharing(v)} />

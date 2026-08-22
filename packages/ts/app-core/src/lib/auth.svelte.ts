@@ -23,7 +23,6 @@ export interface SignupInput {
 export interface LoginInput {
 	email: string;
 	password: string;
-	/** A long session rather than a short one. */
 	rememberMe?: boolean;
 }
 
@@ -33,8 +32,7 @@ export type SocialProvider = 'discord' | 'google' | 'github' | 'apple';
  *  the `/oauth/providers` fetch. */
 const PROVIDERS_CACHE_KEY = 'pendi_social_providers';
 
-/** All-off on a cold start or unreadable storage; `ensureSocialProviders` always
- *  runs and reconciles. */
+/** All-off on a cold start or unreadable storage. */
 function cachedProviders(): AuthProviders {
 	if (typeof localStorage === 'undefined')
 		return {
@@ -160,8 +158,6 @@ class AuthStore {
 					name: data.user.name
 				};
 				this.emailVerified = data.user.emailVerified ?? null;
-				// As in adopt(): no OS prompt, and the dynamic import is what keeps
-				// auth ⇄ store-purchase from being a module cycle.
 				void notifications.registerIfEnabled();
 				void subscription
 					.hydrate()
@@ -192,8 +188,7 @@ class AuthStore {
 			this.adopt(data.user);
 			return true;
 		}
-		// Pairs the claim the client just stashed with an address, so a reload of
-		// the awaiting screen still names the right inbox.
+		// So a reload of the awaiting screen still names the right inbox.
 		rememberVerificationEmail(input.email);
 		return false;
 	}
@@ -236,13 +231,12 @@ class AuthStore {
 			return { status: data.status === 'expired' ? 'expired' : 'pending' };
 		}
 		const sessionToken = data.session?.token;
-		// Verified but unusable — a dead claim, rather than a loop on a response
-		// there is nothing to do with.
+		// Verified but unusable: a dead claim, not a loop on an unusable response.
 		if (!sessionToken || !data.user) return { status: 'expired' };
 		// BEFORE any global state. This request can still be in flight after the
 		// user gave up and signed into a different account, and adopting here
-		// would overwrite THAT account's bearer, entitlement and push
-		// registration with no UI anywhere reflecting the swap.
+		// overwrites THAT account's bearer, entitlement and push registration
+		// with nothing on screen reflecting the swap.
 		if (signal?.aborted) return { status: 'pending' };
 		// Spent server-side now, whatever happens next.
 		clearVerificationClaim();
@@ -277,12 +271,11 @@ class AuthStore {
 			this.user = null;
 			this.emailVerified = null;
 			// Everything below belongs to THIS user and must not reach whoever
-			// signs in next on this device: the entitlement (so the next account
-			// starts fail-closed), a resumable onboarding draft, a claim the next
-			// tab would poll, an un-consumed consent stamp that would attach to
-			// somebody else's profile save, and the buffered store receipts that
-			// would flush under the next login and transfer the sub. Logout
-			// navigates by SPA goto, so no reload clears any of it for us.
+			// signs in next on this device: an entitlement the next account would
+			// inherit, a resumable onboarding draft, a claim the next tab would
+			// poll, a consent stamp that would attach to somebody else's profile
+			// save, and receipts that would transfer the sub. Logout navigates by
+			// SPA goto, so no reload clears any of it for us.
 			subscription.reset();
 			clearOnboardingDraft();
 			clearVerificationClaim();
@@ -389,8 +382,7 @@ class AuthStore {
 			return;
 		}
 		const origin = location.origin;
-		// On success the client navigates the tab away; an error means it won't,
-		// so surface it rather than appearing to do nothing.
+		// On success the client navigates the tab away; an error means it will not.
 		const { error } = await getAuthClient().signIn.social({
 			provider,
 			callbackURL: this.bridgeCallback(`${origin}/auth/callback`),
@@ -506,11 +498,9 @@ class AuthStore {
 		return (data ?? []).map((a) => ({ providerId: a.providerId, accountId: a.accountId }));
 	}
 
-	/**
-	 * Profile details fetched from the provider itself. `null` whenever they
-	 * can't be — a revoked token, one expired with no refresh token, a dead
-	 * network — so the caller can still show a plain "Connected" card.
-	 */
+	/** Fetched from the provider itself, and `null` whenever they cannot be — a
+	 *  revoked token, a dead network — so a caller can still show a plain
+	 *  "Connected" card. */
 	async socialAccountInfo(
 		provider: SocialProvider,
 		accountId: string
@@ -584,11 +574,8 @@ class AuthStore {
 		return this.unlinkSocial('apple', 'Apple', accountId);
 	}
 
-	/**
-	 * Give a password to an account that has none, so email + password becomes a
-	 * second way in. The API wraps Better Auth's server-only `setPassword`, so
-	 * there is no email round-trip on either platform.
-	 */
+	/** Give a password to an account that has none. The API wraps Better Auth's
+	 *  server-only `setPassword`, so there is no email round-trip. */
 	async setPassword(newPassword: string): Promise<void> {
 		const res = await runtime.fetchImpl()(`${runtime.apiUrl()}/account/set-password`, {
 			method: 'POST',

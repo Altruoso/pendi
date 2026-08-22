@@ -41,9 +41,7 @@ describe('errorMessage', () => {
 	// The `.detail` branch, pinned where it DIVERGES from the message tail: every
 	// fixture above still passes with that branch deleted, because `detail` is the
 	// prefix-stripped tail of `message` in the happy case. These three cannot.
-
 	it('reads the field on a plain object that is not an Error at all', () => {
-		// No `.message` and no `Error` branch: only the duck-typed field can answer.
 		expect(errorMessage({ detail: 'Accept the invitation to see the chart.' }, 'fallback')).toBe(
 			'Accept the invitation to see the chart.'
 		);
@@ -57,8 +55,8 @@ describe('errorMessage', () => {
 	});
 
 	it('falls back on an unreadable field even when the message tail reads fine', () => {
-		// Why the field is checked FIRST: a serialized `detail` must not be rescued
-		// by a `message` that happens to look human.
+		// Why the field is checked FIRST: a serialized `detail` must not be rescued by
+		// a `message` that happens to look human.
 		const e = new PendiApiError(400, 'Pendi API 400 Bad Request for /x: Give it a name', {
 			detail: '[{"code":"too_small","path":["name"]}]'
 		});
@@ -111,9 +109,8 @@ describe('errorMessage', () => {
 	});
 
 	it('refuses the route even on an error that lost its class on the way', () => {
-		// The carrier rule further down cannot reach this one — a rethrown Error
-		// carries no `status`, so the tail is read — which is what makes the path
-		// rule load-bearing on its own rather than a second lock on one door.
+		// A rethrown Error carries no `status`, so the carrier rule cannot reach this
+		// one — which is what makes the path rule load-bearing on its own.
 		const e = new Error(
 			'Pendi API 404 Not Found for /rhythms/r1: Cannot PATCH /api/rhythms/r1?day=2026-08-10'
 		);
@@ -144,9 +141,8 @@ describe('errorMessage', () => {
 
 	it('falls back on an AI-gate error rather than speaking over its surface', () => {
 		// `PendiAiError` carries a status and no `detail`, so the rule above refuses
-		// it too. Deliberate, not collateral: every surface branches on the class
-		// first and writes copy that points at the manual path, which a generic
-		// toast of the server's sentence would quietly bypass.
+		// it too. Deliberate: every surface branches on the class first and writes
+		// copy pointing at the manual path, which a generic toast would bypass.
 		const e = new PendiAiError(AI_QUOTA_EXCEEDED, 429, 'Monthly AI budget exhausted');
 		expect(errorMessage(e, 'Add them by hand; the schedule works the same.')).toBe(
 			'Add them by hand; the schedule works the same.'
@@ -168,8 +164,8 @@ describe('errorMessage', () => {
 	});
 
 	it('falls back on a 5xx, whatever text came with it', () => {
-		// Nest's own 500 body, and the API's own authored 503 — both refused,
-		// because a server-side failure has no reason a person can act on.
+		// Nest's own 500 body and the API's authored 503, both refused: a server-side
+		// failure has no reason a person can act on.
 		const five00 = new PendiApiError(500, 'Pendi API 500 for /x', {
 			detail: 'Internal server error'
 		});
@@ -199,9 +195,8 @@ describe('errorMessage', () => {
 		expect(errorMessage(e, "Couldn't do that just now.")).toBe("Couldn't do that just now.");
 	});
 
-	// What the refusals must not cost: the deliberate edges of the shape rules,
-	// both checked against the API's 130 hand-written messages.
-
+	// The deliberate edges, both checked against the API's 130 hand-written
+	// messages.
 	it('keeps a slash that is part of a word', () => {
 		// The path rule is anchored at a token boundary, not on the character.
 		// Exactly one authored message in the API contains a slash and this is it.
@@ -227,8 +222,6 @@ describe('errorMessage', () => {
 	});
 
 	it('strips the prefix from a plain Error that lost its class', () => {
-		// An error can cross a boundary (a rethrow, a worker, a second module
-		// registry) and arrive as an ordinary Error still carrying wire text.
 		const e = new Error(
 			"Pendi API 400 Bad Request for /feeds/subscriptions: That doesn't look like a working RSS/Atom feed (Status code 404)."
 		);

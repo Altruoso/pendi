@@ -9,7 +9,6 @@ export async function uploadAvatar(file: File): Promise<void> {
 	await api.uploadAvatar(file);
 }
 
-/** One resolve per user per session. */
 const friendAvatarCache = new Map<string, Promise<string | null>>();
 
 /**
@@ -49,8 +48,7 @@ export function forgetMissingAvatars(): void {
 	}
 }
 
-/** Call on logout. The URLs are plain presigned/provider links, so there is
- *  nothing to revoke. */
+/** Call on logout. The URLs are plain presigned links, so nothing is revoked. */
 export function clearFriendAvatarCache(): void {
 	friendAvatarCache.clear();
 }

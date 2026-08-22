@@ -24,9 +24,9 @@
 	import FinishPushDialog from './finish-push-dialog.svelte';
 	import ExamPrepSection from './exam-prep-section.svelte';
 
-	// The pursuits shelf: finite quests with progress and pace. Completions get
-	// a celebration card and a short cooldown during which nothing suggests
-	// "the next one" — the win breathes (Kivetz 2006; docs/GOALS.md).
+	// The pursuits shelf. A completion gets a celebration card and a short cooldown
+	// during which nothing suggests "the next one" — the win breathes (Kivetz 2006;
+	// docs/GOALS.md).
 	let {
 		profile,
 		pursuits = $bindable([]),
@@ -155,7 +155,6 @@
 		void commitOrder(ids);
 	}
 
-	/** Keyboard path for the same gesture: move a card one slot. */
 	function nudge(p: Pursuit, dir: -1 | 1) {
 		const ids = active.map((x) => x.id);
 		const i = ids.indexOf(p.id);
@@ -230,7 +229,6 @@
 		pushOpen = true;
 	}
 
-	/** An exam plan landed (obligation pursuit + pinned practice) — refetch. */
 	async function refreshPursuits() {
 		try {
 			pursuits = await api.getPursuits();

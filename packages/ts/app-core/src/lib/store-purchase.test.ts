@@ -24,7 +24,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('./auth.svelte.js', () => ({ auth: h.auth }));
 vi.mock('./subscription.svelte.js', () => ({ subscription: h.subscription }));
-// Delegate at CALL time — tests swap h.validateIap after the module loaded.
+// Delegated at CALL time: tests swap `h.validateIap` after the module loaded.
 vi.mock('./api.js', () => ({
 	api: { validateIap: (p: string, b?: unknown) => h.validateIap(p, b) }
 }));
@@ -49,7 +49,6 @@ function purchase(over: Partial<IapPurchase> = {}): IapPurchase {
 	} as IapPurchase;
 }
 
-/** A minimal working iOS bridge whose purchase-updated listener we capture. */
 function makeBridge() {
 	let listener: ((p: IapPurchase) => void) | null = null;
 	const bridge = {
@@ -105,7 +104,6 @@ describe('resetStorePurchases (logout / account switch)', () => {
 		mod.initStorePurchaseSync();
 		await tick(); // listener registration is async (support probe)
 
-		// A renewal landing while nobody is signed in is buffered by design.
 		fire(purchase({ transactionId: 'tx-a', jws: 'jws-a' }));
 		mod.resetStorePurchases();
 
@@ -190,14 +188,12 @@ describe('definitive 409 IAP_ACCOUNT_MISMATCH handling', () => {
 		h.auth.isLoggedIn = true;
 		h.auth.user = { id: 'user-b' };
 		await mod.flushStorePurchases();
-		// The first flush tried the poisoned receipt and dropped it for good.
 		expect(h.validateIap).toHaveBeenCalledWith('ios', {
 			fetchToken: 'jws-poison',
 			productId: 'app.pendi.ai.monthly'
 		});
 
 		await mod.flushStorePurchases();
-		// So the legitimate receipt is no longer starved behind it.
 		expect(h.validateIap).toHaveBeenCalledWith('ios', {
 			fetchToken: 'jws-ok',
 			productId: 'app.pendi.ai.monthly'

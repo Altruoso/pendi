@@ -31,11 +31,9 @@ import { tooLong } from './form-copy.js';
 
 /**
  * The Life tab saves the profile as ONE row, so a single value that will not parse
- * takes the whole tab's autosave down with it.
- *
- * The cap tests ask the SCHEMA what it accepts and require the guard's answer to
- * match it at every length, so a guard that is off by one — or a schema that moves
- * — fails rather than agreeing with a hardcoded twin.
+ * takes the whole tab's autosave down with it. The cap tests ask the SCHEMA what it
+ * accepts at every length, so a guard that is off by one — or a schema that moves —
+ * fails rather than agreeing with a hardcoded twin.
  */
 
 const A_NOTE = { id: 'n1', text: 'Runs hot before noon.', at: '2026-08-01T09:00:00Z' };
@@ -64,12 +62,9 @@ const VALID_PROFILE: Profile = {
 	essentials: { breaks: [A_BREAK] }
 };
 
-/**
- * `superValidate` is typed against Zod's INPUT type, where every `z.preprocess`
- * field reads as a required `unknown`. The fixtures are written in the stored shape
- * the app holds — a legitimate input — so the cast is the round trip rather than a
- * silenced error.
- */
+/** `superValidate` is typed against Zod's INPUT type, where every `z.preprocess`
+ *  field reads as a required `unknown`. The fixtures are the stored shape, a
+ *  legitimate input, so the cast is the round trip and not a silenced error. */
 const validate = (p: Profile) =>
 	superValidate(p as Partial<z.input<typeof OnboardingProfile>>, zod4(OnboardingProfile));
 
@@ -79,7 +74,7 @@ const breaks = (n: number): DayBreak[] =>
 
 describe('listCap', () => {
 	it('reads the ceiling off the live schemas', () => {
-		// If Zod's shape moves under `listCap`, it fails here rather than quietly
+		// If Zod's shape moves under `listCap` it fails HERE, rather than quietly
 		// answering "no cap" and letting an unsavable note through in the app.
 		expect(NOTE_CAP).toBe(40);
 		expect(BREAK_CAP).toBe(12);
@@ -142,8 +137,8 @@ describe('autosaveStep', () => {
 	});
 
 	it('skips an unchanged form, valid or not', () => {
-		// Equal to what is already stored: nothing to persist and nothing to warn
-		// about, whatever the schema thinks of the stored row.
+		// Nothing to persist and nothing to warn about, whatever the schema thinks of
+		// the stored row.
 		expect(autosaveStep({ snapshot: S, lastSaved: S, valid: true })).toBe('skip');
 		expect(autosaveStep({ snapshot: S, lastSaved: S, valid: false })).toBe('skip');
 	});
@@ -175,8 +170,7 @@ describe('draftNoteError', () => {
 
 	// The input carries no `maxlength` — rightly, since it truncates a paste in
 	// silence — so this guard is the only thing between a long note and a tab that
-	// will not save. A ceiling has to be enforced wherever the hard stop is not, or
-	// dropping the hard stop just moves the loss.
+	// will not save.
 	it('refuses a note past the ceiling, where the words can still be edited', () => {
 		const max = UnderstandingNote.shape.text.maxLength;
 		expect(max).not.toBeNull();
@@ -192,16 +186,15 @@ describe('draftNoteError', () => {
 		const exact = 'x'.repeat(max);
 		expect(draftNoteError(exact)).toBeNull();
 		expect(Understanding.safeParse({ notes: [{ ...A_NOTE, text: exact }] }).success).toBe(true);
-		// `commitNote` pushes the TRIMMED text, so the guard must judge that and not
-		// the raw string, or it refuses a note the profile would have taken.
+		// `commitNote` pushes the TRIMMED text, so judging the raw string would refuse a
+		// note the profile takes.
 		expect(draftNoteError(`  ${exact}  `)).toBeNull();
 		expect(Understanding.safeParse({ notes: [{ ...A_NOTE, text: exact }] }).success).toBe(true);
 	});
 
 	it('speaks the same sentence as the other Life-tab forms', () => {
-		// Not a restatement of the copy: the point is that this guard and the
-		// exam/committed-time name fields resolve to ONE sentence, so softening it
-		// later is one edit rather than three.
+		// This guard and the exam/committed-time name fields resolve to ONE sentence, so
+		// softening it later is one edit rather than three.
 		const max = UnderstandingNote.shape.text.maxLength!;
 		expect(draftNoteError('x'.repeat(max + 1))).toBe(tooLong('note', max));
 		expect(draftNoteError('x'.repeat(max + 1))).not.toMatch(/Too big|expected string/);
@@ -219,9 +212,8 @@ describe('BreakDraft', () => {
 	};
 
 	it('answers an empty name in Pendi’s words, and says it exactly once', () => {
-		// The pipe is what makes it ONE message. Layered onto `DayBreak.label` instead,
-		// zod 4 runs both checks and Pendi's sentence renders underneath "Too small:
-		// expected string to have >=1 characters", which is worse than either alone.
+		// The pipe is what makes it ONE message: layered instead, zod 4 runs both checks
+		// and Pendi's sentence renders under the parser's.
 		const msgs = labelIssues({ ...A_BREAK, label: '' });
 		expect(msgs).toHaveLength(1);
 		expect(msgs[0]).not.toMatch(/Too small|expected string/);
@@ -264,8 +256,7 @@ describe('BreakDraft', () => {
 	});
 
 	it('accepts everything the entity accepts, so the draft can never be the narrower gate', () => {
-		// Anything `DayBreak` takes with an already-trimmed label, `BreakDraft` must
-		// take too: the draft exists to say the refusals better, not to add any.
+		// The draft exists to say the refusals better, not to add any.
 		for (const b of [
 			A_BREAK,
 			{ ...A_BREAK, at: '09:30', anchor: 'morning' as const },
@@ -332,8 +323,8 @@ describe('unsavedNotice', () => {
 	});
 
 	it('prefers a section the user can reach from here over one they cannot', () => {
-		// `dob` sorts first in the schema, and pointing at Settings while an empty note
-		// sits two sections down would be true and useless.
+		// `dob` sorts first in the schema, and naming Settings while an empty note sits
+		// two sections down would be true and useless.
 		expect(
 			unsavedNotice({
 				dob: ['Enter a date of birth'],
@@ -344,8 +335,8 @@ describe('unsavedNotice', () => {
 });
 
 describe('the failures this exists to catch, through real superforms validation', () => {
-	// Not hand-written error trees: these run the same validation the Life tab runs
-	// and feed its real output to the notice, so the two cannot drift.
+	// Not hand-written error trees: these run the Life tab's own validation, so the
+	// two cannot drift.
 
 	it('an empty note — the tap that used to kill the tab silently', async () => {
 		const v = await validate({
@@ -393,9 +384,8 @@ describe('the failures this exists to catch, through real superforms validation'
 
 /**
  * A stand-in for the Life tab: one string for the whole form, a validator the test
- * can flip, and a save the test holds open on the wire for as long as it likes.
- * `edit()` is the page's `$effect` — the only thing that hands a new shape over —
- * so nothing here can schedule a pass the real page would not.
+ * can flip, and a save it holds open for as long as it likes. `edit()` is the page's
+ * `$effect`, so nothing here can schedule a pass the real page would not.
  */
 function lifeTab() {
 	let shape = 'seed';
@@ -414,8 +404,7 @@ function lifeTab() {
 			painted.push(paint);
 			return {
 				valid,
-				// The shape of a real superforms failure, so the notice under test is the
-				// one the page would actually show.
+				// A real superforms failure shape, so the notice under test is the page's.
 				errors: valid ? {} : { understanding: { notes: [{ text: ['Too small'] }] } }
 			};
 		},
@@ -496,10 +485,9 @@ describe('createProfileAutosave', () => {
 	});
 
 	it('a save cannot swallow an edit made while it was on the wire', async () => {
-		// The save window. A pass that arrives while one is out stands down at the door
-		// — correctly, one save at a time — and the debounce that scheduled it has
-		// already fired, so unless the finished save re-arms, that edit is on the
-		// floor: unsaved, unpainted, unmentioned, and gone at the next reload.
+		// A pass arriving while a save is out stands down at the door — correctly, one
+		// save at a time — and its debounce has already fired, so unless the finished
+		// save re-arms, that edit is on the floor and gone at the next reload.
 		const t = lifeTab();
 		t.edit('a');
 		await t.debounce();
@@ -533,9 +521,8 @@ describe('createProfileAutosave', () => {
 	});
 
 	it('re-arms for the edit and then stops — a failing save is not retried forever', async () => {
-		// The re-arm compares against the shape THIS pass attempted, not the last one
-		// persisted. Off `lastSaved`, a rejected save would re-arm on its own failure
-		// and re-send forever with nobody touching the keyboard.
+		// Off `lastSaved`, a rejected save would re-arm on its own failure and re-send
+		// forever with nobody touching the keyboard.
 		const t = lifeTab();
 		t.edit('a');
 		await t.debounce();
@@ -602,9 +589,8 @@ describe('createProfileAutosave', () => {
 	});
 
 	it('teardown does not drop the edit a save on the wire still owes a pass', async () => {
-		// Leaving the page a second after typing is not consent to lose what you typed.
-		// The save under way finishes and its follow-up still runs, deliberately — see
-		// `dispose`.
+		// Leaving the page a second after typing is not consent to lose what you typed;
+		// see `dispose`.
 		const t = lifeTab();
 		t.edit('a');
 		await t.debounce();

@@ -109,7 +109,6 @@
 		{/if}
 	</div>
 
-	<!-- People -->
 	<div class="space-y-2">
 		<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
 			People you've allowed

@@ -34,8 +34,6 @@
 	let { comparison, currentUserId }: { comparison: MediaComparison; currentUserId: string } =
 		$props();
 
-	/** How many people the compact list draws before it says how many more are
-	 *  inside. */
 	const ROWS = 4;
 
 	const pending = $derived(isPendingFor(comparison, currentUserId));
@@ -46,16 +44,14 @@
 	// a broken pointer, and folding them together costs a dangling member the
 	// positions and the way through to the full view.
 	const dangling = $derived(needsTheirCopy(comparison, currentUserId));
-	/** In, and following along without showing any of their own — the one state
-	 *  putting a copy in is an upgrade from. */
+	/** In, and following along without showing any of their own. */
 	const watchingOnly = $derived(isWatchingOnly(comparison, currentUserId));
-	/** What the pending offer actually offered. Read before the surface renders,
-	 *  because a watcher's answer names nothing at all. */
+	/** What the pending offer actually offered: a watcher's answer names nothing
+	 *  at all. */
 	const asWatcher = $derived(pending && invitedAs(comparison, currentUserId) === 'watcher');
 	const waiting = $derived(notInYet(comparison).filter((m) => m.user.id !== currentUserId));
 
-	/** The shared snapshot, falling back to whatever the viewer's own row shows —
-	 *  `imageUrl: null` on the comparison means it has no art of its own, and the
+	/** `imageUrl: null` on the comparison means it has no art of its own, and the
 	 *  viewer's own cover is the right answer then. */
 	const ownRow = $derived(
 		media.tracked.find(
@@ -86,8 +82,6 @@
 		}
 	}
 
-	/** Accepting with no copy of the title: there is nothing of yours in this one,
-	 *  so the yes is the whole of it. */
 	async function followAlong() {
 		busy = true;
 		try {
@@ -209,16 +203,12 @@
 			</p>
 		{/if}
 		{#if watchingOnly}
-			<!-- The one direction that moves, offered where the comparison actually
-			     lives. Outside the header anchor, which navigates — a button inside it
-			     never gets to act. It is an OFFER: a watcher who never takes it is in
-			     this exactly as much as anybody else, so it brings no badge, no count
-			     and no sentence about anything being unfinished.
-			     There is deliberately no control for the reverse. Everybody else
-			     agreed to an arrangement with a known set of people showing their
-			     progress, and quietly stopping while carrying on reading changes that
-			     for all of them; stepping out is the honest exit, and it lives in the
-			     full view next to everything else that ends something. -->
+			<!-- Outside the header anchor, which navigates — a button inside it never
+			     gets to act. An OFFER, so it brings no badge, no count and no sentence
+			     about anything being unfinished.
+			     There is deliberately no control for the REVERSE: everybody else agreed
+			     to an arrangement with a known set of people showing their progress, so
+			     stepping out is the honest exit and it lives in the full view. -->
 			<Button
 				size="sm"
 				variant="ghost"

@@ -29,11 +29,10 @@
 	let groupsOpen = $state(false);
 	let expandedId = $state<string | undefined>(undefined);
 
-	// `undefined` while the first load is still in flight.
 	const trackers = $derived(trackerState.list());
 
 	// Only the tracker ports the editor and group manager read, wired to the same
-	// singletons today.svelte uses for the board.
+	// singletons the board uses.
 	const ctx: TrackerCtx = {
 		resolveTracker: (id) => trackerState.resolve(id),
 		listTrackers: () => trackerState.list(),

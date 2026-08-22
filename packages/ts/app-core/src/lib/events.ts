@@ -30,7 +30,6 @@ export interface EventFields {
 	/** Ask for a quiet nudge shortly before this one starts. Per-block opt-in on
 	 *  top of the (off-by-default) Plan blocks notification category. */
 	notifyAtStart?: boolean;
-	/** Minutes of head start for that nudge. */
 	notifyLeadMin?: number;
 }
 
@@ -126,7 +125,7 @@ export function editThisDay(date: string, block: PlanBlock, f: EventFields): Pro
 	});
 }
 
-/** Edit all upcoming occurrences — append a schedule version with the block updated. */
+/** Appends a schedule version with the block updated. */
 export async function editAll(
 	date: string,
 	block: PlanBlock,
@@ -207,7 +206,6 @@ export function setWakeForDay(date: string, hhmm: string): Promise<void> {
 	});
 }
 
-/** Clear a one-off wake override, returning the day to the standing wake. */
 export function clearWakeForDay(date: string): Promise<void> {
 	return api.deleteOverride(date, WAKE_OVERRIDE_UID);
 }

@@ -10,14 +10,13 @@
 
 import type { NativeSheetConfig } from '@pendi/ui/native-sheet';
 
-/** One item in the native tab bar. Maps 1:1 to the plugin's `TabItem`. */
 export interface NativeNavItem {
-	/** Stable id reported back on selection. */
+	/** Reported back on selection. */
 	id: string;
 	title: string;
 	/** SF Symbol name (e.g. `house.fill`); used when no `image` is given. */
 	sfSymbol?: string;
-	/** Bitmap icon as base64 / `data:` URL. */
+	/** base64 or `data:` URL. */
 	image?: string;
 	circular?: boolean;
 	/** Badge text (iOS only; macOS ignores it). */
@@ -25,15 +24,14 @@ export interface NativeNavItem {
 }
 
 /**
- * A non-tab element rendered alongside the page tabs — the account avatar, or a
- * one-shot action like quick capture. Distinct from {@link NativeNavItem}
+ * A non-tab element beside the page tabs. Distinct from {@link NativeNavItem}
  * because these never navigate and never own the bar's selection: the nav
  * intercepts their id and re-asserts the current tab.
  */
 export interface NativeNavAccessory {
-	/** Stable id reported through {@link NativeNavBridge.onSelected} when tapped. */
+	/** Reported through {@link NativeNavBridge.onSelected} when tapped. */
 	id: string;
-	/** Bitmap (base64 / data URL) — takes precedence over `sfSymbol`. */
+	/** Takes precedence over `sfSymbol`. */
 	image?: string;
 	sfSymbol?: string;
 	/** iOS renders it like a tab title. */
@@ -46,19 +44,16 @@ export interface NativeNavConfig {
 	selectedId?: string;
 	/** Hex accent `#RRGGBB[AA]` — selected tint on iOS, capsule tint on macOS. */
 	tint?: string;
-	/**
-	 * Optional circular account button beside the bar. iOS renders it as a native
-	 * tab-bar accessory (taps arrive via `onSelected` with this id); macOS uses
-	 * {@link NativeNavBridge.setProfileButton} instead.
-	 */
+	/** iOS renders it as a native tab-bar accessory, with taps arriving via
+	 *  `onSelected` under this id; macOS uses
+	 *  {@link NativeNavBridge.setProfileButton} instead. */
 	accessory?: NativeNavAccessory;
 	/**
-	 * Optional non-navigating action rendered between the tabs and the
-	 * `accessory`. Taps arrive via `onSelected` with this id; the caller opens its
-	 * surface and re-selects the real tab, so the bar's highlight never rests
-	 * here. Kept apart from `items` on purpose — those are page tabs, carrying
-	 * selection and badges. Honoured by the iOS composition; macOS's dedicated
-	 * tab-bar path ignores it.
+	 * A non-navigating action between the tabs and the `accessory`. Taps arrive via
+	 * `onSelected` under this id, and the caller re-selects the real tab, so the
+	 * bar's highlight never rests here. Kept apart from `items` on purpose — those
+	 * are page tabs, carrying selection and badges. The iOS composition honours it;
+	 * macOS's dedicated tab-bar path ignores it.
 	 */
 	action?: NativeNavAccessory;
 }
@@ -80,7 +75,6 @@ export interface NativeNavBridge {
 	/** Rejects on non-Apple platforms, which is the supported way to detect that
 	 *  the native bar is unavailable: the caller catches and keeps the HTML pill. */
 	configure(config: NativeNavConfig): Promise<void>;
-	/** Resolves an unsubscribe function. */
 	onSelected(handler: (id: string) => void): Promise<() => void>;
 	/** Programmatically highlight a tab (emits no selection event). */
 	select(id: string): Promise<void>;
@@ -95,10 +89,7 @@ export interface NativeNavBridge {
 	 */
 	insets?(): Promise<{ bottom: number }>;
 
-	/**
-	 * Mount or update a standalone glass button beside the bar (bottom-trailing).
-	 * `image` (base64 / data URL) takes precedence over `sfSymbol`.
-	 */
+	/** `image` (base64 or data URL) takes precedence over `sfSymbol`. */
 	setProfileButton(opts: { image?: string; sfSymbol?: string; tint?: string }): Promise<void>;
 	/**
 	 * Patch the profile button's photo/symbol in place. On iOS the avatar is the

@@ -1116,9 +1116,8 @@
 																{#if filled(logCustom) && !logMinutes.ok}
 																	<p class="text-xs text-destructive">{logMinutes.message}</p>
 																{:else}
-																	<!-- The correction path, said out loud: without it, taking
-																	     minutes back off a mis-log would be something only the
-																	     assistant knew how to do. -->
+																	<!-- Without this, taking minutes back off a mis-log would be
+																	     something only the assistant knew how to do. -->
 																	<p class="text-[11px] text-muted-foreground">
 																		A negative takes minutes back off.
 																	</p>
@@ -1154,11 +1153,9 @@
 											{/each}
 										</ul>
 
-										<!-- Recurring work: the standing review, the weekly changelog.
-										     It sits beside the steps because that is where a person
-										     looks for "what this project involves", but it is a charge
-										     on capacity rather than a step: no finish, no slack, no
-										     place in the completion figure. -->
+										<!-- Beside the steps, because that is where a person looks for "what this
+									     project involves" — but a charge on capacity rather than a step: no
+									     finish, no slack, no place in the completion figure. -->
 										{@const running = effectiveShelf(detail.project, todayISO) === 'active'}
 										<SectionHeader
 											level={3}
@@ -1181,10 +1178,9 @@
 												{/if}
 											{/snippet}
 										</SectionHeader>
-										<!-- Honest about where this stands. The schedule does not yet
-										     read recurring work at all, and a person who declares one and
-										     watches nothing change has been misled by our silence, not by
-										     a bug. Said once, quietly, rather than on every row. -->
+										<!-- The schedule does not read recurring work at all yet, and a person who
+									     declares one and watches nothing change has been misled by our silence,
+									     not by a bug. Said once, quietly, rather than on every row. -->
 										<Notice class="mt-3">
 											<p class="text-xs text-muted-foreground">
 												{#if !running}
@@ -1250,8 +1246,6 @@
 									</Tabs.Content>
 								</Tabs.Root>
 
-								<!-- Edit has moved to the top of the panel; what is left here is
-								     the rarer, heavier set: resting, reviving, deleting. -->
 								<div class="mt-3 flex flex-wrap items-center gap-2">
 									<span class="flex-1"></span>
 									{#if detail.project.status === 'active'}

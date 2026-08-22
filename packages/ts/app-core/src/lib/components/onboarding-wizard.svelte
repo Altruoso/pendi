@@ -65,23 +65,20 @@
 		localMode?: boolean;
 		stepLabels: string[];
 		stepOffset?: number;
-		/** How many acts this wizard runs. Defaults to `stepLabels.length - stepOffset`
-		 *  (the contiguous case). The web shell appends a non-act step (the account
-		 *  save) to `stepLabels`, so it passes the real act count explicitly. */
+		/** Defaults to `stepLabels.length - stepOffset`; a shell that appends a
+		 *  non-act step passes the real count explicitly. */
 		totalActs?: number;
 		/** Which act to start on (a shell resumes mid-wizard after redirects). */
 		initialAct?: number;
 		/** Which act-1 micro-step to start on (draft resume; clamped internally). */
 		initialSub?: number;
 		saveError?: string;
-		/** Optional bail-out: leave onboarding without finishing (e.g. sign out to
-		 *  log in with a different account). Shown as a subtle header link — the
-		 *  wizard traps you otherwise, since Back is disabled on the first step. */
+		/** Optional bail-out. Without one the wizard traps you, since Back is
+		 *  disabled on the first step. */
 		onExit?: () => void;
 		exitLabel?: string;
-		/** Optional accelerator shown atop the "what you do / have" acts: a host
-		 *  (web onboarding) offers "let Pendi set this up" chat-fill here. Native and
-		 *  local leave it unset, so nothing renders and the flow is manual-only. */
+		/** Optional accelerator atop the "what you do / have" acts. Left unset the
+		 *  flow is manual-only, which is what native and local run. */
 		chatFillBanner?: Snippet;
 		/** Consent is already recorded (e.g. chat-fill saved the profile early) — so
 		 *  don't re-prompt for it when the user steps Back to act 1. */
@@ -89,7 +86,6 @@
 		/** When set, the final act's primary button calls this instead of submitting
 		 *  the form — the web guest flow routes Finish into its account/save step. */
 		onFinish?: () => void;
-		/** Label for the final act's primary button ('Finish setup' by default). */
 		finishLabel?: string;
 		/** Reports act (and act-1 micro-step) changes so the shell can snapshot
 		 *  progress for draft resume. */
@@ -98,8 +94,8 @@
 
 	const { form: formData, errors, validate, enhance, submitting } = form;
 
-	// Indexed `act - 2`. Act 1 has no single header at all: its micro-steps each
-	// bring their own one-line question, so the first screens never read as a wall.
+	// Indexed `act - 2`. Act 1 has no header of its own: each micro-step brings its
+	// own one-line question.
 	const ACT_COPY: [string, string][] = [
 		[
 			'What fills your days?',
@@ -115,9 +111,8 @@
 		]
 	];
 
-	// Act 1's micro-steps — one topic per screen — live in onboarding-wizard-nav
-	// with the routing that reads them, so the screen that RENDERS a field and
-	// the router that sends a person to it can never name two different places.
+	// They live beside the routing that reads them, so the screen rendering a field
+	// and the router sending a person to it can never name two different places.
 	const SUB_COUNT = ACT1_STEPS.length;
 
 	// 1..actCount; the LAST act is the sample-day preview (with a recap fallback).
@@ -129,7 +124,6 @@
 		onActChange?.(act, sub);
 	});
 
-	// The clock-format example teaches the difference instead of assuming it.
 	const clockExample = $derived(prefs.current.clock === '12h' ? '2:30 PM' : '14:30');
 
 	/** "HH:mm" → the user's clock format (display only; values stay canonical). */
@@ -142,9 +136,9 @@
 		return `${h12}:${String(m).padStart(2, '0')} ${meridiem}`;
 	}
 
-	// Consent is normally captured at the account/save step. A user who arrives
-	// already signed-in without one (social login, resumed signup) must accept
-	// here before finishing. Local mode has no account, so never needs it.
+	// Consent is normally captured at the account/save step; someone who arrives
+	// already signed in without one accepts here instead. Local mode has no
+	// account, so never needs it.
 	let over13 = $state(false);
 	let acceptedLegal = $state(false);
 	let consentError = $state('');
@@ -154,11 +148,9 @@
 
 	let formEl = $state<HTMLFormElement>();
 
-	// Why the final act refused to submit (see `finish`). Cleared by the next step
-	// the person takes, so it never outlives the thing it is about.
+	// Cleared by the next step the person takes, so it never outlives its cause.
 	let finishError = $state('');
 
-	/** Paint an unanswered question on the field that asks it. */
 	function paint(missing: Act1Requirement) {
 		$errors[missing.field] = [missing.message];
 	}
@@ -166,10 +158,9 @@
 	async function next() {
 		finishError = '';
 		if (act === 1) {
-			// Just THIS micro-step's fields — one question, one answer, one gentle error.
-			// What the schema won't refuse on its own (an empty `dob`, optional there for
-			// legacy profiles) is asked for by ACT1_REQUIRED, which Finish reads too, so
-			// the two gates cannot drift.
+			// The schema won't refuse an empty `dob` (optional there for legacy
+			// profiles), so ACT1_REQUIRED asks for it — and Finish reads the same list,
+			// so the two gates cannot drift.
 			const missingHere = missingAnswerOn(sub, $formData);
 			if (missingHere) {
 				paint(missingHere);
@@ -181,14 +172,14 @@
 				sub += 1;
 				return;
 			}
-			// Leaving act 1: consent (when owed) plus a whole-act safety validate,
-			// in case a resume skipped a micro-step.
+			// A whole-act validate on the way out, in case a resume skipped a
+			// micro-step.
 			if (needsInlineConsent) {
 				if (!(over13 && acceptedLegal)) {
 					consentError = 'Please confirm your age and accept the Privacy Policy and Terms.';
 					return;
 				}
-				// Record acceptance now; the final save picks it up via takePendingConsent().
+				// The final save picks this up via `takePendingConsent()`.
 				setPendingConsent(consentNow());
 			}
 			const missing = missingAnswer($formData);
@@ -216,18 +207,14 @@
 	let shapingTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => () => clearTimeout(shapingTimer));
 	function enterFirstLook() {
-		// Only when there IS a day to reveal — the sparse-data recap must never
-		// sit behind a "shaping your day" promise it can't keep. Same rule the
-		// preview itself applies (computeSample), so the two can't drift.
+		// Only when there IS a day to reveal: the sparse-data recap must never sit
+		// behind a "shaping your day" promise it cannot keep.
 		if (!computeSample()) return;
 		shaping = true;
 		clearTimeout(shapingTimer);
 		shapingTimer = setTimeout(() => (shaping = false), 1100);
 	}
 
-	// On a phone the blocks are too narrow to carry their title AND the warm line,
-	// so the tap is where the full text lives. A passive read-only popup — the
-	// sanctioned bare-Dialog case — never an editor.
 	let detailBlock = $state<PlanBlock | null>(null);
 	const blockTime = (iso: string): string => fmtTime(iso.slice(11, 16));
 
@@ -248,22 +235,15 @@
 		act = Math.max(act - 1, 1);
 	}
 
-	/** True only across the check — a second click must not start a second one. */
+	/** A second click must not start a second check. */
 	let checking = $state(false);
 	// `requestSubmit`, not `submit`, so `use:enhance` intercepts and the shell's SPA
-	// onUpdate save runs — a native `submit()` bypasses both.
-	//
-	// It validates BEFORE submitting because this act renders no fields: an SPA
-	// `onUpdate` returns on an invalid form, so a submit that fails validation here
-	// paints its errors onto inputs that are not mounted and shows the person a
-	// button that did nothing. The refusal is said in one sentence instead, and the
-	// person is put on the screen that owns the offending field.
-	//
-	// It asks ACT1_REQUIRED the same question Continue asks, too. The schema is the
-	// looser of the two — an empty `dob` parses, for legacy profiles carrying only
-	// `age` — so a save gated on the schema alone accepts what Continue refuses.
-	// "You cannot reach the last act without one" is a property of walking through
-	// act 1, not of the wizard: `initialAct` is a supported way in and skips it.
+	// `onUpdate` save runs — a native `submit()` bypasses both. It validates BEFORE
+	// submitting because this act renders no fields: `onUpdate` returns on an
+	// invalid form, so a failing submit paints its errors onto inputs that are not
+	// mounted. And it asks ACT1_REQUIRED what Continue asks, because the schema is
+	// the looser of the two (an empty `dob` parses) and `initialAct` is a supported
+	// way in that skips act 1 entirely.
 	async function finish() {
 		if (checking || $submitting) return;
 		finishError = '';
@@ -281,8 +261,7 @@
 			});
 			if (refusal) {
 				// An unanswered question has no schema error to paint, and the validate
-				// above has just repainted every field from the schema — so this goes
-				// after it, never before.
+				// above has just repainted every field — so this goes after it.
 				if (refusal.missing) paint(refusal.missing);
 				stop = refusal.stop;
 			}
@@ -294,8 +273,6 @@
 			clearTimeout(shapingTimer);
 			act = stop.act;
 			sub = stop.sub;
-			// The same sentence both shells say, so a refused save reads the same
-			// wherever the flow runs.
 			finishError = 'A detail needs another look before we can save.';
 			return;
 		}
@@ -303,9 +280,8 @@
 	}
 
 	// Act 1's micro-steps have no submit button, so Enter in a lone text input fires
-	// the browser's IMPLICIT whole-form submission and superforms validates
-	// everything at once. Only plain text-like inputs qualify: pickers, toggles and
-	// textareas keep their own keys.
+	// the browser's IMPLICIT whole-form submission. Only plain text-like inputs
+	// qualify: pickers, toggles and textareas keep their own keys.
 	function onFormKeydown(e: KeyboardEvent) {
 		if (e.key !== 'Enter' || e.isComposing || act !== 1) return;
 		const el = e.target;
@@ -336,8 +312,8 @@
 
 <header class="mb-8 space-y-4">
 	<div class="flex items-end justify-between gap-3">
-		<!-- One StepProgress everywhere: minFill credits the defaulted start, and
-		     the first step reads as encouragement, not a cold counter. -->
+		<!-- minFill credits the defaulted start, so step one reads as encouragement
+		     rather than a cold counter. -->
 		<StepProgress
 			class="min-w-0 flex-1"
 			steps={stepLabels}
@@ -359,8 +335,6 @@
 
 	<div class="space-y-2">
 		{#if act === 1}
-			<!-- One question per screen: the micro-step's question IS the headline,
-			     with a single line of context and quiet dots for the sub-position. -->
 			<h1 class="font-display text-3xl font-semibold tracking-tight">
 				{ACT1_STEPS[sub - 1].title}
 			</h1>
@@ -389,15 +363,13 @@
 
 <form method="POST" use:enhance bind:this={formEl} onkeydown={onFormKeydown} class="space-y-8">
 	{#if act === 1}
-		<!-- The identity act, one micro-step at a time. -->
 		{#if sub === 1}
 			<PersonalFields {form} only="name" />
 		{:else if sub === 2}
 			<div class="space-y-5">
 				<AboutYouFields {form} only="rhythm" />
-				<!-- Clock format lives here, where times are on screen: it defaults
-				     from the locale (a saved choice always wins — prefs), and flipping
-				     it re-reads every time shown, so no screen ever asks about it. -->
+				<!-- Clock format lives here, where times are already on screen. It
+				     defaults from the locale, and a saved choice always wins. -->
 				<div
 					class="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/40 px-4 py-3"
 				>
@@ -424,8 +396,8 @@
 		{:else if sub === 4}
 			<PersonalFields {form} only="location" />
 		{:else}
-			<!-- The optional enrichers, each its own small block — no required field
-			     hides among them, so Continue is always a fine answer. -->
+			<!-- Optional enrichers only: no required field hides among them, so
+			     Continue is always a fine answer. -->
 			<div class="space-y-6">
 				{#if loggedIn || localMode}
 					<AvatarField name={$formData.name} />
@@ -467,8 +439,6 @@
 			</div>
 		{/if}
 	{:else if act === 2}
-		<!-- Act 2 — what you do: the fixed anchors, then the chosen practices. An
-		     optional chat-fill accelerator sits above (web only). -->
 		{@render chatFillBanner?.()}
 		<div class="space-y-3">
 			<h2 class="font-display text-lg font-semibold tracking-tight">The fixed parts</h2>
@@ -482,12 +452,11 @@
 			<GoalsEditor {form} variant="onboarding" />
 		</div>
 	{:else if act === 3}
-		<!-- Act 3 — what you have to do it: seeded from the activities above. -->
 		{@render chatFillBanner?.()}
 		<AmenitiesEditor {form} goals={$formData.goals} />
 	{:else}
-		<!-- Final act — a real generated sample day (the engine's gift before any
-		     ask), or a gentle recap when there's too little to build from. -->
+		<!-- The generated sample day, or a gentle recap when there is too little to
+		     build one from. -->
 		{#if shaping}
 			<div
 				class="flex min-h-[40vh] flex-col items-center justify-center gap-3 text-center"
@@ -515,9 +484,8 @@
 				</p>
 			</div>
 		{:else}
-			<!-- The gentle recap: only what EXISTS gets a line (a skipped act never
-			     reads back as a row of zeros), and starting light is framed as
-			     exactly enough — the rhythm alone is a real starting point. -->
+			<!-- Only what EXISTS gets a line, so a skipped act never reads back as a
+			     row of zeros. -->
 			<div class="rounded-xl border p-4">
 				<p class="text-sm font-medium">Here's what Pendi will plan around</p>
 				<p class="mt-2 text-sm text-muted-foreground">

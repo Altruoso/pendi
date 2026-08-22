@@ -1,9 +1,8 @@
 <script lang="ts">
 	/**
 	 * Create/edit a project (docs/PROJECTS.md) — the manual form the
-	 * create_project chat tool mirrors 1:1. Steps are managed on the project
-	 * itself; this form owns the frame: what it is, when it's due, whose time
-	 * it draws from, and how much of a day it may take.
+	 * `create_project` chat tool mirrors 1:1. It owns the FRAME; steps are managed
+	 * on the project itself.
 	 */
 	import {
 		CreateProjectRequest,
@@ -165,8 +164,7 @@
 
 	let commitments = $state<Commitment[]>([]);
 	let commitmentsReady = $state(false);
-	/** The recurring things they already do, which a project can say it is a kind
-	 *  of. Same profile read as the commitments above, one request. */
+	/** The same profile read as the commitments above, in one request. */
 	let goals = $state<Goal[]>([]);
 	$effect(() => {
 		if (!open || commitmentsReady) return;
@@ -261,7 +259,6 @@
 		$formData.commitment = id === PERSONAL ? undefined : { id };
 	}
 
-	/** Timing the engine would use if the user never picks one. */
 	const timingDefault = $derived<ProjectPairTiming>(
 		paired ? defaultPairTiming(paired.type) : 'around'
 	);

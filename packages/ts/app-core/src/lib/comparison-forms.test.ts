@@ -28,7 +28,6 @@ import {
  * they came from.
  */
 
-/** Every message zod produced for one field, in order. */
 const issuesFor = (
 	result: { success: boolean; error?: { issues: { path: PropertyKey[]; message: string }[] } },
 	field: string
@@ -54,8 +53,8 @@ const editInput = (over: Record<string, unknown> = {}) => ({
 	...over
 });
 
-// The wire's own numbers, read the same way the forms read them, so passing
-// proves the two agree rather than that both match a literal typed here.
+// Read the way the forms read them, so passing proves the two agree rather than
+// that both match a literal typed here.
 const WIRE_NAME_MAX = CreateComparisonRequest.shape.name.maxLength;
 const WIRE_UNIT_MAX = CreateComparisonRequest.shape.unit.unwrap().maxLength;
 
@@ -69,8 +68,6 @@ describe('the shared metric name', () => {
 				label === 'start' ? startInput({ name: '' }) : editInput({ name: '' })
 			);
 			expect(r.success, label).toBe(false);
-			// One entry, not two: the wire's `min(1)` must never reach the screen above
-			// ours. This is the assertion the `.pipe()` shape exists for.
 			expect(issuesFor(r, 'name'), label).toEqual(['Give this a name.']);
 		}
 	});
@@ -108,9 +105,8 @@ describe('the shared metric name', () => {
 				label === 'start' ? startInput({ name: tooLong }) : editInput({ name: tooLong })
 			);
 			expect(r.success, label).toBe(false);
-			// The NUMBER in it is the request's — a reflection that came back `null`
-			// would leave the wire's stock "Too big: expected string to have <=80
-			// characters" here instead.
+			// The NUMBER is the request's: a reflection that came back `null` would
+			// leave zod's own "expected string to have <=80 characters" here.
 			expect(issuesFor(r, 'name'), label).toEqual([
 				`That name is a little long — ${WIRE_NAME_MAX} characters or fewer.`
 			]);
@@ -187,8 +183,8 @@ describe('the shared daily goal', () => {
 describe('the invitation ceiling', () => {
 	it('is the number the request declares, not a copy of it', () => {
 		expect(typeof INVITE_MAX).toBe('number');
-		// Read a second way, by finding where the request itself starts refusing, so
-		// this fails if the reflection drifts from the rule it reflects.
+		// Read a second way — where the request itself starts refusing — so this
+		// fails if the reflection drifts from the rule.
 		const ids = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`);
 		expect(InviteToComparisonRequest.safeParse({ userIds: ids(INVITE_MAX ?? 0) }).success).toBe(
 			true
@@ -220,7 +216,6 @@ describe('the steward’s save, assembled as the wire merge it is', () => {
 			emoji: null,
 			target: null
 		});
-		// A blank box is an emptied field, not a blank value.
 		expect(comparisonEditPatch({ name: 'Water', unit: '   ', emoji: '' })).toEqual({
 			name: 'Water',
 			unit: null,
@@ -230,8 +225,8 @@ describe('the steward’s save, assembled as the wire merge it is', () => {
 	});
 
 	it('never lets a goal of zero be mistaken for a cleared one', () => {
-		// The falsy trap: `target || null` would send `null` here and silently
-		// delete a goal the steward deliberately set.
+		// `target || null` would send `null` here and silently delete a goal the
+		// steward deliberately set.
 		expect(comparisonEditPatch({ name: 'Water', target: 0 }).target).toBe(0);
 	});
 
@@ -270,8 +265,7 @@ describe('the shared daily goal', () => {
 	});
 
 	it('answers an unreadable number in words too', () => {
-		// `Number('1e999')` is `Infinity`, which a number input hands over happily
-		// and which zod calls "expected number, received number".
+		// `Number('1e999')` is `Infinity`, which a number input hands over happily.
 		for (const v of [Number('1e999'), Number.NaN]) {
 			const found = issues({ target: v });
 			expect(found).toHaveLength(1);

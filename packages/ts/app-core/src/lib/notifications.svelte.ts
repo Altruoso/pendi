@@ -12,10 +12,8 @@ const SW_URL = '/service-worker.js';
 
 export type PushRegisterOutcome = 'registered' | 'denied' | 'unsupported' | 'error';
 
-/** localStorage key remembering that the user turned native push ON from settings.
- *  The bridge has no permission-state query, so this stored opt-in is the only
- *  signal that the OS prompt was already answered, and login auto-registration
- *  keys off it rather than showing a first-time prompt. */
+/** The bridge has no permission-state query, so this stored opt-in is the only
+ *  signal that the OS prompt was already answered. */
 const PUSH_PREF_KEY = 'pendi_push_enabled';
 
 function readPushPref(): boolean {
@@ -38,10 +36,9 @@ function writePushPref(on: boolean): void {
 }
 
 /**
- * Push registration for both transports — a native FCM/APNs token through the
- * bridge, and Web Push (VAPID + service worker). Both are strictly opt-in from the
- * settings toggle and never prompted on load; native alone re-registers quietly on
- * login. On standalone there is no server to push from, so everything is a no-op.
+ * Push registration for both transports. Both are strictly opt-in and never prompted
+ * on load; native alone re-registers quietly on login. On standalone there is no
+ * server to push from, so everything here is a no-op.
  */
 class Notifications {
 	webEnabled = $state(false);
@@ -52,23 +49,21 @@ class Notifications {
 	#tapUnsub: (() => void) | null = null;
 	#nativeToken: string | null = null;
 
-	/** Native re-registration after auth, gated on the stored opt-in so a first
-	 *  login never triggers the OS permission prompt out of nowhere. */
+	/** Gated on the stored opt-in, so a first login never triggers the OS prompt out
+	 *  of nowhere. */
 	async registerIfEnabled(): Promise<void> {
 		if (!this.nativeEnabled) return;
 		await this.enableNativePush();
 	}
 
-	/** Turn native push ON for this device — the explicit settings action, and where
-	 *  the OS permission prompt may appear. */
+	/** The explicit settings action, and where the OS prompt may appear. */
 	async enableNativePush(): Promise<PushRegisterOutcome> {
 		if (!serverBacked()) return 'unsupported';
 		const native = runtime.notifications();
 		if (!native) return 'unsupported'; // web uses opt-in enableWebPush(); desktop has none
 		try {
 			if (!(await native.requestPermission())) {
-				// The OS said no. Drop the opt-in so login stops retrying until the user
-				// turns it back on themselves.
+				// Drop the opt-in, so login stops retrying until the user turns it back on.
 				this.nativeEnabled = false;
 				writePushPref(false);
 				return 'denied';
@@ -88,8 +83,7 @@ class Notifications {
 				});
 			}
 			if (!this.#tapUnsub) {
-				// The native counterpart of the web service worker's notificationclick
-				// handler, cold starts included.
+				// The native counterpart of the service worker's notificationclick handler.
 				this.#tapUnsub = await native.onNotificationTapped((n) => {
 					const path = deepLinkForPush(n.data);
 					// eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic /social/c|/f route, not in the typed route union
@@ -105,8 +99,7 @@ class Notifications {
 		}
 	}
 
-	/** Turn native push OFF for this device: the token, the listeners, and the
-	 *  stored opt-in login re-registers from. */
+	/** Drops the token, the listeners, and the opt-in login re-registers from. */
 	async disableNativePush(): Promise<void> {
 		this.nativeEnabled = false;
 		writePushPref(false);
@@ -172,11 +165,10 @@ class Notifications {
 			const reg = await navigator.serviceWorker.register(SW_URL);
 			await navigator.serviceWorker.ready;
 			const appServerKey = urlBase64ToUint8Array(publicKey);
-			// Reuse an existing subscription only if it was created with THIS VAPID key.
+			// Reuse an existing subscription only if it was created with THIS VAPID key:
 			// Chrome and Firefox throw `InvalidStateError` on a re-subscribe with a
-			// different applicationServerKey — the server's key having changed since an
-			// earlier attempt, say — where Safari tolerates it, so a stale one is dropped
-			// first and the new subscription always takes.
+			// different applicationServerKey, where Safari tolerates it. Dropping a stale
+			// one first is what makes the new subscription always take.
 			let existing = await reg.pushManager.getSubscription();
 			if (existing && !sameAppServerKey(existing, appServerKey)) {
 				await existing.unsubscribe().catch(() => {});
@@ -189,8 +181,8 @@ class Notifications {
 					applicationServerKey: appServerKey
 				}));
 		} catch (err) {
-			// The settings toast only says "couldn't", so the real reason — a bad key,
-			// blocked, an insecure context — has to come out somewhere.
+			// The settings toast only says "couldn't", so the real reason has to come out
+			// somewhere.
 			console.error('[pendi] Web Push subscribe failed:', err);
 			return false;
 		}
@@ -236,10 +228,9 @@ class Notifications {
 
 export const notifications = new Notifications();
 
-/** This device's IANA zone, sent with every registration. It is the only thing that
- *  tells the server what time it is for this user: the profile location carries a
- *  `timezone` on the Open-Meteo geocoding path alone, so time-of-day sends would
- *  otherwise be flying blind for most accounts. */
+/** The only thing telling the server what time it is for this user: a profile
+ *  location carries a `timezone` on the Open-Meteo geocoding path alone, so
+ *  time-of-day sends would otherwise be flying blind for most accounts. */
 function deviceTimezone(): string | undefined {
 	try {
 		return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
@@ -264,20 +255,18 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 	const padding = '='.repeat((4 - (base64.length % 4)) % 4);
 	const normalized = (base64 + padding).replace(/-/g, '+').replace(/_/g, '/');
 	const raw = atob(normalized);
-	// Over an explicit ArrayBuffer, so the result is a `Uint8Array<ArrayBuffer>` —
-	// the only spelling `applicationServerKey` accepts as a BufferSource.
+	// Over an explicit ArrayBuffer: `Uint8Array<ArrayBuffer>` is the only spelling
+	// `applicationServerKey` takes as a BufferSource.
 	const out = new Uint8Array(new ArrayBuffer(raw.length));
 	for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
 	return out;
 }
 
 /**
- * `/?d=<date>&w=your-day&focus=<uid>` — the day surface, opened on the block, and
- * degrading a step at a time: no uid → just the day, no date → today's.
- *
- * Built by hand rather than with URLSearchParams, because the lint rule that would
- * push it to SvelteURLSearchParams is about reactivity a pure string helper outside
- * the reactive graph does not need.
+ * `/?d=<date>&w=your-day&focus=<uid>`, degrading a step at a time: no uid gives just
+ * the day, no date today's. Built by hand rather than with URLSearchParams, because
+ * the lint rule that would push it to SvelteURLSearchParams is about reactivity a
+ * pure string helper does not need.
  */
 function planBlockPath(data: Record<string, string>): string {
 	const parts: string[] = [];
@@ -288,8 +277,7 @@ function planBlockPath(data: Record<string, string>): string {
 }
 
 /**
- * Map a native push's data bag to an in-app route to open on tap — the native
- * mirror of the web service worker's `deepLinkPath`
+ * The native mirror of the web service worker's `deepLinkPath`
  * (`apps/pendi/web/static/service-worker.js`), which this has to stay in step with.
  * `null` when there is nothing specific to open, so a tap never yanks the user off
  * the view they were on.

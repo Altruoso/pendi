@@ -10,7 +10,6 @@ import { runtime } from './runtime.js';
  */
 
 type LiveType = RealtimeEvent['type'];
-// Stored loosely; onLive narrows for callers via the generic below.
 type AnyHandler = (ev: RealtimeEvent) => void;
 
 const listeners = new Map<LiveType, Set<AnyHandler>>();
@@ -34,8 +33,8 @@ function fireReconnect(): void {
 	}
 }
 
-/** Subscribe to stream RECONNECTS (a 'ready' after a drop) — the moment to
- *  refetch anything that changes via live events. Returns an unsubscribe fn. */
+/** The moment to refetch anything that changes via live events. Resolves an
+ *  unsubscribe fn. */
 export function onLiveReconnect(handler: () => void): () => void {
 	reconnectListeners.add(handler);
 	return () => void reconnectListeners.delete(handler);
@@ -84,7 +83,7 @@ async function loop(): Promise<void> {
 	}
 }
 
-/** Open the live stream (idempotent). No-op on standalone modes. */
+/** Idempotent. No-op on standalone modes. */
 export function connectLive(): void {
 	if (running || !serverBacked()) return;
 	running = true;
@@ -93,14 +92,13 @@ export function connectLive(): void {
 	void loop();
 }
 
-/** Close the stream and stop reconnecting. */
 export function disconnectLive(): void {
 	running = false;
 	abort?.abort();
 	abort = null;
 }
 
-/** Subscribe to a live event type. Returns an unsubscribe fn. */
+/** Resolves an unsubscribe fn. */
 export function onLive<T extends LiveType>(
 	type: T,
 	handler: (ev: Extract<RealtimeEvent, { type: T }>) => void

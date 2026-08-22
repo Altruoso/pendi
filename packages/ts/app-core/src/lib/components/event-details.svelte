@@ -55,7 +55,6 @@
 		icon: typeof FolderKanban;
 		sfSymbol: string;
 	};
-	/** Join calendar names the way a person would say them. */
 	const listNames = (names: string[]): string =>
 		names.length <= 1
 			? (names[0] ?? '')

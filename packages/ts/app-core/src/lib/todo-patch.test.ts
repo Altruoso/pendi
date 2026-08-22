@@ -43,9 +43,8 @@ const BASE: Todo = {
 
 describe('the create door', () => {
 	it('carries EVERY option it was handed to the wire', () => {
-		// The general form rather than five spot checks: anything the caller can set
-		// has to arrive, so a field list that forgets one fails here without anybody
-		// remembering to assert on the field they forgot.
+		// The general form rather than five spot checks: a field list that forgets
+		// one fails here without anybody asserting on the field they forgot.
 		const opts: Required<Omit<TodoAddOptions, 'emailReminder'>> = {
 			deadline: '2026-09-01',
 			remindAt: '2026-08-12T09:00:00.000Z',
@@ -63,8 +62,6 @@ describe('the create door', () => {
 	});
 
 	it('sends the two fields the editor had no controls for', () => {
-		// Named as well as swept: these two are the pair the chat path can write, so
-		// the manual form has to be able to write them as well.
 		const input = todoCreateInput('Register for CAT', { notes: 'Bring ID', estimatedMin: 45 });
 		expect(input.notes).toBe('Bring ID');
 		expect(input.estimatedMin).toBe(45);
@@ -118,8 +115,8 @@ describe('the patch door', () => {
 			ifThen: null,
 			appeal: null
 		};
-		// Through the real path: a port patch has subtask rows that may lack ids, so
-		// `normalizeTodoPatch` is what turns one into something the cache can take.
+		// A port patch has subtask rows that may lack ids, so `normalizeTodoPatch` is
+		// what turns one into something the cache can take.
 		const next = applyTodoPatch(BASE, normalizeTodoPatch(cleared));
 		for (const key of Object.keys(cleared) as Clearable[]) {
 			expect(key in next).toBe(false);
@@ -128,8 +125,8 @@ describe('the patch door', () => {
 	});
 
 	it('leaves a row that still parses as a Todo', () => {
-		// `deadline` is a date string or nothing, so a stored null is a row the
-		// schema rejects — which is exactly what a plain spread produces.
+		// `deadline` is a date string or nothing, so a stored null — exactly what a
+		// plain spread produces — is a row the schema rejects.
 		const next = applyTodoPatch(BASE, { deadline: null, estimatedMin: null, notes: null });
 		expect(Todo.safeParse(next).success).toBe(true);
 	});
@@ -196,8 +193,7 @@ describe('the patch door', () => {
  */
 const AT = '2026-08-11T18:20:00.000Z';
 
-/** "Done lately", exactly as `plate-section` derives it — the read that decides
- *  whether a tick is visible at all. */
+/** "Done lately", exactly as `plate-section` derives it. */
 const doneRecent = (list: Todo[]): Todo[] =>
 	list
 		.filter((t) => t.status === 'done')
@@ -245,8 +241,8 @@ describe('the status door', () => {
 	});
 
 	it('never shows an open to-do that was finished at some time', () => {
-		// The invariant rather than two cases: whichever way the checkbox goes, "is
-		// this finished" answers the same from the status and from the stamp.
+		// Whichever way the checkbox goes, "is this finished" answers the same from
+		// the status and from the stamp.
 		for (const from of [BASE, { ...BASE, status: 'done' as const, completedAt: AT }]) {
 			for (const status of ['open', 'done'] as const) {
 				const next = applyTodoStatus(from, status, AT);
@@ -272,8 +268,6 @@ describe('the status door', () => {
 	});
 
 	it('writes a status the wire would accept', () => {
-		// A status the store writes locally but `UpdateTodoRequest` refuses is a row
-		// nothing can save.
 		for (const status of ['open', 'done'] as const) {
 			expect(UpdateTodoRequest.safeParse({ status }).success).toBe(true);
 			expect(applyTodoStatus(BASE, status, AT).status).toBe(status);

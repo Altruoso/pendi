@@ -31,9 +31,8 @@
 	}: {
 		/** Where to go when there is no in-app page behind this one. */
 		fallback?: Pathname;
-		/** Accessible name, and the tooltip. */
 		label?: string;
-		/** Optional visible text beside the chevron (icon-only when omitted). */
+		/** Icon-only when omitted. */
 		text?: string;
 		/**
 		 * Deterministic hierarchical back: ALWAYS land on `fallback`, however the
@@ -54,8 +53,8 @@
 	function back() {
 		const target = resolvePath(fallback);
 		if (hierarchical) {
-			// A real pop when the page behind us already IS the parent keeps native
-			// back in sync and leaves no forward-stack litter.
+			// A pop when the page behind us already IS the parent keeps native back in
+			// sync and leaves no forward-stack litter.
 			if (hasInAppHistory && prevPath === target) history.back();
 			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolvePath wraps resolve(); the wide route union breaks resolve()'s tuple-union typing past 25 literals
 			else void goto(target);
