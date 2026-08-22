@@ -1,65 +1,9 @@
 <script lang="ts">
 	// The to-do plate — a pure list driven entirely by ctx.todos.* (the app owns the
-	// api/optimistic writes + the focus dialog). No client, no toast, no Pomodoro here.
-	//
-	// ONE LIST, SIZED FROM THE MEASURED BOX. The old build branched on `cw < 150 &&
-	// ch < 150` and on `cw / ch > 1.6`, both calibrated against desk-sized boxes, so
-	// every phone tile fell through to the full header + three-button add row +
-	// scrolling list: "On your plate" wrapped to three lines inside 159 px and the
-	// helper sentence under the list was cut mid-word. It now renders through the
-	// shared `WidgetShell` (frame, one-line header that suppresses itself at micro)
-	// and picks its layout off `box` — the tier for "how much layout", `box.wide` /
-	// `box.landscape` for the shape questions the ladder cannot answer:
-	//
-	//   micro  the top of the LIST, plus a count line and the add control. The tile
-	//          that shipped here rendered the count as a 48 px numeral and nothing
-	//          else — "5 / on your plate / + Add" — which is the one fact a to-do
-	//          plate is least often opened for, inside the box the mobile board
-	//          actually seeds this widget at. 106 px of body (a 320 phone) holds two
-	//          titles whole, 141 px holds four; the header is suppressed at this tier
-	//          so the count moves to the foot line, where it names the tile as well
-	//          as counting it.
-	//   strip  header + as many single-line to-do rows as fit, with the add control
-	//          moved to a full-height column on the RIGHT: a landscape box has width
-	//          to spare and 40 px of height it very much does not (264 × 124 → four
-	//          rows instead of two).
-	//   rail   the same rows, now TAPPABLE wherever a `TAP_MIN_PX` checkbox still
-	//          leaves a title worth reading, plus a full-width add button under them.
-	//          The header cannot hold the add control here: a 98 px body minus a
-	//          36 px button leaves 56 px of title (rule 7 — a control that doesn't
-	//          fit moves, it doesn't disappear). A single-cell-wide row has no width
-	//          for a subline, so it spends its height on a two- (or three-) line
-	//          TITLE and its trailing 6 px on the urgency mark: 83 px of title is
-	//          nine characters on one line and twenty on two, and "overdue" has to
-	//          reach the size the board seeds by default.
-	//   card   done to-dos join the list, each row gains its own menu (edit / focus /
-	//          delete) and a chip, "+N more" says what didn't fit, and the add +
-	//          focus controls move into the shell header (16 px there against 40 px
-	//          for a bottom bar).
-	//   rich   the same, with each row grown to carry its second line (the first two
-	//          minutes / the next subtask) and the day's focus sessions in the foot.
-	//
-	// Rows GROW to fill the leftover instead of leaving a dead 40% (rule 6): the
-	// height is `list ÷ rows shown`, clamped between the tier's floor and a ceiling
-	// past which a row is just padding — and what a row RENDERS follows its height,
-	// TITLE FIRST (`rowText`): the title takes the line boxes it NEEDS before a
-	// subline gets one, because the title is what names the task and a subline is
-	// context about a task you have already identified. "Needs" is MEASURED, in the
-	// face and at the width the row really has (`text-fit.ts`): the pass that
-	// booked every line box that FIT instead reserved three of them for a one-line
-	// title and left the sublines nothing on every board but one. Past the ceiling
-	// the remainder is NOT left between the last row and the foot (which is how a
-	// 932 px column opened a 120 px dead band above "1 done"): the list ends where
-	// its rows end, and what neither the rows nor the foot can spend goes to the
-	// add control, which grows into it as a drop zone. A plate always has room for
-	// one more.
-	//
-	// WHAT IS NOT ON THE TILE ANY MORE. The empty-state pitch ("Deadlines, errands,
-	// the small stuff…") is gone — an empty state gets one short line (rule 3). The
-	// inline add-input and its two sibling buttons are gone with it; every size now
-	// has exactly ONE add affordance and it always means the same thing (rule 8) —
-	// it opens the full editor, which is the same manual path the AI tools map onto
-	// ("AI is a feature, never a gate").
+	// api/optimistic writes + the focus dialog). ONE list, sized from the measured
+	// box; DESIGN.md §"A worked example: the to-do plate" is the calibration of
+	// record — which tier renders what, and the measured numbers behind each
+	// threshold below.
 	import type { WidgetProps } from '../../types.js';
 	import type { Todo } from '@pendi/types';
 	import { Checkbox } from '@pendi/ui/checkbox';
@@ -80,63 +24,41 @@
 
 	let { ctx, editing, size }: WidgetProps = $props();
 
-	// ── The chrome's own pixels, so the row budget never counts them twice ───────
+	// The chrome's own pixels, so the row budget never counts them twice. DESIGN.md
+	// §"A worked example: the to-do plate" carries the measurements behind the four
+	// thresholds it tabulates.
 	/** The add control, at rule 7's floor. Height when it sits under the list, width
 	 *  when it sits beside it. */
 	const ADD_PX = TAP_MIN_PX;
-	/** The foot line ("+N more", the day's focus sessions) — an 11 px line boxed at
-	 *  exactly `h-4`, so `box.h − reserve` is arithmetic and not an estimate. */
+	/** The foot line, an 11 px line boxed at exactly `h-4`, so `box.h − reserve` is
+	 *  arithmetic and not an estimate. */
 	const FOOT_PX = 16;
 	/** How tall a row may grow before it stops being a row and starts being padding.
-	 *  A tappable row carries at most a title plus two 16 px lines (52 px) and a
-	 *  36 px checkbox, so ~28 px of air is generous and ~60 px reads as five
-	 *  unrelated bands rather than a list; an info row is one or two 11–14 px lines.
-	 *  Past this the leftover belongs to the box, not to the gaps between rows — and
-	 *  it is spent on the add control (see `slack` in {@link ladderFor}), never left
-	 *  as a hole above the foot line.
-	 *
-	 *  A tappable row may go further than an info row because past `ROW_SURFACE_PX`
-	 *  it gains a surface of its own: with a background it reads as a card and 100 px
-	 *  is generous, without one it is five paragraphs floating at even intervals. */
+	 *  The leftover past this is spent on the add control (see `slack` in
+	 *  {@link ladderFor}), never left as a hole above the foot line. */
 	const ROW_MAX_TAP = 120;
 	const ROW_MAX_INFO = 88;
-	/** The narrowest title still worth putting beside a checkbox. Rule 8 gives a
-	 *  contested row to the CONTROL — but a row that keeps the control and prints
-	 *  "Send th…" has kept neither, so the checkbox rides only where twice a tap
-	 *  target is left for the words. That is the one line in this widget that is a
-	 *  sub-decision INSIDE a tier (sizes.ts sanctions those explicitly), and it puts
-	 *  a 320-phone rail (98 px of body → 58 px of title) on the urgency mark and
-	 *  every other rail (≥ 78 px) on a real checkbox. */
+	/** The narrowest title still worth putting beside a checkbox — the one
+	 *  sub-decision INSIDE a tier this widget makes (sizes.ts sanctions those
+	 *  explicitly). */
 	const TITLE_MIN_PX = 2 * TAP_MIN_PX;
-	/** The narrowest a row's SECOND line may be and still be worth its height. A
-	 *  subline is the user's own sentence ("Write one sentence about what the brief
-	 *  actually asked for."), so a slot that prints "Write one sente…" has spent a
-	 *  line box on nothing — and that line box is the title's second line, which is
-	 *  the fact the row exists to carry. Twice a tap target was the old bar and it
-	 *  admitted 77 px at a 390 rail and 97 px at a 430 column, both of which printed
-	 *  exactly the fragment the bar was written to forbid. Three tap targets is
-	 *  ~108 px, which puts every single-cell-wide box on the title alone and lets
-	 *  the sublines in from the balanced card up. */
+	/** The narrowest a row's SECOND line may be and still be worth the line box it
+	 *  costs the TITLE. */
 	const SUB_MIN_PX = 3 * TAP_MIN_PX;
 	/** The inset a row wears once it is tall enough to carry a surface (`px-2`), and
 	 *  the only other thing between the box's edge and the words. */
 	const ROW_PAD_PX = 16;
-	/** A row grows a surface of its own here (`bg-muted/30` + `px-2`), which is what
-	 *  turns a list of lines into a list of cards. It costs `ROW_PAD_PX` of title, so
-	 *  it is deliberately NOT the same threshold as the title's second line: at a
-	 *  390-phone rail the rows come out 46 px and the words matter more than the
-	 *  surface. */
+	/** Where a row grows a surface of its own (`bg-muted/30` + `px-2`). */
 	const ROW_SURFACE_PX = 52;
-	/** The two type steps a title is set in, as {line box, em}: `text-sm`
-	 *  (0.875rem over a 1.25rem line) everywhere the height allows it, `text-xs`
-	 *  (0.75rem over 1rem) on the shortest info rows. The `em` is what the string
-	 *  is MEASURED at (see {@link titleNeeds}); the line box is what it costs. */
+	/** The two type steps a title is set in, as {line box, em}. The `em` is what the
+	 *  string is MEASURED at (see {@link titleNeeds}); the line box is what it
+	 *  costs. */
 	const TITLE_SM = { line: 20, em: 0.875 };
 	const TITLE_XS = { line: 16, em: 0.75 };
-	/** A subline is one truncated `text-[11px] leading-4` line, and `gap-0.5` is
-	 *  the 2 px above it. `SLACK` is what a row keeps clear of its own edges — the
-	 *  app ships five faces (`--font`) and OpenDyslexic's inline box is materially
-	 *  taller than Inter's inside the same line box. */
+	/** A subline is one truncated `text-[11px] leading-4` line, and `gap-0.5` is the
+	 *  2 px above it. The slack is what a row keeps clear of its own edges — the app
+	 *  ships five faces (`--font`) and OpenDyslexic's inline box is materially taller
+	 *  than Inter's inside the same line box. */
 	const SUB_LINE_PX = 16;
 	const LINE_GAP_PX = 2;
 	const ROW_TEXT_SLACK_PX = 4;
@@ -144,8 +66,8 @@
 	 *  ({@link markOf}). Its WIDTH is what a row budget cares about, and that is
 	 *  fixed. */
 	const MARK_W_PX = 6;
-	/** The gaps a row sets between its children: `gap-1` on a tappable row (which
-	 *  is already spending 36 px on the tick), `gap-2` on an info row. */
+	/** The gaps a row sets between its children: `gap-1` on a tappable row (which is
+	 *  already spending 36 px on the tick), `gap-2` on an info row. */
 	const TAP_GAP_PX = 4;
 	const INFO_GAP_PX = 8;
 	/** The chip's own chrome — `px-1.5` either side of its label. */
@@ -156,8 +78,6 @@
 	const open = $derived(todos.filter((t) => t.status === 'open'));
 	const today = new Date().toISOString().slice(0, 10);
 
-	// Priority-aware order: open before done, then by priority (P0 first), then by
-	// nearest deadline — so what matters most sits at the top of the list.
 	const ordered = $derived(
 		[...todos].sort((a, b) => {
 			const da = a.status === 'done',
@@ -177,18 +97,16 @@
 	 *  truncatable line instead of a line plus chrome (rule 5). */
 	const headerTitle = $derived(open.length ? `${open.length} on your plate` : 'On your plate');
 
-	// The deadline / reminder / priority editor (a new to-do, or editing one).
 	let editorOpen = $state(false);
 	let editorTodo = $state<Todo | null>(null);
 	function openEditor(t: Todo | null) {
 		editorTodo = t;
 		editorOpen = true;
 	}
-	/** The editor validated this against the same DTOs these ports carry, so this
-	 *  is a routing step and nothing else — the only thing it decides is which
-	 *  port the draft goes to, and that a `null` (the user cleared the box) is
-	 *  meaningless on a to-do that does not exist yet, so the create door takes
-	 *  every clear back to absence. */
+	/** The editor validated this against the same DTOs these ports carry, so this is
+	 *  routing and nothing else. A `null` — the user cleared the box — is meaningless
+	 *  on a to-do that does not exist yet, so the create door takes every clear back
+	 *  to absence. */
 	function saveEditor(data: TodoDraft, existing: Todo | null) {
 		if (existing) {
 			ctx.todos.update(existing, {
@@ -228,31 +146,22 @@
 		3: { label: 'P3', cls: 'bg-muted text-muted-foreground' }
 	};
 	/**
-	 * What a chip becomes when there is no width for a pill: a 6 px-wide mark
-	 * whose LENGTH is how pressing the to-do is, plus the sentence it stands for.
+	 * What a chip becomes when there is no width for a pill: a 6 px-wide mark whose
+	 * LENGTH is how pressing the to-do is, ranked the way {@link chipsFor} ranks the
+	 * chips (rule 2 — when is it due, then how urgent), because on a
+	 * single-cell-wide box it is the ONLY urgency signal a row can carry.
 	 *
-	 * It is ranked the way {@link chipsFor} ranks the chips (rule 2 — when is it
-	 * due, then how urgent), because on a single-cell-wide box this mark is the
-	 * ONLY urgency signal a row can carry. Keying it off priority alone is what
-	 * left every phone `rail` unable to say "overdue" while the 1×1 tile at the
-	 * same width said it fine.
-	 *
-	 * LENGTH IS THE CHANNEL, HUE ONLY BACKS IT UP. Six hues carried this on their
-	 * own, and four of them were under WCAG 2.2 SC 1.4.11's 3:1 against the row
-	 * they sat on in the default `dawn` theme — `bg-primary` 2.72, `bg-amber-500`
-	 * 1.92, `bg-primary/50` 1.63, `bg-muted-foreground/40` 1.76 — which is a
-	 * signal a low-vision user cannot see at all, and one a colour-blind user
-	 * cannot tell from its neighbour even where it is visible (the accent and
-	 * amber-500 are 15° of hue apart). An `aria-label` answers SC 1.1.1 for
-	 * assistive tech; it is not a visual channel and does not answer 1.4.1.
-	 *
-	 * So the rank is carried by an achromatic, ordinal channel — a longer mark is
-	 * more pressing — and the two colours left are the only two that clear 3:1 on
-	 * every shipped theme AND every accent: `--destructive` (4.07–6.51 across
-	 * dawn/light/dusk/dark/contrast/sand/umber, on the row surface) and
-	 * `--muted-foreground` (4.64–11.28). `--primary` cannot be one of them: it is
-	 * seven different colours (`data-accent`) and honey/clementine land at 1.8–2.8
-	 * in the light families.
+	 * **LENGTH IS THE CHANNEL, HUE ONLY BACKS IT UP.** Six hues carried this alone
+	 * and four were under WCAG 2.2 SC 1.4.11's 3:1 against the row they sat on in
+	 * `dawn` — `bg-primary` 2.72, `bg-amber-500` 1.92, `bg-primary/50` 1.63,
+	 * `bg-muted-foreground/40` 1.76 — invisible to a low-vision reader and
+	 * indistinguishable to a colour-blind one (the accent and amber-500 are 15° of
+	 * hue apart). These two are the only ones clearing 3:1 on every shipped theme
+	 * AND every accent: `--destructive` 4.07–6.51, `--muted-foreground` 4.64–11.28.
+	 * `--primary` cannot be one of them — it is seven colours (`data-accent`), and
+	 * honey and clementine land at 1.8–2.8 in the light families. An `aria-label`
+	 * answers SC 1.1.1 for assistive tech; it is not a visual channel and does not
+	 * answer 1.4.1.
 	 */
 	const MARK_URGENT = 'bg-destructive';
 	const MARK_QUIET = 'bg-muted-foreground';
@@ -285,11 +194,8 @@
 		return { label: d.slice(5), cls: 'bg-muted text-muted-foreground' };
 	};
 
-	/**
-	 * The chips a row shows, most decision-carrying first (rule 2): when is it due,
-	 * how urgent is it, how far in is it. `max` is what the box can hold — one at
-	 * `card`, all of them at `rich`, none on a narrow rail where the dot says it.
-	 */
+	/** The chips a row shows, most decision-carrying first (rule 2): when is it due,
+	 *  how urgent is it, how far in is it. `max` is what the box can hold. */
 	function chipsFor(t: Todo, max: number, withPriority: boolean) {
 		if (max <= 0 || t.status !== 'open') return [];
 		const out: { label: string; cls: string }[] = [];
@@ -305,12 +211,9 @@
 		return out.slice(0, max);
 	}
 
-	/**
-	 * The user's own words under the title, when a row is tall enough to hold them:
-	 * the two-minute first step, the next unticked subtask, the if-then. All data
-	 * the user (or the editor's AI prefill) wrote — never a gloss on what the widget
-	 * is for, which is what rule 3 cuts.
-	 */
+	/** The user's own words under the title, when a row is tall enough to hold them.
+	 *  All data the user (or the editor's AI prefill) wrote — never a gloss on what
+	 *  the widget is for, which is what rule 3 cuts. */
 	function sublines(t: Todo): string[] {
 		if (t.status !== 'open') return [];
 		const out: string[] = [];
@@ -321,13 +224,11 @@
 		return out;
 	}
 
-	// ── The face the rows are really set in ─────────────────────────────────────
-	// Read off the live body rather than assumed, because the app ships five
-	// (`--font`) and they are not interchangeable: the same title is one line in
-	// Inter and two in OpenDyslexic at the same width. Family/weight/style are
-	// inherited, so the body carries exactly what a title span will resolve to;
-	// only the SIZE differs, and that is a `rem` step this resolves against the
-	// live root (`text-sm` is 0.875rem, not "14px, probably").
+	// The face the rows are really set in, read off the live body rather than
+	// assumed: the app ships five (`--font`) and the same title is one line in Inter
+	// and two in OpenDyslexic at the same width. Family/weight/style are inherited,
+	// so the body carries exactly what a title span resolves to; only the SIZE
+	// differs, and that is a `rem` step resolved against the live root.
 	let bodyEl = $state<HTMLElement | null>(null);
 	/** Bumped when a webfont lands — metrics taken against the fallback face
 	 *  before `@font-face` resolves are wrong the moment it does. */
@@ -391,40 +292,20 @@
 	}
 
 	/**
-	 * How a row spends the height it was handed — TITLE FIRST, always.
+	 * How a row spends the height it was handed — TITLE FIRST, always. Rule 2
+	 * applied INSIDE a row rather than to the list, per DESIGN.md's worked example.
 	 *
-	 * This is rule 2 applied INSIDE a row rather than to the list. The title is
-	 * the fact a to-do row exists to carry; a subline is context about a task the
-	 * user has already identified. The old build inverted that: the title only
-	 * clamped to two lines when there were NO sublines, so the moment a to-do had
-	 * a first step the row printed "Draft the cas…" over "Write one sente…" over
-	 * "Next: Outline thr…" — three cut lines, and the one that names the task cut
-	 * hardest. And its threshold for a second line was the row's SURFACE
-	 * threshold (52 px), which a 360/390-phone rail misses by six pixels, so the
-	 * board's default phone tile printed five ellipses with ~26 px of air in each
-	 * row.
-	 *
-	 * So: the title takes the lines IT NEEDS — measured, in the face and at the
-	 * width it will really be set at ({@link titleNeeds}) — and the sublines spend
-	 * what is left over.
-	 *
-	 * "Needs" and not "may have", which is the trap the first pass at this fell
-	 * into: booking `titleMax` line boxes because they FIT reserved three of them
-	 * for a one-line title and left the sublines nothing on every card and rich
-	 * box on the board but the 744 one. A budget for the worst case is only
-	 * honest when the worst case is what happens, and a title is a string, not a
-	 * worst case.
+	 * The title takes the lines it NEEDS — measured, in the face and at the width it
+	 * will really be set at ({@link titleNeeds}) — and the sublines spend what is
+	 * left. **NEEDS, not "may have":** booking `titleMax` line boxes because they
+	 * FIT reserves three of them for a one-line title and leaves the sublines
+	 * nothing. A budget for the worst case is only honest when the worst case is
+	 * what happens, and a title is a string, not a worst case.
 	 *
 	 * Where nothing can use the leftover — the box is too narrow for a subline to
-	 * say anything ({@link SUB_MIN_PX}), or this to-do simply has none — the title
-	 * takes the whole height rather than leaving it blank: a 180 × 575 tablet
-	 * column gives its rows 94 px, which is 40 px of title over 54 px of nothing
-	 * at two lines and the whole of "Order watercolour paper" at three. `titleMax`
-	 * is the ceiling: past it a row stops being a row (rule 1's "wraps into a
-	 * wall").
-	 *
-	 * `step` is the title's own type step — `text-sm` everywhere the height allows
-	 * it, `text-xs` on the shortest info rows.
+	 * say anything ({@link SUB_MIN_PX}), or this to-do has none — the title takes
+	 * the whole height rather than leaving it blank. `titleMax` is the ceiling: past
+	 * it a row wraps into a wall (rule 1).
 	 */
 	function rowText(
 		h: number,
@@ -434,19 +315,16 @@
 		titleMax: number,
 		step = TITLE_SM
 	) {
-		// The slack is what keeps text off the row's own painted edge, so a row
-		// with no surface has no edge to keep off — the 4 px gap to its neighbour
-		// absorbs a tall face's overhang. Charging it anyway is what cost the
-		// 360-phone rail its second line: its rows come out at exactly 40 px, which
-		// is exactly two `text-sm` line boxes and 4 px short of 44.
+		// The slack keeps text off the row's own painted edge, so a row with no
+		// surface has no edge to keep off — the 4 px gap to its neighbour absorbs a
+		// tall face's overhang, and charging it anyway costs a 360-phone rail its
+		// second line (its rows are exactly 40 px, exactly two `text-sm` line boxes).
 		//
-		// Two line boxes really do hold two lines on all five faces (`--font`).
-		// Measured, because OpenDyslexic's DECLARED box is 25 px inside a 20 px
-		// `text-sm` line and that number is what makes this look unsafe: its ink
-		// ("Rgjpqy", `actualBoundingBox`) is 15.51 px and sits 4.31–19.82 px down
-		// the line box, so the second line's descenders land 0.18 px inside the
-		// 40 px clamp. Inter, Atkinson, Grotesk and the system face have 2–3 px of
-		// room each.
+		// Two line boxes really do hold two lines on all five faces (`--font`), which
+		// is worth stating because OpenDyslexic's DECLARED box is 25 px inside a
+		// 20 px `text-sm` line: its ink ("Rgjpqy", `actualBoundingBox`) is 15.51 px
+		// and sits 4.31–19.82 px down the line box, so the second line's descenders
+		// land 0.18 px inside the 40 px clamp.
 		const slack = h >= ROW_SURFACE_PX ? ROW_TEXT_SLACK_PX : 0;
 		/** Every line box this row could give the title, if nothing else wanted one. */
 		const cap = Math.max(1, Math.min(titleMax, Math.floor((h - slack) / step.line)));
@@ -455,8 +333,8 @@
 		// subline for a frame, never an overflow (the clamp is the bound).
 		const needs = titleNeeds(title, avail, step.em);
 		const wants = Math.min(cap, Math.max(1, needs ?? 2));
-		// Each subline is its own line box plus the `gap-0.5` above it — the old
-		// budget charged ONE gap for both and ran 2 px over on a two-subline row.
+		// Each subline is its own line box PLUS the `gap-0.5` above it; charging one
+		// gap for both runs 2 px over on a two-subline row.
 		const subMax = Math.min(
 			supply,
 			2,
@@ -479,18 +357,11 @@
 		3: 'line-clamp-3 break-words'
 	};
 
-	/**
-	 * The count's type step at `nano`, chosen from the room it actually has — a fit
-	 * check, not a taste call. (`nano` is smaller than any cell the shipped boards
-	 * hand out; it is the floor for embedded previews and denser grids.)
-	 *
-	 * Each step needs ~1.75× its font size, NOT 1×. `leading-none` makes the LINE box
-	 * the font size, but the inline box inside it is the face's own ascent + descent,
-	 * which overflows a `leading-none` line on a tall face — and the app ships five
-	 * (`--font`): OpenDyslexic clipped a 36 px number inside a 46 px slot while Inter
-	 * fitted, which is exactly the "it fits" claim that is only ever true of the face
-	 * it was measured in.
-	 */
+	/** The count's type step at `nano`, chosen from the room it actually has — a fit
+	 *  check, not a taste call. Each step needs ~1.75× its font size, NOT 1×:
+	 *  `leading-none` makes the LINE box the font size, but the inline box inside it
+	 *  is the face's own ascent + descent, and OpenDyslexic clipped a 36 px number
+	 *  inside a 46 px slot where Inter fitted. */
 	const numberClass = (h: number) =>
 		h >= 63
 			? 'text-4xl'
@@ -506,8 +377,8 @@
 	 * Rule 2 for this widget, in one place: what the measured box can hold.
 	 *
 	 * `box.h` is the WHOLE body, so every fixed thing this body renders — the add
-	 * control when it lives under the list, the foot line — is subtracted BEFORE
-	 * the rows are counted. The rows then grow to spend whatever is left, up to the
+	 * control when it lives under the list, the foot line — is subtracted BEFORE the
+	 * rows are counted. The rows then grow to spend whatever is left, up to the
 	 * point where a row is only padding; past that the add control takes the rest.
 	 */
 	function ladderFor(box: ContentBox) {
@@ -517,32 +388,29 @@
 		/** The shell suppresses its header below `strip`, so at `micro` the tile has
 		 *  to name itself — the count line at the foot is what does it. */
 		const named = tierAtLeast(box.tier, 'strip');
-		// Ticking a to-do off is half of what a plate is FOR, so the checkbox is not
-		// a `card`-and-up luxury (rule 8): it rides wherever a row can hold rule 7's
+		// Ticking a to-do off is half of what a plate is FOR, so the checkbox is not a
+		// `card`-and-up luxury (rule 8): it rides wherever a row can hold rule 7's
 		// 36 px AND still leave `TITLE_MIN_PX` for the words. `box.tall` gates it to
-		// boxes with two grid rows of height, because a single-row box spends the
-		// same pixels on FOUR single-line facts instead of two tappable ones and
-		// rule 2 prefers the four. What that comes to: every 1×2 and 1×3 rail wider
-		// than a 320 phone's, and every `card`/`rich`.
+		// boxes with two grid rows of height, because a single-row box spends the same
+		// pixels on FOUR single-line facts instead of two tappable ones, and rule 2
+		// prefers the four.
 		const tap = full || (box.tall && box.w - TAP_MIN_PX - ROW_GAP_PX >= TITLE_MIN_PX);
 		/** The per-row menu is SECONDARY (rule 7) — a second 36 px column the narrow
-		 *  boxes cannot spare. Edit / focus / delete stay reachable from `card` up
-		 *  and in the editor the add control opens. */
+		 *  boxes cannot spare. Edit / focus / delete stay reachable from `card` up and
+		 *  in the editor the add control opens. */
 		const menu = full;
-		/** Does a row's SECOND line have room to say anything? "Write one sente…" in
-		 *  97 px is not a sentence, and the height it costs buys a second line of
-		 *  TITLE instead — the same width test as the checkbox, run against the
-		 *  surface a tall row wears and against {@link SUB_MIN_PX}, which is the bar
-		 *  a sentence has to clear rather than the bar a word does. */
+		/** Does a row's SECOND line have room to say anything? The height it costs
+		 *  buys a second line of TITLE instead — the same width test as the checkbox,
+		 *  run against {@link SUB_MIN_PX}, which is the bar a sentence has to clear
+		 *  rather than the bar a word does. */
 		const subLines = box.w - TAP_MIN_PX - ROW_GAP_PX - ROW_PAD_PX >= SUB_MIN_PX;
-		/** Roughly what a row leaves the words once its surface, its tick control
-		 *  and its mark are paid for. Box-level and therefore approximate — the
-		 *  chips a row carries are its own — so it decides only what has to be
-		 *  decided for the whole list: whether the surface can afford its full
-		 *  inset. `px-2` is 16 px of a 68 px title on a 360-phone column, three
-		 *  characters of every line spent on decoration, so the narrow boxes keep
-		 *  the surface and halve the padding (rule 2: information outranks it).
-		 *  What each ROW really has left is added up per row ({@link titleRoom}). */
+		/** Roughly what a row leaves the words once its surface, its tick control and
+		 *  its mark are paid for. Box-level and therefore approximate — the chips a
+		 *  row carries are its own — so it decides one thing only: whether the surface
+		 *  can afford its full inset. `px-2` is 16 px of a 68 px title on a 360-phone
+		 *  column, so the narrow boxes keep the surface and halve the padding (rule 2:
+		 *  information outranks it). What each ROW really has is added up per row
+		 *  ({@link titleRoom}). */
 		const titleW =
 			box.w -
 			ROW_PAD_PX -
@@ -591,12 +459,10 @@
 						)
 					)
 				: rowBase;
-		// What the rows could not spend, because a row past its ceiling is padding.
-		// It goes to the add control rather than to a hole above the foot line: on a
-		// 300 × 932 column six capped rows leave 120 px, which used to open a dead
-		// band and now opens a drop zone. That is also why a `card`-and-up tile with
-		// a short list takes its add control BACK out of the header — one add
-		// affordance, in the place that has the room for it.
+		// What the rows could not spend, because a row past its ceiling is padding. It
+		// goes to the add control rather than to a hole above the foot line, which is
+		// also why a `card`-and-up tile with a short list takes its add control BACK
+		// out of the header — one add affordance, in the place with room for it.
 		const slack = listH - (n > 0 ? n * rowH + (n - 1) * ROW_GAP_PX : 0);
 		const addHere = bodyAdd || (!editing && full && slack >= ADD_PX + ROW_GAP_PX);
 		const more = list.length - n;
@@ -613,10 +479,8 @@
 					.join(' · ');
 
 		// A row's surface and the inset that comes with it — as a CLASS and as the
-		// pixels that class costs, side by side, because a row that budgets its
-		// words against a padding it does not wear is the estimate this widget
-		// keeps having to delete. `chipMax === 0` also decides whether the mark
-		// rides in the row, so the width budget and the markup read the same flag.
+		// pixels that class costs, side by side: a row that budgets its words against
+		// a padding it does not wear measures the wrong row.
 		const surface = rowH >= ROW_SURFACE_PX;
 		const padPx = surface ? (roomy ? (tap ? 16 : 12) : tap ? 8 : 4) : 0;
 		const padCls = surface
@@ -641,16 +505,13 @@
 			foot: footRes ? foot : '',
 			addHere,
 			beside,
-			/** The empty plate wherever the box has HEIGHT: the body IS the
-			 *  invitation, rather than one line at the vertical centre and a bar
-			 *  welded to the bottom edge.
-			 *
-			 *  `box.tall` and not just `full`, because the hole is worst on the
-			 *  narrow towers: a 181 × 575 tablet column left "All clear" floating in
-			 *  487 px with a 36 px bar at the foot, which is a 233 px void — 41% of
-			 *  the cell, rule 3's dead 40% exactly. (The gallery's band probe cannot
-			 *  see it: the line is a `flex-1` leaf, so its RECT covers the void it is
-			 *  centred in. Measured by hand, not by re-running the table.) */
+			/** The empty plate wherever the box has HEIGHT: the body IS the invitation,
+			 *  rather than one line at the vertical centre and a bar welded to the
+			 *  bottom edge. `box.tall` and not just `full`, because the hole is worst
+			 *  on the narrow towers — a 181 × 575 tablet column leaves a 233 px void,
+			 *  41% of the cell, rule 3's dead 40% exactly. The gallery's band probe
+			 *  cannot see it: the line is a `flex-1` leaf, so its RECT covers the void
+			 *  it is centred in. */
 			invite: addHere && (full || box.tall) && list.length === 0,
 			/** Nothing to list — as opposed to "nothing FITS", which is the
 			 *  pre-measure frame and paints no consoling line it would contradict. */
@@ -702,17 +563,14 @@
 	 * the sublines that fit under it. One place, because all three are the same
 	 * decision about the same width.
 	 *
-	 * The loop is rule 2 INSIDE a row. `chipsFor` ranks the chips already (when is
-	 * it due, how urgent, how far in) — and the title outranks every one of them,
-	 * because a row reading "Send the studio inv…" beside three pills has spent
-	 * its width saying LESS, not more. So the trailing chip gives way whenever the
-	 * title would be cut for want of its pixels: a 304 × 464 rich tower was
-	 * spending 90 px of a 196 px row on `today · P0 · 1/2` and clipping the four
-	 * words that say which to-do it is.
+	 * The loop is rule 2 INSIDE a row. `chipsFor` has ranked the chips already, and
+	 * the title outranks every one of them — a row reading "Send the studio inv…"
+	 * beside three pills has spent its width saying LESS — so the trailing chip
+	 * gives way whenever the title would be cut for want of its pixels.
 	 *
-	 * Never the LAST chip, though. From `card` up that first chip is the row's
-	 * urgency signal (below it, the mark is), and a row carrying neither is the
-	 * regression this widget has already shipped once.
+	 * **Never the LAST chip, though.** From `card` up that first chip is the row's
+	 * urgency signal (below it, the mark is), and a row carrying neither reads as
+	 * having no deadline at all.
 	 */
 	function rowPlan(t: Todo, boxW: number, l: Ladder, step = TITLE_SM) {
 		const markInRow = l.chipMax === 0;
@@ -753,18 +611,15 @@
 	</button>
 {/snippet}
 
-<!-- The empty plate at `card` and up. The body IS the invitation: one dashed zone
-     that owns the whole box, with the line and the call to action as its two
-     halves, instead of "All clear" floating at the vertical centre of a 616 px
-     tile with a 36 px bar welded to the bottom edge (rule 6).
+<!-- The empty plate at `card` and up: one dashed zone owning the whole box, rather
+     than "All clear" floating at the centre of a 616 px tile with a bar welded to
+     the bottom edge (rule 6).
 
-     The two spans are each `flex-1` on purpose. It reads as one centred pair
-     (`items-end` above the middle, `items-start` below it) AND each half owns the
-     height it is centred in — which is the same thing rule 6 asks a text block to
-     do, and the only arrangement the gallery's reach probe can see, since it
-     measures leaves and an icon beside the words would shrink the pair to a dot
-     in the middle of a very large box. The `+` is therefore a character here
-     rather than the lucide glyph the bar version uses. -->
+     The two spans are each `flex-1` on purpose — it reads as one centred pair AND
+     each half owns the height it is centred in, which is the only arrangement the
+     gallery's reach probe can see, since it measures LEAVES and an icon beside the
+     words would shrink the pair to a dot in a very large box. Hence a `+`
+     character here rather than the lucide glyph the bar version uses. -->
 {#snippet emptyInvite()}
 	<!-- `items-stretch` IS NOT REDUNDANT — see the note on the tree's empty plot.
 	     WebKit through iOS 18 sets `align-items: flex-start` on `button`, so both
@@ -814,11 +669,8 @@
 	{/if}
 {/snippet}
 
-<!-- The urgency mark: 6 px wide, as long as the to-do is pressing ({@link markOf}).
-     LENGTH is the channel a low-vision or colour-blind reader gets for free;
-     `--destructive` vs `--muted-foreground` backs it up in hue, and both clear
-     3:1 on every shipped theme where four of the six hues this replaces did not.
-     The label is what assistive tech reads (SC 1.1.1) — never the only channel. -->
+<!-- 6 px wide, as long as the to-do is pressing — see {@link MARK_URGENT} for why
+     LENGTH carries the rank and hue only backs it up. -->
 {#snippet urgencyMark(mark: { rank: number; cls: string; label: string }, h: number)}
 	<span
 		class="w-1.5 shrink-0 rounded-full {mark.cls}"
@@ -837,8 +689,6 @@
 	<li class="flex min-w-0 shrink-0 items-center gap-2 rounded-lg {l.padCls}" style="height:{h}px">
 		{@render urgencyMark(mark, h)}
 		<span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-			<!-- The title takes the lines it MEASURES at ({@link rowText}) before a
-			     subline gets one, rather than centring three clipped words in a band. -->
 			<span class="{plan.clamp} {h >= 30 ? 'text-sm' : 'text-xs'}">{t.title}</span>
 			{#each plan.subs as s, i (i)}
 				<span class="truncate text-[11px] leading-4 text-muted-foreground">{s}</span>
@@ -852,13 +702,10 @@
 	</li>
 {/snippet}
 
-<!-- A TAPPABLE row: the checkbox is the point of a to-do list, so it gets rule 7's
-     36 px in both axes, and the row's own menu keeps edit / focus / delete
-     reachable wherever the width runs to a second control. NO negative margins in
-     here, however much a `-mx-1.5` would buy the title back: a negative margin puts
-     the control outside the list's padding box, which is a real `scrollWidth`
-     overrun inside an `overflow-hidden` parent — the probe called every card and
-     rich cell CLIPPED for exactly 6 px of it. -->
+<!-- A TAPPABLE row. NO negative margins in here, however much a `-mx-1.5` would buy
+     the title back: a negative margin puts the control outside the list's padding
+     box, which is a real `scrollWidth` overrun inside an `overflow-hidden` parent,
+     and the probe reads every such cell as CLIPPED. -->
 {#snippet tapRow(t: Todo, boxW: number, l: Ladder)}
 	{@const h = l.rowH}
 	{@const mark = markOf(t)}
@@ -884,10 +731,6 @@
 			/>
 		</span>
 		<span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-			<!-- The title takes the lines it MEASURES at ({@link rowText}) before a
-			     subline gets one: a row that names the task in full and says nothing
-			     else beats one that says the next step of a task you cannot identify.
-			     What it does NOT do any more is book every line the row can hold. -->
 			<span
 				class="{plan.clamp} text-sm {t.status === 'done'
 					? 'text-muted-foreground line-through'
@@ -905,10 +748,9 @@
 			>
 		{/each}
 		{#if l.chipMax === 0}
-			<!-- No width for a pill, so the chip becomes the mark — the same one the
-			     info rows wear. Without it a 1×2 phone tile (the board's default
-			     placement for this widget) carried no overdue / due-today / P0 signal
-			     at all, while the 1×1 at the same width carried one. -->
+			<!-- No width for a pill, so the chip becomes the mark — the same one the info
+			     rows wear. Without it a 1×2 phone tile, the board's default placement for
+			     this widget, carries no urgency signal at all. -->
 			{@render urgencyMark(mark, h)}
 		{/if}
 		{#if l.menu}
@@ -958,10 +800,9 @@
 				{open.length}
 			</p>
 		{:else}
-			<!-- `bind:this` is the widget's own type sample: the family, weight and
-			     tracking a title will inherit, read off the live body rather than
-			     assumed, so the row budget measures the face the user actually set
-			     (`--font` ships five, and they are not interchangeable). -->
+			<!-- `bind:this` is the widget's own type sample — the family, weight and
+			     tracking a title inherits, so the row budget measures the face the user
+			     actually set. -->
 			<div
 				bind:this={bodyEl}
 				class="flex h-full min-h-0 w-full gap-1 {l.beside ? '' : 'flex-col'}"
@@ -969,11 +810,10 @@
 			>
 				<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
 					{#if l.rows.length}
-						<!-- `shrink-0`, NOT `flex-1`: the list ends where its rows end. Left
-						     to grow it stretched to the container's bottom and pushed the
-						     foot line down with it, which is the 120 px dead band a 300 × 932
-						     column opened between "Renew the library books" and "1 done".
-						     The leftover is spent below, on the add control. -->
+						<!-- `shrink-0`, NOT `flex-1`: the list ends where its rows end. Left to
+						     grow it stretches to the container's bottom and pushes the foot line
+						     down with it, opening a dead band on a tall column. The leftover is
+						     spent below, on the add control. -->
 						<ul class="flex min-h-0 min-w-0 shrink-0 flex-col gap-1 overflow-hidden">
 							{#each l.rows as t (t.id)}
 								{#if l.tap}
@@ -986,9 +826,8 @@
 					{:else if l.invite}
 						{@render emptyInvite()}
 					{:else if l.empty}
-						<!-- One short line, never a pitch (rule 3) — and not a restatement of
-						     the header two lines above it either. It owns the height and
-						     centres inside it, so the compact tiers fill their box. -->
+						<!-- One short line, never a pitch (rule 3), and not a restatement of the
+						     header two lines above it either. -->
 						<p
 							class="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden text-center text-sm text-muted-foreground"
 						>
@@ -1001,10 +840,10 @@
 						</p>
 					{/if}
 					{#if l.addHere && !l.beside && !l.invite}
-						<!-- Under the list, growing into whatever the rows could not spend so
-						     a short list in a tall tile ends in a drop zone rather than in a
-						     hole. The label follows the width the box really has; the 36 px
-						     never does (rule 7). -->
+						<!-- Under the list, growing into whatever the rows could not spend, so a
+						     short list in a tall tile ends in a drop zone rather than a hole. The
+						     label follows the width the box really has; the 36 px never does
+						     (rule 7). -->
 						{@render addControl(
 							box.wide ? 'Add a to-do' : 'Add',
 							l.addGrows ? 'min-h-9 w-full flex-1' : 'h-9 w-full'

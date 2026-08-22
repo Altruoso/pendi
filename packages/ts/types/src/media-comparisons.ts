@@ -1,5 +1,7 @@
 // One title watched together: the comparison, its members, and where each of
-// them has got to.
+// them has got to. The design is argued in docs/WATCHING-TOGETHER.md; the
+// consent machinery is imported from comparisons.ts rather than restated, so
+// docs/COMPARISONS.md's four decisions hold here word for word.
 
 import { z } from "zod";
 import {
@@ -10,41 +12,6 @@ import {
 } from "./comparisons.js";
 import { MediaKind } from "./media-catalog.js";
 import { PublicUser } from "./social.js";
-
-// ── Media comparisons: one title, watched together ───────────────────────────
-//
-// Two people who turn out to be watching the same show can agree to see how far
-// the other has got. A comparison names ONE TITLE — identified the way the
-// playlist identifies it, by `(provider, externalId)` — and each PARTICIPANT
-// binds their OWN `tracked_media` row for that title. WATCHERS bind nothing and
-// only read. The design is argued in docs/WATCHING-TOGETHER.md.
-//
-// **The consent machinery is not a parallel copy of the tracker comparison's —
-// it IS the tracker comparison's**, imported above rather than restated:
-// {@link ComparisonScope}, {@link ComparisonMemberStatus},
-// {@link ComparisonMemberKind} and {@link ComparisonRole} are the same four
-// axes with the same four meanings, and `isComparisonParticipant` /
-// `isComparisonWatcher` (comparisons.ts) are the mandatory readers of the third
-// here exactly as they are there. A second enum spelling "participant | watcher"
-// for media would be the pollution AI.md warns about, and would let the two
-// features drift apart on a question they must always answer identically.
-//
-// **The four rules those types carry hold here word for word, and are NOT
-// restated below.** They are in comparisons.ts's own header, directly above the
-// enums this file imports, and copying them here would be the same duplication
-// the enums themselves refuse — three copies of one rule is three places for it
-// to drift, and the import list above already names where it lives. Read that
-// header, then this file for what differs.
-//
-// What is genuinely DIFFERENT from a tracker comparison, and why the rest of
-// this file exists: two members' trackers are unrelated records that merely
-// share a name, so a tracker comparison can only hold a name and let each
-// participant point at whatever they like. Here the two members' rows are two
-// rows for the SAME title, and the playlist already guarantees it —
-// `tracked_media_unique` is UNIQUE on `(user, provider, externalId)`, so each
-// person has at most one. The identity can therefore live on the COMPARISON,
-// and a member's binding is a pointer into their own library rather than a
-// choice of subject.
 
 /**
  * One member, as the VIEWER is allowed to see them — a per-viewer projection,
@@ -547,8 +514,6 @@ export const MediaComparisonProgressResponse = z.object({
 export type MediaComparisonProgressResponse = z.infer<
   typeof MediaComparisonProgressResponse
 >;
-
-// ── Finding out you are watching the same thing ──────────────────────────────
 
 /**
  * One friend who also has a title on their playlist and has said they are open
