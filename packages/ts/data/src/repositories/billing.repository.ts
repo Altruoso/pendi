@@ -27,7 +27,7 @@ export class SubscriptionRepository extends BaseRepository {
     return p ? (p as unknown as SubscriptionRecord) : null;
   }
 
-  /** Create-or-merge the record (partial patch). Never clobbers other sources. */
+  /** Create-or-merge a partial patch, never clobbering the other sources. */
   async upsert(
     userId: string,
     data: Partial<SubscriptionRecord>,
@@ -38,7 +38,6 @@ export class SubscriptionRepository extends BaseRepository {
     );
   }
 
-  /** Seed a brand-new Free record (existing-user migration / new signup). */
   async createFree(userId: string): Promise<void> {
     await this.db.query(
       `UPSERT type::record('subscription', $uid) CONTENT $data;`,
@@ -53,9 +52,8 @@ export class SubscriptionRepository extends BaseRepository {
     );
   }
 
-  /** Remove a source (comp revoke / cleanup) without touching the others.
-   *  `source` is a provider id from the typed `BillingProviderKind` enum, so the
-   *  interpolated nested path is safe (no user input). */
+  /** `source` is a provider id from the typed `BillingProviderKind` enum, so
+   *  the interpolated nested path carries no user input. */
   async unsetSource(
     userId: string,
     source: BillingProviderKind,
@@ -72,7 +70,6 @@ export class SubscriptionRepository extends BaseRepository {
     });
   }
 
-  /** Every userId that already has a subscription record (migration diff). */
   async subscribedUserIds(): Promise<string[]> {
     const [rows] = await this.db.query<[{ id?: unknown }[]]>(
       `SELECT meta::id(id) AS id FROM subscription;`,
@@ -82,7 +79,7 @@ export class SubscriptionRepository extends BaseRepository {
       .filter(Boolean);
   }
 
-  /** Idempotently append a fired reminder bucket (d3/d2/d1/d0), deduped. */
+  /** Idempotently append a fired reminder bucket (`d3`/`d2`/`d1`/`d0`). */
   async markReminderSent(userId: string, bucket: string): Promise<void> {
     await this.db.query(
       `UPDATE type::record('subscription', $uid)
@@ -133,12 +130,12 @@ export class SubscriptionRepository extends BaseRepository {
 
   /**
    * Paid sources whose stored `expiresAt` LAPSED without any terminal webhook
-   * arriving (lost EXPIRATION/cancel event, missed renewal) — the self-heal
-   * cron reconciles each against the provider and either refreshes a renewed
-   * payer or closes the lapse. Bounded to lapses within `[cutoff, now)` so one
-   * cron tick never trawls the full historical backlog (older rows have long
-   * been treated as inactive by the read path). `paused` is rc-only: an
-   * Android pause keeps a bounded grant that must also close when it lapses.
+   * arriving — a lost expiry, a missed renewal — for the self-heal cron to
+   * reconcile against the provider.
+   *
+   * Bounded to `[cutoff, now)` so one tick never trawls the historical backlog;
+   * the read path has long treated older rows as inactive. `paused` is included
+   * because an Android pause keeps a bounded grant that must close on lapse too.
    */
   async findLapsedPaid(
     nowIso: string,
@@ -160,10 +157,10 @@ export class SubscriptionRepository extends BaseRepository {
     });
   }
 
-  /** Dodo subs currently WITHIN a dunning window (grace, not yet lapsed) — the
-   *  reminders cron nudges these to update their card so a fixable payment
-   *  failure doesn't silently churn them. Dodo only (a store sub self-manages
-   *  its billing, and we have no portal to link). */
+  /** Subs currently WITHIN a dunning window — grace, not yet lapsed — so the
+   *  reminders cron can nudge a fixable payment failure before it churns them
+   *  silently. Card-on-file only: a store sub self-manages its billing and there
+   *  is no portal to link. */
   async findActiveDunning(nowIso: string): Promise<SubscriptionRecord[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM subscription
@@ -179,11 +176,12 @@ export class SubscriptionRepository extends BaseRepository {
 }
 
 /**
- * Two-phase idempotency for provider webhooks / IAP validations. A unique
- * index on `eventId` makes the CLAIM atomic; COMMIT marks it fully applied.
- * On a failure between CLAIM and COMMIT the caller RELEASEs so the provider's
- * retry re-claims (never gate-first, which would drop an event whose reconcile
- * failed). A stale CLAIM (crashed worker) can be taken over after `staleMs`.
+ * Two-phase idempotency for provider webhooks and IAP validations: the CLAIM is
+ * atomic on a unique `eventId`, COMMIT marks it fully applied.
+ *
+ * **On a failure between the two the caller must RELEASE**, so the provider's
+ * retry re-claims — gating first instead would drop an event whose reconcile
+ * failed. A stale CLAIM (crashed worker) may be taken over after `staleMs`.
  */
 export interface EventClaim {
   claimed: boolean;
@@ -195,7 +193,6 @@ export class BillingEventRepository extends BaseRepository {
 
   async claim(eventId: string, staleMs = 5 * 60_000): Promise<EventClaim> {
     const nowIso = new Date().toISOString();
-    // Fast path: create the claim if the id is free.
     try {
       await this.db.query(
         `CREATE type::record('billing_event', $eid) CONTENT $data;`,
@@ -203,7 +200,7 @@ export class BillingEventRepository extends BaseRepository {
       );
       return { claimed: true, duplicate: false };
     } catch {
-      // Already exists — inspect its state.
+      // Already claimed by somebody — fall through and inspect its state.
     }
     const [rows] = await this.db.query<
       [{ status?: string; claimedAt?: string }[]]
@@ -213,7 +210,7 @@ export class BillingEventRepository extends BaseRepository {
     const row = rows?.[0];
     if (!row) return { claimed: false, duplicate: false };
     if (row.status === "committed") return { claimed: false, duplicate: true };
-    // status === 'claimed': only take over a stale claim (crashed worker).
+    // Still claimed: take it over only once it is stale, i.e. its worker died.
     const age = Date.now() - Date.parse(row.claimedAt ?? nowIso);
     if (age >= staleMs) {
       await this.db.query(
@@ -222,7 +219,7 @@ export class BillingEventRepository extends BaseRepository {
       );
       return { claimed: true, duplicate: false };
     }
-    // Fresh in-flight claim by another worker — skip, don't double-apply.
+    // A fresh claim is another worker's live work — skip, never double-apply.
     return { claimed: false, duplicate: false };
   }
 
@@ -247,9 +244,9 @@ export class BillingEventRepository extends BaseRepository {
 export interface TrialIncarnation {
   userId?: string;
   customerId?: string;
-  /** ISO timestamp the trial began (the `trialing` webhook). */
+  /** ISO timestamp of the `trialing` webhook. */
   trialStart: string;
-  /** ISO timestamp the trial ended, or null while still open. */
+  /** Null while the trial is still open. */
   trialEnd: string | null;
 }
 
@@ -267,13 +264,12 @@ export interface TrialLedgerRow {
 }
 
 /**
- * A deletion-surviving record of an identity's ONE free-trial window, keyed by
- * a CANONICAL identity ({@link canonicalizeEmail}) so `delete → re-signup`
- * (even via a Gmail dot / +tag alias) can't mint a second trial. Activation
- * stamps `trialStartedAt` set-once; the window runs to `trialStartedAt +
- * trialDays` and is RECOVERABLE within it (a returning identity resumes the
- * original window). Kept out of the purge DELETE set, so the stamp outlives
- * the account.
+ * A deletion-surviving record of an identity's ONE free-trial window, keyed by a
+ * CANONICAL identity ({@link canonicalizeEmail}) so `delete → re-signup` cannot
+ * mint a second trial through a Gmail dot or a +tag alias. A returning identity
+ * RESUMES the original window rather than opening a new one.
+ *
+ * Kept out of the purge DELETE set, so the stamp outlives the account.
  */
 export class TrialLedgerRepository extends BaseRepository {
   protected tableName = "trial_ledger";
@@ -282,7 +278,6 @@ export class TrialLedgerRepository extends BaseRepository {
     return canonicalizeEmail(identity);
   }
 
-  /** Point-read the ledger row (null when this identity has no history). */
   async read(identity: string): Promise<TrialLedgerRow | null> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT trialStartedAt, incarnations, abuseFlag, consumedAt,
@@ -331,9 +326,8 @@ export class TrialLedgerRepository extends BaseRepository {
     );
   }
 
-  /** Whether this identity has ANY trial history — a window stamp, a legacy
-   *  incarnation, OR a legacy boolean `consumedAt` row (so pre-migration
-   *  consumed identities stay blocked). */
+  /** ANY trial history — a window stamp, a legacy incarnation, or a legacy
+   *  boolean `consumedAt` row, so pre-migration identities stay blocked. */
   async hasConsumed(identity: string): Promise<boolean> {
     const [rows] = await this.db.query<
       [
@@ -357,8 +351,8 @@ export class TrialLedgerRepository extends BaseRepository {
     );
   }
 
-  /** Admin/support (and dev) reset: wipe an identity's trial history so it may
-   *  start a fresh trial. Mirrors the tombstone `clear` DELETE. */
+  /** Admin/support reset: wipe an identity's trial history so it may start a
+   *  fresh trial. */
   async reset(identity: string): Promise<void> {
     await this.db.query(`DELETE type::record('trial_ledger', $k);`, {
       k: this.key(identity),
@@ -367,16 +361,15 @@ export class TrialLedgerRepository extends BaseRepository {
 
   /**
    * ONE-TIME, idempotent migration: re-key legacy rows (keyed by the raw
-   * lowercased email) to the CANONICAL identity, merging any collisions. MUST run
-   * alongside the `key()` switch to `canonicalizeEmail`, or a legacy Gmail-dot /
-   * +tag row becomes unreachable under the new key and re-mints a fresh trial (a
-   * money leak). A row already at its canonical key is skipped, so re-running is a
-   * cheap no-op. Returns the number of source rows rekeyed. */
+   * lowercased email) to the CANONICAL identity, merging collisions.
+   *
+   * **MUST run alongside the `key()` switch to `canonicalizeEmail`**, or a
+   * legacy Gmail-dot / +tag row becomes unreachable under the new key and
+   * re-mints a fresh trial. Returns the number of source rows rekeyed. */
   async rekeyToCanonical(): Promise<number> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS id FROM trial_ledger;`,
     );
-    // Group every row by the canonical form of its current (raw) key.
     const groups = new Map<
       string,
       { rawKey: string; row: Record<string, unknown> }[]
@@ -399,7 +392,6 @@ export class TrialLedgerRepository extends BaseRepository {
       const aliases = group
         .filter((g) => g.rawKey !== canon)
         .map((g) => g.rawKey);
-      // No-op when the only row already sits at its canonical key.
       if (aliases.length === 0) continue;
       const merged = mergeTrialLedgerRows(group.map((g) => g.row));
       const params: Record<string, unknown> = {
@@ -412,12 +404,10 @@ export class TrialLedgerRepository extends BaseRepository {
           return `DELETE type::record('trial_ledger', $a${i});`;
         })
         .join("\n");
-      // ATOMIC: fold the aliases into the canonical row AND delete them in one
-      // transaction, so an interrupted/retried pass can never observe a "merged
-      // but alias survived" state and re-fold (which would duplicate legacy
-      // incarnations). This is what makes the migration truly idempotent
-      // — a re-run finds only the canonical row and skips it. Two racing runners
-      // both compute from the SAME pre-merge snapshot, so they converge.
+      // Fold and delete in ONE transaction: an interrupted pass must never
+      // leave a "merged but alias survived" state, which a re-fold would turn
+      // into duplicated legacy incarnations. Two racing runners compute from the
+      // same pre-merge snapshot, so they converge.
       await this.db.query(
         `BEGIN TRANSACTION;
          UPSERT type::record('trial_ledger', $canon) MERGE $data;
@@ -451,9 +441,9 @@ export class TrialLedgerRepository extends BaseRepository {
     return rows?.[0]?.abuseFlag === true;
   }
 
-  /** Clear the abuse flag — dispute won / refund reversed, so a vindicated
-   *  customer isn't permanently blocked. UPDATE (not UPSERT): a no-op when the
-   *  ledger row doesn't exist (nothing was ever flagged). */
+  /** Clear the abuse flag — a dispute won, a refund reversed — so a vindicated
+   *  customer is not permanently blocked. UPDATE and not UPSERT, so it no-ops
+   *  when nothing was ever flagged. */
   async unflagAbuse(identity: string): Promise<void> {
     await this.db.query(
       `UPDATE type::record('trial_ledger', $k)
@@ -463,11 +453,9 @@ export class TrialLedgerRepository extends BaseRepository {
   }
 }
 
-/** Merge two-or-more trial ledger rows that collapse to one canonical identity
- *  (used by the rekey migration): keep the EARLIEST `trialStartedAt` (the one
- *  window opened at the identity's FIRST trial — an alias can't restart it),
- *  UNION their legacy incarnations, OR the abuse flag, and keep the EARLIEST
- *  `consumedAt`. */
+/** Merge rows that collapse to one canonical identity: the EARLIEST
+ *  `trialStartedAt` (an alias cannot restart the window), the UNION of their
+ *  legacy incarnations, the OR of the abuse flag, the EARLIEST `consumedAt`. */
 function mergeTrialLedgerRows(rows: Record<string, unknown>[]): {
   trialStartedAt?: string;
   incarnations: TrialIncarnation[];
@@ -511,11 +499,10 @@ export interface TombstoneRow {
   provider?: string;
   customerId?: string;
   subId?: string;
-  /** Which providers were active at deletion (the retry cron can't re-read the
-   *  now-erased subscription record, so it works off this captured list). Keyed
-   *  by provider id, never per-provider flags. */
+  /** Which providers were active at deletion — the retry cron cannot re-read
+   *  the erased subscription record, so it works off this captured list. */
   hadSources?: BillingProviderKind[];
-  /** Set when a refund/dispute flagged abuse — survives deletion, blocks re-grant. */
+  /** Set when a refund or dispute flagged abuse: blocks re-grant. */
   abuseFlag?: boolean;
   attempts?: number;
   lastError?: string;
@@ -533,9 +520,8 @@ export class BillingTombstoneRepository extends BaseRepository {
 
   async write(userId: string, data: Partial<TombstoneRow>): Promise<void> {
     const now = new Date().toISOString();
-    // MERGE the caller's patch (without stamping createdAt over an existing
-    // row), then set createdAt once on first write — so retries and status
-    // transitions preserve the original creation timestamp.
+    // Two statements so `createdAt` is set once on first write: retries and
+    // status transitions must keep the original creation timestamp.
     await this.db.query(
       `UPSERT type::record('billing_cancel_tombstone', $uid) MERGE $data;
        UPDATE type::record('billing_cancel_tombstone', $uid)
@@ -568,9 +554,8 @@ export class BillingTombstoneRepository extends BaseRepository {
     return !!t?.abuseFlag;
   }
 
-  /** Admin unblock: remove the deny-list tombstone so entitlement writes +
-   *  reconcile can re-grant. Only ever called for a LIVE user an admin blocked
-   *  (a deleted user has no record left to unblock). */
+  /** Admin unblock: remove the deny-list tombstone so entitlement writes and
+   *  reconcile can re-grant. Only ever for a LIVE user an admin blocked. */
   async clear(userId: string): Promise<void> {
     await this.db.query(
       `DELETE type::record('billing_cancel_tombstone', $uid);`,
@@ -591,9 +576,9 @@ export class BillingTombstoneRepository extends BaseRepository {
   }
 }
 
-/** An operator-attention billing alert persisted for the admin dashboard —
- *  currently the orphaned-revocation path (a Dodo refund/dispute whose user
- *  cannot be resolved: the money moved but no entitlement was revoked). */
+/** An operator-attention billing alert for the admin dashboard — today the
+ *  orphaned-revocation path, where the money moved but the user could not be
+ *  resolved so no entitlement was revoked. */
 export interface BillingAlertRow {
   id?: string;
   kind: string;
@@ -601,9 +586,8 @@ export interface BillingAlertRow {
   eventId?: string;
   detail?: string;
   at?: string;
-  /** Stamped by the admin's ack action (admin API owns that write). */
   acknowledgedAt?: string;
-  /** Email of the admin who acknowledged (audit convenience). */
+  /** Email of the admin who acknowledged. */
   acknowledgedBy?: string;
 }
 
@@ -624,8 +608,7 @@ export class BillingAlertRepository extends BaseRepository {
   }): Promise<void> {
     const now = new Date().toISOString();
     if (alert.eventId) {
-      // Set-once `at` (mirrors the tombstone write) so retries keep the
-      // original first-seen timestamp.
+      // Set-once `at`, so retries keep the original first-seen timestamp.
       await this.db.query(
         `UPSERT type::record('billing_alert', $eid) MERGE $data;
          UPDATE type::record('billing_alert', $eid) SET at = $now WHERE at = NONE;`,
@@ -666,12 +649,12 @@ export interface WebhookHealthRow {
 }
 
 /**
- * A tiny per-provider webhook heartbeat: two fixed rows keyed by provider
- * (`billing_webhook_health:rc` / `:dodo`), stamped on every RECEIVED webhook —
- * even an ignored `TEST` (proof the delivery pipe is alive). Read by the admin
- * billing view to show "last webhook received" + a silence warning, so a
- * mis-configured or dead provider webhook is visible instead of only surfacing
- * when a user complains. Not user-keyed, so per-user purge never touches it.
+ * A per-provider webhook heartbeat, one fixed row per provider, stamped on every
+ * RECEIVED webhook — even an ignored `TEST`, which is what proves the delivery
+ * pipe alive. The admin billing view reads it for a silence warning, so a dead
+ * provider webhook is visible before a user complains.
+ *
+ * Not user-keyed, so the per-user purge never touches it.
  */
 export class WebhookHealthRepository extends BaseRepository {
   protected tableName = "billing_webhook_health";
@@ -696,7 +679,6 @@ export class WebhookHealthRepository extends BaseRepository {
     );
   }
 
-  /** Both heartbeat rows (rc + dodo) for the admin health panel. */
   async all(): Promise<WebhookHealthRow[]> {
     const rows = await this.findMany();
     return rows as unknown as WebhookHealthRow[];
@@ -704,14 +686,15 @@ export class WebhookHealthRepository extends BaseRepository {
 }
 
 /**
- * Append-only per-user billing timeline (#131) — our own normalized history of
- * every entitlement transition, so a web -> store move reads as one continuous
- * story. Keyed `billing_timeline:<composite>`; the composite id (built by the
- * caller from userId+provider+eventId+status+expiry) makes replays idempotent —
- * a retried webhook or a repeated reconcile CREATEs the same id and is
- * swallowed. Retained through account deletion for money-safety, so it is NEVER
- * in the per-user purge set (see `purge.ts` + the admin registry's
- * `excludeFromPurge`).
+ * Append-only per-user billing timeline (#131): our own normalized history of
+ * every entitlement transition, so a web → store move reads as one story.
+ *
+ * The caller builds the composite id from userId + provider + eventId + status +
+ * expiry, which makes replays idempotent — a retried webhook CREATEs the same id
+ * and is swallowed.
+ *
+ * Retained through account deletion for money-safety, so it is NEVER in the
+ * per-user purge set.
  */
 export class BillingTimelineRepository extends BaseRepository {
   protected tableName = "billing_timeline";
@@ -753,10 +736,9 @@ export class BillingTimelineRepository extends BaseRepository {
 }
 
 /**
- * Per-user token metering, keyed by the composite id `ai_usage:[userId, day]`
- * (`day` = "YYYY-MM-DD", UTC). Distinct from the global `llm_metric` table,
- * which has no userId. Feeds the rolling token-budget rate-limit + the admin
- * per-user support view.
+ * Per-user token metering, keyed `ai_usage:[userId, day]` with `day` a UTC
+ * "YYYY-MM-DD". Distinct from the global `llm_metric` table, which has no
+ * userId.
  */
 export class AiUsageRepository extends BaseRepository {
   protected tableName = "ai_usage";
@@ -826,8 +808,8 @@ export class AiUsageRepository extends BaseRepository {
 }
 
 /**
- * Admin-issued access/discount codes. `CompCodeProvider` redeems them into a
- * `comp` entitlement source (no card, no provider) — the reviewer/tester bypass.
+ * Admin-issued access/discount codes, redeemed into a `comp` entitlement source
+ * with no card and no provider — the reviewer and tester bypass.
  */
 export class AccessCodeRepository extends BaseRepository {
   protected tableName = "access_code";
@@ -876,10 +858,9 @@ export class AccessCodeRepository extends BaseRepository {
 }
 
 /**
- * The admin-managed billing/limits singletons over the shared `config` table
- * (`config:billing`, `config:limits`) — the same fixed-id pattern as
- * `config:support`. Reads return the raw stored object; the service applies
- * zod defaults so a partially-filled config is always safe.
+ * The admin-managed billing and limits singletons over the shared `config`
+ * table. Reads return the RAW stored object; the service applies zod defaults,
+ * so a partially-filled config is safe only once it has been through them.
  */
 export class BillingConfigRepository extends BaseRepository {
   protected tableName = "config";

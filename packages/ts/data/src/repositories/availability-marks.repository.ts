@@ -2,31 +2,26 @@ import { isOrderedClockWindow, mergeClockWindows } from "@pendi/types";
 import { BaseRepository } from "../base.repository";
 import { MAX_IN_LIST, queryInChunks } from "../internal/query";
 
-/** One hand-marked "I'm free here" window. A user may draw SEVERAL on a date;
- *  every write re-merges the date through `mergeClockWindows` before it is
- *  persisted, so a person's windows on a date come back disjoint and
- *  non-touching. That is what each write leaves behind, not a storage
- *  constraint — nothing here is UNIQUE, and `saveWindow` spells out the one
- *  interleaving that can be read mid-flight. Purely manual by design: nothing
- *  derives these rows, nothing recomputes them (the availability graph's whole
- *  contract). Times are wall-clock "HH:MM" on the row's date. */
+/** One hand-marked "I'm free here" window; a user may draw several on a date.
+ *  Times are wall-clock "HH:MM" on that date.
+ *
+ *  Every write re-merges the date through `mergeClockWindows`, so a person's
+ *  windows come back disjoint and non-touching — **what each write leaves
+ *  behind, not a storage constraint**: nothing here is UNIQUE, and
+ *  {@link AvailabilityMarksRepository.saveWindow} spells out the one
+ *  interleaving that can be read mid-flight. Nothing derives or recomputes
+ *  these rows. */
 export type AvailabilityMarkRow = {
   /**
-   * The window's OPAQUE handle, as handed to clients. Two shapes live in this
-   * table and both are addressable:
+   * The window's OPAQUE handle. Two id shapes live in this table and both are
+   * addressable: a legacy composite `[user, date]`, which `meta::id(id)` returns
+   * as an ARRAY and which surfaces here joined with ":", and an ordinary record
+   * id, which surfaces verbatim.
    *
-   *  - rows written before multi-window support carry the composite record id
-   *    `[user, date]`; `meta::id(id)` returns that as an ARRAY, which surfaces
-   *    here joined with ":" — `"<user>:<date>"` — the same convention
-   *    `BaseRepository.plain` already uses for composite ids;
-   *  - rows written since carry an ordinary random record id and surface as
-   *    that id verbatim.
-   *
-   * Only this file may look inside it (`legacyRecordId` below is the one place
-   * that does, and only to reconstruct the array id a legacy row is addressed
-   * by). To everyone else it is an opaque string that identifies a window ONLY
-   * together with its owner — every write here is scoped by `user` as well, so
-   * holding someone else's token buys nothing.
+   * **Only this file may look inside it** — `legacyRecordId` below is the one
+   * place that does. To everyone else it identifies a window ONLY together with
+   * its owner, and every write here is scoped by `user`, so holding somebody
+   * else's token buys nothing.
    */
   id: string;
   user: string;
@@ -35,17 +30,14 @@ export type AvailabilityMarkRow = {
   end: string;
 };
 
-/** The `[user, date]` array record id a legacy row is addressed by, or null
- *  when this token is not one — i.e. when it is an ordinary record id.
+/** The `[user, date]` array record id a legacy row is addressed by, or null for
+ *  an ordinary one.
  *
- *  A legacy token is exactly the owner's user id, a colon, and the row's date,
- *  because that is what `meta::id(id)` returns for a `[user, date]` record id
- *  once joined. Anchoring on the CALLER's own user id (not on "the text before
- *  the last colon") makes the split exact even for a user id containing a
- *  colon, and makes it impossible to address another user's row: a token whose
- *  prefix isn't your id simply isn't legacy, and the `user = $uid` clause on
- *  every statement catches it anyway. Random record ids are alphanumeric, so a
- *  new-style token cannot take this branch. */
+ *  Anchored on the CALLER's own user id rather than on "the text before the last
+ *  colon": that makes the split exact even for a user id CONTAINING a colon, and
+ *  makes another user's row unaddressable — a token whose prefix is not your id
+ *  simply is not legacy. Random record ids are alphanumeric, so a new-style
+ *  token cannot take this branch. */
 function legacyRecordId(userId: string, id: string): [string, string] | null {
   const prefix = `${userId}:`;
   if (!id.startsWith(prefix)) return null;
@@ -53,10 +45,9 @@ function legacyRecordId(userId: string, id: string): [string, string] | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? [userId, date] : null;
 }
 
-/** Address one window by its opaque token, whichever id shape it came from.
- *  `$<t>` binds the token itself (matches an ordinary record id) and `$<l>`
- *  binds the reconstructed `[user, date]` array (matches a legacy one, and is
- *  NULL — which equals nothing — when the token isn't legacy). Always used
+/** Address one window by its opaque token, whichever id shape it came from:
+ *  `$<t>` is the token itself and `$<l>` the reconstructed `[user, date]` array,
+ *  NULL — which equals nothing — when the token is not legacy. Always used
  *  alongside `user = $uid`. */
 const idMatch = (t: string, l: string) =>
   `(meta::id(id) = $${t} OR meta::id(id) = $${l})`;
@@ -64,24 +55,23 @@ const idMatch = (t: string, l: string) =>
 /** Every field a client needs, with the record id projected to its token. */
 const FIELDS = `meta::id(id) AS id, user, date, start, end`;
 
-/** Wrap a batch so it applies all-or-nothing. SurrealDB commits each statement
- *  of an unwrapped multi-statement query SEPARATELY, so a re-merge — which is
- *  always "delete the rows the merge replaced, create the ones it produced" —
- *  would otherwise be interruptible exactly between the two, leaving the user's
- *  day emptier than they left it and no record of what was there. The same
- *  idiom guards the other delete-then-insert writes in this package
- *  (`CalendarRepository.replaceForSource`, `BillingRepository`'s alias fold).
+/** Wrap a batch so it applies all-or-nothing. **SurrealDB commits each statement
+ *  of an unwrapped multi-statement query SEPARATELY**, so a re-merge — always
+ *  "delete the rows the merge replaced, create the ones it produced" — is
+ *  interruptible between the two, leaving the user's day emptier than they left
+ *  it and no record of what was there.
  *
- *  It buys atomicity, not isolation: the merge is computed in JS from a read
- *  that happened in an earlier round trip, so this does not serialize two
- *  writers on one date. `saveWindow` says what that leaves possible. */
+ *  Atomicity, NOT isolation: the merge is computed in JS from a read in an
+ *  earlier round trip, so two writers on one date are not serialized.
+ *  {@link AvailabilityMarksRepository.saveWindow} says what that leaves
+ *  possible. */
 const atomically = (stmts: readonly string[]): string =>
   ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n");
 
 export class AvailabilityMarksRepository extends BaseRepository {
   protected tableName = "availability_mark";
 
-  /** `meta::id(id)` gives a string for an ordinary record id and an array for
+  /** `meta::id(id)` gives a string for an ordinary record id and an ARRAY for
    *  the legacy composite one; both become the row's opaque token here. */
   private toRow(r: Record<string, unknown>): AvailabilityMarkRow | null {
     const id = Array.isArray(r.id)
@@ -122,14 +112,11 @@ export class AvailabilityMarksRepository extends BaseRepository {
   }
 
   /**
-   * Every listed user's marks inside [from, to] (inclusive local dates) — the
-   * graph view for me + a friend, or for a circle's members.
+   * Every listed user's marks inside [from, to], inclusive local dates.
    *
-   * Served by `availability_mark_user_date`, but only in chunks of
-   * {@link MAX_IN_LIST}: a circle has no membership cap, and one `IN` list
-   * longer than that stops using the index altogether and scans the table. The
-   * order the caller sees comes from `rows()` sorting in TS, so splitting the
-   * read across chunks costs it nothing.
+   * Chunked at {@link MAX_IN_LIST}: a circle has no membership cap, and one `IN`
+   * list longer than that abandons the index and scans the table. Ordering comes
+   * from `rows()` in TS, so splitting the read costs it nothing.
    */
   async listByUsers(
     userIds: string[],
@@ -147,8 +134,7 @@ export class AvailabilityMarksRepository extends BaseRepository {
     return this.rows(rows);
   }
 
-  /** One user's windows on one date, ascending — the read half of every write
-   *  below, and what the API hands back after a save. */
+  /** One user's windows on one date, ascending. */
   async listForUserDate(
     userId: string,
     date: string,
@@ -162,47 +148,31 @@ export class AvailabilityMarksRepository extends BaseRepository {
   }
 
   /**
-   * Draw one window, and leave the date canonical.
+   * Draw one window, and leave the date canonical. `id` absent creates; `id`
+   * present re-draws that one. Either way the date is re-merged, so overlapping
+   * or touching windows collapse into one.
    *
-   * `id` absent creates a window; `id` present re-draws that one (a move or a
-   * resize). Either way the date's windows are re-merged, so overlapping or
-   * touching windows collapse into one.
+   * **What that guarantees, exactly.** The write is all-or-nothing, and a single
+   * writer can never persist two of a person's windows over the same minute. It
+   * is NOT serialized: the read is its own round trip with no unique index and
+   * no version check, so two tabs can both compute against the same pre-write
+   * snapshot and both land, leaving an overlap neither could see. That state is
+   * self-correcting — the next write on the date merges those rows like any
+   * others — but a read in between can observe it, which is why the wire type
+   * tells clients to render what they are given.
    *
-   * WHAT THAT GUARANTEES, EXACTLY — the honest version, because a comment that
-   * promises more than the code does is worse than none. Each write re-merges
-   * the whole date from what it just read and applies the result in ONE
-   * transaction, so (a) the write is all-or-nothing: a connection that dies
-   * mid-batch cannot leave the day with the old window deleted and the merged
-   * one never created, and (b) a single writer can never persist two of a
-   * person's windows over the same minute. It is NOT serialized. The read is
-   * its own round trip and there is no unique index and no version check, so
-   * two writes to one date from two tabs can both compute against the same
-   * pre-write snapshot and both land, leaving an overlap neither could see.
-   * That state is self-correcting rather than sticky — the next write on the
-   * date reads those rows and merges them like any others — but a read
-   * in between can observe it, which is why the wire type tells clients to
-   * render what they are given.
-   *
-   * REJECTS a window covering nothing (`end <= start`), loudly, rather than
+   * **REJECTS a window covering nothing** (`end <= start`) loudly rather than
    * writing it or quietly doing nothing: `mergeClockWindows` drops such a
-   * window, so with an `id` the merge would come out empty and a method called
-   * "save" would DELETE the window the id names. A caller that clamps a drag to
-   * zero width has a bug, and it should hear about it. The HTTP path never
-   * reaches this — `SaveAvailabilityMarkRequest` refuses it first.
+   * window, so with an `id` the merge comes out empty and a method called "save"
+   * would DELETE the window the id names.
    *
-   * An `id` naming a window on ANOTHER date moves it: the window leaves its old
-   * date and is merged into this one. An `id` naming no window at all is a
-   * create — the id says which window is being edited, it is not a lock, and a
-   * stale one (a second tab, a live update mid-drag) must not throw away the
-   * user's drag.
+   * An `id` naming a window on ANOTHER date MOVES it. An `id` naming no window
+   * at all is a create — the id says which window is being edited, it is not a
+   * lock, and a stale one from a second tab must not throw away the drag.
    *
    * Ids are stable where the window is: a row whose start/end survive the merge
-   * keeps its id, so adding a window elsewhere in the day doesn't renumber the
-   * rest — the graph's keyed bars stay put instead of being torn down and
-   * rebuilt. Rows the merge changed are replaced, and get new ids.
-   *
-   * Returns the date's windows after the write — the canonical answer, read
-   * back from storage rather than predicted.
+   * keeps its id, so the graph's keyed bars stay put rather than being torn down
+   * and rebuilt. Rows the merge changed are replaced, and get new ids.
    */
   async saveWindow(
     userId: string,
@@ -213,11 +183,9 @@ export class AvailabilityMarksRepository extends BaseRepository {
         `availability window covers nothing: ${input.start}-${input.end}`,
       );
     }
-    // ONE reading of the id for the whole method. An empty string is not an id
-    // — `SaveAvailabilityMarkRequest.id` is `.min(1)` and this agrees with it —
-    // and collapsing it here means "is this an edit?" has a single answer
-    // instead of one per branch, so a later edit to one branch cannot silently
-    // disagree with another about the same value.
+    // ONE reading of the id for the whole method, so "is this an edit?" cannot
+    // be answered differently per branch. An empty string is not an id, which
+    // agrees with `SaveAvailabilityMarkRequest.id` being `.min(1)`.
     const id = input.id ? input.id : null;
     const day = await this.listForUserDate(userId, input.date);
     const others = id != null ? day.filter((r) => r.id !== id) : day;
@@ -238,11 +206,9 @@ export class AvailabilityMarksRepository extends BaseRepository {
       else drop.push(row.id);
     }
     const create = merged.filter((w) => !kept.has(key(w)));
-    // The window being re-drawn isn't on this date: it came from another one,
-    // so this is a move and the row it left behind has to go. Without this a
-    // cross-date drag would leave the original sitting where it was and the
-    // user would end up with two. Harmlessly a no-op when the id is simply
-    // stale and names nothing anywhere.
+    // The window being re-drawn is not on this date, so this is a cross-date
+    // MOVE and the row it left behind has to go, or the user ends up with two.
+    // A no-op when the id is simply stale and names nothing anywhere.
     const movedId = id != null && !day.some((r) => r.id === id) ? id : null;
     if (!drop.length && !create.length && movedId == null) return day;
 
@@ -276,10 +242,10 @@ export class AvailabilityMarksRepository extends BaseRepository {
     return this.listForUserDate(userId, input.date);
   }
 
-  /** Remove ONE window by its opaque token. Scoped by `user` as well as id, so
-   *  a token alone never deletes someone else's window. Idempotent: a token
-   *  naming nothing of yours is a no-op — the caller wants it gone and it is
-   *  (which is also what a double-tap and a retry need). */
+  /** Remove ONE window by its opaque token, scoped by `user` as well as id so a
+   *  token alone never deletes somebody else's. Idempotent: a token naming
+   *  nothing of yours is a no-op, which is what a double-tap and a retry
+   *  need. */
   async removeById(userId: string, id: string): Promise<void> {
     await this.db.query(
       `DELETE availability_mark

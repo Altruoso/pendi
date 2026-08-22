@@ -73,9 +73,8 @@ export async function runQuery(
       lastConflict = new Error(message(conflict));
       continue;
     }
-    // A real failure. Prefer the statement that actually broke over the
-    // placeholder its siblings carry — this is the message that was previously
-    // impossible to see.
+    // A real failure: prefer the statement that actually broke over the
+    // placeholder its siblings carry.
     const real = failures.find((r) => !GENERIC.test(message(r))) ?? failures[0];
     throw new Error(message(real) || "SurrealDB query failed");
   }

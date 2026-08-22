@@ -26,12 +26,11 @@ export type RegisterDeviceInput = Pick<
 > &
   Partial<Pick<DeviceTokenRow, "p256dh" | "auth" | "deviceId" | "timezone">>;
 
-/** Per-user device push tokens. The `token` column is UNIQUE; registration is
- *  a single atomic UPSERT keyed on it — updating (and re-homing to a new
- *  account) an existing row, or creating one when the token is new. The app
- *  registers on launch AND on login, so the same token races itself routinely;
- *  the old delete-then-create pattern lost that race as either a transaction
- *  conflict or a unique-index violation. */
+/** Per-user device push tokens. The `token` column is UNIQUE, and registration
+ *  is a single atomic UPSERT keyed on it — updating and re-homing an existing
+ *  row, or creating one when the token is new. The app registers on launch AND
+ *  on login, so the same token races itself routinely and a delete-then-create
+ *  loses that race as a transaction conflict or a unique-index violation. */
 export class DeviceTokenRepository extends BaseRepository {
   protected tableName = "device_token";
 
@@ -42,11 +41,11 @@ export class DeviceTokenRepository extends BaseRepository {
 
   async register(userId: string, input: RegisterDeviceInput): Promise<void> {
     const now = new Date().toISOString();
-    // `$token` AND `$auth` are SurrealDB-protected variables (session auth),
-    // so those bind params are `$tok`/`$authKey`; the COLUMNS keep their names.
-    // `createdAt` survives re-registration; everything else reflects the
-    // latest register. Optional webpush/device fields are cleared (NONE) when
-    // absent so a row re-homed from webpush to FCM can't keep stale keys.
+    // `$token` AND `$auth` are SurrealDB-protected variables, so those bind
+    // params are `$tok`/`$authKey` while the COLUMNS keep their names.
+    // `createdAt` survives re-registration; the optional webpush fields are
+    // cleared with NONE when absent, so a row re-homed from webpush to FCM
+    // cannot keep stale keys.
     const query = `UPSERT device_token SET
         user = $user,
         transport = $transport,
@@ -70,10 +69,9 @@ export class DeviceTokenRepository extends BaseRepository {
       tz: input.timezone ?? null,
       now,
     };
-    // Concurrent same-token registrations can still trip SurrealDB's optimistic
-    // engine ("Transaction conflict … can be retried") or, in the create case,
-    // the unique index. Both mean "someone else just wrote this row" — a short
-    // retry lands the UPSERT on the winner's row.
+    // Concurrent same-token registrations still trip SurrealDB's optimistic
+    // engine, or the unique index in the create case. Both mean "somebody else
+    // just wrote this row", and a short retry lands the UPSERT on theirs.
     let lastErr: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) {
@@ -98,13 +96,12 @@ export class DeviceTokenRepository extends BaseRepository {
   }
 
   /**
-   * All registered targets for a set of users (the broadcast fan-out).
+   * All registered targets for a set of users.
    *
-   * Chunked at {@link MAX_IN_LIST}, because this is the read whose audience is
-   * a whole circle: past that length the `IN` list stops using
-   * `device_token_user` and scans every token in the deployment. Callers treat
-   * the result as a bag of targets, so the chunk order it arrives in is not
-   * something any of them can observe.
+   * Chunked at {@link MAX_IN_LIST}: this read's audience is a whole circle, and
+   * past that length the `IN` list stops using `device_token_user` and scans
+   * every token in the deployment. Callers treat the result as a bag, so chunk
+   * order is unobservable.
    */
   async listForUsers(userIds: string[]): Promise<DeviceTokenRow[]> {
     const rows = await queryInChunks<unknown>(
@@ -120,16 +117,14 @@ export class DeviceTokenRepository extends BaseRepository {
   }
 
   /**
-   * Most-recently-seen device IANA zone per user (batched). Time-of-day
-   * sensitive sends resolve a user's wall clock from this when the profile
-   * location carries no `timezone` — which, on a Google-Places deployment, is
-   * nearly everyone. Users with no zone-carrying device are simply absent.
+   * Most-recently-seen device IANA zone per user. Time-of-day sensitive sends
+   * resolve a user's wall clock from this when the profile location carries no
+   * `timezone`, which on a Google-Places deployment is nearly everyone. **Users
+   * with no zone-carrying device are ABSENT.**
    *
-   * Chunked at {@link MAX_IN_LIST}. The cron paths hand this thousands of
-   * candidates at a time, so a single `IN` list would scan rather than seek on
-   * every sweep. `ORDER BY lastSeenAt` still decides the winner per user
-   * because `chunkIds` dedupes first: one user's rows never span two chunks, so
-   * the last row seen for them is still their newest.
+   * Chunked at {@link MAX_IN_LIST}, and `ORDER BY lastSeenAt` still decides the
+   * winner per user because `chunkIds` dedupes FIRST: one user's rows never span
+   * two chunks, so the last row seen for them is still their newest.
    */
   async timezonesForUsers(userIds: string[]): Promise<Map<string, string>> {
     const rows = await queryInChunks<unknown>(
@@ -153,16 +148,14 @@ export class DeviceTokenRepository extends BaseRepository {
   }
 
   /**
-   * Distinct users with at least one registered device. The candidate set for
-   * any scheduled sender: a user with no device cannot be reached at all, so
-   * walking every profile would be wasted work.
+   * Distinct users with at least one registered device — the candidate set for
+   * any scheduled sender.
    *
-   * The GROUP is load-bearing, not a tidy-up. Limiting device ROWS and
-   * de-duplicating in memory silently drops users off the tail: someone with
-   * four devices consumes four slots, so a single-device user who has not
-   * opened the app lately falls outside the window and simply stops being
-   * materialized, with nothing anywhere saying so. Grouping first makes the
-   * limit mean what the name says — users, not tokens.
+   * **The GROUP is load-bearing.** Limiting device ROWS and de-duplicating in
+   * memory silently drops users off the tail: somebody with four devices
+   * consumes four slots, so a single-device user falls outside the window and
+   * stops being materialized with nothing saying so. Grouping first makes the
+   * limit mean users rather than tokens.
    */
   async usersWithDevices(limit = 20_000): Promise<string[]> {
     const [rows] = await this.db.query<[unknown[]]>(
@@ -227,12 +220,10 @@ export class NotificationRepository extends BaseRepository {
    * Append unless this user already has a row carrying the same `collapseKey`
    * within the last day.
    *
-   * A `collapseKey` is the sender declaring "these are the same notification",
-   * which makes it exactly the right inbox dedupe key. It matters because a
-   * send can be attempted more than once for one logical event: a notice held
-   * by quiet hours reports zero delivered, and senders that retry on that (the
-   * release queue) would otherwise stack an identical row per attempt, so the
-   * user wakes to three copies of one announcement.
+   * One logical event can be SENT more than once: a notice held by quiet hours
+   * reports zero delivered, and a sender that retries on that stacks an
+   * identical row per attempt, so the user wakes to three copies of one
+   * announcement.
    */
   async appendOnce(
     row: Omit<NotificationRow, "id">,
@@ -275,15 +266,12 @@ export class NotificationRepository extends BaseRepository {
     });
   }
 
-  // ── Per-category preferences (own `notification_prefs:⟨userId⟩` record so the
-  //    profile's CONTENT-replace save never clobbers them) ─────────────────────
+  // Per-category preferences live in their own `notification_prefs:⟨userId⟩`
+  // record, so the profile's CONTENT-replace save never clobbers them.
 
-  /**
-   * Prefs for many users in ONE query. A scheduled sender walking tens of
-   * thousands of candidates every few minutes cannot afford a round trip each;
-   * users with no stored blob are simply absent, and the caller applies the
-   * schema defaults for them exactly as the single-user read does.
-   */
+  /** Prefs for many users in ONE query. **Users with no stored blob are
+   *  ABSENT**, and the caller applies the schema defaults for them exactly as
+   *  the single-user read does. */
   async getPrefsForUsers(
     userIds: string[],
   ): Promise<Map<string, Record<string, boolean>>> {
@@ -331,10 +319,9 @@ export class NotificationRepository extends BaseRepository {
     });
   }
 
-  // ── Quiet hours (its own `notification_quiet_hours:⟨userId⟩` record for the
-  //    same reason the prefs blob has one: setPrefs writes CONTENT, which
-  //    REPLACES the record, so a field sharing it would vanish on the next
-  //    category toggle) ─────────────────────────────────────────────────────
+  // Quiet hours get their own `notification_quiet_hours:⟨userId⟩` record for the
+  // same reason the prefs blob does: `setPrefs` writes CONTENT, which REPLACES
+  // the record, so a field sharing it would vanish on the next category toggle.
 
   async getQuietHours(userId: string): Promise<Record<string, unknown> | null> {
     const [rows] = await this.db.query<[{ quietHours?: unknown }[]]>(

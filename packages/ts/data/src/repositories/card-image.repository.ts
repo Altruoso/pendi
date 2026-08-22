@@ -1,36 +1,24 @@
-// The row behind a card image URL — and the reason that URL is safe to hand out.
-//
-// **The record id IS the capability.** It is a 128-bit CSPRNG token minted by
-// the API and derived from nothing: not from the user, not from the kind, not
-// from the clock. That is the entire access-control story for the bytes,
-// because the surfaces that fetch a card (an image proxy resolving a Discord
-// embed) carry no session and can never present one. See docs/CARD_IMAGES.md
-// §"The privacy story" and the doc comments on `CardImage` in `@pendi/types`.
+// The row behind a card image URL. **The record id IS the capability** — a
+// 128-bit CSPRNG token derived from nothing — because the surfaces that fetch a
+// card carry no session and can never present one. See docs/CARD_IMAGES.md
+// §"The privacy story".
 //
 // Two consequences shape this file:
 //
-//  - **Nothing here mints an id.** The token comes from the API's CSPRNG and is
-//    handed in. A repository that generated it would put the one security-
-//    critical value in the layer least able to say where its randomness came
-//    from, and `create()` on the base class would let SurrealDB pick a
-//    sequential-ish id, which is precisely the walkable identifier the scheme
-//    refuses.
+//  - **Nothing here mints an id.** It is handed in by the API. `create()` on the
+//    base class would let SurrealDB pick a sequential-ish id, which is precisely
+//    the walkable identifier the scheme refuses.
 //  - **A lookup is by id ALONE, with no user predicate**, because the reader has
-//    no identity to filter by. Expiry is enforced by the caller at the endpoint
-//    rather than in the query, so that "expired" and "unknown" can be answered
-//    identically — a query that filtered on `expiresAt` would still be correct,
-//    but it would hide from the endpoint the one distinction it must
-//    deliberately refuse to leak.
+//    no identity to filter by. Expiry is the CALLER's comparison, so "expired"
+//    and "unknown" can be answered identically — filtering on `expiresAt` here
+//    would hide from the endpoint the one distinction it must refuse to leak.
 
 import { BaseRepository } from "../base.repository";
 
 /**
- * One minted card image, as stored.
- *
- * Mirrors `CardImage` in `@pendi/types`, which is the parsed shape; this is the
- * row. `spec` stays `unknown` for the reason that type gives: naming every
- * card's spec here would put all of them in one declaration, and two tracks
- * adding two cards would conflict on it.
+ * One minted card image, as stored — the row behind `CardImage`'s parsed shape.
+ * `spec` stays `unknown` for the reason that type gives: naming every card's
+ * spec here would put all of them in one declaration.
  */
 export interface CardImageRow {
   /** The capability token, and the record id. 32 lowercase hex characters. */
@@ -49,14 +37,9 @@ export interface CardImageRow {
 export class CardImageRepository extends BaseRepository {
   protected tableName = "card_image";
 
-  /**
-   * Store a freshly minted card.
-   *
-   * `CREATE`, not `UPSERT`: the id is a CSPRNG token, so a collision is not a
-   * re-mint to absorb but an event that should fail loudly. Overwriting on
-   * collision would let a caller who guessed a live token replace somebody
-   * else's picture.
-   */
+  /** `CREATE` and not `UPSERT`: the id is a CSPRNG token, so a collision must
+   *  fail loudly rather than let a caller who guessed a live token replace
+   *  somebody else's picture. */
   async mint(row: CardImageRow): Promise<void> {
     await this.db.query(
       `CREATE type::record('card_image', $id) CONTENT $data;`,
@@ -64,13 +47,9 @@ export class CardImageRepository extends BaseRepository {
     );
   }
 
-  /**
-   * Fetch by capability token.
-   *
-   * Returns the row whether or not it has expired — see the file header. The
-   * endpoint decides, so that an expired card and an id that never existed can
-   * be answered by the same code path with the same words.
-   */
+  /** Fetch by capability token, EXPIRED OR NOT — see the file header. The
+   *  endpoint decides, so an expired card and an id that never existed are
+   *  answered by the same path with the same words. */
   async byId(id: string): Promise<CardImageRow | null> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT meta::id(id) AS id, user, kind, spec, appearance, createdAt, expiresAt
@@ -80,14 +59,9 @@ export class CardImageRepository extends BaseRepository {
     return (this.plain(rows?.[0]) as CardImageRow | null) ?? null;
   }
 
-  /**
-   * Drop rows whose expiry has passed.
-   *
-   * Housekeeping only — it reclaims storage and is NOT what stops an expired
-   * card being served. The endpoint compares `expiresAt` on every request, so a
-   * sweeper that never ran would cost disk and change no answer. Indexed on
-   * `expiresAt` (`card_image_expires`).
-   */
+  /** Drop rows whose expiry has passed. Housekeeping only — it is NOT what
+   *  stops an expired card being served, so a sweeper that never ran would cost
+   *  disk and change no answer. */
   async deleteExpired(nowIso: string): Promise<void> {
     await this.db.query(`DELETE card_image WHERE expiresAt <= $now;`, {
       now: nowIso,

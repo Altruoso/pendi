@@ -11,28 +11,19 @@ import { bytesToBase64 } from "../internal/base64";
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /**
- * Mint a feed secret: 32 CSPRNG bytes, base64url. Used for BOTH subscription
- * tokens and the public feed's uid salt — same strength requirement, same
- * generator, so there is one implementation to audit rather than two.
+ * Mint a feed secret: 32 CSPRNG bytes, base64url.
  *
- * Uses Web Crypto (`crypto.getRandomValues`), NOT `node:crypto` — @pendi/data is
- * deliberately isomorphic (schema.ts: "runs on both the server and the embedded
- * wasm engine"), and it imports no node builtins anywhere, so a `node:crypto`
- * import would break the on-device/native bundle. Web Crypto is global on Node
- * ≥18 and in every webview we ship.
+ * Web Crypto, never `node:crypto`: `@pendi/data` is isomorphic and imports no
+ * node builtins, so that import breaks the on-device bundle.
  *
- * Stored PLAINTEXT, matching the `invite.token` precedent (schema.ts
- * `invite_token`). The trade-off is deliberate: the Settings surface must be
- * able to re-display the full subscription URL on every visit so the user can
- * copy it into another calendar app, which a one-way hash makes impossible. The
- * capability it grants is low-sensitivity and read-only (the user's own plan as
- * ICS — no mutation, no account access), and ROTATION IS THE REVOCATION
- * MECHANISM: regenerating the token instantly invalidates every subscriber.
+ * Stored PLAINTEXT, like `invite.token`. Settings must be able to re-display
+ * the whole subscription URL on every visit, which a hash makes impossible; the
+ * capability granted is read-only, and ROTATION IS THE REVOCATION MECHANISM.
  */
 function mintSecret(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
-  // base64url: URL-safe alphabet, no padding (the token rides in a path/query).
+  // base64url — the token rides in a path/query.
   return bytesToBase64(bytes)
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
@@ -40,22 +31,19 @@ function mintSecret(): string {
 }
 
 /**
- * The per-user outbound feed token (`calendar_feed:⟨userId⟩` — one row per
- * account, keyed by the user's id like `profile`). Read by an UNGUARDED route
- * (an external calendar client can't send a bearer token), so the token IS the
- * authentication — see {@link byToken}.
+ * The per-user outbound feed token, one row per account keyed by the user's id.
+ * Read by an UNGUARDED route — an external calendar client cannot send a bearer
+ * token, so the token IS the authentication.
  */
 export class CalendarFeedRepository extends BaseRepository {
   protected tableName = "calendar_feed";
 
   /**
-   * The user's feed row, minting one on first read (idempotent).
+   * The user's feed row, minting one on first read.
    *
-   * `SET` with `??` guards, never `CONTENT`: CONTENT REPLACES the record, so the
-   * moment this row carries anything besides the private token — a public token,
-   * its salt, the revision — a concurrent getOrCreate would silently wipe it.
-   * The guards make every field set-once, which is what "mint on first read"
-   * actually means.
+   * `SET` with `??` guards, never `CONTENT`: CONTENT REPLACES the record, so a
+   * concurrent getOrCreate would silently wipe the public token, its salt and
+   * the revision.
    */
   async getOrCreate(userId: string): Promise<CalendarFeed> {
     await this.db.query(
@@ -81,31 +69,27 @@ export class CalendarFeedRepository extends BaseRepository {
   }
 
   /** Resolve a token to the owning user id — the whole auth check for the
-   *  unguarded feed route. Returns null for an unknown/rotated-away token. */
+   *  unguarded feed route. */
   async byToken(token: string): Promise<string | null> {
     return (await this.resolvePrivate(token))?.userId ?? null;
   }
 
   /**
-   * Everything the unguarded PRIVATE route needs, in ONE read: who owns the
-   * token, and what revision their calendar is at. The revision rides along on
-   * the lookup the route already performs, so conditional GETs and cross-replica
-   * cache checks cost no extra round trip.
+   * Everything the unguarded PRIVATE route needs in ONE read: who owns the
+   * token, and what revision their calendar is at.
    *
-   * Returns null for an unknown or rotated-away token — the caller answers 404,
-   * never 401 and never a distinguishable "that existed once".
+   * Null for an unknown or rotated-away token, and the caller answers 404 —
+   * never 401, and never a distinguishable "that existed once".
    */
   async resolvePrivate(token: string): Promise<FeedResolution | null> {
-    // An empty token must never reach the query. SurrealDB compares an absent
-    // COLUMN equal to a NONE bind, so `WHERE token = $tok` with nothing bound
-    // matches the first row that happens to lack the column and hands back a
-    // stranger's calendar. Cheap gate, catastrophic without it.
+    // SurrealDB compares an absent COLUMN equal to a NONE bind, so an empty
+    // token would match the first row lacking one and hand back a stranger's
+    // calendar.
     if (!token) return null;
     const [rows] = await this.db.query<[FeedRow[]]>(
-      // `$token` is a SurrealDB-protected variable (session auth), so the bind
-      // param is `$tok` while the COLUMN keeps its name — same workaround as
-      // notifications.repository.ts. Binding `$token` fails the whole query
-      // with a ValidationError, which 500s every feed fetch.
+      // `$token` is a SurrealDB-protected variable: binding it fails the whole
+      // query with a ValidationError, so the param is `$tok` while the COLUMN
+      // keeps its name.
       `SELECT meta::id(id) AS id, revision, revisedAt, rotatedAt, createdAt
          FROM calendar_feed WHERE token = $tok LIMIT 1;`,
       { tok: token },
@@ -116,17 +100,14 @@ export class CalendarFeedRepository extends BaseRepository {
   /**
    * The same, for the PUBLIC busy feed, plus the salt its opaque uids need.
    *
-   * Filters a DIFFERENT COLUMN with exact equality, which is what makes the two
-   * token namespaces non-interchangeable: a private token can never appear in
-   * `publicToken`, so it cannot resolve here, and vice versa. A user who has not
-   * switched the public feed on has no `publicToken` at all, so "off" and "never
-   * existed" are the same 404.
+   * A different COLUMN, so the two token namespaces are non-interchangeable,
+   * and a user who never switched the public feed on has no `publicToken` at
+   * all — "off" and "never existed" are the same 404.
    */
   async resolvePublic(token: string): Promise<PublicFeedResolution | null> {
-    // See resolvePrivate: an absent column equals a NONE bind, and here EVERY
-    // opted-out user's row lacks `publicToken` — so an empty token would resolve
-    // one of them and publish the availability of someone who never opted in.
-    // The `!= NONE` is belt to this braces.
+    // Same NONE-bind trap as resolvePrivate, and worse here: EVERY opted-out
+    // row lacks `publicToken`, so an empty token would publish the availability
+    // of somebody who never opted in. The `!= NONE` is belt to this braces.
     if (!token) return null;
     const [rows] = await this.db.query<[FeedRow[]]>(
       `SELECT meta::id(id) AS id, revision, revisedAt, rotatedAt, createdAt, publicSalt
@@ -136,14 +117,11 @@ export class CalendarFeedRepository extends BaseRepository {
     const row = rows?.[0];
     const base = resolutionOf(row);
     if (!base) return null;
-    // A row with a publicToken always has a salt: `enablePublic` mints them in
-    // one statement and `disablePublic` UNSETs them in one statement, and
-    // mintSecret() cannot return "". So this is unreachable through any code
-    // path — it is the last line of defence for a hand-edited row, and it fails
-    // CLOSED, because the alternative is publishing `goal-<their-label>` uids in
-    // a world-readable document. Note `??` would not heal an empty-string salt
-    // (it guards NONE, not ""), which is the other reason to refuse rather than
-    // try to repair here.
+    // Unreachable through any code path — enable mints both columns in one
+    // statement and disable UNSETs both — so this is the last line of defence
+    // for a hand-edited row, and it fails CLOSED: the alternative is publishing
+    // `goal-<their-label>` uids in a world-readable document. A `??` would not
+    // heal an empty-string salt anyway, since it guards NONE and not "".
     const salt = typeof row?.publicSalt === "string" ? row.publicSalt : "";
     if (!salt) return null;
     return { ...base, salt };
@@ -165,11 +143,11 @@ export class CalendarFeedRepository extends BaseRepository {
   }
 
   /**
-   * Switch the public busy feed ON. Idempotent: an existing token and salt are
+   * Switch the public busy feed ON. Idempotent — an existing token and salt are
    * kept, so calling it twice does not hand the user a new url.
    *
-   * The salt is minted alongside and survives token rotation — the url may
-   * change without every event in every subscriber's calendar changing identity.
+   * The salt survives token rotation, so the url may change without every event
+   * in every subscriber's calendar changing identity.
    */
   async enablePublic(userId: string): Promise<CalendarFeed> {
     await this.getOrCreate(userId);
@@ -192,8 +170,8 @@ export class CalendarFeedRepository extends BaseRepository {
 
   /**
    * Switch it OFF. UNSET rather than a flag, so the route has nothing to resolve
-   * and answers 404 by construction — and so turning it back on later mints a
-   * genuinely new url instead of resurrecting one the user retired.
+   * and answers 404 by construction, and turning it back on mints a genuinely
+   * new url instead of resurrecting one the user retired.
    */
   async disablePublic(userId: string): Promise<CalendarFeed> {
     await this.db.query(
@@ -205,40 +183,29 @@ export class CalendarFeedRepository extends BaseRepository {
   }
 
   /**
-   * Fresh public token, same feed and same salt (so subscribers get a new url
-   * without every event changing identity).
+   * Fresh public token, same feed and same salt.
    *
-   * A NO-OP when the public feed is off. Presence of `publicToken` is the
-   * on-switch, so an unconditional `SET publicToken = $tok` here would make the
-   * REVOKE button an enable button: a stale settings screen, a double-tap, or a
-   * retried request would publish the availability of somebody who had
-   * deliberately turned it off, with nothing on screen saying so. Rotating
-   * something that is off has no meaning; switching it on is a separate,
-   * explicit act.
+   * **A NO-OP when the public feed is off.** Presence of `publicToken` is the
+   * on-switch, so an unconditional `SET` here would make the REVOKE button an
+   * enable button, and a stale settings screen or a retried request would
+   * publish the availability of somebody who had deliberately turned it off.
    */
   async rotatePublic(userId: string): Promise<CalendarFeed> {
-    // The guard is IN the statement, not a read before it. A read-then-write
-    // leaves a window where a `disablePublic` landing in between is undone by
-    // the write that follows — re-publishing a feed the user just switched off,
-    // which is the bug this method already shipped once in a wider form. A
-    // record-targeted UPDATE accepts a WHERE, so guard and write are one
-    // operation.
+    // The guard is IN the statement rather than a read before it: a
+    // read-then-write leaves a window where a `disablePublic` landing between
+    // the two is undone by the write, re-publishing a feed the user just
+    // switched off.
     //
-    // Fails CLOSED on the shapes `resolvePublic` also refuses. `!= NONE` alone
-    // is true for NULL and for "", so a hand-edited row in either state would be
-    // handed a live token here while `resolvePublic` still 404s it — settings
-    // would read "on" over a dead url. Neither state is reachable through any
-    // code path (disable UNSETs, and mintSecret cannot return ""); the two
-    // methods simply have to agree about that.
+    // The three clauses fail CLOSED on the shapes `resolvePublic` also refuses.
+    // `!= NONE` alone is true for NULL and for "", so a hand-edited row in
+    // either state would be handed a live token here while `resolvePublic` still
+    // 404s it — settings reading "on" over a dead url.
     await this.db.query(
       `UPDATE type::record('calendar_feed', $uid)
          SET publicToken = $tok, publicRotatedAt = $now
          WHERE publicToken != NONE AND publicToken != NULL AND publicToken != '';`,
       { uid: userId, tok: mintSecret(), now: new Date().toISOString() },
     );
-    // Re-read through getOrCreate, which is also what mints the PRIVATE feed row
-    // for a user who has never had one — so a rotate on a rowless user creates
-    // their private feed while correctly leaving the public one off.
     return this.getOrCreate(userId);
   }
 
@@ -249,7 +216,7 @@ export class CalendarFeedRepository extends BaseRepository {
   }
 }
 
-/** The columns {@link CalendarFeedRepository.resolvePrivate} selects. */
+/** The columns the two resolve reads select. */
 interface FeedRow {
   id?: unknown;
   revision?: unknown;
@@ -262,20 +229,19 @@ interface FeedRow {
 /**
  * Who a feed token belongs to, and how far its STORED state has moved.
  *
- * Deliberately NOT "everything needed to answer a conditional GET". These two
- * fields only advance on a WRITE, and a published calendar also changes on a
- * date boundary with no write — a ranged schedule version reaching its
- * `validFrom`, or the override window sliding. Deriving DTSTAMP / LAST-MODIFIED
- * / SEQUENCE from these values alone publishes a changed document that claims it
- * did not change. Fold the render day in with `icsRevisionFor` (plans/ics.ts).
+ * **Not enough to answer a conditional GET on its own.** These two fields only
+ * advance on a WRITE, and a published calendar also changes on a date boundary
+ * with no write, so deriving DTSTAMP / LAST-MODIFIED / SEQUENCE from them alone
+ * publishes a changed document that claims it did not change. Fold the render
+ * day in with `icsRevisionFor` (plans/ics.ts).
  */
 export interface FeedResolution {
   userId: string;
   /** `revision ?? 0` — rows minted before the field existed start at zero. */
   revision: number;
   /** `revisedAt ?? rotatedAt ?? createdAt`. NEVER `now`: a moving stamp makes
-   *  every rendered document differ, so no ETag would ever match and no client
-   *  would ever get a 304 — silently, which is the whole trap. */
+   *  every rendered document differ, so no ETag ever matches and no client ever
+   *  gets a 304 — silently. */
   revisedAt: string;
 }
 
@@ -297,27 +263,21 @@ function resolutionOf(row: FeedRow | undefined): FeedResolution | null {
       str(row?.revisedAt) ??
       str(row?.rotatedAt) ??
       str(row?.createdAt) ??
-      // A row with none of the three predates every timestamp we write. Epoch is
-      // stable and in the past, which is all a conditional GET needs; `now`
-      // would be neither.
+      // Epoch is stable and in the past, which is all a conditional GET needs;
+      // `now` would be neither.
       new Date(0).toISOString(),
   };
 }
 
 /**
- * Advance a user's calendar revision — the single mechanism that busts the
- * outbound feed cache (across replicas, not just the one that took the write)
- * and moves DTSTAMP / LAST-MODIFIED / SEQUENCE forward.
- *
- * A free function, not a method, so `plans.repository.ts` can call it without
- * either repository importing the other's class — one direction, no Nest wiring,
- * and `PlansService` never learns the calendar feed exists.
+ * Advance a user's calendar revision — the one mechanism that busts the outbound
+ * feed cache across replicas and moves DTSTAMP / LAST-MODIFIED / SEQUENCE
+ * forward. A free function so `plans.repository.ts` can call it without either
+ * repository importing the other's class.
  *
  * `UPDATE`, deliberately NOT `UPSERT`: SurrealDB 2.0+ made UPDATE non-creating,
- * so a user who has never opened the feed settings gets a cheap no-op instead of
- * a half-built, token-less `calendar_feed` row that `CalendarFeed.parse` would
- * then reject on every read. No feed row means no subscribers means nothing to
- * invalidate.
+ * so a user who never opened the feed settings gets a no-op rather than a
+ * token-less row `CalendarFeed.parse` would reject on every read.
  */
 export async function bumpCalendarRevision(
   db: Surreal,
@@ -338,8 +298,7 @@ export interface CalendarSyncStamp {
   eventCount?: number;
 }
 
-/** A user's connected external calendars — one row per source, vendor-neutral
- *  (the `kind` discriminant carries which backend it is). */
+/** A user's connected external calendars, one row per source. */
 export class CalendarSourceRepository extends BaseRepository {
   protected tableName = "calendar_source";
 
@@ -370,8 +329,8 @@ export class CalendarSourceRepository extends BaseRepository {
     return parsed.success ? parsed.data : null;
   }
 
-  /** Every enabled source across all users — the poller's work list. Callers
-   *  filter to pollable kinds with `isPollableCalendarSource`. */
+  /** Every enabled source across all users. Callers filter to pollable kinds
+   *  with `isPollableCalendarSource`; this returns the others too. */
   async listEnabled(): Promise<(CalendarSource & { user: string })[]> {
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM calendar_source WHERE enabled = true;`,
@@ -388,9 +347,8 @@ export class CalendarSourceRepository extends BaseRepository {
     return out;
   }
 
-  /** Patch flat, user-editable meta (name / url / enabled). Every field here is
-   *  scalar, so MERGE is safe (it cannot remove a nested key — see
-   *  tracker.repository.ts — but nothing on this row is nested). */
+  /** Patch flat, user-editable meta. MERGE is safe only because every field on
+   *  this row is scalar — it cannot remove a nested key. */
   async patch(
     userId: string,
     id: string,
@@ -403,7 +361,6 @@ export class CalendarSourceRepository extends BaseRepository {
     return this.get(userId, id);
   }
 
-  /** Record the outcome of a refresh attempt. */
   async stampSync(
     userId: string,
     id: string,
@@ -421,28 +378,23 @@ export class CalendarSourceRepository extends BaseRepository {
 }
 
 /**
- * Imported calendar occurrences. Recurrence is PRE-EXPANDED by the parser (see
- * the `ExternalEvent` doc comment — the engine's `occursOn` mis-expands anything
- * beyond DAILY/WEEKLY), so every row is one concrete occurrence and a per-day
- * read is a single indexed lookup on `(user, date)`.
+ * Imported calendar occurrences. Recurrence is PRE-EXPANDED by the parser — the
+ * engine's `occursOn` mis-expands anything beyond DAILY/WEEKLY — so every row
+ * here is one concrete occurrence.
  */
 export class ExternalEventRepository extends BaseRepository {
   protected tableName = "external_event";
 
   /**
-   * Idempotently write a batch of occurrences, keyed by the natural key
-   * `external_event:[sourceId, uid]` — the repo's proven upsert idiom (see
-   * `feed_item` in feeds.repository.ts), which makes a re-sync update in place
-   * with no read-modify-write race. `(sourceId, uid)` also carries a UNIQUE
-   * index as belt-and-braces.
+   * Idempotently write a batch of occurrences, keyed on `[sourceId, uid]` so a
+   * re-sync updates in place with no read-modify-write race.
    *
-   * CONTENT (not MERGE) so a field the calendar dropped — a removed
-   * location/description — really disappears instead of lingering from the
-   * previous sync (SurrealDB MERGE recurses and cannot remove a key).
+   * CONTENT and not MERGE, so a field the calendar dropped really disappears
+   * instead of lingering from the previous sync: SurrealDB MERGE recurses and
+   * cannot remove a key.
    *
    * NOTE: the composite id means `ExternalEvent.id` reads back as
-   * `"⟨sourceId⟩:⟨uid⟩"` (BaseRepository.plain joins array ids), exactly like
-   * `feed_item`.
+   * `"⟨sourceId⟩:⟨uid⟩"`, exactly like `feed_item`.
    */
   async upsertMany(
     userId: string,
@@ -488,19 +440,13 @@ export class ExternalEventRepository extends BaseRepository {
   /**
    * ATOMIC re-sync: swap a source's whole occurrence set in one transaction.
    *
-   * The obvious spelling — `deleteBySource` then `upsertMany` — is two round
-   * trips with a hole between them: a crash or DB error after the delete
-   * leaves the calendar empty or half-written. For a polled `ics_url` the next
-   * round heals it, but an `ics_file` upload has no next round, so the user's
-   * imported events would be silently gone until they re-uploaded. Folding
-   * both into one transaction means a reader either sees the entire previous
-   * set or the entire new one, never neither.
+   * `deleteBySource` then `upsertMany` is two round trips with a hole between
+   * them, and a crash in the hole leaves the calendar empty or half-written. A
+   * polled `ics_url` heals on the next round; an `ics_file` upload has no next
+   * round, so the user's imported events stay gone until they re-upload.
    *
-   * The DELETE runs first *inside* the transaction, so a plain INSERT cannot
-   * collide on the composite id and no ON DUPLICATE clause is needed. Sending
-   * the rows as a single array param also collapses what `upsertMany` did in
-   * N round trips into one statement — at the 5k-per-source cap that is the
-   * difference between a long chatty write and a single one.
+   * The DELETE runs first INSIDE the transaction, so a plain INSERT cannot
+   * collide on the composite id.
    */
   async replaceForSource(
     userId: string,

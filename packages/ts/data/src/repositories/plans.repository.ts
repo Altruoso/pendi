@@ -10,17 +10,14 @@ import { bumpCalendarRevision } from "./calendar.repository";
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
 /**
- * Tell the outbound calendar feed its content moved.
+ * Tell the outbound calendar feed its content moved. These two tables ARE the
+ * feed, so a write here is the complete definition of "the published calendar
+ * changed".
  *
- * These two tables ARE the feed — it is rendered from the resolved schedule plus
- * that range's overrides and nothing else — so a write here is the complete
- * definition of "the published calendar changed".
- *
- * It lives at the REPOSITORY layer, not in `PlansService`, because the service
- * is not the chokepoint: `profile.controller.ts` appends a base version on every
- * profile save, and the exam planner appends through a ports object — neither
- * goes anywhere near `PlansService` or `PlanChangeNotifier`. This is the one
- * place every writer, present and future, must pass through.
+ * **At the REPOSITORY layer, not in `PlansService`**, which is not the
+ * chokepoint: `profile.controller.ts` appends a base version on every profile
+ * save and the exam planner appends through a ports object, neither going
+ * anywhere near it.
  *
  * Best-effort on purpose: a failed bump costs at most one cache TTL of feed
  * staleness, and must never fail the plan edit that triggered it.
@@ -29,29 +26,22 @@ function bumped(
   db: Parameters<typeof bumpCalendarRevision>[0],
   userId: string,
 ) {
-  // Fired, not awaited, by every caller: it already swallows its own rejection,
-  // so nothing downstream needs it to finish, and awaiting would double the
-  // round trips on the user's own response path — `remove` is the drag-a-block
-  // and undo interaction, and `recreate` issues three of these in one request.
+  // Fired, not awaited, by every caller: it swallows its own rejection, and
+  // awaiting would double the round trips on the user's own response path —
+  // `remove` is the drag-a-block interaction, and `recreate` issues three.
   return bumpCalendarRevision(db, userId).catch(() => {});
 }
 
 /**
- * Drop resolve-time provenance before a row is written.
+ * Drop resolve-time provenance before a row is written — the enforcement of the
+ * invariant `RecurringBlock.origin` and `OverridePatch.origin` state.
  *
- * `origin` names a connected calendar, and it is stamped onto in-memory blocks
- * while a day is generated. Persisting it would pin a denormalized calendar name
- * into the user's data, where it outlives the source being renamed or deleted —
- * and neither `CalendarSourceRepository.remove` nor the purge list reaches
- * inside `schedule.blocks` or `override.patch` to clean it up.
- *
- * It also closes a smaller hole: `ScheduleUpdateRequest.blocks` and
- * `SaveOverrideRequest.patch` are client-supplied, so without this a client
- * could POST fabricated provenance ("this came from your Work calendar") and
- * have Pendi store and render it as fact.
- *
- * The type comments on `RecurringBlock.origin` / `OverridePatch.origin` state
- * this invariant; THIS is what enforces it.
+ * Persisting `origin` pins a denormalized calendar name into the user's data,
+ * where it outlives the source being renamed or deleted: neither
+ * `CalendarSourceRepository.remove` nor the purge reaches inside
+ * `schedule.blocks` or `override.patch` to clean it up. It also closes a hole,
+ * since both request shapes are CLIENT-SUPPLIED and could otherwise POST
+ * fabricated provenance for Pendi to render as fact.
  */
 function stripOrigin<T extends { origin?: unknown }>(
   value: T,
@@ -70,19 +60,15 @@ const EXTERNAL_UID_PREFIX = "extcal-";
 /**
  * Drop imported blocks before a SCHEDULE VERSION is written.
  *
- * The whole "Pendi never moves what it does not own" invariant rests on an
- * imported block being `recurring: false` — that is what makes `isFixedBlock`
- * true, which is what makes `resolveDayConflicts` emit it verbatim instead of
- * treating it as movable. A `RecurringBlock` is materialised with
- * `recurring: true` by definition, so an `extcal-` uid reaching a stored
- * schedule version comes back out of the engine as a MOBILE block that the day
- * resolver may relocate, shrink, or drop entirely.
+ * "Pendi never moves what it does not own" rests on an imported block being
+ * `recurring: false`, which is what makes `isFixedBlock` true and
+ * `resolveDayConflicts` emit it verbatim. A `RecurringBlock` is materialised
+ * `recurring: true` BY DEFINITION, so an `extcal-` uid reaching a stored
+ * schedule version comes back out of the engine as a MOBILE block the day
+ * resolver may relocate, shrink or drop.
  *
- * `applyOverride` and `removeOverride` both special-case external uids; this is
- * the one write boundary that did not, and `ScheduleUpdateRequest.blocks` is
- * client-supplied. Stripped rather than rejected, for the same reason
- * {@link stripOrigin} strips: a stale or malformed payload should not be able to
- * break the invariant, and it should not 500 either.
+ * Stripped rather than rejected, like {@link stripOrigin}: a stale or malformed
+ * client payload should break neither the invariant nor the request.
  */
 function withoutImported<T extends { uid?: string }>(blocks: T[]): T[] {
   return blocks.filter((b) => !b.uid?.startsWith(EXTERNAL_UID_PREFIX));
@@ -203,21 +189,19 @@ export class OverrideRepository extends BaseRepository {
 
 /**
  * The user's standing answers to plan clashes; composite NATURAL record id
- * [user, key] so recording the same decision twice upserts instead of
- * duplicating.
+ * `[user, key]`, so recording the same decision twice upserts.
  *
- * These rows are PERMANENT and deliberately not date-scoped: a decision is a
- * statement about the pair of blocks, not about one morning, so a recurring
- * clash stops asking after the first answer. They also do NOT change any day —
- * "hide this one just for today" is an ordinary `exclude` override and lives
- * there, which keeps this table from becoming a second way to edit a plan.
+ * PERMANENT and deliberately not date-scoped: a decision is a statement about
+ * the PAIR OF BLOCKS, not about one morning, so a recurring clash stops asking
+ * after the first answer. They change no day — "hide this one just for today" is
+ * an ordinary `exclude` override — which keeps this table from becoming a second
+ * way to edit a plan.
  */
 export class PlanConflictDecisionRepository extends BaseRepository {
   protected tableName = "plan_conflict_decision";
 
-  /** Every decision this user has made. Unbounded in principle, tiny in
-   *  practice — one row per clash they have ever answered — and the resolver
-   *  needs the whole set to filter a day, so there is nothing to page. */
+  /** Every decision this user has made. The resolver needs the whole set to
+   *  filter a day, so there is nothing to page. */
   async byUser(userId: string): Promise<PlanConflictDecision[]> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `SELECT key, resolution, createdAt FROM plan_conflict_decision
@@ -226,10 +210,9 @@ export class PlanConflictDecisionRepository extends BaseRepository {
     );
     return (
       (rows ?? [])
-        // No surrogate id is grafted on: `key` is the identity, and
-        // `PlanConflictDecision.key` is `.min(1)`, so a row that somehow lost it
-        // fails the parse and is dropped rather than parsing as a decision about
-        // the empty conflict.
+        // No surrogate id is grafted on: `key` IS the identity, and it is
+        // `.min(1)`, so a row that lost it fails the parse rather than becoming
+        // a decision about the empty conflict.
         .map((r) => PlanConflictDecision.safeParse(this.plain(r)))
         .flatMap((p) => (p.success ? [p.data] : []))
     );
