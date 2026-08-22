@@ -1,54 +1,21 @@
-// Where somebody is with their Pendi AI allowance.
+// Where somebody is with their Pendi AI allowance (`UsageSummary` in
+// billing.ts): a token count against a budget over a SLIDING window of
+// `periodDays`. Four consequences, each removing something a meter usually
+// shows — argued in docs/CARD_IMAGES.md:
 //
-// **It is called `allowance`, not `balance`, and the name is load-bearing.**
-// "Balance" is already spoken for by the TIME side of the product — `DayBalance`
-// and `BalanceDay` in @pendi/types, the Goals tab's "Balance" section, and the
-// balance RING that `progress.ts` names as the card which will exercise the
-// `--kind-*` family. That card is about sleep, you-time, social and obligated
-// minutes (`ProfileQuotas`), and it has nothing to do with this one. A `kind` is
-// a wire value that may be added to but never renamed (docs/CARD_IMAGES.md), so
-// spending `balance` on the AI meter would misname it permanently.
+//  - **No reset date.** A sliding window has none, and `EntitlementDTO`'s
+//    `expiresAt` / `trialEndsAt` are SUBSCRIPTION dates — printing either beside
+//    this gauge manufactures the reset the API deliberately refuses to emit.
+//    The card prints the window LENGTH.
+//  - **No raw token counts**, which are a unit nobody thinks in. The share left.
+//  - **No alarm and no call to action** when it runs out.
+//  - **Free is not "0 left".** A free user's stored budget is 0, so `exhausted`
+//    is trivially true from minute one; `entitled` is what decides, and it is
+//    checked first.
 //
-// **What a Pendi AI allowance actually is** (`UsageSummary` in billing.ts, via
-// `EntitlementDTO.usage`): a token count against a budget, over a **sliding**
-// window of `periodDays`. Four facts follow, and each one removes something a
-// card like this normally shows:
-//
-//  - **There is no reset date, and drawing one would be a lie.** The service
-//    says so where the value is built: *"No `resetsAt`: this is a rolling
-//    window, not a dated reset. The client renders the window length instead of
-//    a misleading date."* Usage ages off one UTC day at a time. So this card
-//    prints the WINDOW LENGTH and never a date, a countdown, or a "renews on".
-//    `EntitlementDTO` does carry `expiresAt` and `trialEndsAt` — those are
-//    SUBSCRIPTION dates, and putting either next to this gauge would manufacture
-//    exactly the reset the API refuses to emit.
-//  - **Tokens are not a unit anybody thinks in.** Nothing in the product has
-//    ever shown a user a token count; the only place they render is the admin
-//    console. So the card draws the SHARE left and never the raw numbers.
-//  - **Running out is not a failure, and never an upsell.** The over-budget path
-//    is a 429 whose client constant is documented "NEVER an upsell (upselling an
-//    already-paying user is wrong)", and the limits themselves are described as
-//    "Generous / abuse-only". So the exhausted state is warm, keeps the same
-//    accent, and carries no red, no alarm and no call to action.
-//  - **Free is not "0 left".** A free user is stopped by entitlement, not by the
-//    meter — their stored budget is 0, which makes `exhausted` trivially true
-//    from minute one. Reading that as exhaustion would print "you have used your
-//    whole allowance" at somebody who never had one. `entitled` is the field
-//    that decides, and it is checked first.
-//
-// **One word for one thing: the bound is a LIMIT, everywhere a person reads
-// it.** This card is the first surface in the product to name that quantity —
-// there is no shipped meter anywhere else — which makes the choice load-bearing
-// rather than cosmetic, and the app already says "limit" in the one place it
-// speaks about it at all ("You've reached your Pendi AI limit for now"). An
-// earlier revision used three nouns for one bound — "allowance", "cap" and
-// "limit" — plus "ceiling" in the types, which would have taught a reader that
-// a card and a chat message were describing different things. The `kind` stays
-// `allowance`: that is a wire value, it may never be renamed, and it names the
-// CARD rather than the quantity.
-//
-// Tone follows PRODUCT.md and DESIGN.md's empty-state rule the same way
-// `progress.ts` does: no "0 of 0", no scold, no red.
+// The bound is a LIMIT in every word a person reads, matching the one place the
+// app already speaks about it. The `kind` stays `allowance` because a wire value
+// may be added to but never renamed — and it names the CARD, not the quantity.
 
 import type { UsageSummary } from "@pendi/types";
 import { box, type CardNode, text } from "../node.js";

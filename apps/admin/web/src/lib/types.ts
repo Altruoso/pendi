@@ -158,8 +158,6 @@ export interface ListParams {
 	provider?: 'dodo' | 'rc' | '';
 }
 
-// ── Billing roster / metering ────────────────────────────────────────────────
-
 export type SubTier = 'free' | 'trial' | 'paid' | 'comp';
 export type SubStatus =
 	| 'trialing'

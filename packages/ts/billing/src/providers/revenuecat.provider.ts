@@ -12,25 +12,17 @@ import type {
 } from "../billing-provider";
 
 /**
- * Canonicalize RC's `store` to the lowercase form the rest of the system keys
- * on (management routing, timeline store chips). RC reports it UPPERCASE in
- * webhooks (`APP_STORE` / `PLAY_STORE` / `MAC_APP_STORE`) but lowercase in the
- * REST subscriber API, so without this a source reads differently depending on
- * whether a webhook or a reconcile last wrote it — the bug where a store
- * subscriber was told to use the emailed link instead of their store's own
- * manage sheet. Normalize once, at this adapter edge (where the brand lives).
+ * RC reports `store` UPPERCASE in webhooks and lowercase in the REST subscriber
+ * API, so without this a source reads differently depending on which last wrote
+ * it — and a store subscriber gets routed to the emailed management link
+ * instead of their store's own sheet. Normalized once, at this adapter edge.
  */
 const normalizeStore = (store: string | undefined): string | undefined =>
   store?.toLowerCase();
 
 /**
- * The single RevenueCat adapter for BOTH stores (iOS + Android). Store
- * attribution comes from the RC event's own `store` field, so there is nothing
- * platform-specific here — the mobile issues (#99/#100) own only their client.
- *
- * Reconcile-via-GET hits `GET /v1/subscribers/{app_user_id}` (app_user_id ===
- * our userId). Webhooks are parsed by `parseWebhook`; the public webhook
- * controller verifies the shared secret and hands events to `applyEvent`.
+ * ONE adapter for both stores: attribution comes from the event's own `store`
+ * field, so nothing here is platform-specific. `app_user_id` is our userId.
  */
 export class RevenueCatBillingProvider implements BillingProvider {
   readonly kind = "rc" as const;
@@ -42,10 +34,9 @@ export class RevenueCatBillingProvider implements BillingProvider {
 
   constructor(private readonly config: ConfigService) {
     this.apiKey = this.config.get<string>("REVENUECAT_API_KEY");
-    // Per-platform PUBLIC (SDK) keys: RC's POST /v1/receipts identifies the
-    // store app by the public key and REJECTS secret keys (403 code 7243,
-    // "Secret API keys should not be used in your app"). The secret key stays
-    // for the subscriber read/delete endpoints below.
+    // `POST /v1/receipts` identifies the store app by its PUBLIC key and
+    // REJECTS a secret key (403, code 7243). The secret key stays for the
+    // subscriber read/delete endpoints below.
     this.appstorePublicKey = this.config.get<string>(
       "REVENUECAT_APPSTORE_PUBLIC_KEY",
     );
@@ -56,20 +47,18 @@ export class RevenueCatBillingProvider implements BillingProvider {
       this.config.get<string>("REVENUECAT_ENTITLEMENT_ID") ?? "pendi_ai";
   }
 
-  /** Configured once an RC API key is present (mobile store validation live). */
   get configured(): boolean {
     return !!this.apiKey;
   }
 
   /**
-   * The platform PUBLIC (SDK) key env names required by `POST /v1/receipts`
-   * that are NOT set (empty counts as unset). Empty list when RC is
-   * unconfigured or both keys are present. A store purchase on a platform
-   * whose key is missing can NEVER grant: {@link submitReceipt} throws, and
-   * `validate` falls through to a reconcile RC cannot answer (it never learned
-   * the token → user mapping), leaving the buyer Expired forever. Surfaced
-   * loudly at boot so this ops gap screams instead of hiding in a per-request
-   * warn.
+   * The platform PUBLIC key env names that are NOT set — empty counts as unset.
+   *
+   * **A store purchase on a platform whose key is missing can NEVER grant**:
+   * {@link submitReceipt} throws, and `validate` falls through to a reconcile
+   * the provider cannot answer, because it never learned the token → user
+   * mapping. The buyer stays Expired forever, so this is surfaced at BOOT rather
+   * than in a per-request warn.
    */
   get missingReceiptKeys(): string[] {
     if (!this.apiKey) return [];
@@ -81,16 +70,14 @@ export class RevenueCatBillingProvider implements BillingProvider {
   }
 
   /**
-   * Register a store receipt with RevenueCat (`POST /v1/receipts`). There is no
-   * client RC SDK — the Tauri plugin talks StoreKit/Play directly — so this is
-   * the ONE place RC learns a purchase exists; after it, RC tracks the
-   * subscription against the store itself (renewals/refunds arrive as webhooks).
-   * `fetchToken` is the StoreKit 2 JWS on Apple, the purchase token on Play
-   * (where `productId` is also required by RC).
+   * The ONE place the provider learns a purchase exists — there is no client
+   * SDK, since the Tauri plugin talks to the store directly. After this it
+   * tracks the subscription itself and renewals arrive as webhooks.
+   * `fetchToken` is the StoreKit 2 JWS on Apple and the purchase token on Play,
+   * where `productId` is also required.
    *
-   * Throws `RcReceiptRejectedError` when RC deems the receipt itself invalid
-   * (4xx — the caller should surface a 400, not retry) and a plain Error on
-   * transient failures (5xx/network — safe to retry).
+   * Throws `RcReceiptRejectedError` on a 4xx (the caller surfaces a 400 and does
+   * NOT retry) and a plain Error on a transient failure, which is safe to retry.
    */
   async submitReceipt(
     userId: string,
@@ -101,10 +88,9 @@ export class RevenueCatBillingProvider implements BillingProvider {
     },
   ): Promise<void> {
     if (!this.apiKey) return; // unconfigured → reconcile alone decides
-    // The receipts endpoint requires the PLATFORM app's public SDK key — the
-    // secret key is rejected. A missing platform key is an ops misconfig, not
-    // a bad receipt: throw the transient (retryable) error shape so the
-    // client's buffer/retry keeps the purchase alive until the env is fixed.
+    // A missing platform key is an ops misconfig, NOT a bad receipt — so throw
+    // the retryable shape and let the client's buffer keep the purchase alive
+    // until the env is fixed.
     const publicKey =
       opts.platform === "android"
         ? this.playstorePublicKey
@@ -123,8 +109,8 @@ export class RevenueCatBillingProvider implements BillingProvider {
       headers: {
         Authorization: `Bearer ${publicKey}`,
         "Content-Type": "application/json",
-        // RC keys receipt parsing off this header; macOS receipts are App
-        // Store receipts, so they validate through the ios pipeline.
+        // Receipt parsing is keyed off this header, and a macOS receipt is an
+        // App Store receipt, so it validates through the ios pipeline.
         "X-Platform": opts.platform === "android" ? "android" : "ios",
       },
       body: JSON.stringify({
@@ -144,9 +130,9 @@ export class RevenueCatBillingProvider implements BillingProvider {
     throw new Error(`RevenueCat POST receipts ${res.status}`);
   }
 
-  /** Authoritative remote state for a user. Null when RC is unconfigured or the
-   *  subscriber has no relevant entitlement. Throws on a transient API failure
-   *  so `applyEvent` releases its claim and RC retries. */
+  /** Null when unconfigured, or when the subscriber has no relevant
+   *  entitlement. THROWS on a transient failure, so `applyEvent` releases its
+   *  claim and the provider retries. */
   async getRemoteState(userId: string): Promise<NormalizedSubEvent | null> {
     if (!this.apiKey) return null;
     const res = await fetch(
@@ -160,18 +146,16 @@ export class RevenueCatBillingProvider implements BillingProvider {
     const body = (await res.json()) as RcSubscriberResponse;
     const now = Date.now();
     const subsMap = body.subscriber?.subscriptions ?? {};
-    // Live subs on the WHOLE subscriber (any product): feeds the multiStore
-    // duplicate-billing flag below, and — when the entitlement itself grants
-    // nothing — detects the silent killer where a store keeps charging a user
-    // whose product was never attached to the entitlement (unmappedLiveSub).
+    // The WHOLE subscriber, any product. It feeds `multiStore` below, and — when
+    // the entitlement grants nothing — detects a store still charging a user
+    // whose product was never attached to it.
     const liveSubs = Object.values(subsMap).filter(
       (s) => !!s?.expires_date && Date.parse(s.expires_date) > now,
     ).length;
     const ent = body.subscriber?.entitlements?.[this.entitlementId];
     if (!ent) {
-      // A live sub with NO entitlement at all is the same unmapped misconfig
-      // (or a wrong REVENUECAT_ENTITLEMENT_ID) — never let it stay a silent
-      // `expired`: the store is charging a user we grant nothing.
+      // The same unmapped misconfig, or a wrong entitlement id. It must never
+      // stay a silent `expired`: the store is charging a user we grant nothing.
       if (liveSubs > 0) this.warnUnmapped(userId, "no entitlement", subsMap);
       return {
         provider: "rc",
@@ -182,23 +166,19 @@ export class RevenueCatBillingProvider implements BillingProvider {
         unmappedLiveSub: liveSubs > 0 || undefined,
       };
     }
-    // Environment isolation: a sandbox / TestFlight receipt validated through
-    // the IAP path must NOT grant production entitlement. RC reports sandbox-ness
-    // on the SUBSCRIPTION (or the non-subscription transaction for a one-time
-    // grant), not the entitlement, so resolve it via the entitlement's linked
-    // product across both maps. Only genuinely-absent backing data falls back to
-    // 'production' (so a real prod sub is never dropped). The webhook path
-    // already reads the real environment from the event.
-    // Resolve the entitlement's BACKING subscription. RC v1 reports the Play
-    // base plan SEPARATELY (`product_identifier` = bare subscription id,
-    // `product_plan_identifier` = base plan) while the `subscriptions` map keys
-    // Play subs `subscriptionId:basePlanId` — and an iOS product often shares
-    // the bare id, sitting at the UN-suffixed key. A bare-id lookup therefore
-    // missed the Play sub entirely (losing trial/grace/sandbox signals) or —
-    // worse — read the OTHER store's subscription (the cross-store chimera:
-    // a Play entitlement stamped with the Apple sub's flags). Prefer the
-    // suffixed key when a plan id is present; fall back to the bare id for
-    // Apple and legacy (pre-base-plan) Play products.
+    // Environment isolation: a sandbox receipt must NOT grant production.
+    // Sandbox-ness is reported on the SUBSCRIPTION, not the entitlement, so it
+    // is resolved through the entitlement's linked product; only genuinely
+    // absent backing data falls back to production.
+    //
+    // **Resolving that backing subscription needs the SUFFIXED key.** RC reports
+    // a Play base plan separately (`product_identifier` is the bare id) while
+    // the `subscriptions` map keys Play subs `subscriptionId:basePlanId` — and
+    // an iOS product often shares the bare id at the UN-suffixed key. So a
+    // bare-id lookup either misses the Play sub, losing its trial/grace/sandbox
+    // signals, or reads the OTHER store's subscription and stamps a Play
+    // entitlement with Apple's flags. Fall back to the bare id only for Apple
+    // and legacy pre-base-plan Play products.
     const productId = ent.product_identifier;
     const planKey =
       productId && ent.product_plan_identifier
@@ -216,14 +196,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
     const env: NormalizedSubEvent["environment"] = isSandbox
       ? "sandbox"
       : "production";
-    // Full subscriber-state fidelity: derive the SAME lifecycle statuses the
-    // webhook path produces from the subscription object backing the
-    // entitlement, so a reconcile can never flatten trialing/grace/canceled/
-    // refunded down to a bare active/expired (which would erase graceUntil,
-    // mislabel a trial as paid, or resurrect a store refund). Ladder (most
-    // decisive first): refunded → grace (billing issue + a still-open grace
-    // window) → lapsed → canceled (auto-renew off; access until expiry) →
-    // trialing → active.
+    // The SAME lifecycle statuses the webhook path produces, so a reconcile can
+    // never flatten them to a bare active/expired — which would erase
+    // `graceUntil`, mislabel a trial as paid, or resurrect a store refund. Most
+    // decisive first: refunded → grace → lapsed → canceled → trialing → active.
     const expiresAt = ent.expires_date ?? sub?.expires_date ?? undefined;
     const graceUntil = sub?.grace_period_expires_date ?? undefined;
     const inGrace =
@@ -234,21 +210,18 @@ export class RevenueCatBillingProvider implements BillingProvider {
     let status: SubStatus;
     if (sub?.refunded_at) status = "refunded";
     else if (inGrace) status = "grace";
-    // A Play pause takes effect at period end, so DURING the pause the sub
-    // reads lapsed + auto_resume_date. Detect it BEFORE the lapsed→expired
-    // mapping, or the first reconcile during a pause flattens the stored
-    // 'paused' to 'expired' and blinds every single-biller gate (the pause
-    // later auto-RESUMES billing — exactly the double-billing hazard).
+    // A Play pause takes effect at period end, so during it the sub reads
+    // lapsed + `auto_resume_date`. BEFORE the lapsed→expired mapping, or the
+    // first reconcile flattens `paused` to `expired` and blinds every
+    // single-biller gate — while the pause later auto-RESUMES billing.
     else if (lapsed && sub?.auto_resume_date) status = "paused";
     else if (lapsed) status = "expired";
     else if (sub?.unsubscribe_detected_at) status = "canceled";
     else if (sub?.period_type === "trial") status = "trialing";
     else status = "active";
-    // The entitlement resolved to NO ACCESS while a LIVE subscription exists
-    // elsewhere on the subscriber: the store is charging the user for a
-    // product that grants nothing — a product never attached to the
-    // entitlement in the RC dashboard. Refreshed every reconcile (clears once
-    // the dangling sub ends or the attachment is fixed).
+    // No access, while a LIVE subscription exists elsewhere on the subscriber:
+    // the store is charging for a product that grants nothing. Refreshed every
+    // reconcile, so it clears once the sub ends or the attachment is fixed.
     const unmapped = status === "expired" && liveSubs > 0;
     if (unmapped) this.warnUnmapped(userId, `entitlement expired`, subsMap);
     return {
@@ -257,33 +230,27 @@ export class RevenueCatBillingProvider implements BillingProvider {
       status,
       expiresAt,
       graceUntil: status === "grace" ? graceUntil : undefined,
-      // Keyed on the PERIOD TYPE, not the derived status: an auto-renew-off
-      // trial reconciles to `canceled`, and writeFromEvent needs the trial
-      // signal on that event too or the one-trial-window verdict never runs
-      // (cancel-during-trial would bypass noFreeTrial/trialAccessUntil).
+      // The PERIOD TYPE, not the derived status: an auto-renew-off trial
+      // reconciles to `canceled`, and `writeFromEvent` needs the trial signal on
+      // that event too or the one-window verdict never runs.
       trialEndsAt: sub?.period_type === "trial" ? expiresAt : undefined,
       store: normalizeStore(ent.store ?? sub?.store),
-      // The RESOLVED subscription key (`subscriptionId:basePlanId` for Play),
-      // matching the `product_id` RC webhooks carry — a bare id here made
-      // every Play webhook after a reconcile look like a DIFFERENT (new)
-      // subscription to applyEvent's one-sub-per-user guard.
+      // The RESOLVED key, matching the `product_id` the webhooks carry — a bare
+      // id here makes every Play webhook after a reconcile look like a NEW
+      // subscription to the one-sub-per-user guard.
       subId: subKey ?? ent.product_identifier,
       eventId: `rc-reconcile-${userId}-${expiresAt ?? "na"}`,
       environment: env,
-      // Duplicate-store detection: more than one LIVE subscription on the
-      // subscriber (family sharing, cross-store races) means the user is being
-      // billed twice for one entitlement. Surfaced as `multiStore` so persist()
-      // can raise the duplicate-billing admin alert; refreshed every reconcile,
-      // so it clears on its own once one sub ends.
+      // More than one LIVE subscription — family sharing, a cross-store race —
+      // means the user is billed twice for one entitlement. Refreshed every
+      // reconcile, so it clears itself once one sub ends.
       multiStore: liveSubs > 1 || undefined,
       unmappedLiveSub: unmapped || undefined,
     };
   }
 
-  /** A live store sub the entitlement does not reflect — the buyer keeps being
-   *  charged while reconcile writes `expired`. Ops misconfig (product not
-   *  attached to the entitlement / wrong REVENUECAT_ENTITLEMENT_ID), so scream
-   *  with the exact ids an operator needs to fix the RC dashboard. */
+  /** An ops misconfig only an operator can fix, so it screams with the exact
+   *  ids they need for the dashboard. */
   private warnUnmapped(
     userId: string,
     why: string,
@@ -304,11 +271,10 @@ export class RevenueCatBillingProvider implements BillingProvider {
   }
 
   /**
-   * Delete the RC subscriber (GDPR erase + stop any re-grant). Keyed by
-   * app_user_id === our userId, so the deletion retry cron can still call this
-   * with the tombstone's userId after the account row is gone. A store sub may
-   * still bill until the user cancels in the store — we can only stop OUR
-   * re-grant, hence the warning surfaced elsewhere.
+   * Keyed by `app_user_id`, which is our userId, so the deletion retry cron can
+   * still call this with the tombstone's id after the account row is gone. A
+   * store sub may keep billing until the user cancels in the store; this stops
+   * only OUR re-grant.
    */
   async deleteCustomer(ref: BillingRef): Promise<void> {
     if (!this.apiKey) return;

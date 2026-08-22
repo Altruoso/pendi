@@ -1,12 +1,10 @@
 /**
- * The agentic chat turn — Express-free. It streams text + tool calls through a
- * `ChatSink` (the server's writes SSE frames; the on-device client's pushes a
- * queue an async generator drains), dispatches tools against a `ToolCtx`, loops
- * until the model is done, persists the exchange, and reports mutated dates.
+ * The agentic chat turn, runtime-free: it streams through a `ChatSink`,
+ * dispatches tools against a `ToolCtx`, loops until the model is done, persists
+ * the exchange, and reports mutated dates.
  *
- * Carried over verbatim from the API: the affirmative/claim nudge retry, the
- * forced `tool_choice:{type:'any'}` retry (which drops `thinking` for that one
- * call — required by the SDK), raw-replay persistence, and the persona
+ * Two SDK constraints shape it. The forced `tool_choice: { type: 'any' }` retry
+ * MUST drop `thinking` for that one call, and the persona carries a
  * `cache_control` breakpoint so prompt caching still hits.
  */
 import type Anthropic from "@anthropic-ai/sdk";
@@ -18,19 +16,17 @@ import { CHAT_TOOLS, runLlmTool } from "./tools/index.js";
 import { toolFailureReason } from "./tools/tool-error.js";
 
 const MAX_LOOPS = 8;
-/** History window each turn loads for replay (callers pass it to `history`). */
+/** The replay window each turn loads. */
 export const HISTORY_LIMIT = 30;
 
-/** Almost every mutating tool commits on `confirm:true`. `update_exam_plan` is
- *  the lone exception — its `confirm` is a slot-lock OBJECT, and `apply:true` is
- *  the write gate — so a preview from it must re-issue with `apply` instead (and
- *  keep any `confirm` object intact). Keep this in lockstep with the tools. */
+/** Almost every mutating tool commits on `confirm: true`. The exceptions here
+ *  gate on `apply: true` instead, because their `confirm` is a slot-lock OBJECT
+ *  a re-issue must keep intact. **Keep this in lockstep with the tools.** */
 const APPLY_GATED_TOOLS = new Set(["update_exam_plan"]);
 
-/** The exact input that COMMITS a preview: the model's original call plus the
- *  tool's write flag forced on, so a per-card Confirm re-runs just this one.
- *  Shared with the commit endpoint so it forces the SAME flag (never a blind
- *  confirm:true, which would clobber update_exam_plan's `confirm` OBJECT). */
+/** The model's original call plus the tool's OWN write flag forced on. Shared
+ *  with the commit endpoint so both force the same one — a blind `confirm: true`
+ *  clobbers an apply-gated tool's `confirm` object. */
 export function commitInputFor(
   name: string,
   input: unknown,

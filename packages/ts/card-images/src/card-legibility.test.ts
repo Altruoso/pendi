@@ -1,23 +1,18 @@
-// The package points its own contrast checker at its own drawing.
-//
-// This file exists because of a specific failure: `contrastRatio` shipped as an
-// export, was never called on anything this package draws, and an unlogged-day
-// track went out at **1.05:1** — invisible — on the one theme app.css
-// deliberately gives extra separation. A checker nobody points at the output is
-// not a check, it is a utility.
+// The package points its own contrast checker at its own drawing. **A checker
+// nobody points at the output is a utility, not a check** — `contrastRatio`
+// shipped as an export, was called on nothing this package draws, and an
+// unlogged-day track went out at 1.05:1, invisible.
 //
 // So every colour the reference card puts on its own surface is measured here,
-// across every appearance a person can actually select, against WCAG 2.2 AA —
-// which PRODUCT.md adopts as a floor rather than a target.
+// across every appearance a person can select, against WCAG 2.2 AA — the floor
+// PRODUCT.md adopts.
 //
-// Note the scope, because PRODUCT.md's accent sentence is an aspiration and not
-// a current fact (DESIGN.md § "Accent presets" carries the measurements): what
-// is enforced here is that THIS PACKAGE's drawing clears the floor, which is
-// why the card reaches for `t.mark` and not for `--primary`. The app-wide token
-// does not clear it yet, on either axis, and no test in this package can make it.
-//
-// A future card that reaches for a token without asking what it measures against
-// the paper will trip these the moment it is added to the sweep below.
+// **The scope is THIS PACKAGE's drawing**, which is why a card reaches for
+// `t.mark` and never `--primary`: the app-wide accent token does not clear the
+// floor on either axis yet (DESIGN.md § "Accent presets" carries the
+// measurements), and no test here can make it. A future card reaching for a
+// token without asking what it measures against the paper trips these the
+// moment it joins the sweep below.
 
 import {
   type AppearanceAccent,

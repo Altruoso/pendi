@@ -48,8 +48,6 @@ export async function pinProjectDay(
   });
 }
 
-// ── Commitment pairing (docs/PROJECTS.md) ────────────────────────────────────
-
 /** A pairing resolved against a commitment the user really has, carrying the
  *  timing that will actually apply (the engine's default for that commitment's
  *  type when the user hasn't picked one). */

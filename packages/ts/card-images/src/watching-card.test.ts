@@ -69,8 +69,6 @@ function pngSize(png: Buffer): { width: number; height: number } {
 }
 
 describe("the watching card", () => {
-  // ── Nobody is ranked ──────────────────────────────────────────────────────
-
   // The refusal is structural: the card sorts by `joinedAt` itself, so handing
   // it a leaderboard cannot produce one.
   it("draws join order however the caller sorted the array", async () => {
@@ -122,8 +120,6 @@ describe("the watching card", () => {
       /rank|place\s*\d|standing|score|ahead|behind|lead|percent|%|winner|fastest|streak|versus|\bvs\b|first to|finished|complete/i,
     );
   });
-
-  // ── A place past the viewer is not said ───────────────────────────────────
 
   it("prints no number for somebody past the viewer", () => {
     const alt = watchingCard.alt(SPEC);
@@ -320,8 +316,6 @@ describe("the watching card", () => {
       `Dungeon Meshi, in episodes — Alex on 6, Sam past your spot (last watched ${LAST_WATCHED_LABEL}), Jo has marked nothing yet, you on 14.`,
     );
   });
-
-  // ── Drawing ───────────────────────────────────────────────────────────────
 
   // A dash is a claim about pixels only the vector can settle: satori drops the
   // `borderStyle` shorthand and draws solid without complaining, which is how a

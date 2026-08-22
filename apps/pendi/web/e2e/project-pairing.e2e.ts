@@ -70,7 +70,6 @@ test.describe('a project paired to a commitment', () => {
 		const token = await login(page, request);
 		await page.goto('/projects');
 
-		// ── The manual form (the path the chat tool mirrors 1:1) ──────────────
 		await page.getByRole('button', { name: 'New project' }).click();
 		await page.getByLabel('What are you building?').fill('Quarterly report');
 
@@ -87,7 +86,6 @@ test.describe('a project paired to a commitment', () => {
 		await page.getByRole('button', { name: 'Create project' }).click();
 		await expect(page.getByText('Quarterly report')).toBeVisible();
 
-		// ── The pairing round-trips through the API ───────────────────────────
 		const list = await request.get(`${API_URL}/projects`, {
 			headers: { Authorization: `Bearer ${token}` }
 		});

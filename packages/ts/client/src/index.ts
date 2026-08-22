@@ -217,11 +217,8 @@ import {
   type ChatPlatformKind,
 } from "@pendi/types";
 
-/** Body for sending a DM or circle message (text and/or attachments + replies).
- *  The input shape of the shared wire schema, so client and server can't drift. */
 export type SendMessageBody = z.input<typeof SendMessageRequest>;
 
-/** Drop empty fields so the wire body stays minimal. */
 function sendPayload(b: SendMessageBody): Record<string, unknown> {
   return {
     ...(b.text ? { text: b.text } : {}),
@@ -233,25 +230,23 @@ function sendPayload(b: SendMessageBody): Record<string, unknown> {
 
 export type { ConnectivityMode } from "@pendi/types";
 
-/** 402 body code — the hosted user isn't AI-entitled. The client maps this to a
- *  warm upsell CTA, never a raw "unavailable". Mirrors the API's constant. */
+/** 402 body code. The client answers it with a warm upsell, never a raw
+ *  "unavailable". Mirrors the API's constant. */
 export const AI_ENTITLEMENT_REQUIRED = "AI_ENTITLEMENT_REQUIRED";
-/** 429 body code — an entitled user is over their token budget / burst cap. The
- *  client maps this to a warm "limit reached, resets in N" state — NEVER an
- *  upsell (upselling an already-paying user is wrong). Mirrors the API's constant. */
+/** 429 body code — an entitled user over their token budget or burst cap. The
+ *  answer is a warm "resets in N" and NEVER an upsell: this user already pays.
+ *  Mirrors the API's constant. */
 export const AI_QUOTA_EXCEEDED = "AI_QUOTA_EXCEEDED";
 
 /**
- * Thrown by hosted-AI calls the paywall/quota layer rejects (HTTP 402/429).
- * Callers branch on `code` — an entitlement miss becomes an upsell affordance,
- * a quota miss becomes a warm resets-soon notice. Accelerators that already have
- * a deterministic fallback (motivation lines, "more ideas", the re-tune judge)
- * swallow it and degrade instead (AI is a feature, never a gate).
+ * Thrown by hosted-AI calls the paywall/quota layer rejects (402/429). An
+ * accelerator with a deterministic fallback — motivation lines, "more ideas",
+ * the re-tune judge — swallows this and degrades rather than surfacing it.
  */
 export class PendiAiError extends Error {
   readonly code: typeof AI_ENTITLEMENT_REQUIRED | typeof AI_QUOTA_EXCEEDED;
   readonly status: number;
-  /** Rolling usage summary, present on a quota (429) rejection when known. */
+  /** Present on a quota (429) rejection, when the server knew it. */
   readonly usage?: UsageSummary;
   constructor(
     code: typeof AI_ENTITLEMENT_REQUIRED | typeof AI_QUOTA_EXCEEDED,
@@ -265,30 +260,24 @@ export class PendiAiError extends Error {
     this.status = status;
     this.usage = usage;
   }
-  /** The hosted user needs an active subscription (402) → upsell. */
   get isEntitlement(): boolean {
     return this.code === AI_ENTITLEMENT_REQUIRED;
   }
-  /** An entitled user hit their limit (429) → warm resets-soon, never upsell. */
   get isQuota(): boolean {
     return this.code === AI_QUOTA_EXCEEDED;
   }
 }
 
 /**
- * Thrown for any non-OK Pendi API response that isn't a typed AI-gate error
- * (see {@link PendiAiError}). Carries the HTTP `status` plus the server body's
- * `code`/`message` (when the body was JSON), so callers can branch on specific
- * failures — e.g. the 409 `IAP_ACCOUNT_MISMATCH` from `POST /billing/iap/validate`
- * — instead of string-matching. The thrown message keeps the familiar
- * "Pendi API <status> <statusText> for <path>…" text.
+ * Any non-OK response that isn't a typed AI-gate error ({@link PendiAiError}).
+ * Carries `status` plus the JSON body's `code`/`message`, so a caller branches
+ * on a named failure — the 409 `IAP_ACCOUNT_MISMATCH` from
+ * `POST /billing/iap/validate` — rather than string-matching a message.
  */
 export class PendiApiError extends Error {
-  /** The HTTP status code of the failed response. */
   readonly status: number;
-  /** Machine-readable error code from the JSON body (e.g. IAP_ACCOUNT_MISMATCH). */
   readonly code?: string;
-  /** The server's human-readable reason (the JSON body's `message`), when present. */
+  /** The JSON body's `message` — the server's own reason, not this Error's. */
   readonly detail?: string;
   constructor(
     status: number,
@@ -303,28 +292,20 @@ export class PendiApiError extends Error {
   }
 }
 
-/** A bearer token, or a function that returns the current one (for dynamic auth). */
 export type TokenSource = string | (() => string | undefined);
 
 /**
- * Configuration for a {@link PendiClient}.
- *
- * The client is backend-agnostic: point `baseUrl` at the default hosted API or
- * any self-hosted instance. In BYOK / on-device modes the host app may route
- * requests locally instead — see docs/ARCHITECTURE.md.
+ * Configuration for a {@link PendiClient}, which is backend-agnostic: `baseUrl`
+ * may be the hosted API or any self-hosted one, and in BYOK / on-device modes
+ * the host app routes requests locally instead — see docs/ARCHITECTURE.md.
  */
 export interface PendiClientOptions {
-  /** Base URL of the Pendi API (hosted or self-hosted), or a getter so the
-   *  host app can re-point the client at runtime (native custom servers). */
+  /** A getter re-points a live client (the native shell's custom servers). */
   baseUrl: string | (() => string);
-  /** Which connectivity mode this client is operating in. */
   mode?: ConnectivityMode;
-  /** Bearer token (or a getter) for authenticated requests. */
   token?: TokenSource;
-  /** Override the fetch implementation (e.g. Tauri's, or a test double). */
   fetch?: typeof fetch;
-  /** Called when the API reports the account is suspended (403
-   *  ACCOUNT_SUSPENDED) — the host app should sign the user out. */
+  /** Fired once, on a 403 `ACCOUNT_SUSPENDED` — sign the user out. */
   onSuspended?: () => void;
 }
 
@@ -364,8 +345,7 @@ export class PendiClient {
       ...init,
       headers,
     });
-    // A suspended account 403s every domain endpoint with this code — sign the
-    // user out (once) so they see the suspended state instead of error spam.
+    // A suspended account 403s EVERY domain endpoint with this code.
     if (res.status === 403 && this.onSuspended && !this.suspendedFired) {
       try {
         const body = (await res.clone().json()) as { code?: string };
@@ -380,11 +360,6 @@ export class PendiClient {
     return res;
   }
 
-  /**
-   * Map a 402/429 hosted-AI rejection body to a typed {@link PendiAiError}, or
-   * null when the status/body isn't an AI-gate error. Shared by `json` and
-   * `chatStream` so every gated route surfaces the same typed error.
-   */
   private aiGateError(status: number, text: string): PendiAiError | null {
     if (status !== 402 && status !== 429) return null;
     try {
@@ -411,13 +386,8 @@ export class PendiClient {
     return null;
   }
 
-  /**
-   * Build the typed {@link PendiApiError} for a non-OK response: same message
-   * text as before ("Pendi API <status> <statusText> for <path>: <reason>"),
-   * plus `status`/`code`/`detail` parsed from the body when it's JSON (NestJS
-   * puts the reason in `message` — a string or an array of validation issues —
-   * and machine codes in `code`).
-   */
+  /** NestJS puts the reason in `message` — a string, or an array of validation
+   *  issues — and machine codes in `code`. */
   private apiError(res: Response, path: string, text: string): PendiApiError {
     let code: string | undefined;
     let detail: string | undefined;
@@ -447,9 +417,6 @@ export class PendiClient {
   private async json(path: string, init?: RequestInit): Promise<unknown> {
     const res = await this.request(path, init);
     if (!res.ok) {
-      // Read the body once, then branch: a hosted-AI 402/429 becomes a typed
-      // PendiAiError the UI maps to an upsell / warm-limit state; anything else
-      // becomes a PendiApiError carrying the status + the server's reason.
       let text = "";
       try {
         text = await res.text();
@@ -460,10 +427,8 @@ export class PendiClient {
       if (gate) throw gate;
       throw this.apiError(res, path, text);
     }
-    // A nullable GET (e.g. a per-day journal with no entry yet) comes back as an
-    // empty 200 body; `res.json()` throws on that ("Unexpected end of JSON input"),
-    // so read text and treat an empty/blank body as `null` rather than a parse error.
-    // Endpoints that return data always send a non-empty body, so this is inert there.
+    // A nullable GET (a day with no journal entry) answers an empty 200 body,
+    // which `res.json()` rejects — so read text and treat blank as `null`.
     const text = await res.text();
     return text.trim() ? (JSON.parse(text) as unknown) : null;
   }
@@ -476,8 +441,6 @@ export class PendiClient {
     });
   }
 
-  /** POST for endpoints that answer 204 No Content — never parses a body on
-   *  success; a failure still surfaces the typed error with the body's reason. */
   private async postVoid(path: string, body: unknown): Promise<void> {
     const res = await this.request(path, {
       method: "POST",
@@ -511,7 +474,6 @@ export class PendiClient {
     });
   }
 
-  /** PATCH for endpoints that answer 204 No Content — never parses a body. */
   private async patchVoid(path: string, body: unknown): Promise<void> {
     const res = await this.request(path, {
       method: "PATCH",
@@ -523,8 +485,7 @@ export class PendiClient {
     }
   }
 
-  /** DELETE that only needs a 2xx. `allow404` treats a missing target as success
-   *  (idempotent deletes). Never parses a body. */
+  /** `allow404` treats a missing target as success (idempotent deletes). */
   private async del(
     path: string,
     opts?: { allow404?: boolean },
@@ -535,13 +496,8 @@ export class PendiClient {
     }
   }
 
-  /**
-   * Parse a Server-Sent-Events response body into validated events. Splits on
-   * blank-line frame boundaries, reads `event:`/`data:`, wraps each as
-   * `{ type, ...payload }` and validates against `schema` (dropping anything
-   * that fails). Heartbeat comments (no `data:`) are skipped. Shared by
-   * `chatStream` and `subscribeUpdates`; the caller guarantees `res.body`.
-   */
+  /** Each frame as `{ type, ...payload }` validated against `schema`; anything
+   *  that fails is dropped, as are heartbeats. The caller guarantees `res.body`. */
   private async *sseFrames<T>(
     res: Response,
     schema: z.ZodType<T>,
@@ -577,7 +533,6 @@ export class PendiClient {
     }
   }
 
-  /** Liveness check — resolves true if the API base URL is reachable. */
   async ping(): Promise<boolean> {
     try {
       const res = await this.fetchImpl(`${this.resolveBaseUrl()}/`, {
@@ -597,13 +552,9 @@ export class PendiClient {
     return this.mode;
   }
 
-  // Accounts, sessions, email verification and password reset are handled by
-  // Better Auth at `/api/auth/*`; clients use the Better Auth client for those
-  // and pass the resulting bearer token here via `token`.
+  // Accounts, sessions and password reset are Better Auth's, at `/api/auth/*`;
+  // clients pass the bearer token it mints in as `token`.
 
-  // ── Profile & plans (require auth) ───────────────────────────────────────
-
-  /** The signed-in user's onboarding profile, or null if not set up yet. */
   async getProfile(): Promise<OnboardingProfile | null> {
     const res = await this.request(`/profile`, { method: "GET" });
     if (res.status === 404) return null;
@@ -613,14 +564,10 @@ export class PendiClient {
     return OnboardingProfile.parse(await res.json());
   }
 
-  /** Upsert the signed-in user's profile. */
   async saveProfile(profile: OnboardingProfile): Promise<OnboardingProfile> {
     return OnboardingProfile.parse(await this.post(`/profile`, profile));
   }
 
-  // ── Home dashboards (the customizable widget board) ──────────────────────
-
-  /** The signed-in user's synced dashboards, or null if none synced yet. */
   async getDashboards(): Promise<DashboardState | null> {
     const res = await this.request(`/dashboards`, { method: "GET" });
     if (res.status === 404) return null;
@@ -629,9 +576,7 @@ export class PendiClient {
         `Pendi API ${res.status} ${res.statusText} for /dashboards`,
       );
     }
-    // Nest serializes the controller's `null` as an EMPTY 200 body — res.json()
-    // would throw, which reads as "load failed" and wrongly disables board sync
-    // for the whole session (a fresh account could then never save its first row).
+    // Nest serializes the controller's `null` as an EMPTY 200 body.
     const text = await res.text();
     if (!text) return null;
     const body: unknown = JSON.parse(text);
@@ -640,14 +585,12 @@ export class PendiClient {
     return parsed.success ? parsed.data : null;
   }
 
-  /** Upsert the signed-in user's whole dashboards state (last write wins). */
+  /** Upserts the whole state — last write wins. */
   async saveDashboards(state: DashboardState): Promise<void> {
     const body = JSON.stringify(state);
-    // Survive document teardown (the store flushes on pagehide/navigation).
-    // Browsers enforce the ~64 KiB keepalive cap in UTF-8 BYTES and REJECT an
-    // over-cap request outright (no fallback), so measure bytes — string
-    // .length counts UTF-16 code units and undercounts multibyte text (CJK
-    // board names, emoji) — and let a too-big board use a normal request.
+    // Survive document teardown (the store flushes on pagehide). Browsers
+    // enforce the ~64 KiB keepalive cap in UTF-8 BYTES and reject an over-cap
+    // request outright, so measure bytes and let a big board go the normal way.
     const keepalive = new TextEncoder().encode(body).byteLength < 60_000;
     const res = await this.request(`/dashboards`, {
       method: "PUT",
@@ -662,11 +605,8 @@ export class PendiClient {
     }
   }
 
-  // ── Location picker (geocoding) ──────────────────────────────────────────
-
-  /** Type-ahead location suggestions (Google Places when keyed, else Open-Meteo
-   *  geocoding). `session` groups an autocomplete burst with its later
-   *  `placeDetails` call for Google billing. */
+  /** `session` groups an autocomplete burst with its later `placeDetails` call,
+   *  which is how Google bills it. */
   async placesAutocomplete(
     query: string,
     opts: { session?: string; region?: string; language?: string } = {},
@@ -680,16 +620,10 @@ export class PendiClient {
     );
   }
 
-  /** Resolve a picked candidate to coordinates. Only needed for candidates that
-   *  arrive without inline coords (Google). Null covers every way this can fail
-   *  to produce a point — an unresolved id (the server answers an empty body)
-   *  and a failed request alike — because a picker that cannot place one
-   *  candidate should fall back to the others rather than throw. What is unique
-   *  here is the BLANKET catch: this is the only nullable read that turns any
-   *  non-OK into `null`. Others swallow the statuses they name and surface the
-   *  rest — `getAvatarUrl` hides a 403 exactly as it hides a 404 — so read the
-   *  one you are calling rather than assuming a rejection is the only way it
-   *  reports a failure (see {@link getTracker}). */
+  /** Coordinates for a picked candidate; only needed for the ones that arrive
+   *  without inline coords. **The blanket catch is unique to this read** — every
+   *  other nullable read here swallows only the statuses it names
+   *  ({@link getAvatarUrl} hides 403 and 404) and surfaces the rest. */
   async placeDetails(
     id: string,
     opts: { session?: string; language?: string } = {},
@@ -708,16 +642,10 @@ export class PendiClient {
   }
 
   /**
-   * The weather for a place that is not the profile's location.
-   *
-   * The day plan already carries the home reading, so this is only for the other
-   * places a person keeps on the weather tile. Coordinates when the picker gave
-   * them, and the label alongside — the label is what the reading is stamped
-   * with and what the tile shows, and on its own it is enough (the server
-   * geocodes it, exactly as it does for a label-only profile).
-   *
-   * `null` is a real answer, not a failure: dates outside Open-Meteo's range
-   * (≈3 months back, 16 days ahead) have no reading, and the tile says so.
+   * Weather for a place that is not the profile's location — the day plan
+   * already carries the home reading. The label alone is enough; the server
+   * geocodes it. `null` is a real answer, not a failure: dates outside
+   * Open-Meteo's range (≈3 months back, 16 days ahead) have no reading.
    */
   async weatherAt(
     place: { label?: string; lat?: number; lon?: number },
@@ -737,10 +665,7 @@ export class PendiClient {
     return parsed == null ? null : WeatherSummary.parse(parsed);
   }
 
-  // ── Profile avatar (private S3; presigned upload + presigned GET) ─────────
-
-  /** Upload/replace the account avatar: presign → direct PUT to S3 → finalize.
-   *  The bytes never proxy through the API. `file` is a Blob/File. */
+  /** Presign → direct PUT to S3 → finalize; the bytes never proxy through the API. */
   async uploadAvatar(file: Blob): Promise<void> {
     const presigned = PresignedUpload.parse(
       await this.post(`/profile/avatar/presign`, {
@@ -757,9 +682,8 @@ export class PendiClient {
     await this.post(`/profile/avatar/finalize`, { key: presigned.key });
   }
 
-  /** A directly-usable avatar URL (presigned S3 or provider CDN), or null when
-   *  none is set. With `userId`, a friend/circle-mate's avatar — 403 (not
-   *  allowed) and 404 (none) both resolve to null. */
+  /** With `userId`, a friend or circle-mate's avatar — 403 (not allowed) and
+   *  404 (none) both resolve to null. */
   async getAvatarUrl(userId?: string): Promise<string | null> {
     const path = userId
       ? `/circles/users/${encodeURIComponent(userId)}/avatar`
@@ -772,15 +696,11 @@ export class PendiClient {
     return AvatarUrlResponse.parse(await res.json()).url;
   }
 
-  /** Remove the account avatar. */
   async deleteAvatar(): Promise<void> {
     await this.del(`/profile/avatar`, { allow404: true });
   }
 
-  // ── Stories (ephemeral 24h, per-story audience ACL) ───────────────────────
-
-  /** Presign a story media upload (step 1). The caller PUTs to `uploadUrl`,
-   *  then calls {@link finalizeStory} to publish. */
+  /** Step 1: the caller PUTs to `uploadUrl`, then {@link finalizeStory} publishes. */
   async presignStory(
     input: CreateStoryPresignRequest,
   ): Promise<StoryPresignResponse> {
@@ -789,22 +709,19 @@ export class PendiClient {
     );
   }
 
-  /** Publish a story (step 2): set metadata, caption and audience. */
   async finalizeStory(input: FinalizeStoryRequest): Promise<StorySlide> {
     return StorySlide.parse(await this.post(`/stories/finalize`, input));
   }
 
-  /** The viewer's story feed (connections' active stories, grouped by author). */
   async getStoryFeed(): Promise<StoryFeed> {
     return StoryFeed.parse(await this.json(`/stories/feed`));
   }
 
-  /** The signed-in user's own active stories + viewer counts. */
   async getMyStory(): Promise<MyStory> {
     return MyStory.parse(await this.json(`/stories/mine`));
   }
 
-  /** One author's active slides the viewer is allowed to see (empty when none). */
+  /** One author's active slides, filtered to what the viewer may see. */
   async getAuthorStory(userId: string): Promise<StorySlide[]> {
     const res = await this.request(
       `/stories/author/${encodeURIComponent(userId)}`,
@@ -817,24 +734,19 @@ export class PendiClient {
     return z.array(StorySlide).parse(await res.json());
   }
 
-  /** Mark a story seen. */
   async markStorySeen(id: string): Promise<void> {
     await this.postVoid(`/stories/${encodeURIComponent(id)}/seen`, {});
   }
 
-  /** Delete one of your own stories. */
   async deleteStory(id: string): Promise<void> {
     await this.del(`/stories/${encodeURIComponent(id)}`, { allow404: true });
   }
 
-  // ── Push notifications (multi-device: FCM / APNs / Web Push) ──────────────
-
-  /** Register/refresh this device's push target (idempotent). */
+  /** Idempotent. */
   async registerDevice(req: RegisterDeviceRequest): Promise<void> {
     await this.post(`/notifications/devices`, req);
   }
 
-  /** Drop a device's token (logout / web unsubscribe). */
   async unregisterDevice(req: UnregisterDeviceRequest): Promise<void> {
     await this.postVoid(`/notifications/devices/unregister`, req);
   }
@@ -844,8 +756,7 @@ export class PendiClient {
   }
 
   /** A PATCH in PUT's clothing: send only the categories you are changing and
-   *  the rest keep their stored answers. Typed as the patch shape rather than
-   *  the whole blob so that door is real — a full object still satisfies it. */
+   *  the rest keep their stored answers. A full object still satisfies it. */
   async setNotificationPrefs(
     prefs: UpdateNotificationPrefsRequest,
   ): Promise<NotificationPrefs> {
@@ -855,7 +766,7 @@ export class PendiClient {
   }
 
   /** The nightly window where nothing buzzes — separate from the per-category
-   *  prefs blob, because it cuts across every category. */
+   *  prefs because it cuts across all of them. */
   async getQuietHours(): Promise<NotificationQuietHoursState> {
     return NotificationQuietHoursState.parse(
       await this.json(`/notifications/quiet-hours`),
@@ -870,42 +781,34 @@ export class PendiClient {
     );
   }
 
-  /** The server's VAPID public key for web push (null when web push is off). */
+  /** Null when web push is switched off. */
   async getVapidKey(): Promise<string | null> {
     return VapidKeyResponse.parse(await this.json(`/notifications/vapid`))
       .publicKey;
   }
 
-  /** Public support/community config (e.g. a Discord invite) — admin-managed,
-   *  empty when nothing is set or it's disabled. */
+  /** Admin-managed; empty when nothing is set or it is disabled. */
   async getSupportConfig(): Promise<SupportConfig> {
     return SupportConfig.parse(await this.json(`/config/support`));
   }
 
-  /** Public brand config (e.g. which welcome-screen illustration kit to use) —
-   *  admin-managed, empty when nothing is set. */
+  /** Admin-managed; empty when nothing is set. */
   async getBrandConfig(): Promise<BrandConfig> {
     return BrandConfig.parse(await this.json(`/config/brand`));
   }
 
-  /**
-   * The static-asset cache epoch — admin-managed, empty until first bumped.
-   *
-   * Empty is the meaningful default: the app then stamps NOTHING onto its asset
-   * URLs, so a deployment that has never needed a bust serves the exact URLs
-   * nginx and the CDN already hold.
-   */
+  /** The static-asset cache epoch. Empty is the meaningful default: the app
+   *  stamps NOTHING onto its asset URLs, so a deployment that never needed a
+   *  bust serves the exact URLs nginx and the CDN already hold. */
   async getAssetConfig(): Promise<AssetConfig> {
     return AssetConfig.parse(await this.json(`/config/assets`));
   }
 
-  /** Env-driven media limits (upload cap) so the client gates uploads + sizes
-   *  voice recordings against the SAME cap the server enforces. */
+  /** The SAME cap the server enforces, so the client can gate before uploading. */
   async getMediaConfig(): Promise<MediaConfig> {
     return MediaConfig.parse(await this.json(`/config/media`));
   }
 
-  /** Recent in-app notifications (audit / future inbox UI). */
   async getNotificationInbox(limit = 50): Promise<InAppNotification[]> {
     return z
       .array(InAppNotification)
@@ -919,11 +822,9 @@ export class PendiClient {
     );
   }
 
-  /** Resolve + expand a day (schedule + overrides → energy curve + blocks).
-   *  `refine: false` → deterministic plan only (fast, zero AI credits);
-   *  `refresh: true` forces a fresh AI copy-rewrite (bypasses the server cache).
-   *  `health` is the compact device summary (native mobile) — request-scoped,
-   *  shapes the curve, never persisted server-side. */
+  /** `refine: false` → the deterministic plan only, zero AI credits;
+   *  `refresh: true` bypasses the server's AI-copy cache. `health` is
+   *  request-scoped: it shapes the curve and is never persisted. */
   async generateDayPlan(
     profile: OnboardingProfile,
     date: string,
@@ -948,8 +849,7 @@ export class PendiClient {
     );
   }
 
-  /** Sync this device's compact health snapshot so other devices (web) see
-   *  the same sleep guidance and the server plans health-aware days. */
+  /** Sync this device's snapshot so other devices see the same sleep guidance. */
   async saveHealthSnapshot(snapshot: HealthSnapshot): Promise<void> {
     await this.json(`/health/snapshot`, {
       method: "PUT",
@@ -958,7 +858,6 @@ export class PendiClient {
     });
   }
 
-  /** The last-synced health snapshot (null when never synced). */
   async getHealthSnapshot(): Promise<HealthSnapshot | null> {
     const res = (await this.json(`/health/snapshot`)) as {
       snapshot: unknown;
@@ -968,13 +867,11 @@ export class PendiClient {
     return parsed.success ? parsed.data : null;
   }
 
-  /** Stop syncing — removes the server copy of the snapshot. */
   async deleteHealthSnapshot(): Promise<void> {
     await this.del(`/health/snapshot`);
   }
 
-  /** Post-edit judge: should the day get an AI re-tune? (Cheap, background.)
-   *  A paywall/quota rejection degrades to "don't offer a re-tune", never an error. */
+  /** A paywall/quota rejection degrades to "don't offer a re-tune", not an error. */
   async assessPlan(date: string, change: string): Promise<AssessPlanResponse> {
     try {
       return AssessPlanResponse.parse(
@@ -987,45 +884,39 @@ export class PendiClient {
     }
   }
 
-  /** Save a per-day adjustment (move/skip/swap/outcome) over the schedule. */
   async saveOverride(input: SaveOverrideRequest): Promise<void> {
     await this.post(`/plans/override`, input);
   }
 
-  /** Remove a per-day override (undo a one-time add / revert a this-day change). */
   async deleteOverride(date: string, uid: string): Promise<void> {
     await this.del(`/plans/override/${date}/${encodeURIComponent(uid)}`);
   }
 
-  /** The effective recurring schedule for a date (for editing the series). */
   async getSchedule(date?: string): Promise<ScheduleVersion> {
     const q = date ? `?date=${date}` : "";
     return (await this.json(`/plans/schedule${q}`)) as ScheduleVersion;
   }
 
-  /** Append a schedule version (append-only; temporary = higher priority + range). */
+  /** Append-only. A temporary version is a higher priority plus a date range. */
   async updateSchedule(input: ScheduleUpdateRequest): Promise<ScheduleVersion> {
     return (await this.post(`/plans/schedule`, input)) as ScheduleVersion;
   }
 
-  /** Recreate the standing schedule from the current profile — a full reset that
-   *  wipes every schedule version and upcoming per-day edits, then regenerates a
-   *  fresh base from the latest amenities / commitments / goals. */
+  /** A full reset: wipes every schedule version and upcoming per-day edit, then
+   *  regenerates from the current profile. */
   async recreateSchedule(): Promise<ScheduleVersion> {
     return (await this.post(`/plans/schedule/recreate`, {})) as ScheduleVersion;
   }
 
-  // ── Plan conflicts: the user's standing answers ──────────────────────────
-
-  /** Every clash this user has already answered. The clashes themselves ride on
-   *  the generated day; this is what suppresses the ones already settled. */
+  /** The clashes themselves ride on the generated day; these suppress the ones
+   *  already settled. */
   async getPlanConflictDecisions(): Promise<PlanConflictDecision[]> {
     return z
       .array(PlanConflictDecision)
       .parse(await this.json(`/plans/conflicts/decisions`));
   }
 
-  /** Record a decision about one clash. Idempotent — answering twice replaces. */
+  /** Idempotent: answering the same clash twice replaces. */
   async savePlanConflictDecision(
     input: SavePlanConflictDecisionRequest,
   ): Promise<PlanConflictDecision> {
@@ -1034,67 +925,59 @@ export class PendiClient {
     );
   }
 
-  /** Undo a decision — the clash starts being surfaced again. */
+  /** The clash starts being surfaced again. */
   async removePlanConflictDecision(key: string): Promise<void> {
     await this.del(`/plans/conflicts/decisions/${encodeURIComponent(key)}`, {
       allow404: true,
     });
   }
 
-  // ── Calendar interop: outbound feeds ─────────────────────────────────────
-
-  /** Token-authenticated subscription URL for the user's plan — the value the
-   *  user pastes into another calendar app. It needs no bearer token (external
-   *  calendar clients cannot send one); the token IS the credential, so treat it
-   *  as a secret and revoke by rotating. */
+  /** The value a user pastes into another calendar app. External calendar
+   *  clients cannot send a bearer token, so the token in the URL IS the
+   *  credential: treat it as a secret, and revoke it by rotating. */
   calendarFeedUrl(token: string): string {
     return `${this.resolveBaseUrl()}/calendar/feed/${encodeURIComponent(token)}.ics`;
   }
 
-  /** URL for the PUBLIC busy-only feed. Shareable by design — it says only WHEN,
-   *  never WHAT — but still a capability: rotating it revokes it. */
+  /** Shareable by design — it says only WHEN, never WHAT — but still a
+   *  capability: rotating it revokes it. */
   calendarPublicFeedUrl(token: string): string {
     return `${this.resolveBaseUrl()}/calendar/public/${encodeURIComponent(token)}.ics`;
   }
 
-  /** The user's feed token + ready-to-paste URL (minted on first read). Carries
-   *  the public busy link too, when the user has switched it on. */
+  /** Minted on first read. Carries the public busy link too, once switched on. */
   async getCalendarFeed(): Promise<CalendarFeedResponse> {
     return CalendarFeedResponse.parse(await this.json(`/calendar/feed`));
   }
 
-  /** Mint a fresh token, instantly invalidating every existing subscriber. */
+  /** Instantly invalidates every existing subscriber. */
   async rotateCalendarFeed(): Promise<CalendarFeedResponse> {
     return CalendarFeedResponse.parse(
       await this.post(`/calendar/feed/rotate`, {}),
     );
   }
 
-  /** Switch the public busy-only link ON (off by default). Idempotent. */
+  /** Off by default. Idempotent. */
   async enableCalendarPublicFeed(): Promise<CalendarFeedResponse> {
     return CalendarFeedResponse.parse(
       await this.post(`/calendar/feed/public/enable`, {}),
     );
   }
 
-  /** Switch it OFF. The url stops resolving immediately; turning it back on
-   *  later mints a NEW one rather than resurrecting the retired link. */
+  /** The URL stops resolving immediately, and switching back on later mints a
+   *  NEW one rather than resurrecting the retired link. */
   async disableCalendarPublicFeed(): Promise<CalendarFeedResponse> {
     return CalendarFeedResponse.parse(
       await this.post(`/calendar/feed/public/disable`, {}),
     );
   }
 
-  /** Fresh public token — the revoke button for the busy link. */
   async rotateCalendarPublicFeed(): Promise<CalendarFeedResponse> {
     return CalendarFeedResponse.parse(
       await this.post(`/calendar/feed/public/rotate`, {}),
     );
   }
 
-  // ── Calendar interop: inbound sources ────────────────────────────────────
-
-  /** The user's connected external calendars. */
   async getCalendarSources(): Promise<CalendarSource[]> {
     return CalendarSourceList.parse(await this.json(`/calendar-sources`))
       .sources;
@@ -1121,10 +1004,8 @@ export class PendiClient {
     });
   }
 
-  /** Import raw ICS text (a user-picked `.ics` file). Sends the document text
-   *  rather than multipart so the identical call works on-device with no
-   *  server — the local implementation parses it with the same
-   *  `parseIcs` from `@pendi/engine`. */
+  /** Sends the document text rather than multipart, so the identical call works
+   *  on-device with no server (`parseIcs`, `@pendi/engine`). */
   async importCalendarFile(
     input: ImportCalendarFileRequest,
   ): Promise<CalendarSyncResult> {
@@ -1133,7 +1014,6 @@ export class PendiClient {
     );
   }
 
-  /** Re-fetch a pollable source now. */
   async syncCalendarSource(
     id: string,
     timeZone?: string,
@@ -1146,7 +1026,7 @@ export class PendiClient {
     );
   }
 
-  /** Imported occurrences for a day (or an inclusive `from`..`to` range). */
+  /** One day, or the inclusive range `from`..`to`. */
   async getExternalEvents(from: string, to?: string): Promise<ExternalEvent[]> {
     const q = to ? `?from=${from}&to=${to}` : `?date=${from}`;
     return z
@@ -1154,13 +1034,10 @@ export class PendiClient {
       .parse(await this.json(`/calendar-sources/events${q}`));
   }
 
-  // ── Suggestions & media search ───────────────────────────────────────────
-
-  /** AI "more ideas" for goals / amenities / feeds (empty when no key configured).
-   *  A hosted paywall/quota rejection degrades to the same "no AI" answer, so the
-   *  suggestions surface simply shows nothing extra rather than erroring.
-   *  `profile` carries the in-progress onboarding form so suggestions work before
-   *  a profile row is saved; omit it once a profile exists (the server uses that). */
+  /** Empty when no key is configured, and a paywall/quota rejection degrades to
+   *  that same empty answer rather than erroring. `profile` carries the
+   *  in-progress onboarding form, for suggestions asked for before a profile row
+   *  exists; omit it once one does. */
   async suggest(
     kind: SuggestKind,
     profile?: OnboardingProfile,
@@ -1176,10 +1053,9 @@ export class PendiClient {
     }
   }
 
-  /** One warm motivational line, sized to the caller (`maxWords` for small tiles;
-   *  `seed` shuffles). Returns null when no key is configured OR the hosted user
-   *  isn't entitled / is over quota — the caller falls back to its own warm lines
-   *  (the deterministic lines are never gated by this). */
+  /** Null when no key is configured, or the hosted user is unentitled or over
+   *  quota — the caller falls back to its own deterministic lines, which this
+   *  never gates. */
   async generateMotivation(
     opts: { maxWords?: number; seed?: number } = {},
   ): Promise<string | null> {
@@ -1194,14 +1070,13 @@ export class PendiClient {
     }
   }
 
-  /** Capability tags + category for a free-text amenity label. */
   async enrichAmenity(label: string): Promise<EnrichAmenityResponse> {
     return EnrichAmenityResponse.parse(
       await this.post(`/amenities/enrich`, { label }),
     );
   }
 
-  /** Search games/anime/movies/books across whichever providers have keys. */
+  /** Across whichever providers have keys. */
   async searchMedia(
     query: string,
     kind?: MediaKind,
@@ -1213,27 +1088,21 @@ export class PendiClient {
     );
   }
 
-  // ── Tracked media & releases ─────────────────────────────────────────────
-
-  /** Track a picked search result for release notifications & watch slots. */
   async trackMedia(input: TrackMediaRequest): Promise<TrackedMedia> {
     return TrackedMedia.parse(await this.post(`/media/track`, input));
   }
 
-  /** Patch watch progress (per-episode marks / completed flag). */
   async updateTrackedMedia(
     id: string,
     input: UpdateTrackedRequest,
   ): Promise<TrackedMedia> {
-    // Stamp the client's LOCAL day so the "episodes watched/day" capture buckets
-    // on the right calendar day (the server has no way to know the client's tz).
+    // The client's LOCAL day — the server cannot know the caller's timezone.
     const body = { ...input, captureDay: input.captureDay ?? localDayISO() };
     return TrackedMedia.parse(
       await this.patch(`/media/track/${encodeURIComponent(id)}`, body),
     );
   }
 
-  /** Rich title detail for the watchlist dialog. */
   async getMediaDetail(
     provider: string,
     externalId: string,
@@ -1247,15 +1116,13 @@ export class PendiClient {
     await this.del(`/media/track/${encodeURIComponent(id)}`);
   }
 
-  /** Alternative covers the item's source offers (posters, banners…). */
   async getMediaCoverOptions(id: string): Promise<CoverOptionsResponse> {
     return CoverOptionsResponse.parse(
       await this.json(`/media/track/${encodeURIComponent(id)}/covers`),
     );
   }
 
-  /** Point the cover somewhere: a provider alternative (replaces the default
-   *  art) or an owned image library item (linked as the custom cover). */
+  /** A provider alternative, or an owned library item linked as a custom cover. */
   async setMediaCover(
     id: string,
     input: SetCoverRequest,
@@ -1265,7 +1132,7 @@ export class PendiClient {
     );
   }
 
-  /** "Use source art" — unlink the custom cover (the library item stays). */
+  /** Unlinks the custom cover; the library item itself stays. */
   async clearMediaCover(id: string): Promise<TrackedMedia> {
     const res = await this.request(
       `/media/track/${encodeURIComponent(id)}/cover`,
@@ -1280,7 +1147,7 @@ export class PendiClient {
     return z.array(TrackedMedia).parse(await this.json(`/media/tracked`));
   }
 
-  /** Upcoming releases for tracked media (defaults to the next two weeks). */
+  /** Defaults to the next two weeks. */
   async getReleases(from?: string, to?: string): Promise<MediaRelease[]> {
     const params = new URLSearchParams();
     if (from) params.set("from", from);
@@ -1289,16 +1156,11 @@ export class PendiClient {
     return z.array(MediaRelease).parse(await this.json(`/media/releases${qs}`));
   }
 
-  // ── Feeds & reader (server-side state: subs/folders/read marks) ──────────
-
-  /** The whole reader organization: folders + subscriptions, ordered. */
   async getReaderState(): Promise<ReaderState> {
     return ReaderState.parse(await this.json(`/feeds/reader`));
   }
 
-  /** Subscribe by URL — the server validates, registers, and ingests items.
-   *  Takes the request shape rather than loose arguments so the form that fills
-   *  it and the route that accepts it are the same contract. */
+  /** The server validates, registers and ingests in the one call. */
   async subscribeFeed(input: SubscribeFeedRequest): Promise<FeedSubscription> {
     return FeedSubscription.parse(
       await this.post(`/feeds/subscriptions`, input),
@@ -1309,7 +1171,6 @@ export class PendiClient {
     await this.del(`/feeds/subscriptions/${encodeURIComponent(feedId)}`);
   }
 
-  /** Move a subscription between folders / set its order. */
   async updateSubscription(
     feedId: string,
     patch: { folderId?: string | null; order?: number },
@@ -1320,7 +1181,7 @@ export class PendiClient {
     );
   }
 
-  /** Drag-and-drop: the complete ordered membership of one group. */
+  /** Send the COMPLETE ordered membership of one group, never a delta. */
   async reorderSubscriptions(
     folderId: string | null,
     feedIds: string[],
@@ -1332,8 +1193,6 @@ export class PendiClient {
     return ReaderFolder.parse(await this.post(`/feeds/folders`, input));
   }
 
-  /** A rename sends the same single field a create does — one shape, so the
-   *  two can't disagree about what a folder may be called. */
   async renameFolder(
     id: string,
     input: CreateReaderFolderRequest,
@@ -1349,11 +1208,8 @@ export class PendiClient {
     await this.postVoid(`/feeds/folders/reorder`, { ids });
   }
 
-  /**
-   * Newest items across the user's subscriptions, with read flags. Pass
-   * `before` (the oldest item already loaded — its publishedAt + guid) to page
-   * backwards for infinite scroll; omit it for the first page.
-   */
+  /** `before` is the oldest item already loaded — its `publishedAt` and `guid` —
+   *  and pages backwards; omit it for the first page. */
   async getFeedItems(query?: {
     feedId?: string;
     unreadOnly?: boolean;
@@ -1376,19 +1232,15 @@ export class PendiClient {
     await this.postVoid(`/feeds/items/read`, { guids });
   }
 
-  /** Pull fresh items for the account's feeds right now. */
   async refreshFeeds(): Promise<{ added: number }> {
     return (await this.post(`/feeds/refresh`, {})) as { added: number };
   }
 
-  /** Curated feed recommendations matched to the profile's interests. */
   async getFeedRecommendations(): Promise<FeedRecommendation[]> {
     return z
       .array(FeedRecommendation)
       .parse(await this.json(`/feeds/recommendations`));
   }
-
-  // ── Todos, reminders, focus, exam plans ──────────────────────────────────
 
   async getTodos(): Promise<Todo[]> {
     return z.array(Todo).parse(await this.json(`/todos`));
@@ -1408,7 +1260,7 @@ export class PendiClient {
     await this.del(`/todos/${encodeURIComponent(id)}`);
   }
 
-  /** Reminders for the bell (pending + delivered; dismissed are hidden). */
+  /** Pending and delivered; dismissed ones are hidden. */
   async getReminders(): Promise<Reminder[]> {
     return z.array(Reminder).parse(await this.json(`/reminders`));
   }
@@ -1423,7 +1275,6 @@ export class PendiClient {
     });
   }
 
-  /** Record a finished Pomodoro run. */
   async recordFocus(input: RecordFocusRequest): Promise<FocusSession> {
     return FocusSession.parse(await this.post(`/focus`, input));
   }
@@ -1433,55 +1284,44 @@ export class PendiClient {
     return z.array(FocusSession).parse(await this.json(`/focus${qs}`));
   }
 
-  // ── The LIVE pomodoro (server-held, so every device agrees) ───────────────
-  //
-  // The timer is one row on the server, not a countdown in a component: a
-  // phone, a laptop and a chat bot all render the SAME session, and none of
-  // them ticks. Callers derive what to draw from the row plus their own clock
-  // (`deriveFocusNow`, @pendi/types), which is why nothing here streams.
-  //
-  // Every mutation carries the `version` the caller last rendered. A 409
-  // `FOCUS_VERSION_CONFLICT` means somebody else moved first — and the error
-  // body carries the FRESH state, so the right response is to re-render from
-  // it rather than to retry. `PendiApiError` exposes `status`, `code` and
-  // `detail` for exactly that branch. A 409 `FOCUS_ALREADY_ACTIVE` from
-  // {@link startFocus} is the other one: ask, then send `replace: true`.
+  // The live timer is one row on the server, not a countdown in a component:
+  // every device renders the SAME session and none of them ticks (callers draw
+  // it with `deriveFocusNow`, @pendi/types). Every mutation carries the
+  // `version` the caller last rendered, and a 409 `FOCUS_VERSION_CONFLICT`
+  // carries the FRESH state in its body — so re-render from it, never retry.
 
-  /** The running timer, or null when there isn't one. */
   async getLiveFocus(): Promise<LiveFocusSession | null> {
     const raw = await this.json(`/focus/live`);
     return raw ? LiveFocusSession.parse(raw) : null;
   }
 
-  /** Begin a run. 409 `FOCUS_ALREADY_ACTIVE` unless `replace` is set. */
+  /** 409 `FOCUS_ALREADY_ACTIVE` unless `replace` is set. */
   async startFocus(input: StartFocusRequest): Promise<LiveFocusSession> {
     return LiveFocusSession.parse(await this.post(`/focus/live/start`, input));
   }
 
-  /** Hold the current phase, keeping its remainder. */
+  /** Holds the current phase, keeping its remainder. */
   async pauseFocus(version: number): Promise<LiveFocusSession> {
     return LiveFocusSession.parse(
       await this.post(`/focus/live/pause`, { version }),
     );
   }
 
-  /** Pick the held phase back up from where it stopped. */
   async resumeFocus(version: number): Promise<LiveFocusSession> {
     return LiveFocusSession.parse(
       await this.post(`/focus/live/resume`, { version }),
     );
   }
 
-  /** Re-point a running timer at a to-do or a plan block — or, with an explicit
-   *  `null`, at nothing. Absent leaves it; `null` REMOVES it. */
+  /** An absent key leaves the link alone; an explicit `null` REMOVES it. */
   async updateLiveFocus(
     patch: UpdateLiveFocusRequest,
   ): Promise<LiveFocusSession> {
     return LiveFocusSession.parse(await this.patch(`/focus/live`, patch));
   }
 
-  /** End the run. `recorded` comes back only when something was worth keeping
-   *  — an abandon, or a finish with no completed interval, records nothing. */
+  /** `recorded` comes back only when something was worth keeping — an abandon,
+   *  or a finish with no completed interval, records nothing. */
   async stopFocus(input: StopFocusRequest): Promise<StopFocusResponse> {
     return StopFocusResponse.parse(await this.post(`/focus/live/stop`, input));
   }
@@ -1490,12 +1330,10 @@ export class PendiClient {
     return z.array(ExamPlan).parse(await this.json(`/exams/plans`));
   }
 
-  /** Start an exam plan: slot-pinned practice goal + confirm-slot reminder. */
   async createExamPlan(input: CreateExamPlanRequest): Promise<ExamPlan> {
     return ExamPlan.parse(await this.post(`/exams/plans`, input));
   }
 
-  /** Patch an exam plan — label, date, sitting window, cadence, length. */
   async updateExamPlan(
     id: string,
     patch: UpdateExamPlanRequest,
@@ -1505,7 +1343,7 @@ export class PendiClient {
     );
   }
 
-  /** Confirm the real slot/date — practice re-pins to the actual sitting time. */
+  /** Practice re-pins to the actual sitting time. */
   async confirmExamPlan(
     id: string,
     input: ConfirmExamPlanRequest,
@@ -1515,17 +1353,15 @@ export class PendiClient {
     );
   }
 
-  /** Remove an exam plan + everything it created (pursuit, blocks, reminders). */
+  /** Takes everything it created with it — pursuit, blocks, reminders. */
   async deleteExamPlan(id: string): Promise<void> {
     await this.del(`/exams/plans/${encodeURIComponent(id)}`);
   }
 
-  /** AI prefill for the exam form (empty / aiAvailable:false when no key). */
+  /** Prefill for the exam form; `aiAvailable: false` when no key is configured. */
   async suggestExam(label: string): Promise<ExamSuggestion> {
     return ExamSuggestion.parse(await this.post(`/exams/suggest`, { label }));
   }
-
-  // ── Pursuits & quotas (the Goals tab — docs/GOALS.md) ────────────────────
 
   async getPursuits(): Promise<Pursuit[]> {
     return z.array(Pursuit).parse(await this.json(`/pursuits`));
@@ -1548,22 +1384,20 @@ export class PendiClient {
     await this.del(`/pursuits/${encodeURIComponent(id)}`);
   }
 
-  /** Alternative covers for a pursuit (from its linked media's source). */
   async getPursuitCoverOptions(id: string): Promise<CoverOptionsResponse> {
     return CoverOptionsResponse.parse(
       await this.json(`/pursuits/${encodeURIComponent(id)}/covers`),
     );
   }
 
-  /** Point the cover somewhere: a provider alternative or an owned image
-   *  library item (linked as the custom cover; the asset is untouched). */
+  /** A provider alternative, or an owned library item (the asset is untouched). */
   async setPursuitCover(id: string, input: SetCoverRequest): Promise<Pursuit> {
     return Pursuit.parse(
       await this.post(`/pursuits/${encodeURIComponent(id)}/cover`, input),
     );
   }
 
-  /** Unlink the custom cover (the library item stays in the library). */
+  /** Unlinks the custom cover; the library item itself stays. */
   async clearPursuitCover(id: string): Promise<Pursuit> {
     const res = await this.request(
       `/pursuits/${encodeURIComponent(id)}/cover`,
@@ -1576,33 +1410,30 @@ export class PendiClient {
     return Pursuit.parse(await res.json());
   }
 
-  /** Log what actually happened in a cycle (social / you-time hours) —
-   *  reality the plan can't see; the balance views speak from it. */
+  /** What actually happened in a cycle — reality the plan cannot see. */
   async logCycleActuals(input: LogCycleActualsRequest): Promise<CycleActuals> {
     return CycleActuals.parse(await this.post(`/plans/balance/log`, input));
   }
 
-  // ── Journal (per-day rich entry) ─────────────────────────────────────────
-
-  /** The day's journal entry, or null when nothing was written that day. */
+  /** Null when nothing was written that day — an empty 200, not a 404. */
   async getJournal(date: string): Promise<JournalEntry | null> {
     const raw = await this.json(`/journal/${encodeURIComponent(date)}`);
     return raw ? JournalEntry.parse(raw) : null;
   }
 
-  /** Entries in [from, to] (inclusive ISO dates) — for prefetching a range. */
+  /** Inclusive ISO dates at both ends. */
   async getJournalRange(from: string, to: string): Promise<JournalEntry[]> {
     return z
       .array(JournalEntry)
       .parse(await this.json(`/journal?from=${from}&to=${to}`));
   }
 
-  /** Full save (first write / explicit save). */
   async saveJournal(input: SaveJournalRequest): Promise<JournalEntry> {
     return JournalEntry.parse(await this.post(`/journal`, input));
   }
 
-  /** Debounced autosave from the editor — merges content for the date. */
+  /** Merges into the date's entry rather than replacing it, unlike
+   *  {@link saveJournal}. */
   async updateJournal(
     date: string,
     patch: UpdateJournalRequest,
@@ -1616,35 +1447,18 @@ export class PendiClient {
     await this.del(`/journal/${encodeURIComponent(date)}`);
   }
 
-  // ── Trackers (a shared named metric + its dated series) ───────────────────
-
-  /** All of the user's trackers (each carries its full series blob). */
+  /** Each row carries its full series blob. */
   async listTrackers(): Promise<Tracker[]> {
     return z.array(Tracker).parse(await this.json(`/tracker`));
   }
 
   /**
-   * One tracker with its series.
-   *
-   * **Against the API a missing tracker THROWS — it does not arrive as `null`.**
-   * `GET /tracker/:id` answers a row that is gone with a 404, and this method
-   * surfaces every non-OK as a {@link PendiApiError} carrying `.status`.
-   * So "the tracker was deleted" is `err.status === 404` on the rejection path,
-   * and a caller who writes `(await getTracker(id)) ?? gone` has written a branch
-   * the server can never take.
-   *
-   * The `| null` is not dead, and it belongs to the other end of this port: a
-   * host app may implement the same surface locally (the native shell does, over
-   * its embedded database) and answer `null` for a row it does not have. Both
-   * are legal here, which is precisely why the null cannot be relied on as THE
-   * missing case.
-   *
-   * Nullable reads in this client are not all of one kind, and the split is
-   * deliberate rather than incidental — {@link getLiveFocus} and
-   * {@link getJournal} really do resolve `null` against the API, because their
-   * endpoints answer "nothing is running" and "nothing was written that day"
-   * with an empty 200 on purpose, so neither can be confused with a bad path. A
-   * deleted tracker is not that; it is gone, and 404 is the honest word for it.
+   * **Against the API a missing tracker THROWS a 404 — it never arrives as
+   * `null`**, so "it was deleted" is `err.status === 404`, and
+   * `(await getTracker(id)) ?? gone` is a branch the server can never take. The
+   * `| null` belongs to the other end of this port: a host app implementing the
+   * surface locally may answer `null` for a row it does not have. Contrast
+   * {@link getLiveFocus} and {@link getJournal}, whose endpoints really do.
    */
   async getTracker(id: string): Promise<Tracker | null> {
     const raw = await this.json(`/tracker/${encodeURIComponent(id)}`);
@@ -1655,7 +1469,7 @@ export class PendiClient {
     return Tracker.parse(await this.post(`/tracker`, input));
   }
 
-  /** Patch meta and/or REPLACE the series (`data`) — the retroactive/future edit. */
+  /** `data` REPLACES the series wholesale — the retroactive edit. */
   async updateTracker(
     id: string,
     patch: UpdateTrackerRequest,
@@ -1670,16 +1484,10 @@ export class PendiClient {
   }
 
   /**
-   * Move ONE day by a signed amount — the tap.
-   *
-   * Use this and not {@link updateTracker} for anything a person taps:
-   * `updateTracker` replaces the whole series, so two taps that both read `3`
-   * both write `4` and one of them is lost. The delta is applied server-side to
-   * whatever is stored, and the response is what the day now reads.
-   *
-   * Negative undoes; the result floors at 0, and a 0 result leaves the day
-   * un-logged rather than storing a zero. Manual trackers only — a derived
-   * tracker's days are computed from its signal spec.
+   * Move ONE day by a signed amount — the tap. Not {@link updateTracker}, which
+   * replaces the whole series, so two taps that both read `3` both write `4`
+   * and one is lost. Negative undoes; the result floors at 0, and a 0 leaves
+   * the day un-logged rather than storing a zero. Manual trackers only.
    */
   async logTracker(
     id: string,
@@ -1690,7 +1498,7 @@ export class PendiClient {
     );
   }
 
-  /** Merge/replace external dated readings (the "api" source's write path). */
+  /** The write path for the `api` source. */
   async ingestTracker(
     id: string,
     input: IngestTrackerRequest,
@@ -1700,8 +1508,8 @@ export class PendiClient {
     );
   }
 
-  /** The derived per-day series for a `derived` tracker over [from,to]. `tz` is
-   *  the client's `getTimezoneOffset()` (minutes) for local-day bucketing. */
+  /** `tz` is the client's `getTimezoneOffset()` in MINUTES, for local-day
+   *  bucketing. */
   async getTrackerSeries(
     id: string,
     from: string,
@@ -1721,9 +1529,7 @@ export class PendiClient {
     return out;
   }
 
-  /** Derive an AD-HOC single signal's per-day series over [from,to] — no saved
-   *  tracker needed. Powers the reverse mini-views embedded back into pursuits,
-   *  rhythms, chat: give a system + metric (+ optional ref) and get the series. */
+  /** An AD-HOC signal's per-day series — no saved tracker needed. */
   async getSignalSeries(input: {
     system: TrackerSystem;
     metric: string;
@@ -1750,13 +1556,11 @@ export class PendiClient {
     return out;
   }
 
-  /** The offered ambient-signal catalog (for the config picker). */
   async listTrackerSignals(): Promise<TrackerSignalDef[]> {
     const raw = await this.json(`/tracker/signals`);
     return Array.isArray(raw) ? (raw as TrackerSignalDef[]) : [];
   }
 
-  /** Selectable refs for a system's picker (which show / person / rhythm). */
   async listSignalRefs(
     system: TrackerSystem,
   ): Promise<Array<{ id: string; label: string }>> {
@@ -1768,7 +1572,6 @@ export class PendiClient {
       : [];
   }
 
-  // ── Reusable tracker groups ("Family", "Anime") ──
   async listTrackerGroups(): Promise<TrackerGroup[]> {
     return z.array(TrackerGroup).parse(await this.json(`/tracker/groups`));
   }
@@ -1792,8 +1595,7 @@ export class PendiClient {
     await this.del(`/tracker/groups/${encodeURIComponent(id)}`);
   }
 
-  /** Record an explicit ambient mark (commitment attended / amenity used). Stamps
-   *  the client's LOCAL day so the capture lands on the right calendar day. */
+  /** Stamps the client's LOCAL day, so the capture lands on the right date. */
   async markActivity(input: MarkActivityRequest): Promise<void> {
     await this.post(`/tracker/mark`, {
       ...input,
@@ -1801,12 +1603,12 @@ export class PendiClient {
     });
   }
 
-  /** Persist a drag-to-reorder: the shelf's ids in their new order. */
+  /** The COMPLETE shelf, in its new order. */
   async reorderPursuits(input: ReorderPursuitsRequest): Promise<Pursuit[]> {
     return z.array(Pursuit).parse(await this.post(`/pursuits/reorder`, input));
   }
 
-  /** Record progress — the explicit act (a delta or an absolute current). */
+  /** Either a delta or an absolute current. */
   async logPursuitProgress(
     id: string,
     input: LogPursuitProgressRequest,
@@ -1816,21 +1618,19 @@ export class PendiClient {
     );
   }
 
-  /** Promote a tracked media item to a pursuit (kind/unit/total derived;
-   *  existing watch progress is credited — never starts at 0%). */
+  /** Existing watch progress is credited, so this never starts at 0%. */
   async promoteMediaToPursuit(input: PromotePursuitRequest): Promise<Pursuit> {
     return Pursuit.parse(await this.post(`/pursuits/from-media`, input));
   }
 
-  /** Promote candidates from the lists (+ optional AI polish). */
   async getPursuitSuggestions(): Promise<PursuitSuggestionsResponse> {
     return PursuitSuggestionsResponse.parse(
       await this.post(`/pursuits/suggest`, {}),
     );
   }
 
-  /** Book a finish push: temporary ranged schedule version reserving
-   *  entertainment time; discretionary blocks pause and return after. */
+  /** A temporary ranged schedule version. Discretionary blocks pause for its
+   *  duration and return afterwards. */
   async planFinishPush(
     id: string,
     input: FinishPushRequest,
@@ -1844,26 +1644,22 @@ export class PendiClient {
     await this.del(`/pursuits/${encodeURIComponent(id)}/finish-push`);
   }
 
-  /** Open-ended setup (amenity) or finishable story (pursuit)? */
+  /** Open-ended setup (an amenity) or finishable story (a pursuit)? */
   async classifyGame(title: string): Promise<ClassifyGameResponse> {
     return ClassifyGameResponse.parse(
       await this.post(`/pursuits/classify`, { title }),
     );
   }
 
-  // ── Projects (multi-step, deadline-driven — docs/PROJECTS.md) ─────────────
-
-  /** All projects with computed vitals (health, remaining, next session). */
   async getProjects(): Promise<ProjectListItem[]> {
     return z.array(ProjectListItem).parse(await this.json(`/projects`));
   }
 
-  /** Create a project, optionally with its inline step decomposition. */
   async createProject(input: CreateProjectRequest): Promise<ProjectDetail> {
     return ProjectDetail.parse(await this.post(`/projects`, input));
   }
 
-  /** One project: entity + steps + the recomputed schedule (never stale). */
+  /** The schedule is recomputed on every read, so it is never stale. */
   async getProject(id: string): Promise<ProjectDetail> {
     return ProjectDetail.parse(
       await this.json(`/projects/${encodeURIComponent(id)}`),
@@ -1883,7 +1679,7 @@ export class PendiClient {
     await this.del(`/projects/${encodeURIComponent(id)}`);
   }
 
-  /** Persist a drag-to-reorder: the shelf's project ids in their new order. */
+  /** The COMPLETE shelf, in its new order. */
   async reorderProjects(input: ReorderProjectsRequest): Promise<void> {
     await this.postVoid(`/projects/reorder`, input);
   }
@@ -1916,7 +1712,7 @@ export class PendiClient {
     );
   }
 
-  /** Persist a drag-to-reorder of one project's steps (topology still wins). */
+  /** Topology still wins over the requested order. */
   async reorderProjectSteps(
     id: string,
     input: ReorderProjectStepsRequest,
@@ -1927,8 +1723,7 @@ export class PendiClient {
     );
   }
 
-  /** Log minutes on a step and/or mark it done — returns the fresh detail
-   *  (schedule and health recompute on every read). */
+  /** Log minutes on a step and/or mark it done. */
   async logProjectStep(
     id: string,
     sid: string,
@@ -1942,9 +1737,6 @@ export class PendiClient {
     );
   }
 
-  // ── Group projects (hosted): roster + the deterministic division ──────────
-
-  /** Roster (owner first) + the engine's division proposal when it applies. */
   /** Steps handed to me awaiting my yes — consent before workload. */
   async getProjectHandoffs(): Promise<ProjectHandoff[]> {
     return z.array(ProjectHandoff).parse(await this.json(`/projects/handoffs`));
@@ -1964,7 +1756,6 @@ export class PendiClient {
     );
   }
 
-  /** Pending project invites for me — accept or decline below. */
   async getProjectInvites(): Promise<ProjectInvite[]> {
     return z.array(ProjectInvite).parse(await this.json(`/projects/invites`));
   }
@@ -1987,7 +1778,7 @@ export class PendiClient {
     );
   }
 
-  /** Add accepted friends as members (owner only) — the refreshed roster. */
+  /** Owner only, and only friends who have accepted. */
   async addProjectMembers(
     id: string,
     input: AddProjectMembersRequest,
@@ -1997,7 +1788,7 @@ export class PendiClient {
     );
   }
 
-  /** Tune a member's capacity/working days/time off/skills (self or owner). */
+  /** Self or owner. */
   async updateProjectMember(
     id: string,
     userId: string,
@@ -2011,15 +1802,13 @@ export class PendiClient {
     );
   }
 
-  /** Remove a member (owner), or yourself (leave). */
   async removeProjectMember(id: string, userId: string): Promise<void> {
     await this.del(
       `/projects/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`,
     );
   }
 
-  /** Assign or clear a step (owner or member) — the manual pick always wins;
-   *  returns the recomputed detail. */
+  /** Owner or member, and the manual pick always wins over the division. */
   async assignProjectStep(
     id: string,
     sid: string,
@@ -2033,8 +1822,8 @@ export class PendiClient {
     );
   }
 
-  /** "✨ Draft steps" for the project form — the reply only ever PREFILLS the
-   *  editable step list; no key configured means `aiAvailable: false`. */
+  /** Only ever PREFILLS the editable step list. `aiAvailable: false` when no
+   *  key is configured. */
   async suggestProjectPlan(
     input: SuggestProjectPlanRequest,
   ): Promise<SuggestProjectPlanResponse> {
@@ -2043,17 +1832,8 @@ export class PendiClient {
     );
   }
 
-  // ── Project cohesion: time slices, cadences, the ledger (issue #180) ──────
-
-  /**
-   * Every one of the methods in this block is a MANUAL door. No chat tool
-   * exists for any of these four entities, and per AI.md none may until its
-   * form ships: the form IS the capability, and AI is only ever a faster way to
-   * fill the same fields.
-   */
-
-  /** The declared split of time already committed. Pass `containerId` for one
-   *  commitment's or pursuit's slices; omit it for every slice they have. */
+  /** The declared split of time already committed. `containerId` narrows to one
+   *  commitment's or pursuit's slices; omit it for all of them. */
   async getTimeSlices(containerId?: string): Promise<TimeSlice[]> {
     const qs = containerId
       ? `?containerId=${encodeURIComponent(containerId)}`
@@ -2078,8 +1858,8 @@ export class PendiClient {
     await this.del(`/time-slices/${encodeURIComponent(id)}`);
   }
 
-  /** A project's recurring work — a standing charge on capacity, never a step
-   *  (docs/PROJECTS.md). Members may read; only the owner may change. */
+  /** A standing charge on capacity, never a step (docs/PROJECTS.md). Members
+   *  may read; only the owner may change. */
   async getProjectCadences(projectId: string): Promise<ProjectCadence[]> {
     return z
       .array(ProjectCadence)
@@ -2122,8 +1902,7 @@ export class PendiClient {
     );
   }
 
-  /** The one ledger both old log shapes collapse into. Bounded on purpose:
-   *  this table generalises a log that was capped at 100 and inherits no cap. */
+  /** Bounded on purpose — this table has no natural cap of its own. */
   async getProgressEvents(opts?: {
     subjectId?: string;
     from?: string;
@@ -2141,13 +1920,11 @@ export class PendiClient {
       .parse(await this.json(`/ledger/progress${qs}`));
   }
 
-  /** Record that a piece of pending work moved. Corrections are negative
-   *  deltas, never edits, so there is no update counterpart. */
+  /** Corrections are negative deltas, never edits, so there is no update
+   *  counterpart. */
   async recordProgress(input: RecordProgressRequest): Promise<ProgressEvent> {
     return ProgressEvent.parse(await this.post(`/ledger/progress`, input));
   }
-
-  // ── Rhythms (the "pick it back up" tracker — docs/GOALS.md) ───────────────
 
   async getRhythms(): Promise<Rhythm[]> {
     return z.array(Rhythm).parse(await this.json(`/rhythms`));
@@ -2163,9 +1940,9 @@ export class PendiClient {
     );
   }
 
-  /** An explicit "Did it" tick: repeatable within a day (each call adds one to
-   *  the day's count), unlike `updateRhythm`. `day` defaults to the server's
-   *  today; pass the user's local day to keep the count on the right date. */
+  /** Repeatable within a day — each call adds one to that day's count, unlike
+   *  {@link updateRhythm}. `day` defaults to the SERVER's today, so pass the
+   *  user's local day to keep the count on the right date. */
   async tickRhythm(id: string, day?: string): Promise<Rhythm> {
     return Rhythm.parse(
       await this.post(
@@ -2179,8 +1956,8 @@ export class PendiClient {
     await this.del(`/rhythms/${encodeURIComponent(id)}`);
   }
 
-  /** "Pick it up?" suggestions — deterministic staleness ranking + seeded
-   *  amenities/practices. `date` is the user's local day (weather-awareness). */
+  /** Deterministic staleness ranking plus seeded amenities. `date` is the
+   *  user's local day. */
   async getRhythmSuggestions(
     date?: string,
   ): Promise<RhythmSuggestionsResponse> {
@@ -2189,12 +1966,12 @@ export class PendiClient {
     );
   }
 
-  /** Save per-cycle time quotas (focused PATCH — no schedule churn). */
+  /** A focused PATCH — saving quotas does not churn the schedule. */
   async saveQuotas(quotas: ProfileQuotas): Promise<OnboardingProfile> {
     return OnboardingProfile.parse(await this.patch(`/profile/quotas`, quotas));
   }
 
-  /** Per-cycle balance + quota adherence over a date range (≤31 days). */
+  /** At most 31 days. */
   async getBalanceHistory(from: string, to: string): Promise<BalanceDay[]> {
     const params = new URLSearchParams({ from, to });
     return z
@@ -2202,9 +1979,7 @@ export class PendiClient {
       .parse(await this.json(`/plans/balance?${params}`));
   }
 
-  /** One warm sentence about how a cycle's hours landed (donut caption).
-   *  `today` is the CLIENT's local date — it anchors the tense (present
-   *  continuous for today, past for revisits, plan-speak for days ahead). */
+  /** `today` is the CLIENT's local date, and anchors the sentence's tense. */
   async getBalanceReflection(
     date: string,
     today?: string,
@@ -2216,9 +1991,7 @@ export class PendiClient {
     );
   }
 
-  // ── Social: friends, availability, meetups ───────────────────────────────
-
-  /** Friend request by email (response never reveals account existence). */
+  /** The response never reveals whether the email has an account. */
   async sendFriendRequest(email: string): Promise<void> {
     await this.post(`/social/requests`, { email });
   }
@@ -2231,26 +2004,21 @@ export class PendiClient {
     await this.post(`/social/friends/${encodeURIComponent(userId)}/accept`, {});
   }
 
-  /** Decline a pending request or unfriend. */
   async removeFriend(userId: string): Promise<void> {
     await this.del(`/social/friends/${encodeURIComponent(userId)}`);
   }
 
-  /** Pause/resume sharing your free/busy with this friend. */
   async setFriendSharing(userId: string, share: boolean): Promise<void> {
     await this.patch(`/social/friends/${encodeURIComponent(userId)}/sharing`, {
       share,
     });
   }
 
-  // ── Moderation: blocking & reporting ────────────────────────────────────────
-
-  /** The accounts you've blocked. */
   async getBlocks(): Promise<BlockedUser[]> {
     return z.array(BlockedUser).parse(await this.json(`/moderation/blocks`));
   }
 
-  /** Block a user — severs the friendship and stops messaging both ways. */
+  /** Severs the friendship and stops messaging in BOTH directions. */
   async blockUser(userId: string): Promise<void> {
     await this.postVoid(`/moderation/blocks/${encodeURIComponent(userId)}`, {});
   }
@@ -2259,12 +2027,11 @@ export class PendiClient {
     await this.del(`/moderation/blocks/${encodeURIComponent(userId)}`);
   }
 
-  /** Report a message, user, or circle for staff review. */
   async reportContent(input: CreateReportRequest): Promise<void> {
     await this.postVoid(`/moderation/reports`, input);
   }
 
-  /** Windows where you're BOTH free this week (free/busy only, no titles). */
+  /** Free/busy only — never a title. */
   async getMutualAvailability(
     userId: string,
     days = 7,
@@ -2278,18 +2045,12 @@ export class PendiClient {
       );
   }
 
-  /** The hand-drawn availability graph's marks for a friend pair or a circle.
-   *  Manual only — every row exists because someone drew it. Several per person
-   *  per date is normal, and every server write re-merges the date, so a
-   *  person's windows normally arrive disjoint and non-touching. Render them,
-   *  don't assume it: nothing serializes two writers on one date, so a read can
-   *  land on an overlap that the next write to that date resolves.
-   *
-   *  Parsed as `SavedAvailabilityMark`, so the `id` every one of these rows
-   *  carries is a REQUIRED, NON-EMPTY field here rather than a hopeful one: a
-   *  bar the user can see but not delete is worse than a loud failure at the
-   *  boundary.
-   */
+  /** Several marks per person per date is normal. Every server write re-merges
+   *  the date, so they normally arrive disjoint — but nothing serializes two
+   *  writers on one date, so RENDER overlaps rather than assuming there are
+   *  none. Parsed as `SavedAvailabilityMark`, whose `id` is required and
+   *  non-empty: a bar the user can see but not delete is worse than a loud
+   *  failure at the boundary. */
   async getAvailabilityMarks(
     scope: { friend?: string; circle?: string },
     from: string,
@@ -2307,11 +2068,9 @@ export class PendiClient {
       );
   }
 
-  /** Computed free time (schedule gaps within open hours) for the people the
-   *  viewer may see — the matrix's base tint, sharing-gated. Same shape as the
-   *  manual marks, so the client can merge them per person, MINUS the id:
-   *  nobody drew these, so there is nothing to move or delete. That is the one
-   *  reason `AvailabilityMark.id` is optional rather than required. */
+  /** Computed, sharing-gated, and the same shape as the manual marks so the two
+   *  merge per person — MINUS the id, because nobody drew these and there is
+   *  nothing to move or delete. */
   async getAvailabilityFree(
     scope: { friend?: string; circle?: string },
     from: string,
@@ -2329,13 +2088,9 @@ export class PendiClient {
       );
   }
 
-  /** Draw one window of "I'm free here" on a date.
-   *
-   *  `req.id` absent draws a NEW window — a date can hold several. `req.id`
-   *  present re-draws that one (a move, a resize). Either way the server merges
-   *  the date's windows afterwards, so a draw that overlaps or touches its
-   *  neighbours comes back as one wider window.
-   */
+  /** An absent `req.id` draws a NEW window — a date can hold several — and a
+   *  present one re-draws that window. Either way the server then merges the
+   *  date, so a draw touching its neighbours comes back as one wider window. */
   async saveAvailabilityMark(
     req: SaveAvailabilityMarkRequest,
   ): Promise<SavedAvailabilityMark[] | null> {
@@ -2348,16 +2103,14 @@ export class PendiClient {
     return day.success ? day.data : null;
   }
 
-  /** Remove ONE drawn window, by the opaque id it came back with. Idempotent —
-   *  an id that names nothing of yours is not an error. */
+  /** Idempotent: an id that names nothing of yours is not an error. */
   async deleteAvailabilityMarkById(id: string): Promise<void> {
     await this.json(`/social/availability-marks/id/${encodeURIComponent(id)}`, {
       method: "DELETE",
     });
   }
 
-  /** Clear EVERY window I drew on one date (the × on my lane). Unchanged: a
-   *  date is still something you can wipe in one gesture. */
+  /** Every window I drew on one date, in one gesture. */
   async deleteAvailabilityMark(date: string): Promise<void> {
     await this.json(`/social/availability-marks/${encodeURIComponent(date)}`, {
       method: "DELETE",
@@ -2372,7 +2125,7 @@ export class PendiClient {
     return Meetup.parse(await this.post(`/social/meetups`, input));
   }
 
-  /** Accepting writes the plan onto BOTH calendars. */
+  /** Accepting writes the meetup onto BOTH calendars. */
   async respondMeetup(id: string, accept: boolean): Promise<Meetup> {
     return Meetup.parse(
       await this.post(
@@ -2381,8 +2134,6 @@ export class PendiClient {
       ),
     );
   }
-
-  // ── Circles, invites, open hours & hangouts ──────────────────────────────
 
   async getCircles(): Promise<Circle[]> {
     return z.array(Circle).parse(await this.json(`/circles`));
@@ -2400,8 +2151,8 @@ export class PendiClient {
     await this.del(`/circles/${encodeURIComponent(id)}`);
   }
 
-  /** Set/replace a circle's photo (owner only): presign → direct PUT → finalize.
-   *  The bytes never proxy through the API. Returns the updated circle. */
+  /** Owner only. Presign → direct PUT → finalize; the bytes never proxy
+   *  through the API. */
   async uploadCircleIcon(id: string, file: Blob): Promise<Circle> {
     const base = `/circles/${encodeURIComponent(id)}/icon`;
     const presigned = PresignedUpload.parse(
@@ -2421,7 +2172,7 @@ export class PendiClient {
     );
   }
 
-  /** Remove a circle's photo (owner only). Returns the updated circle. */
+  /** Owner only. */
   async deleteCircleIcon(id: string): Promise<Circle> {
     const res = await this.request(`/circles/${encodeURIComponent(id)}/icon`, {
       method: "DELETE",
@@ -2435,7 +2186,7 @@ export class PendiClient {
     await this.post(`/circles/${encodeURIComponent(id)}/leave`, {});
   }
 
-  /** Invite many emails to a circle (existing users AND non-users). */
+  /** Takes emails, so it reaches people with no account yet. */
   async inviteToCircle(id: string, emails: string[]): Promise<InviteResults> {
     return InviteResults.parse(
       await this.post(`/circles/${encodeURIComponent(id)}/invites`, { emails }),
@@ -2448,12 +2199,11 @@ export class PendiClient {
     );
   }
 
-  /** Share/unshare my open-hours availability with this circle. */
   async setCircleSharing(id: string, share: boolean): Promise<void> {
     await this.patch(`/circles/${encodeURIComponent(id)}/sharing`, { share });
   }
 
-  /** Windows where every sharing circle member is free together. */
+  /** Windows where every SHARING member is free — non-sharers are not counted. */
   async getCircleAvailability(
     id: string,
     days = 7,
@@ -2465,12 +2215,10 @@ export class PendiClient {
     );
   }
 
-  /** Invite people as plain friends by email (no circle). */
   async inviteFriends(emails: string[]): Promise<InviteResults> {
     return InviteResults.parse(await this.post(`/invites`, { emails }));
   }
 
-  /** Invites waiting on me — accept or decline whenever. */
   async getInvites(): Promise<IncomingInvite[]> {
     return z.array(IncomingInvite).parse(await this.json(`/invites`));
   }
@@ -2482,7 +2230,7 @@ export class PendiClient {
     );
   }
 
-  /** Accept an invite via the emailed link's token (after login/signup). */
+  /** The token from the emailed link, redeemed once the user is signed in. */
   async acceptInviteToken(token: string): Promise<void> {
     await this.post(`/invites/token/${encodeURIComponent(token)}/accept`, {});
   }
@@ -2507,7 +2255,7 @@ export class PendiClient {
     );
   }
 
-  /** RSVP "going" lands the hangout on my calendar as connection time. */
+  /** "Going" lands the hangout on my calendar as connection time. */
   async respondHangout(
     id: string,
     status: "going" | "declined",
@@ -2527,7 +2275,7 @@ export class PendiClient {
       .parse(await this.json(`/availability-windows`));
   }
 
-  /** Replace my open-hours windows (weekly + one-time, optionally committed). */
+  /** REPLACES the whole set — weekly and one-time alike. */
   async setAvailabilityWindows(
     windows: AvailabilityWindowInput[],
   ): Promise<AvailabilityWindow[]> {
@@ -2540,7 +2288,6 @@ export class PendiClient {
     );
   }
 
-  /** Append a single window (Days-tab "offer free time"). */
   async addAvailabilityWindow(
     window: AvailabilityWindowInput,
   ): Promise<AvailabilityWindow[]> {
@@ -2549,7 +2296,6 @@ export class PendiClient {
       .parse(await this.post(`/availability-windows`, window));
   }
 
-  /** My own free gaps for a date — seeds the offer-slot list. */
   async getFreeGaps(date: string): Promise<FreeGap[]> {
     return z
       .array(FreeGap)
@@ -2560,7 +2306,6 @@ export class PendiClient {
       );
   }
 
-  /** Who can see my free/busy (everyone / circle / person grants). */
   async getAvailabilityGrants(): Promise<AvailabilityGrant[]> {
     return z
       .array(AvailabilityGrant)
@@ -2583,27 +2328,15 @@ export class PendiClient {
     );
   }
 
-  // ── Tracker comparisons (a metric friends watch together) ────────────────
+  // Anything that changes the SHARED metric (`update`, `invite`, `delete`) is
+  // the STEWARD's, who is not necessarily the creator: ask the viewer's own
+  // member row for `role === 'owner'`, never `comparison.owner`
+  // (docs/COMPARISONS.md). Anything a member does to their OWN row is always
+  // theirs. Decline, leave and delete answer with nothing, because there is
+  // either no comparison left to send or no longer a viewer entitled to it.
 
-  /**
-   * Every method here is a MANUAL door — creating a comparison, binding your
-   * tracker, inviting, leaving. Per AI.md no chat tool may own any of these:
-   * the form IS the capability.
-   *
-   * Note the asymmetry the routes inherit from the domain. Anything that
-   * changes the SHARED metric (`update`, `invite`, `delete`) is restricted to
-   * whoever currently looks after the comparison — its STEWARD, which is not
-   * necessarily its creator; ask the viewer's own member row (`role ===
-   * 'owner'`), never `comparison.owner`, before offering one of them. Anything
-   * a member does to their OWN row (`accept`, `bind`) is always theirs to do.
-   * Everything but the three exits answers with the whole comparison, because
-   * membership changed inside it; decline, leave and delete answer with
-   * nothing, since there is either no comparison left to send or no longer a
-   * viewer entitled to see it.
-   */
-
-  /** Every comparison the signed-in user is in, pending invitations included —
-   *  a pending row is how the invitation itself is surfaced. */
+  /** Pending invitations included — a pending row IS how the invitation is
+   *  surfaced. */
   async listTrackerComparisons(): Promise<TrackerComparison[]> {
     return z
       .array(TrackerComparison)
@@ -2616,8 +2349,7 @@ export class PendiClient {
     );
   }
 
-  /** Start one, binding your own tracker in the same act — `audienceId` is a
-   *  circle id or a friend's user id, read through `scope`. */
+  /** `audienceId` is a circle id or a friend's user id, read through `scope`. */
   async createTrackerComparison(
     input: CreateComparisonRequest,
   ): Promise<TrackerComparison> {
@@ -2626,9 +2358,9 @@ export class PendiClient {
     );
   }
 
-  /** Edit the shared metric (steward only — see the block above). A merge: an
-   *  omitted key keeps what is stored, and `null` clears it — `target: null`
-   *  removes the shared goal line, while `target: 0` is a goal of zero. */
+  /** Steward only. A merge: an omitted key keeps what is stored and `null`
+   *  clears it, so `target: null` removes the shared goal line where
+   *  `target: 0` is a goal of zero. */
   async updateTrackerComparison(
     id: string,
     patch: UpdateComparisonRequest,
@@ -2638,35 +2370,20 @@ export class PendiClient {
     );
   }
 
-  /** Steward only — ends it for everybody. A member who wants out uses
+  /** Steward only, and it ends for everybody. A member who wants out uses
    *  {@link leaveTrackerComparison}. */
   async deleteTrackerComparison(id: string): Promise<void> {
     await this.del(`/tracker-comparisons/${encodeURIComponent(id)}`);
   }
 
   /**
-   * Accept an invitation.
-   *
-   * `trackerId` is OPTIONAL here, and its absence is the whole of how somebody
-   * joins as a WATCHER — seeing the participants' days while contributing none
-   * of their own. Send one to join as a participant, which is also how a person
-   * invited to watch chooses to contribute instead.
-   *
-   * It used to take a rebind's body, on the reasoning that accepting was only
-   * complete once you had chosen what to compare. That stopped being true when
-   * watchers arrived: a required `trackerId` cannot express the one kind of
-   * member who has none. Whoever was invited as a PARTICIPANT must still send
-   * one and the server refuses them without it — an empty body never quietly
-   * converts somebody into a watcher. See `AcceptComparisonRequest`.
-   *
-   * Which one the viewer was invited as is on their OWN member row's `kind`,
-   * carried on the pending row itself — read that to decide whether to show a
-   * tracker picker or a plain "start watching", rather than building a form
-   * that can only be refused.
-   *
-   * A picker shown here sends its choice HERE, not to
-   * {@link bindTrackerComparisonTracker}: that call is for members and refuses a
-   * row that is still pending. This one joins and binds in a single act.
+   * An absent `trackerId` is the whole of how somebody joins as a WATCHER.
+   * Whoever was invited as a PARTICIPANT must send one and the server refuses
+   * them without it, so an empty body never quietly converts somebody into a
+   * watcher. Which they were invited as is on their own member row's `kind`,
+   * carried on the pending row — read it rather than building a form that can
+   * only be refused. A picker shown here sends its choice HERE, not to
+   * {@link bindTrackerComparisonTracker}, which refuses a still-pending row.
    */
   async acceptTrackerComparison(
     id: string,
@@ -2694,10 +2411,9 @@ export class PendiClient {
     );
   }
 
-  /** Swap which of your OWN trackers counts here. No owner approval is involved
-   *  and nobody else's binding is yours to change — but this is a MEMBER's call,
-   *  so a still-pending invitation is refused (400). Answer it with
-   *  {@link acceptTrackerComparison}, which takes the same `trackerId`. */
+  /** Swap which of your OWN trackers counts here — no owner approval involved.
+   *  A MEMBER's call, so a still-pending invitation is refused (400); answer it
+   *  with {@link acceptTrackerComparison}, which takes the same `trackerId`. */
   async bindTrackerComparisonTracker(
     id: string,
     input: BindComparisonTrackerRequest,
@@ -2710,9 +2426,9 @@ export class PendiClient {
     );
   }
 
-  /** Invite more people (steward). Ids, not emails — only someone already
-   *  inside the friendship or circle can be offered a place, and anyone on
-   *  either side of a block with the caller is skipped in silence. */
+  /** Steward only. Ids, not emails — only someone already inside the friendship
+   *  or circle can be offered a place — and anyone on either side of a block
+   *  with the caller is skipped in silence. */
   async inviteToTrackerComparison(
     id: string,
     input: InviteToComparisonRequest,
@@ -2726,19 +2442,14 @@ export class PendiClient {
   }
 
   /**
-   * Everything one chart needs over the inclusive local days `[from, to]`: each
-   * accepted PARTICIPANT's series, the band the axis is fitted to, and the
-   * points that sit above it. Not every member — a watcher binds nothing and
-   * has no days, so they appear in `comparison.members` and nowhere in
-   * `series`, which is why the two are joined on `userId` and never by index.
-   * `tz` is the client's `getTimezoneOffset()` in minutes,
-   * for local-day bucketing; omitted, the server buckets by its own reckoning,
-   * which shifts a day's boundary for anyone not on it.
+   * Inclusive local days `[from, to]`. Only accepted PARTICIPANTS appear — a
+   * watcher binds nothing and has no days — so `members` and `series` are
+   * joined on `userId` and NEVER by index. `tz` is `getTimezoneOffset()` in
+   * minutes; omitted, the server buckets by its own reckoning and shifts the
+   * day boundary for anyone not on it.
    *
-   * **The whole payload is PER-VIEWER — the band included.** Members hidden
-   * from the signed-in user are absent from `series` AND from the cloud the
-   * band is fitted to, so a cache holding this by (comparison, window) alone is
-   * only ever safe within one signed-in session. See `ComparisonBand`.
+   * **The whole payload is PER-VIEWER, the band included**, so a cache keyed by
+   * (comparison, window) alone is only safe within one signed-in session.
    */
   async getTrackerComparisonSeries(
     id: string,
@@ -2756,27 +2467,14 @@ export class PendiClient {
     );
   }
 
-  // ── Watching together (one title, side by side) ──────────────────────────
+  // The tracker comparison's steward/member split again, over a TITLE. Two
+  // differences: inviting takes `InviteToComparisonRequest` — the tracker
+  // comparison's own type, since naming people and the kind they join as is one
+  // question — and progress is a POSITION, not a series, so
+  // {@link getMediaComparisonProgress} takes no window.
 
-  /**
-   * The same block again over a TITLE rather than a metric, and deliberately
-   * the same shape: every method is a MANUAL door, anything that changes the
-   * shared subject is the STEWARD's (ask the viewer's own member row's
-   * `role === 'owner'`, never `comparison.owner`), and anything a member does
-   * to their OWN row is always theirs. Everything but the three exits answers
-   * with the whole comparison; decline, leave and delete answer with nothing.
-   *
-   * Two differences worth carrying into a UI. **Inviting takes
-   * `InviteToComparisonRequest` — the tracker comparison's own type**, because
-   * naming people and the kind they join as is one question with one answer;
-   * there is no `InviteToMediaComparisonRequest` to look for. And **progress is
-   * a POSITION, not a series**: {@link getMediaComparisonProgress} takes no
-   * window, because how far through a title somebody is has no per-day shape
-   * (see `MediaComparisonMemberProgress`).
-   */
-
-  /** Every title the signed-in user is watching with somebody, pending
-   *  invitations included — a pending row is how the invitation is surfaced. */
+  /** Pending invitations included — a pending row IS how the invitation is
+   *  surfaced. */
   async listMediaComparisons(): Promise<MediaComparison[]> {
     return z
       .array(MediaComparison)
@@ -2789,20 +2487,18 @@ export class PendiClient {
     );
   }
 
-  /** Start one, binding your own copy in the same act. The TITLE is derived
-   *  from `mediaId` — the server reads the identity off your row rather than
-   *  taking it twice and having to choose when the two disagree. */
+  /** The title is derived from `mediaId` rather than taken twice, so there is
+   *  never a disagreement to resolve. */
   async createMediaComparison(
     input: CreateMediaComparisonRequest,
   ): Promise<MediaComparison> {
     return MediaComparison.parse(await this.post(`/media-comparisons`, input));
   }
 
-  /** Refresh the shared DISPLAY (steward only) — a stale title, or art the
-   *  creator's row lacked. A merge: an omitted key keeps what is stored, and
-   *  `imageUrl: null` drops the shared art back to each viewer's own. The
-   *  title's identity is not patchable at all; a different title is a different
-   *  comparison. */
+  /** Steward only, and the shared DISPLAY only: a merge where an omitted key
+   *  keeps what is stored and `imageUrl: null` drops the art back to each
+   *  viewer's own. The title's IDENTITY is not patchable — a different title is
+   *  a different comparison. */
   async updateMediaComparison(
     id: string,
     patch: UpdateMediaComparisonRequest,
@@ -2812,33 +2508,20 @@ export class PendiClient {
     );
   }
 
-  /** Steward only — ends it for everybody. A member who wants out uses
+  /** Steward only, and it ends for everybody. A member who wants out uses
    *  {@link leaveMediaComparison}. */
   async deleteMediaComparison(id: string): Promise<void> {
     await this.del(`/media-comparisons/${encodeURIComponent(id)}`);
   }
 
   /**
-   * Accept an invitation.
-   *
-   * `mediaId` is OPTIONAL, and its absence is the whole of how somebody joins
-   * as a WATCHER — following how far the others have got while showing none of
-   * their own. Send one to join as a participant, which is also how a person
-   * invited to watch chooses to take part instead. Whoever was invited as a
-   * PARTICIPANT must send one and the server refuses them without it: an empty
-   * body never quietly converts somebody into a watcher.
-   *
-   * Somebody who does not track the title yet has nothing to send and needs no
-   * special door — they add it to their playlist the ordinary way, then send the
-   * id HERE. Not to {@link bindMediaComparisonMedia}: that call is for members,
-   * and it refuses a row that is still pending. This one takes the same
-   * `mediaId` and does the joining and the binding together. Accepting as a
-   * watcher now and binding once they are in is the other route, but only for
-   * somebody invited to WATCH — a participant invitee sending an empty body is
-   * refused, as the paragraph above says.
-   *
-   * Which one the viewer was invited as is on their OWN member row's `kind`,
-   * carried on the pending row itself.
+   * An absent `mediaId` is the whole of how somebody joins as a WATCHER.
+   * Whoever was invited as a PARTICIPANT must send one and the server refuses
+   * them without it, so an empty body never quietly converts somebody into a
+   * watcher. Which they were invited as is on their own member row's `kind`,
+   * carried on the pending row. Somebody not yet tracking the title adds it to
+   * their playlist the ordinary way and sends the id HERE, not to
+   * {@link bindMediaComparisonMedia}, which refuses a still-pending row.
    */
   async acceptMediaComparison(
     id: string,
@@ -2866,13 +2549,11 @@ export class PendiClient {
     );
   }
 
-  /** Point your row at your own copy of the title. Nobody else's binding is
-   *  yours to change — but this is a MEMBER's call, so a still-pending
-   *  invitation is refused (400); answer it with
-   *  {@link acceptMediaComparison}, which takes the same `mediaId`. There is
-   *  nothing to CHOOSE — a playlist holds at most one row per title — so this is
-   *  a confirmation, and the case it genuinely repairs is a binding left
-   *  dangling by untracking the title and adding it back. */
+  /** A MEMBER's call, so a still-pending invitation is refused (400); answer it
+   *  with {@link acceptMediaComparison}, which takes the same `mediaId`. A
+   *  playlist holds at most one row per title, so there is nothing to choose:
+   *  what this repairs is a binding left dangling by untracking the title and
+   *  adding it back. */
   async bindMediaComparisonMedia(
     id: string,
     input: BindMediaComparisonRequest,
@@ -2885,10 +2566,8 @@ export class PendiClient {
     );
   }
 
-  /** Invite more people (steward). Takes the tracker comparison's
-   *  `InviteToComparisonRequest`, which is the same request — ids, not emails,
-   *  and anyone on either side of a block with the caller is skipped in
-   *  silence. */
+  /** Steward only. Ids, not emails, and anyone on either side of a block with
+   *  the caller is skipped in silence. */
   async inviteToMediaComparison(
     id: string,
     input: InviteToComparisonRequest,
@@ -2902,20 +2581,12 @@ export class PendiClient {
   }
 
   /**
-   * Where each participant has got to: how much they have marked, how far in
-   * they are, and whether they have finished.
-   *
-   * **No window, and no `tz`** — unlike the tracker comparison's series, which
-   * buckets days in the caller's local reckoning. A position is a single state,
-   * so there are no local days to bucket; the one day-shaped field
-   * (`lastWatchedDay`) is already in its OWNER's local reckoning, recorded when
-   * they marked it.
-   *
-   * Not every member appears: a watcher shows nothing, so they are in
-   * `comparison.members` and nowhere in `progress`, which is why the two are
-   * joined on `userId` and never by index. **The whole payload is PER-VIEWER** —
-   * members hidden from the signed-in user are absent — so a cache holding it by
-   * comparison id alone is only ever safe within one signed-in session.
+   * **No window and no `tz`**, unlike the tracker series: a position is a single
+   * state, and the one day-shaped field (`lastWatchedDay`) is already in its
+   * OWNER's local reckoning. Only participants appear — a watcher shows nothing
+   * — so `members` and `progress` are joined on `userId` and NEVER by index.
+   * **The whole payload is PER-VIEWER**, so a cache keyed by comparison id
+   * alone is only safe within one signed-in session.
    */
   async getMediaComparisonProgress(
     id: string,
@@ -2926,19 +2597,15 @@ export class PendiClient {
   }
 
   /**
-   * Which friends are also watching one title and are open to company on it —
-   * the step BEFORE any comparison exists, and the answer to "we're watching
-   * the same thing?".
+   * The step BEFORE any comparison exists. It carries no progress and never
+   * will — that is what a comparison is for, and a comparison is accepted
+   * before it is read.
    *
-   * It carries no progress and never will: where somebody has got to is what a
-   * comparison is for, and a comparison is accepted before it is read.
-   *
-   * **The answer is empty unless the viewer's OWN row for the title is
-   * `openToCompany` too.** The disclosure is symmetric by design — nobody
-   * learns what is on somebody's playlist without being findable on it
-   * themselves — so an empty list is the ordinary answer, and a surface meeting
-   * it should offer the toggle rather than report a failure. `MediaCompanion`
-   * in `@pendi/types` states all four consent clauses.
+   * **Empty unless the viewer's OWN row for the title is `openToCompany` too**,
+   * because the disclosure is symmetric: nobody learns what is on somebody's
+   * playlist without being findable on it themselves. So empty is the ORDINARY
+   * answer, and a surface meeting it offers the toggle rather than reporting a
+   * failure. `MediaCompanion` (`@pendi/types`) states all four consent clauses.
    */
   async findMediaCompanions(
     provider: string,
@@ -2950,9 +2617,7 @@ export class PendiClient {
     );
   }
 
-  // ── Chat with Pendi ──────────────────────────────────────────────────────
-
-  /** Whether the schedule-adjusting chat is available (AI key configured). */
+  /** Whether an AI key is configured at all. */
   async getChatCapabilities(): Promise<ChatCapabilities> {
     return ChatCapabilities.parse(await this.json(`/chat/capabilities`));
   }
@@ -2965,48 +2630,41 @@ export class PendiClient {
     await this.del(`/chat`);
   }
 
-  /** Confirm ONE previewed change — commit just this card's form (not the whole
-   *  turn's batch) by re-running its tool with confirm forced on. */
+  /** Commits just this card's form, not the whole turn's batch. */
   async commitToolCard(commit: ChatCommitRequest): Promise<ChatCommitResult> {
     return ChatCommitResult.parse(await this.post(`/chat/commit`, commit));
   }
 
-  /** Dismiss ONE previewed change durably — flag the stored card so a reopened
-   *  or reloaded chat shows it settled ("not done") instead of re-offering the
-   *  buttons. The mirror of {@link commitToolCard}. */
+  /** Durable: a reopened chat shows the card settled rather than re-offering
+   *  the buttons. The mirror of {@link commitToolCard}. */
   async dismissToolCard(commit: ChatCommitRequest): Promise<void> {
     await this.post(`/chat/dismiss`, commit);
   }
 
-  /** Answer a mid-turn `lookup` stream event: the results this browser got
-   *  from the keyless media providers, delivered back to the waiting turn. */
+  /** Answers a mid-turn `lookup` stream event, delivering this browser's
+   *  keyless provider results back to the waiting turn. */
   async postChatLookup(answer: ChatLookupResult): Promise<void> {
     await this.post(`/chat/lookup`, answer);
   }
 
-  // ── Billing & entitlement (the hosted-AI paywall) ─────────────────────────
-  // The paywall gates ONLY Pendi-hosted AI. BYOK / on-device are exempt — the
-  // native local adapter returns a fully-entitled result so local is never
-  // paywalled. `subscription.changed` (SSE) tells the client to refetch this.
+  // The paywall gates ONLY Pendi-hosted AI. BYOK and on-device are exempt: the
+  // native local adapter answers fully-entitled, so local is never paywalled.
+  // `subscription.changed` (SSE) is the signal to refetch this.
 
-  /** The signed-in user's authoritative entitlement view. */
   async getEntitlement(): Promise<EntitlementDTO> {
     return EntitlementDTO.parse(await this.json(`/subscription`));
   }
 
-  /** Redeem an access code (reviewer / tester bypass) → free `comp` access. */
+  /** A reviewer/tester bypass, granting free `comp` access. */
   async redeemCode(code: string): Promise<EntitlementDTO> {
     return EntitlementDTO.parse(
       await this.post(`/billing/redeem-code`, { code }),
     );
   }
 
-  /**
-   * Diagnostic beacon for a hosted-checkout RETURN outcome (success/fail/cancel).
-   * Writes one correlatable line to the API log and returns an `eventId` the
-   * return page shows the user, so a FAILED checkout is traceable instead of a
-   * silent redirect. Never changes entitlement (the webhook is the one writer).
-   */
+  /** A diagnostic beacon only — it never changes entitlement, because the
+   *  webhook is the one writer. The `eventId` it answers is what the return
+   *  page shows the user, so a failed checkout is traceable. */
   async reportCheckoutOutcome(report: {
     outcome: "succeeded" | "failed" | "cancelled" | "unknown";
     status?: string;
@@ -3018,12 +2676,10 @@ export class PendiClient {
     };
   }
 
-  /** Register a store purchase with the server (which hands the receipt to
-   *  RevenueCat) and reconcile entitlement. `fetchToken` — the StoreKit 2 JWS
-   *  on Apple, the Play purchase token on Android — is required for a FRESH
-   *  purchase (there is no client RC SDK to upload it); omit it to merely
-   *  re-read state RC already knows (e.g. after a restore). The server never
-   *  trusts the receipt — RC's verdict is what grants. */
+  /** `fetchToken` — the StoreKit 2 JWS on Apple, the Play purchase token on
+   *  Android — is REQUIRED for a fresh purchase, since no client SDK uploads
+   *  it; omit it only to re-read state the provider already knows (a restore).
+   *  The server never trusts the receipt: the provider's verdict grants. */
   async validateIap(
     platform: "ios" | "android" | "macos",
     opts?: { fetchToken?: string; productId?: string },
@@ -3033,8 +2689,8 @@ export class PendiClient {
     );
   }
 
-  /** Email/push the billing-management (Dodo portal) link — the escape hatch on
-   *  clients that can't self-manage the sub (e.g. a Dodo sub opened on iOS). */
+  /** The escape hatch for a client that cannot self-manage the subscription it
+   *  is looking at — a web-provider sub opened on iOS. */
   async sendManagementLink(
     action?: "cancel" | "update_card" | "price_consent",
   ): Promise<{ sent: boolean }> {
@@ -3044,21 +2700,19 @@ export class PendiClient {
     )) as { sent: boolean };
   }
 
-  /** The public price slice the checkout / onboarding UI needs (no auth needed). */
+  /** No auth needed. */
   async getPublicBillingConfig(): Promise<PublicBillingConfig> {
     return PublicBillingConfig.parse(await this.json(`/config/billing`));
   }
 
-  // ── Messaging (friend DMs + circle threads) ──────────────────────────────
-
-  /** The unified chat list: the pinned AI summary, then friend/circle threads. */
+  /** The pinned AI summary first, then friend and circle threads. */
   async getConversations(): Promise<ConversationSummary[]> {
     return z
       .array(ConversationSummary)
       .parse(await this.json(`/messages/conversations`));
   }
 
-  /** A page of a thread, oldest→newest. `before` = ISO createdAt cursor (scroll-up). */
+  /** Oldest→newest. `before` is an ISO `createdAt` cursor, for scrolling up. */
   async getMessages(
     conversationId: string,
     before?: string,
@@ -3097,14 +2751,12 @@ export class PendiClient {
     );
   }
 
-  /** Fetch one message by id (used to patch the thread on `message.updated`). */
   async getMessage(messageId: string): Promise<Message> {
     return Message.parse(
       await this.json(`/messages/item/${encodeURIComponent(messageId)}`),
     );
   }
 
-  /** Edit your own message's text. */
   async editMessage(messageId: string, text: string): Promise<Message> {
     return Message.parse(
       await this.patch(`/messages/item/${encodeURIComponent(messageId)}`, {
@@ -3113,12 +2765,11 @@ export class PendiClient {
     );
   }
 
-  /** Soft-delete your own message (tombstone). */
+  /** A tombstone — the row stays. */
   async deleteMessage(messageId: string): Promise<void> {
     await this.del(`/messages/item/${encodeURIComponent(messageId)}`);
   }
 
-  /** Remove link previews from your own message. */
   async clearMessageEmbeds(messageId: string): Promise<Message> {
     return Message.parse(
       await this.json(
@@ -3128,7 +2779,6 @@ export class PendiClient {
     );
   }
 
-  /** Presign a direct S3 PUT for a message attachment. */
   async presignMessageAttachment(
     req: PresignUploadRequest,
   ): Promise<PresignedUpload> {
@@ -3137,12 +2787,9 @@ export class PendiClient {
     );
   }
 
-  // ── Clip picker (GIFs / stickers / clips / memes via Klipy) ───────────────
-
-  /** A page of the picker for one kind. `device` hints (viewport/screen) help
-   *  the server fill Klipy's inline ad slots; they never change which content is
-   *  returned. The response reports `available`/`aliveKinds` so the UI can show a
-   *  precise teach panel when the server has no Klipy key. */
+  /** `device` hints fill the provider's inline ad slots and NEVER change which
+   *  content comes back. `available`/`aliveKinds` report a server with no key,
+   *  so the UI can teach rather than fail. */
   async getClipFeed(opts: {
     kind: ClipKind;
     mode: ClipFeedMode;
@@ -3170,7 +2817,7 @@ export class PendiClient {
     return ClipFeedResponse.parse(await this.json(`/clips/feed?${params}`));
   }
 
-  /** Browse categories for a kind (tapping one searches its `query`). */
+  /** Tapping a category searches its `query`. */
   async getClipCategories(kind: ClipKind): Promise<ClipCategoriesResponse> {
     const params = new URLSearchParams({ kind });
     return ClipCategoriesResponse.parse(
@@ -3178,12 +2825,11 @@ export class PendiClient {
     );
   }
 
-  /** Fire-and-forget Klipy engagement signal (view on preview, share on send). */
+  /** Fire-and-forget engagement signal — view on preview, share on send. */
   async trackClip(input: ClipTrackRequest): Promise<void> {
     await this.postVoid(`/clips/track`, input);
   }
 
-  /** Remove an item from the user's Klipy recents. */
   async removeClipRecent(kind: ClipKind, slug: string): Promise<void> {
     const params = new URLSearchParams({ kind, slug });
     await this.del(`/clips/recent?${params}`);
@@ -3196,9 +2842,6 @@ export class PendiClient {
     );
   }
 
-  // ── Reactions ──────────────────────────────────────────────────────────────
-
-  /** Add (toggle on) a reaction to a message. */
   async addReaction(messageId: string, req: AddReactionRequest): Promise<void> {
     await this.postVoid(
       `/messages/item/${encodeURIComponent(messageId)}/reactions`,
@@ -3206,7 +2849,6 @@ export class PendiClient {
     );
   }
 
-  /** Remove your own reaction matching `value` from a message. */
   async removeReaction(messageId: string, value: string): Promise<void> {
     const res = await this.request(
       `/messages/item/${encodeURIComponent(messageId)}/reactions`,
@@ -3223,9 +2865,6 @@ export class PendiClient {
     }
   }
 
-  // ── Media library (custom emoji / stickers / saved gifs) ────────────────────
-
-  /** Presign a direct S3 PUT for an emoji/sticker/gif upload (transcoded server-side). */
   async presignLibraryUpload(
     req: LibraryPresignRequest,
   ): Promise<LibraryPresignResponse> {
@@ -3234,15 +2873,14 @@ export class PendiClient {
     );
   }
 
-  /** Finalize an uploaded asset into a library item (server transcodes to WebP). */
+  /** The server transcodes to WebP on the way in. */
   async createLibraryItem(req: CreateLibraryItemRequest): Promise<LibraryItem> {
     return LibraryItem.parse(await this.post(`/library/items`, req));
   }
 
-  /** Persist a baked tree as a `tree` library item: presign + direct PUT for the
-   *  blob and the thumbnail, then finalize. Mirrors {@link uploadAvatar}; the
-   *  bytes never proxy through the API. The on-device adapter stores them inline
-   *  instead, so callers just `api.saveTree(...)` regardless of mode. */
+  /** Presign + direct PUT for the blob and the thumbnail, then finalize; the
+   *  bytes never proxy through the API. The on-device adapter stores them
+   *  inline instead, so a caller need not know which mode it is in. */
   async saveTree(input: SaveTreeInput): Promise<LibraryItem> {
     const blobPresign = await this.presignLibraryUpload({
       contentType: LIBRARY_TREE_BLOB_MIME,
@@ -3279,11 +2917,9 @@ export class PendiClient {
     });
   }
 
-  /** Persist a Showcase `media` item: presign + direct PUT for the raw bytes
-   *  (stored as-is, never transcoded), then finalize with the client-probed
-   *  metadata the server can't decode. Mirrors {@link saveTree}; the on-device
-   *  adapter stores the bytes inline instead, so callers just `api.saveMedia(...)`
-   *  regardless of mode. */
+  /** The bytes are stored AS-IS, never transcoded, and finalized with metadata
+   *  the client probed because the server cannot decode it. Otherwise
+   *  {@link saveTree}. */
   async saveMedia(input: SaveMediaInput): Promise<LibraryItem> {
     const presign = await this.presignLibraryUpload({
       contentType: input.mimeType,
@@ -3309,7 +2945,7 @@ export class PendiClient {
     });
   }
 
-  /** List the user's (+ global) library items, optionally filtered by kind. */
+  /** The user's items plus the global ones. */
   async listLibraryItems(kinds?: LibraryItemKind[]): Promise<LibraryItem[]> {
     const q = kinds?.length
       ? `?kind=${encodeURIComponent(kinds.join(","))}`
@@ -3317,8 +2953,8 @@ export class PendiClient {
     return z.array(LibraryItem).parse(await this.json(`/library/items${q}`));
   }
 
-  /** Resolve one visible library item by id (the Showcase widget re-resolves its
-   *  stored item id to a fresh, cacheable url). Null if missing/not visible. */
+  /** Null when the item is missing OR not visible to this viewer — the two are
+   *  deliberately indistinguishable. */
   async getLibraryItem(id: string): Promise<LibraryItem | null> {
     const res = await this.request(`/library/items/${encodeURIComponent(id)}`, {
       method: "GET",
@@ -3332,9 +2968,8 @@ export class PendiClient {
     return LibraryItem.parse(await res.json());
   }
 
-  /** Replace a tree's mutable state blob (growth + settings + daily tally). The state
-   *  lives on the tree library item, so every dashboard placement shares it. The
-   *  client sends the whole merged object; the server stores it wholesale. */
+  /** The state lives on the library item, so every dashboard placement shares
+   *  it. Send the whole merged object — the server stores it wholesale. */
   async updateTreeState(
     id: string,
     state: Record<string, unknown>,
@@ -3344,112 +2979,61 @@ export class PendiClient {
     );
   }
 
-  /** The lightweight emoji+sticker catalog for a user (their own items + global).
-   *  Defaults to the current user; pass a `userId` to resolve a message sender's
-   *  emoji (so recipients render the sender's custom emoji, like syren). */
+  /** Defaults to the current user; pass a `userId` to resolve a message
+   *  sender's, so a recipient renders the sender's custom emoji. */
   async getEmojiCatalog(userId?: string): Promise<EmojiCatalog> {
     const q = userId ? `?userId=${encodeURIComponent(userId)}` : "";
     return EmojiCatalog.parse(await this.json(`/library/catalog${q}`));
   }
 
-  /** Save a Klipy pick into the library as a reusable gif. */
   async saveClipToLibrary(req: SaveClipToLibraryRequest): Promise<LibraryItem> {
     return LibraryItem.parse(await this.post(`/library/save-clip`, req));
   }
 
-  /** Quick-add another user's custom emoji/sticker (seen in a message). */
   async saveEmojiToLibrary(
     req: SaveEmojiToLibraryRequest,
   ): Promise<LibraryItem> {
     return LibraryItem.parse(await this.post(`/library/save-emoji`, req));
   }
 
-  /** Delete a library item you own (or a global one if you're an admin). */
+  /** Yours, or a global one if you are an admin. */
   async deleteLibraryItem(id: string): Promise<void> {
     await this.del(`/library/items/${encodeURIComponent(id)}`);
   }
 
-  // ── Card images (a picture Pendi drew, reachable by URL) ──────────────────
-
   /**
-   * Mint a card image and get back the URL that serves it.
+   * The one door: every other read of a card is an unauthenticated GET of PNG
+   * bytes at `CardImageRef.url`. **The id in that URL IS the capability**, which
+   * is why the request names neither the id nor the owner — a caller that could
+   * name either could mint a link to somebody else's picture.
    *
-   * The one door: everything else about a card is a GET of PNG bytes at
-   * `CardImageRef.url`, unauthenticated by design, because the surfaces that
-   * need the picture (a Discord embed, an image proxy) carry no session and can
-   * never present one. **The id in that URL IS the capability** — a CSPRNG token
-   * minted here and derived from nothing — so this method is where the whole
-   * access-control story happens, and it is why the request names neither the id
-   * nor the owner. A caller that could name either could mint a link to somebody
-   * else's picture. See docs/CARD_IMAGES.md §"Serving the bytes".
+   * `spec` is `unknown` because it is parsed against the schema of whichever
+   * card `kind` selects, on the far side. **Adding a card to that registry is
+   * not enough to make it mintable**: the API refuses any kind nobody has
+   * classified in `apps/pendi/api/src/cards/card-mint-policy.ts`, with a 400
+   * that says so by name. The policy binds IDS, not names, and does NOT check
+   * the numbers in `spec` — read docs/CARD_IMAGES.md before adding one.
    *
-   * `kind` selects a card from `@pendi/card-images`'s registry and `spec` is
-   * parsed against THAT card's schema on the far side, which is why `spec` is
-   * `unknown` here: typing it would put every card in one declaration and make
-   * two authors adding two cards conflict on it.
-   *
-   * **Adding a card to that registry is not enough to make it mintable.** The
-   * API refuses any kind nobody has classified — `apps/pendi/api/src/cards/
-   * card-mint-policy.ts` — because a card's `spec` arrives from the client, so
-   * a card that names other people needs something server-side to check who is
-   * allowed to publish it. A new card is one line there: either "this spec is
-   * only ever the minter's own material", or a policy that verifies their
-   * standing. The refusal is a 400 that says so by name. The rule for a
-   * `watching` card is already made: only a member of the comparison whose
-   * consent is still live (re-derived per mint from the friendship or circle
-   * edge and the block list, never read off the membership row), naming only
-   * members visible to them — so its spec must carry `comparisonId`, `viewerId`,
-   * and an id on every drawn person for any of that to be checkable. The route
-   * checks each drawn row rather than a list declared beside the picture, so no
-   * row can be drawn without being checked. It binds **ids**: `people[].name` is
-   * free client text checked by nothing, so a card can display a name its minter
-   * is not entitled to; what it cannot do is carry an unauthorized identity.
-   *
-   * That gate checks WHOSE ROWS a card may carry, and that `viewerId` is the
-   * caller. It does NOT check the numbers in `spec`, which are stored verbatim
-   * — so a card carrying derived figures about other people needs the server to
-   * derive them instead, or a `verify` hook on the policy. See
-   * docs/CARD_IMAGES.md before adding one.
-   *
-   * `appearance` is a SNAPSHOT, not a lookup — the picture is drawn in the
-   * viewer's theme, and the row keeps what was rendered so an old link can never
-   * silently repaint. A caller with no appearance to hand (a bot, a job) passes
-   * `DEFAULT_APPEARANCE` (`@pendi/types`) rather than guessing.
-   *
-   * What comes back is short-lived (`ttlSeconds`, 24h by default), and expiry is
-   * honest about its one limit: it stops the origin serving the bytes, and it
-   * does nothing about a copy an image proxy already took. Say the whole card in
-   * words as well — bot-core's floor is that `CardImageRef.alt` stands alone.
+   * `appearance` is a SNAPSHOT, not a lookup, so an old link can never silently
+   * repaint; a caller with none to hand passes `DEFAULT_APPEARANCE`
+   * (`@pendi/types`). Expiry (`ttlSeconds`, 24h) stops the ORIGIN serving the
+   * bytes and does nothing about a copy an image proxy already took, so say the
+   * whole card in words too — `CardImageRef.alt` has to stand alone.
    */
   async mintCardImage(input: CreateCardImageRequest): Promise<CardImageRef> {
     return CardImageRef.parse(await this.post(`/cards`, input));
   }
 
-  // ── Chat-platform integrations ────────────────────────────────────────────
-  //
-  // The USER-authed surface. A bot starts a link and then hands its owner a
-  // URL; the approval happens in that person's own browser, signed in as
-  // themselves.
-  //
-  // The service trio — starting a link, checking its status, minting a session
-  // — is authed by a shared secret and is deliberately NOT here. `PendiClient`
-  // is user-session shaped: giving it methods that need a secret would put that
-  // secret one careless import away from a browser bundle. A bot raw-fetches
-  // `/integrations/service/*` with its own header (docs/BOT.md).
-  //
-  // `lookupIntegrationUser` is NOT part of that trio. Resolving a tagged person
-  // is done with the INVOKER's own minted session, and the API answers only for
-  // someone they are already friends with — so it stays here, where a user
-  // session belongs.
+  // The USER-authed half of chat-platform linking. The service trio — starting
+  // a link, checking its status, minting a session — is authed by a shared
+  // secret and is deliberately NOT here: `PendiClient` is user-session shaped,
+  // and a method needing a secret would put that secret one careless import
+  // from a browser bundle. A bot raw-fetches `/integrations/service/*` with its
+  // own header (docs/BOT.md).
 
-  /**
-   * What a pending link code is asking for, so the approval page can name it
-   * before anybody clicks: the platform and the label the bot supplied, and
-   * nothing else.
-   *
-   * A spent or expired code is a 404 (a `PendiApiError` with `status` 404) —
-   * the page's answer is to ask for a fresh link from the bot.
-   */
+  /** The platform and the bot's label, so the approval page can name what it is
+   *  approving. A spent or expired code is a 404, and the page's answer to that
+   *  is to ask the bot for a fresh link. */
   async getIntegrationLinkRequest(
     code: string,
   ): Promise<IntegrationLinkRequestInfo> {
@@ -3458,13 +3042,12 @@ export class PendiClient {
     );
   }
 
-  /** Every platform account this person has connected. */
   async listIntegrations(): Promise<IntegrationLink[]> {
     return z.array(IntegrationLink).parse(await this.json(`/integrations`));
   }
 
-  /** Approve a pending link, as the signed-in user. Single-use: the code is
-   *  spent by the attempt, so a failure means asking the bot for a new one. */
+  /** Single-use: the code is spent by the ATTEMPT, so even a failure means
+   *  asking the bot for a new one. */
   async approveIntegrationLink(
     input: ApproveIntegrationLinkRequest,
   ): Promise<IntegrationLink> {
@@ -3473,22 +3056,17 @@ export class PendiClient {
     );
   }
 
-  /** Disconnect one link — the bot stops being able to act as this person on
-   *  that platform, immediately. */
+  /** The bot stops being able to act as this person there, immediately. */
   async deleteIntegrationLink(id: string): Promise<void> {
     await this.del(`/integrations/${encodeURIComponent(id)}`);
   }
 
   /**
-   * Who a platform id belongs to — "the person I just tagged, is that someone I
-   * can plan with?".
-   *
    * Called with the INVOKER's own session, never a service secret, and answered
    * only when the target has linked that platform account AND has an accepted
-   * friendship with the caller. Both halves matter: a platform id maps to a
-   * person's real name, so an unauthenticated or ungated version of this would
-   * be a people-search primitive built out of somebody's Discord handle. It
-   * says a name and nothing else, for someone who already knows them.
+   * friendship with the caller. Both halves matter: a platform id maps to a real
+   * name, so an ungated version of this is a people-search primitive built out
+   * of somebody's chat handle.
    */
   async lookupIntegrationUser(
     platform: ChatPlatformKind,
@@ -3501,17 +3079,14 @@ export class PendiClient {
   }
 
   /**
-   * One conversational turn, streamed. Yields typed events: `text` deltas,
-   * `tool_start`/`tool_result` activity, `plan_updated` (refresh the day!),
-   * `error`, and a final `done`. `health` is the compact device summary
-   * (native mobile) so the assistant plans with real sleep/workout data.
+   * One conversational turn, streamed.
    *
    * `opts.lookups` says whether THIS caller can answer a mid-turn `lookup`
-   * event — the browser-side media search the server delegates back over the
-   * stream, run on the user's own IP with no key. It defaults to true because
-   * every app shell can. A caller that consumes the stream without a lookup
-   * handler must pass `false`: the server otherwise waits on an answer that
-   * will never arrive, and the turn stalls rather than degrading.
+   * event — the media search the server delegates back over the stream, to be
+   * run on the user's own IP with no key. It defaults to true because every app
+   * shell can. **A caller with no lookup handler MUST pass `false`**, or the
+   * server waits on an answer that never arrives and the turn stalls rather
+   * than degrading.
    */
   async *chatStream(
     message: string,
@@ -3525,8 +3100,8 @@ export class PendiClient {
     });
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
-    // Ship the user's actual wall clock with every turn so "right now" is
-    // never a question the assistant has to ask.
+    // The user's actual wall clock, so "right now" is never a question the
+    // assistant has to ask.
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
     const client = {
@@ -3541,20 +3116,14 @@ export class PendiClient {
         message,
         client,
         ...(health ? { health } : {}),
-        // First-run setup: the server opens by asking about commitments,
-        // practices, and amenities, and fills each via the tools.
         ...(opts?.onboarding ? { onboarding: true } : {}),
-        // Whether this client answers mid-turn `lookup` events (browser-side
-        // keyless media search on the user's own IP) — see the pendi-chat
-        // handler. True unless the caller says it cannot.
         lookups: opts?.lookups ?? true,
       }),
       signal,
     });
     if (!res.ok || !res.body) {
-      // A paywall/quota rejection lands before the stream opens (guards run
-      // first) — surface it typed so the chat shows an upsell (402) or a warm
-      // limit notice (429) rather than a generic "couldn't reach Pendi".
+      // A paywall/quota rejection lands BEFORE the stream opens, because the
+      // guards run first.
       let text = "";
       try {
         text = await res.text();
@@ -3569,12 +3138,11 @@ export class PendiClient {
   }
 
   /**
-   * The aggregate live-updates stream. Opens one long-lived SSE connection and
-   * yields typed events whose audience includes the signed-in user (circle /
-   * social changes made by anyone they share state with). Like {@link chatStream}
-   * this uses fetch (not EventSource) so it can carry the bearer token, which
-   * also makes it work in the Tauri shell. The generator ends when the stream
-   * closes or `signal` aborts; callers reconnect with backoff.
+   * One long-lived SSE connection carrying every event whose audience includes
+   * the signed-in user. `fetch` rather than `EventSource` so it can send the
+   * bearer token, which is also what makes it work in the Tauri shell. The
+   * generator ends when the stream closes or `signal` aborts; callers reconnect
+   * with backoff.
    */
   async *subscribeUpdates(signal?: AbortSignal): AsyncGenerator<RealtimeEvent> {
     const headers = new Headers({ accept: "text/event-stream" });

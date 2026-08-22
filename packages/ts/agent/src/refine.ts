@@ -38,8 +38,6 @@ export type RefineComplete = (req: {
   jsonSchema?: object;
 }) => Promise<string>;
 
-// ── Suggestions ("More ideas ✨") ────────────────────────────────────────────
-
 export const SUGGEST_SYSTEM =
   "You are Pendi, a warm day-planning companion. Personalize suggestions to the profile — " +
   "build on the person's own words first: their bio/self-description, how they focus, and what " +
@@ -155,8 +153,6 @@ export function parseSuggest(
   };
 }
 
-// ── Motivator line ───────────────────────────────────────────────────────────
-
 export const MOTIVATE_SYSTEM =
   "You are Pendi, a warm, calm day-planning companion. Reply with EXACTLY ONE " +
   "original, gentle line of encouragement to set the tone for the day. No clichés, " +
@@ -179,8 +175,6 @@ export function cleanMotivate(rawText: string): string {
     .replace(/^["']+|["']+$/g, "")
     .trim();
 }
-
-// ── Amenity enrichment ───────────────────────────────────────────────────────
 
 export const ENRICH_SYSTEM =
   "Classify an amenity (space, gear, or game someone has access to) for a day-planning app. " +

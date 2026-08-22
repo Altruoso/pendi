@@ -60,14 +60,11 @@ import { makeLocalCohesion } from './local-cohesion';
 import { makeLocalReader } from './local-reader';
 import { makeLocalSuggest } from './local-suggest';
 
-/** Build a LibraryItem from a locally-stored row — the inline base64 blob and (for
- *  trees) the thumbnail become `data:` urls the widget fetches directly (no S3, no
- *  presigning), mirroring how on-device avatars are served. Handles the two kinds
- *  that persist locally: `tree` (baked geometry + PNG thumbnail) and `media` (a
- *  Showcase image/video kept as-is). Optional fields ride along only when set. */
+/** The inline base64 blob becomes a `data:` url the widget fetches directly —
+ *  no S3, no presigning, as on-device avatars are served. */
 function rowToItem(row: LibraryItemRow): LibraryItem {
-	// A tree serves its opaque baked-geometry blob under the tree mime; media serves
-	// its original bytes under the real content type so <img>/<video> render it.
+	// A tree serves opaque baked geometry under the tree mime; media serves its
+	// original bytes under the real content type, so `<img>`/`<video>` render it.
 	const urlMime = row.kind === 'tree' ? LIBRARY_TREE_BLOB_MIME : row.mimeType;
 	return {
 		id: row.id,
@@ -90,31 +87,10 @@ function rowToItem(row: LibraryItemRow): LibraryItem {
 }
 
 /**
- * The embedded-store implementation of the api port: @pendi/data repositories
- * over a native embedded SurrealDB (an on-disk SurrealKV store reached via Tauri
- * IPC — see ./tauri-surreal) + the same @pendi/engine the server runs.
- * Day planning is fully on-device; the agentic chat runs in-process against the
- * user's BYOK Anthropic key (see ./local-chat). MOST genuinely server-bound
- * features throw ServerRequiredError, which the shared pages absorb (toasts /
- * empty states) by testing for that exact class.
- *
- * Not all of them, and the difference is load-bearing: a client member with no
- * on-device twin at all surfaces as `TypeError: … is not a function`, which no
- * `instanceof ServerRequiredError` branch catches, so it lands in whatever
- * generic catch the caller has instead of that caller's availability copy. Those
- * members are named — and held to the naming by the compiler — as
- * `KnownUnimplemented` at the bottom of `makeLocalApi`; that list, not this
- * paragraph and not the `base` block below, is the completeness statement.
- *
- * `fetchImpl` is the host fetch (Tauri plugin-http) the BYOK Anthropic client
- * uses to reach the provider without CORS.
- */
-/**
- * Erase the on-device database — the whole embedded SurrealKV store (ns/db
- * `pendi/pendi`), every table and row. Backs the local "delete everything on
- * this device" action; re-onboarding recreates a fresh schema. All TauriSurreal
- * handles share the one native connection, so this reaches the same store the
- * running api uses. Best-effort: a missing db is already "wiped".
+ * Erase the on-device database — every table and row of the embedded SurrealKV
+ * store. All `TauriSurreal` handles share the ONE native connection, so this
+ * reaches the same store the running api uses. Best-effort: a missing db is
+ * already wiped.
  */
 export async function wipeLocalData(): Promise<void> {
 	const { ensureNsDb } = await import('@pendi/data');
@@ -126,41 +102,27 @@ export async function wipeLocalData(): Promise<void> {
 	await db.query('REMOVE DATABASE IF EXISTS pendi;');
 }
 
-/** ICS expansion horizon for an on-device import: enough past that today's plan
- *  and recent reflection have their real anchors, a year ahead for planning. */
+/** Enough past that today's plan and recent reflection have their real anchors. */
 const LOCAL_IMPORT_PAST_DAYS = 45;
 const LOCAL_IMPORT_FUTURE_DAYS = 400;
 
 /**
  * The public `/config/*` readers, on device.
  *
- * These are the unauthenticated, admin-managed settings any client may read,
- * and three of them model "nobody has set this" as an EMPTY object — the hosted
- * server returns literally `{}` until an admin fills something in. That gives an
- * on-device profile a real answer rather than an error: there is no admin
- * console behind this app, so nothing is set, so empty is the truth. Every
- * consumer already reads empty as "use your own default", which is why none of
- * their pages needs to know which mode it is running in.
+ * Three of them answer EMPTY, which is the truth rather than a degradation:
+ * these are admin-managed settings, there is no admin console behind this app,
+ * and every consumer already reads empty as "use your own default". The asset
+ * cache epoch is the clearest case — it defeats an origin serving a MUTABLE file
+ * under a stable name with a long `max-age`, and a device has no such origin
+ * (the textures are files inside the app bundle, replaced by installing a
+ * build).
  *
- * The asset cache epoch is worth spelling out, because it is the one whose
- * absence bit us. It exists to defeat exactly one thing: an origin that serves a
- * MUTABLE file under a stable name with `Cache-Control: max-age=604800` and no
- * revalidation, where a browser holding last week's bytes never asks again and
- * no redeploy or CDN purge can make it. A device has no such origin — the bark
- * and foliage textures the tree widget loads from `/florasynth/textures/` are
- * files inside the app bundle, put there at build time by
- * `scripts/build-studio.mjs`, and new bytes arrive by installing a build that
- * replaces them outright. So "nothing to stamp" is the complete answer here, not
- * a degraded one, which is precisely what an empty config says.
+ * `getMediaConfig` stays server-bound because `maxUploadBytes` reports what a
+ * SERVER will accept, not a setting; answering it here would invent a limit
+ * nothing enforces.
  *
- * `getMediaConfig` is the one that stays server-bound, and the line is
- * principled rather than arbitrary: `maxUploadBytes` does not report a setting,
- * it reports what a SERVER will accept. Answering it locally would invent a
- * limit nothing enforces, for an upload surface that is itself serverOnly.
- *
- * `satisfies`-checked against the client for the same reason `cohesionApi` is:
- * this object reaches the app through `as unknown as PendiApi`, so a signature
- * that drifts from the hosted one is invisible everywhere else.
+ * `satisfies`-checked against the client for the reason `cohesionApi` is: this
+ * reaches the app through `as unknown as PendiApi`, which type-checks nothing.
  */
 const publicConfigApi = {
 	getSupportConfig: async () => ({}),
@@ -175,11 +137,9 @@ const publicConfigApi = {
 export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<PendiApi> {
 	const [{ createRepositories, ensureNsDb, defineCoreSchema, bytesToBase64 }, engine] =
 		await Promise.all([import('@pendi/data'), import('@pendi/engine')]);
-	// On-device storage is a NATIVE embedded SurrealDB (an on-disk SurrealKV store)
-	// reached over Tauri IPC — see ./tauri-surreal + src-tauri/src/db.rs. It replaces
-	// @surrealdb/wasm, whose indxdb engine is broken in 3.0.x (write transactions
-	// throw) and is archived upstream. The @pendi/data schema + repositories are
-	// unchanged — they just talk to this transport instead of a wasm engine.
+	// NOT @surrealdb/wasm: its indxdb engine is broken in 3.0.x (write
+	// transactions throw) and is archived upstream. The @pendi/data schema and
+	// repositories are unchanged; they talk to this transport instead.
 	const { TauriSurreal } = await import('./tauri-surreal');
 	const shim = new TauriSurreal();
 	await shim.connect();
@@ -188,48 +148,29 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 	await defineCoreSchema(db);
 	const repos = createRepositories({ getDb: () => db });
 
-	// The planning/pursuit logic shared with the chat ToolCtx (one source of
-	// truth — override merge, finish-push, progress logging live in core).
 	const core = makeLocalCore(repos, engine);
 	const chat = makeLocalChat(repos, engine, core, fetchImpl);
-	// Watchlist / tracked media — shared @pendi/media-providers fan-out over the
-	// host fetch (AniList/Open Library/IGDB keyless, TMDB via the BYOK key).
+	// Keyless providers over the host fetch; the keyed one uses the BYOK key.
 	const media = makeLocalMedia(repos, engine, core, fetchImpl, byok);
-	// Exam planning — the same deterministic engine orchestration the server runs,
-	// so create/update/confirm/remove work fully on-device (never AI-gated).
 	const exams = makeLocalExams(repos, engine, core);
-	// Projects — multi-step, deadline-driven tracking, mirroring ProjectsService
-	// line for line (all schedule math is @pendi/engine). Fully on-device.
 	const projects = makeLocalProjects(repos, engine, core);
-	// Project cohesion (#180) — time slices, project cadences and the one ledger.
-	// All four entities are single-user, so they get full on-device parity; the
-	// hosted TimeSlicesService / LedgerService / cadence half of ProjectsService
-	// are mirrored method for method over the same repositories.
+	// #180. All four entities are single-user, so they get full on-device parity.
 	const cohesion = makeLocalCohesion(repos, core);
-	// RSS/Atom reader — the same @pendi/reader orchestration the server runs,
-	// wired to @pendi/data repos + a WebView DOMParser transport (rss-parser needs
-	// Node http, so native tokenizes the XML itself). Fully on-device, never gated.
+	// A WebView DOMParser transport, because rss-parser needs Node http — so
+	// native tokenizes the XML itself.
 	const reader = makeLocalReader(repos, fetchImpl);
-	// AI refinement accelerators (suggestions / Motivator line / amenity enrich):
-	// the same prompts + parse the server uses (@pendi/agent), over the BYOK key.
-	// No key → the deterministic floor (empty / null / keyword tags), never a gate.
+	// The same prompts and parse the server uses, over the BYOK key. No key falls
+	// to the deterministic floor, never a gate.
 	const suggestAI = makeLocalSuggest(fetchImpl, byok, engine, () => repos.profiles.get(LOCAL_USER));
 	const { todayStr, nowIso, planFor, requireProfile } = core;
 
 	/**
-	 * The project-cohesion door, on device (#180) — time slices, project
-	 * cadences and the one ledger.
-	 *
-	 * Every one of these is the MANUAL path. No chat tool exists for any of the
-	 * four entities, and per AI.md none may until its form ships: the form IS the
-	 * capability, and AI is only ever a faster way to fill the same fields.
-	 *
 	 * Lifted out of the returned object and `satisfies`-checked against the
-	 * CLIENT's own signatures on purpose. `makeLocalApi` hands its implementation
-	 * back through `as unknown as PendiApi`, which type-checks nothing — so a
-	 * native method whose shape drifts from the hosted one compiles happily and
-	 * fails at runtime on a device. This block cannot: change an argument or a
-	 * return type on either side and the build breaks here.
+	 * CLIENT's own signatures on purpose: `makeLocalApi` hands its implementation
+	 * back through `as unknown as PendiApi`, which type-checks nothing, so a
+	 * native method that drifts from the hosted one compiles and fails on a
+	 * device. Change an argument or a return type on either side and the build
+	 * breaks HERE.
 	 */
 	const cohesionApi = {
 		getTimeSlices: (containerId?: string) => cohesion.getTimeSlices(containerId),
@@ -254,17 +195,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			limit?: number;
 		}) => cohesion.getProgressEvents(opts ?? {}),
 		/**
-		 * Record that a piece of pending work moved — the on-device twin of
-		 * `ProgressRecorderService`, and DELEGATING for the same reason.
-		 *
-		 * A recording that only lands in `progress_event` moves nothing the
-		 * person can see: goal distance, quotas, the finish push, the pace line
-		 * and the day plan all read `Pursuit.progress`/`log`, and every project
-		 * surface reads `Project.log` / `ProjectStep.loggedMin`. Someone logs
-		 * forty minutes and Pendi reports zero — a silent failure of progress
-		 * monitoring, which docs/WELLBEING_EVIDENCE.md §4.8 calls the strongest
-		 * experimental finding in the whole review. So the owning service writes,
-		 * and its existing mirror produces the ledger row.
+		 * DELEGATES, like `ProgressRecorderService`. A recording that only lands
+		 * in `progress_event` moves nothing a person can see — every goal, quota,
+		 * pace and project surface reads the OWNING record — so the owning service
+		 * writes and its mirror produces the ledger row.
 		 *
 		 * `source` is deliberately not a parameter: this is the manual door, and
 		 * provenance is stamped, never accepted (docs/GOALS.md).
@@ -275,8 +209,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				const pursuit = await repos.pursuits.get(LOCAL_USER, input.subject.id);
 				if (!pursuit) throw new Error('No such pursuit');
 				// Refuse rather than convert: `minPerUnit` is optional, so a
-				// conversion is not always even possible, and a silent one would
-				// land 30 "minutes" as 30 episodes.
+				// conversion is not always possible, and a silent one lands 30
+				// "minutes" as 30 episodes.
 				if (input.unit !== pursuit.progress.unit)
 					throw new Error(
 						`That is counted in ${pursuit.progress.unit}, so send the amount in ${pursuit.progress.unit}.`
@@ -298,8 +232,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 					'user'
 				);
 			} else {
-				// A project-level note and a todo have no owning log — nothing else
-				// stores them, so the ledger is the record rather than a duplicate.
+				// No owning log — nothing else stores these, so the ledger IS the
+				// record rather than a duplicate of one.
 				return cohesion.recordProgress(input);
 			}
 			const [latest] = await cohesion.getProgressEvents({
@@ -307,9 +241,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				limit: 1
 			});
 			if (latest && latest.at >= startedAt) return latest;
-			// Nothing to mirror (a zero delta), or the best-effort mirror was
-			// swallowed. The caller was promised a row and the ledger is
-			// append-only, so write the missing one rather than return a stale event.
+			// A zero delta, or a swallowed best-effort mirror. The caller was
+			// promised a row, so write the missing one rather than return a stale
+			// event.
 			return cohesion.recordProgress(input);
 		}
 	} satisfies Pick<
@@ -326,13 +260,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		| 'recordProgress'
 	>;
 
-	// ── On-device tracker derivation ──
-	// The expand / dispatch / fold / clamp ORCHESTRATION is the shared engine
-	// `deriveTrackerSpec` (byte-identical to the server, so the two can't drift);
-	// this file only binds the on-device repos into its data port. Single-user
-	// device: social signals (messages/reactions/stories) have no data, so those
-	// ports return []. The plan branch recomputes balance per day (capped for
-	// responsiveness).
+	// The orchestration is the shared engine's `deriveTrackerSpec`, so the two
+	// cannot drift; this file only binds the on-device repos into its data port.
 	async function localBalanceHistory(from: string, to: string): Promise<BalanceDay[]> {
 		const profile = await requireProfile();
 		const span = Math.round(
@@ -357,9 +286,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}
 		return out;
 	}
-	// The on-device data port for the shared engine derivation. Social systems have
-	// no data on a single-user device, so those ports return [] and the engine's
-	// dispatch buckets them to an empty series (the picker also hides them).
+	// Social systems have no data on a single-user device, so those ports return
+	// [] and the engine's dispatch buckets them to an empty series.
 	const trackerPorts: TrackerDerivePorts = {
 		planBalanceHistory: (from, to) => localBalanceHistory(from, to),
 		messagesSent: async () => [],
@@ -413,9 +341,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}
 	}
 
-	// Standalone has no server (so no Google key) — the location picker uses
-	// Open-Meteo's keyless geocoding directly through the host fetch. Results
-	// carry coords + timezone inline, so placeDetails is never needed locally.
+	// No server means no keyed geocoder, so the picker uses a keyless one through
+	// the host fetch. Its results carry coords and timezone INLINE, which is why
+	// `placeDetails` is never needed locally.
 	interface OpenMeteoGeoResult {
 		id?: number;
 		name?: string;
@@ -456,45 +384,33 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}
 	};
 
-	// The genuinely server-bound surface: methods that throw ServerRequiredError
-	// because the feature needs a server, alongside the few that have a calm local
-	// answer instead (an empty list, a no-op). The pages' existing error paths
-	// handle the throw. Implemented methods override below.
+	// The genuinely server-bound surface: methods that throw
+	// `ServerRequiredError`, alongside the few with a calm local answer instead.
+	// Implemented methods override below.
 	//
-	// This block is NOT the completeness guarantee — it used to claim to be, and
-	// it never was, because nothing checked it. What every PendiApi member is
-	// answered by, and which ones deliberately have no answer here, is settled by
-	// the compiler at the bottom of this function.
+	// **This block is NOT the completeness guarantee** — nothing checks it. What
+	// every `PendiApi` member is answered by, and which deliberately have no
+	// answer, is settled by the compiler at the bottom of this function.
 	const base = {
 		ping: async () => true,
 		placesAutocomplete,
-		// Open-Meteo candidates already carry coords → no details round-trip.
+		// The candidates already carry coords, so there is no round-trip to make.
 		placeDetails: async () => null,
-		// The weather tile's extra places, in a mode that has no weather at all:
-		// on-device planning does not fetch a forecast (`local-tool-ctx`'s
-		// `forLocationOnDate` answers undefined for the same reason — keyless
-		// on-device weather is Phase 2), so a place added to the tile has nowhere
-		// to read from and the tile says so. A calm local answer rather than a
-		// `serverOnly` throw: the pages that call this treat null as "no reading",
-		// which is the truth here, and an added place must not be able to make a
-		// widget render an error.
+		// On-device planning fetches no forecast at all, so a place added to the
+		// tile has nowhere to read from. `null` rather than a `serverOnly` throw:
+		// callers read null as "no reading", which is the truth, and an added place
+		// must not be able to make a widget render an error.
 		weatherAt: async () => null,
-		// Local mode is single-device: the health bridge reads directly, so
-		// there is no server to mirror the snapshot to (and nothing to fetch).
+		// Single-device: the health bridge reads directly, so there is nothing to
+		// mirror to and nothing to fetch.
 		saveHealthSnapshot: async () => {},
 		getHealthSnapshot: async () => null,
 		deleteHealthSnapshot: async () => {},
 		getFriends: async () => [],
 		getMeetups: async () => [],
-		// Calendar interop, local mode. Publishing a feed and polling a
-		// subscription URL both need a reachable server, so they stay serverOnly.
-		// FILE IMPORT DOES NOT: a user-picked .ics is parsed on-device with the
-		// shared `parseIcs` from @pendi/engine and written to the local
-		// external_event table, so local mode keeps the full import capability.
-		// Do NOT wrap importCalendarFile in serverOnly.
-		//
-		// The PUBLIC busy feed is serverOnly for the same reason as the private
-		// one — there is no origin for anybody to subscribe to.
+		// Publishing a feed and polling a subscription URL both need an origin.
+		// **File import does NOT** — a picked `.ics` is parsed on-device with the
+		// shared `parseIcs`, so do not wrap `importCalendarFile` in `serverOnly`.
 		getCalendarFeed: () => serverOnly('Calendar feeds'),
 		rotateCalendarFeed: () => serverOnly('Calendar feeds'),
 		calendarFeedUrl: () => serverOnly('Calendar feeds'),
@@ -503,10 +419,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		disableCalendarPublicFeed: () => serverOnly('Calendar feeds'),
 		rotateCalendarPublicFeed: () => serverOnly('Calendar feeds'),
 		syncCalendarSource: () => serverOnly('Calendar subscription URLs'),
-		// Plan conflicts are NOT serverOnly: the offline path generates its own
-		// days, so it finds its own clashes and must be able to settle them.
-		// Gating resolution on connectivity would leave a local user looking at
-		// two blocks they cannot tell Pendi how to reconcile.
+		// NOT serverOnly: the offline path generates its own days, so it finds its
+		// own clashes and must be able to settle them.
 		getPlanConflictDecisions: () => repos.planConflictDecisions.byUser(LOCAL_USER),
 		savePlanConflictDecision: async (input: SavePlanConflictDecisionRequest) => {
 			const row = {
@@ -537,17 +451,14 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return updated;
 		},
 		deleteCalendarSource: async (id: string) => {
-			// Events first: a source row that vanishes before its occurrences do
-			// would strand them as un-deletable anchors on every future day.
+			// Events FIRST: a source row that vanishes before its occurrences strands
+			// them as un-deletable anchors on every future day.
 			await repos.externalEvents.deleteBySource(LOCAL_USER, id);
 			await repos.calendarSources.remove(LOCAL_USER, id);
 		},
 		importCalendarFile: async (input: ImportCalendarFileRequest) => {
-			// The on-device import path, and the reason `parseIcs` lives in
-			// @pendi/engine rather than the API: a picked .ics must import with no
-			// server at all (AI.md — a capability is never gated on connectivity
-			// any more than on an LLM). Same parser, same repositories, same
-			// horizon the server uses.
+			// The same parser, repositories and horizon the server uses — which is
+			// why `parseIcs` lives in @pendi/engine rather than in the API.
 			const source = input.sourceId
 				? await repos.calendarSources.get(LOCAL_USER, input.sourceId)
 				: await repos.calendarSources.createFor(LOCAL_USER, {
@@ -561,23 +472,18 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			const profile = await repos.profiles.get(LOCAL_USER);
 			const today = todayStr();
 			try {
-				// On device the client zone (input.timeZone) is the device's own,
-				// and the source may already carry one from create; either beats the
-				// profile city, which is often un-geocoded. parseIcs falls back to the
-				// device host zone when all are absent — also correct here.
+				// The device's own zone, or one the source carries — either beats the
+				// profile city, which is often un-geocoded.
 				const timeZone = input.timeZone ?? source.timeZone ?? profile?.location?.timezone;
 				const events = engine.parseIcs(input.ics, {
 					sourceId: source.id,
-					// Recent past (so today's plan and the last month of reflection
-					// both have their real anchors) through a year ahead. An
-					// unbounded rule is infinite; expansion must always be bounded.
+					// An unbounded rule is infinite, so expansion is always bounded.
 					from: engine.addDays(today, -LOCAL_IMPORT_PAST_DAYS),
 					to: engine.addDays(today, LOCAL_IMPORT_FUTURE_DAYS),
 					...(timeZone ? { timeZone } : {})
 				});
-				// A file import REPLACES that source's occurrences: the picked file
-				// is the whole truth for it, so an event deleted upstream must
-				// disappear here rather than linger from the previous import.
+				// REPLACES that source's occurrences — the picked file is the whole
+				// truth for it, so an event deleted upstream disappears here.
 				await repos.externalEvents.deleteBySource(LOCAL_USER, source.id);
 				await repos.externalEvents.upsertMany(LOCAL_USER, events);
 				const stamped = await repos.calendarSources.stampSync(LOCAL_USER, source.id, {
@@ -592,9 +498,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 					status: 'ok' as const
 				};
 			} catch (e) {
-				// A malformed file is the user's calendar app being odd, not the
-				// user failing. Record it honestly on the source and hand the
-				// message back so the editor can say what happened, calmly.
+				// A malformed file is the calendar app being odd, not the person
+				// failing — so the message goes back for the editor to say calmly.
 				const message = e instanceof Error ? e.message : 'That file could not be read.';
 				const stamped = await repos.calendarSources
 					.stampSync(LOCAL_USER, source.id, {
@@ -611,9 +516,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				};
 			}
 		},
-		// Deterministic re-tune judge: the same conflict-note heuristic the server
-		// floors to without a key — a manual edit that introduces a conflict is
-		// worth an AI re-tune. Resolves the day locally (no server round-trip).
+		// The same conflict-note heuristic the server floors to without a key.
 		assessPlan: async (date: string, _change: string) => {
 			const profile = await requireProfile();
 			const plan = await planFor(profile, date);
@@ -623,10 +526,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 				aiAvailable: false
 			};
 		},
-		// suggest / generateMotivation / enrichAmenity are provided by `suggestAI`
-		// (spread below) — the deterministic floor with BYOK AI refinement on top.
-		// The RSS/Atom reader surface is provided by `reader` (spread below) — the
-		// shared @pendi/reader orchestration over a WebView DOMParser transport.
 		sendFriendRequest: () => serverOnly('Circle'),
 		acceptFriend: () => serverOnly('Circle'),
 		removeFriend: () => serverOnly('Circle'),
@@ -639,8 +538,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		deleteAvailabilityMarkById: () => serverOnly('Circle'),
 		proposeMeetup: () => serverOnly('Circle'),
 		respondMeetup: () => serverOnly('Circle'),
-		// Circles are a hosted, multi-user feature — empty lists on standalone
-		// so the tab renders calm empty states, mutations are server-bound.
+		// Empty lists rather than throws, so the tab renders calm empty states.
 		getCircles: async () => [],
 		getInvites: async () => [],
 		getAvailabilityWindows: async () => [],
@@ -667,11 +565,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		respondHangout: () => serverOnly('Circles'),
 		deleteHangout: () => serverOnly('Circles'),
 		setAvailabilityWindows: () => serverOnly('Circles'),
-		// A comparison is a metric two ACCOUNTS agreed to watch side by side —
-		// there is nobody on a single-device profile to agree with, so the whole
-		// surface is server-bound rather than degraded. The trackers themselves
-		// are entirely local and lose nothing: watching one WITH someone is the
-		// social act, and it says so plainly instead of crashing.
+		// Two ACCOUNTS agree to a comparison, and a single-device profile has
+		// nobody to agree with. The trackers themselves lose nothing — only
+		// watching one WITH someone is server-bound.
 		listTrackerComparisons: () => serverOnly('Tracker comparisons'),
 		getTrackerComparison: () => serverOnly('Tracker comparisons'),
 		createTrackerComparison: () => serverOnly('Tracker comparisons'),
@@ -683,17 +579,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		bindTrackerComparisonTracker: () => serverOnly('Tracker comparisons'),
 		inviteToTrackerComparison: () => serverOnly('Tracker comparisons'),
 		getTrackerComparisonSeries: () => serverOnly('Tracker comparisons'),
-		// Watching a title together is the same story over the playlist: the
-		// agreement is between two ACCOUNTS, and there is nobody on a
-		// single-device profile to agree with. The playlist itself is entirely
-		// local and loses nothing — tracking, marking episodes and the whole
-		// Continue rail all run on device; only watching a title WITH someone is
-		// server-bound, and it says so plainly instead of crashing.
-		//
-		// `findMediaCompanions` belongs here for a second reason as well: its
-		// answer is drawn from the viewer's FRIENDS, and a standalone profile has
-		// no friend list to draw from, so there is nothing it could return but an
-		// empty list dressed up as an answer.
+		// The same story over the playlist, which is itself entirely local.
+		// `findMediaCompanions` belongs here for a second reason: its answer is
+		// drawn from the viewer's FRIENDS, so an empty list would be a dressed-up
+		// non-answer rather than a true one.
 		listMediaComparisons: () => serverOnly('Watching together'),
 		getMediaComparison: () => serverOnly('Watching together'),
 		createMediaComparison: () => serverOnly('Watching together'),
@@ -706,33 +595,24 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		inviteToMediaComparison: () => serverOnly('Watching together'),
 		getMediaComparisonProgress: () => serverOnly('Watching together'),
 		findMediaCompanions: () => serverOnly('Watching together'),
-		// Messaging is a hosted, multi-user feature — standalone shows only the
-		// on-device AI conversation, so the list is empty here and sends/reads of
-		// human threads are server-bound (the unified tab gates them by mode).
+		// Standalone shows only the on-device AI conversation, so the list is
+		// empty and human threads are server-bound.
 		getConversations: async () => [],
 		getMessages: () => serverOnly('Messages'),
 		sendDirectMessage: () => serverOnly('Messages'),
 		sendCircleMessage: () => serverOnly('Messages'),
 		markConversationRead: async () => {},
-		// Per-message lifecycle + attachment upload are all server-bound (chat is
-		// server-gated). Stubbed to keep the api-port shape uniform.
 		getMessage: () => serverOnly('Messages'),
 		editMessage: () => serverOnly('Messages'),
 		deleteMessage: () => serverOnly('Messages'),
 		clearMessageEmbeds: () => serverOnly('Messages'),
 		presignMessageAttachment: () => serverOnly('Messages'),
-		// Reactions live on server-backed messages — stubbed for shape uniformity.
 		addReaction: () => serverOnly('Reactions'),
 		removeReaction: () => serverOnly('Reactions'),
-		// The GIF/sticker/clip/meme picker proxies a server-only Klipy key, and the
-		// picker only appears inside server-backed chat anyway — so these are
-		// server-bound. Stubbed to keep the api-port shape uniform.
 		getClipFeed: () => serverOnly('GIF picker'),
 		getClipCategories: () => serverOnly('GIF picker'),
 		trackClip: async () => {},
 		removeClipRecent: () => serverOnly('GIF picker'),
-		// The custom emoji/sticker/gif library needs S3 + the server DB — the whole
-		// feature is server-bound, so on-device shows the teach panel instead.
 		presignLibraryUpload: () => serverOnly('Emoji library'),
 		createLibraryItem: () => serverOnly('Emoji library'),
 		listLibraryItems: () => serverOnly('Emoji library'),
@@ -741,27 +621,14 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		saveClipToLibrary: () => serverOnly('Emoji library'),
 		saveEmojiToLibrary: () => serverOnly('Emoji library'),
 		deleteLibraryItem: () => serverOnly('Emoji library'),
-		// Live updates need a server to push from — standalone is single-device.
 		subscribeUpdates: () => serverOnly('Live updates'),
-		// A card image is a picture reached by URL, and the URL is the point: the
-		// id is a capability an image proxy fetches with no session, from an
-		// origin. A standalone profile has no origin, so a minted link would name
-		// nowhere.
-		//
-		// A stub here rather than a `KnownUnimplemented` entry, deliberately. That
-		// list costs a `TypeError` no `instanceof ServerRequiredError` branch
-		// catches, and it is only safe when nothing reachable calls the member —
-		// which is a claim about surfaces that do not exist yet, since every card
-		// surface is still being built on top of this contract, in `app-core`,
-		// which standalone shares. `serverOnly` is the answer that stays true as
-		// those land.
-		//
-		// Nothing is taken away: a card is a picture OF numbers already on the
-		// person's screen, made to travel to a channel a serverless device cannot
-		// reach in the first place.
+		// A card's URL is the point, and a standalone profile has no origin for one
+		// to name. A stub rather than a `KnownUnimplemented` entry deliberately:
+		// that list costs a `TypeError` no `instanceof ServerRequiredError` branch
+		// catches, and is only safe when nothing reachable calls the member — which
+		// the card surfaces still being built in shared `app-core` would break.
 		mintCardImage: () => serverOnly('Card images'),
-		// Stories are a hosted, multi-user feature — empty on standalone so the
-		// rings simply don't render; posting/viewing others' is server-bound.
+		// Empty rather than a throw, so the rings simply do not render.
 		getStoryFeed: async () => [],
 		getMyStory: async () => ({ slides: [] }),
 		getAuthorStory: async () => [],
@@ -769,7 +636,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		deleteStory: () => serverOnly('Stories'),
 		presignStory: () => serverOnly('Stories'),
 		finalizeStory: () => serverOnly('Stories'),
-		// Push notifications need a server to send from — no-ops on standalone.
 		registerDevice: async () => {},
 		unregisterDevice: async () => {},
 		getNotificationPrefs: async () => ({
@@ -784,8 +650,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			circleInvites: boolean;
 			stories: boolean;
 		}) => prefs,
-		// Nothing sends on-device, so the window is inert — but answer honestly
-		// rather than throwing, so a settings surface can still read it.
+		// Inert, but answered honestly so a settings surface can still read it.
 		getQuietHours: async () => ({ enabled: false, from: '22:00', to: '07:00', zone: null }),
 		setQuietHours: async (quietHours: { enabled: boolean; from: string; to: string }) => ({
 			...quietHours,
@@ -795,12 +660,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		getNotificationInbox: async () => [],
 		markNotificationRead: async () => {},
 
-		// ── Billing & entitlement (the hosted-AI paywall) ──────────────────────
-		// On-device / BYOK is EXEMPT by construction — there is no server, no card,
-		// nothing to gate. `getEntitlement` returns a fully-entitled comp result so
-		// the shared subscription store never renders a paywall here, and the public
-		// config reports the paywall disabled. Management + IAP validation are
-		// genuinely server-bound (no-op / server-only).
+		// On-device is EXEMPT from the paywall by construction: there is no server
+		// and nothing to gate, so this answers fully-entitled and the shared
+		// subscription store never renders a paywall here.
 		getEntitlement: async () => ({
 			aiEntitled: true,
 			tier: 'comp' as const,
@@ -814,44 +676,31 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		}),
 		redeemCode: () => serverOnly('Billing'),
 		validateIap: () => serverOnly('Billing'),
-		// Nothing to manage locally — a benign no-op rather than an error.
 		sendManagementLink: async () => ({ sent: false })
 	};
 
 	const impl = {
 		...base,
 
-		// ── Public /config/* readers (empty is the answer, not a failure) ─────
-		// Structurally checked against the client where it is defined, above.
+		// Empty is the answer, not a failure. Structurally checked where defined.
 		...publicConfigApi,
 
-		// ── Chat with Pendi (on-device, BYOK Anthropic key — see local-chat) ──
 		...chat,
 
-		// ── Watchlist / tracked media (shared providers over host fetch) ──────
 		...media,
 
-		// ── AI refinement (suggestions / Motivator / amenity enrich, BYOK) ────
-		// After media so it overrides the base floor stubs; the shared prompts +
-		// parse come from @pendi/agent, so on-device matches the hosted polish.
+		// AFTER media, so it overrides the base floor stubs.
 		...suggestAI,
 
-		// ── Exam planning (deterministic engine orchestration, fully on-device) ─
 		...exams,
 
-		// ── Projects (multi-step tracking, fully on-device — docs/PROJECTS.md) ──
 		...projects,
-		// Group projects are a hosted, multi-user feature — the members read
-		// returns a calm empty (the UI hides the group section) and roster /
-		// assignment mutations are server-bound, like the circles stubs above.
+		// A calm empty read hides the group section; mutations are server-bound.
 		getProjectHandoffs: async () => [],
-		// The arrows are load-bearing. `serverOnly` RETURNS `never` — it throws —
-		// so writing `acceptProjectHandoff: serverOnly('…')` calls it while this
-		// object literal is still being built, and `makeLocalApi` rejects before it
-		// can return. These four were missing theirs, which took on-device mode down
-		// at boot: runtime.ts never assigns `localApi`, so the placeholder
-		// `createApi` throws "local api must be set before use" on every later call.
-		// A stub has to be a FUNCTION that throws when called, not a throw.
+		// **The arrows are load-bearing.** `serverOnly` THROWS, so
+		// `acceptProjectHandoff: serverOnly('…')` calls it while this literal is
+		// still being built and takes on-device mode down at boot. A stub has to be
+		// a FUNCTION that throws when called, never a throw.
 		acceptProjectHandoff: () => serverOnly('Project hand-offs'),
 		declineProjectHandoff: () => serverOnly('Project hand-offs'),
 		getProjectInvites: async () => [],
@@ -863,23 +712,17 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		removeProjectMember: () => serverOnly('Group projects'),
 		assignProjectStep: () => serverOnly('Group projects'),
 
-		// ── Project cohesion: time slices, cadences, the one ledger (#180) ────
-		// Structurally checked against the client above (`cohesionApi`), because
-		// this whole object is returned through `as unknown as PendiApi` and so
-		// nothing else here type-checks the native twin against the hosted API.
+		// #180. Structurally checked above, because this whole object is returned
+		// through `as unknown as PendiApi` and nothing else checks the twin.
 		...cohesionApi,
 
-		// ── RSS/Atom reader (shared @pendi/reader over a DOMParser transport) ──
 		...reader,
 
-		// ── Profile ──────────────────────────────────────────────────────────
 		getProfile: () => repos.profiles.get(LOCAL_USER),
-		// `save` returns the persisted profile with a fresh dob-derived age — hand
-		// that back (not the raw input) so callers/schedule builds use the current age.
-		// Mirrors the hosted POST /profile: a fresh base ScheduleVersion follows
-		// every save, so Life edits (commitments/practices) reach the standing
-		// timeline immediately — on-device previously waited for a manual
-		// "recreate schedule", a silent hosted/local divergence.
+		// Hand back what `save` PERSISTED, not the raw input: its dob-derived age
+		// is what schedule builds must use. A fresh base `ScheduleVersion` follows
+		// every save, as it does on the hosted route, so Life edits reach the
+		// standing timeline without a manual "recreate schedule".
 		saveProfile: async (profile: OnboardingProfile) => {
 			const saved = (await repos.profiles.save(LOCAL_USER, profile)) ?? profile;
 			await core.updateSchedule({
@@ -891,13 +734,11 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return saved;
 		},
 
-		// ── Avatar (on-device: inline base64, no S3) ───────────────────────────
 		uploadAvatar: async (file: Blob) => {
 			const bytes = new Uint8Array(await file.arrayBuffer());
 			await repos.avatars.putInline(LOCAL_USER, bytes, file.type || 'image/png');
 		},
 		getAvatarUrl: async (userId?: string) => {
-			// Standalone is single-user — no friends/circle-mates to resolve.
 			if (userId) return null;
 			const a = await repos.avatars.get(LOCAL_USER);
 			if (!a) return null;
@@ -909,12 +750,9 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			await repos.avatars.remove(LOCAL_USER);
 		},
 
-		// ── Tree + Showcase media library (on-device: inline base64, no S3) ────
-		// The two library kinds that persist locally: `tree` (baked from the
-		// on-device studio) and `media` (a Showcase image/video the user picked) —
-		// in both cases the bytes are already in hand. Server-bound kinds
-		// (emoji/sticker/gif) still need a connection. Bytes are stored inline and
-		// served back as `data:` urls the widget fetches directly.
+		// The two library kinds that persist locally are the two whose bytes are
+		// already in hand. They are stored INLINE and served back as `data:` urls;
+		// the rest still need a connection.
 		saveTree: async (input: SaveTreeInput): Promise<LibraryItem> => {
 			const id = crypto.randomUUID();
 			const row: Omit<LibraryItemRow, 'id'> = {
@@ -933,8 +771,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			await repos.library.createItem(id, row);
 			return rowToItem({ id, ...row });
 		},
-		// Store the Showcase media as-is (no transcode) — mirrors saveTree, but the
-		// hosted client presigns + PUTs to S3 while this keeps the bytes inline.
+		// AS-IS, no transcode, and inline where the hosted client would presign.
 		saveMedia: async (input: SaveMediaInput): Promise<LibraryItem> => {
 			const id = crypto.randomUUID();
 			const row: Omit<LibraryItemRow, 'id'> = {
@@ -959,9 +796,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return row && (row.kind === 'tree' || row.kind === 'media') ? rowToItem(row) : null;
 		},
 		listLibraryItems: async (kinds?: LibraryItemKind[]): Promise<LibraryItem[]> => {
-			// A query for the locally-persisted kinds (tree + media) serves the local
-			// library; anything touching a server-bound kind (emoji/sticker/gif) — or
-			// an unfiltered/mixed request — keeps teaching that it needs a connection.
+			// An unfiltered or mixed request keeps teaching that it needs a
+			// connection; only these two are answerable locally.
 			const LOCAL_KINDS: LibraryItemKind[] = ['tree', 'media'];
 			if (kinds?.length && kinds.every((k) => LOCAL_KINDS.includes(k))) {
 				const rows = await repos.library.listByKinds(LOCAL_USER, kinds);
@@ -978,7 +814,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			await repos.library.removeById(id);
 		},
 
-		// ── Day planning (the on-device core) ───────────────────────────────
 		generateDayPlan: async (
 			profile: OnboardingProfile,
 			date: string,
@@ -1012,13 +847,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 
 		deleteOverride: (date: string, uid: string) => core.removeOverride(date, uid),
 
-		// ── Todos / reminders / focus ────────────────────────────────────────
 		getTodos: () => repos.todos.listByUser(LOCAL_USER),
 		createTodo: async (input: Record<string, unknown>) => {
-			// Mirror the hosted API: persist the to-do (incl. deadline/remindAt/priority
-			// and the activation scaffold) and, when a reminder time is set, create the
-			// linked reminder too — speaking the full if-then sentence when one exists
-			// (docs/ATTENTION_STYLE.md).
+			// When a reminder time is set, the linked reminder is created too, so the
+			// full if-then sentence gets spoken (docs/ATTENTION_STYLE.md).
 			const { emailReminder, subtasks, ...fields } = input as {
 				emailReminder?: boolean;
 				title: string;
@@ -1031,7 +863,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			} & Record<string, unknown>;
 			const todo = await repos.todos.createFor(LOCAL_USER, {
 				...fields,
-				// Subtask rows need stable ids (the entity requires them on read).
+				// The entity requires an id on read.
 				subtasks: subtasks?.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() })),
 				status: 'open',
 				createdAt: nowIso()
@@ -1064,16 +896,15 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 						subtasks: fields.subtasks.map((s) => ({ ...s, id: s.id ?? crypto.randomUUID() }))
 					}
 				: fields;
-			// The linked reminder's lifecycle (complete/clear/move the cue) lives in
-			// TodoRepository, so it holds for this path, the hosted API, and the AI
-			// chat tools alike — nobody has to remember to mirror it.
+			// The linked reminder's lifecycle lives in `TodoRepository`, so it holds
+			// for this path, the hosted API and the chat tools alike.
 			const updated = await repos.todos.patch(LOCAL_USER, id, normalized as never, {
 				emailReminder
 			});
 			if (!updated) throw new Error('Todo not found');
 			return updated;
 		},
-		// Drops the linked reminder too (repository-owned lifecycle).
+		// Drops the linked reminder too — the repository owns that lifecycle.
 		deleteTodo: (id: string) => repos.todos.remove(LOCAL_USER, id),
 		getReminders: () => repos.reminders.listByUser(LOCAL_USER),
 		createReminder: (input: Record<string, unknown>) =>
@@ -1087,12 +918,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		recordFocus: (input: Record<string, unknown>) =>
 			repos.focusSessions.record(LOCAL_USER, input as never),
 
-		// The SERVER-synced live timer. Its whole purpose is that a phone, a laptop
-		// and a chat bot see the SAME running session, which is a connected-mode
-		// fact rather than something one device can stand in for. Standalone keeps
-		// its own local timer and still records finished runs through `recordFocus`
-		// above, so nothing a person can DO is lost here — what is unavailable is
-		// the sharing.
+		// The point of the server-held timer is that every device sees the SAME
+		// session, which one device cannot stand in for. Standalone keeps its own
+		// local timer and still records finished runs, so what is unavailable here
+		// is the sharing rather than the capability.
 		getLiveFocus: () => serverOnly('A shared live timer'),
 		startFocus: () => serverOnly('A shared live timer'),
 		pauseFocus: () => serverOnly('A shared live timer'),
@@ -1100,19 +929,16 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		updateLiveFocus: () => serverOnly('A shared live timer'),
 		stopFocus: () => serverOnly('A shared live timer'),
 
-		// Chat-platform links are collaboration by definition: they exist so
-		// something OUTSIDE this device can act for you.
+		// They exist so something OUTSIDE this device can act for you.
 		getIntegrationLinkRequest: () => serverOnly('Chat integrations'),
 		listIntegrations: () => serverOnly('Chat integrations'),
 		approveIntegrationLink: () => serverOnly('Chat integrations'),
 		deleteIntegrationLink: () => serverOnly('Chat integrations'),
 		lookupIntegrationUser: () => serverOnly('Chat integrations'),
 
-		// ── Pursuits & quotas (fully on-device — docs/GOALS.md) ─────────────
 		logCycleActuals: (input: LogCycleActualsRequest) =>
 			repos.cycleLogs.upsertFor(LOCAL_USER, input),
 
-		// ── Journal (per-day rich entry, fully on-device) ───────────────────
 		getJournal: (date: string) => repos.journals.getForDate(LOCAL_USER, date),
 		getJournalRange: (from: string, to: string) => repos.journals.byRange(LOCAL_USER, from, to),
 		saveJournal: (input: SaveJournalRequest) =>
@@ -1131,7 +957,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			}),
 		deleteJournal: (date: string) => repos.journals.deleteForDate(LOCAL_USER, date),
 
-		// ── Trackers (named metric + dated series, fully on-device) ─────────
 		listTrackers: async () => (await repos.trackers.listByUser(LOCAL_USER)).map(trackerWithSignal),
 		getTracker: async (id: string) => {
 			const t = await repos.trackers.get(LOCAL_USER, id);
@@ -1165,12 +990,10 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return trackerWithSignal(current);
 		},
 		deleteTracker: (id: string) => repos.trackers.remove(LOCAL_USER, id),
-		// The atomic tap. On the server this is one transaction because a phone, a
-		// tab and a bot can all log the same second; on ONE device there is a single
-		// writer, so reading the day and writing it back is the same thing — and the
-		// capability stays whole rather than becoming a connected-mode feature. The
-		// rules are the shared ones: signed delta, floor at 0, a 0 removes the day,
-		// manual trackers only.
+		// The server makes this one transaction because several clients can log the
+		// same second; on ONE device there is a single writer, so read-then-write is
+		// the same thing. The rules are the shared ones: signed delta, floor at 0, a
+		// 0 removes the day, manual trackers only.
 		logTracker: async (id: string, input: LogTrackerRequest) => {
 			const current = await repos.trackers.get(LOCAL_USER, id);
 			if (!current) throw new Error('Tracker not found');
@@ -1284,18 +1107,16 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		updatePursuit: (id: string, patch: UpdatePursuitRequest) => core.updatePursuit(id, patch),
 		deletePursuit: async (id: string) => {
 			await repos.pursuits.remove(LOCAL_USER, id);
-			// A pursuit is a ledger SUBJECT and a legal slice CONTAINER, so its
-			// deletion takes both with it (issue #180) — the same cascade the
-			// hosted PursuitsService.remove runs. Best-effort: the pursuit is
-			// already gone, and failing here would say otherwise.
+			// A pursuit is a ledger SUBJECT and a slice CONTAINER, so deleting it
+			// takes both (#180). Best-effort: it is already gone, and failing here
+			// would say otherwise.
 			await cohesion.removeLedgerForSubject(id).catch(() => undefined);
 			await cohesion.removeSlicesForContainer(id).catch(() => undefined);
 			await cohesion.removeSlicesForTarget(id).catch(() => undefined);
 		},
 		logPursuitProgress: (id: string, input: LogPursuitProgressRequest) =>
 			core.logPursuitProgress(id, input),
-		// The keyword heuristic runs on-device — same engine code the server
-		// uses as its keyless floor; aiAvailable stays honest.
+		// The same engine code the server floors to without a key.
 		classifyGame: async (title: string) => {
 			const h = engine.classifyGameHeuristic(title);
 			return {
@@ -1311,7 +1132,6 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 		planFinishPush: (id: string, input: FinishPushRequest) => core.planFinishPush(id, input),
 		cancelFinishPush: (id: string) => core.cancelFinishPush(id),
 
-		// ── Rhythms (the "pick it back up" tracker — fully on-device) ────────
 		getRhythms: () => repos.rhythms.listByUser(LOCAL_USER),
 		createRhythm: (input: CreateRhythmRequest) =>
 			repos.rhythms.createFor(LOCAL_USER, { ...input, createdAt: nowIso() }),
@@ -1323,10 +1143,8 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			if (!updated) throw new Error('No such rhythm');
 			return updated;
 		},
-		// An explicit "Did it" tick: always +1 today's count (repeatable), unlike
-		// updateRhythm. Rhythms are fully on-device, so this mirrors the server tick.
-		// Default to the LOCAL day (the counter/heatmap bucket locally); the caller
-		// normally passes an explicit day.
+		// Repeatable — always +1 to the day's count, unlike `updateRhythm`.
+		// Defaults to the LOCAL day; the caller normally passes an explicit one.
 		tickRhythm: async (id: string, day?: string) => {
 			const d = new Date();
 			const p = (n: number) => (n < 10 ? `0${n}` : `${n}`);
@@ -1336,8 +1154,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			return updated;
 		},
 		deleteRhythm: (id: string) => repos.rhythms.remove(LOCAL_USER, id),
-		// Keyless floor — the same engine ranking the server runs; aiAvailable
-		// stays honest (no on-device key polishes the copy).
+		// The same engine ranking the server runs, with no key to polish the copy.
 		getRhythmSuggestions: async (date?: string) => {
 			const day = date ?? todayStr();
 			const [rhythms, profile] = await Promise.all([
@@ -1354,7 +1171,7 @@ export async function makeLocalApi(fetchImpl: typeof globalThis.fetch): Promise<
 			await repos.profiles.save(LOCAL_USER, next);
 			return next;
 		},
-		// Local reflections: the deterministic state line (no LLM on-device yet).
+		// The deterministic state line — no LLM reaches this on-device yet.
 		getBalanceReflection: async (date: string, clientToday?: string) => {
 			const profile = await requireProfile();
 			const plan = await planFor(profile, date);

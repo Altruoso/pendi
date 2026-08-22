@@ -1,42 +1,21 @@
-// Fixtures shared by every test and sample in this package.
+// Fixtures shared by every test and sample in this package. Test support only:
+// imported by tests, never re-exported from `index.ts`.
 //
-// **They live in one file because they were wrong in three**, and every value
-// here is now TRANSCRIBED FROM A VERIFIED TRACE of the real producer rather than
-// guessed. Four separate findings landed on fixture fidelity alone: invented
-// `src` values, an `amount` carrying minutes that `hoursish` cannot produce, two
-// vulgar fractions nothing emits, and a last-watched label the app never writes.
+// **Every value here is TRANSCRIBED FROM A VERIFIED TRACE of the real producer,
+// never guessed**, and they are AUTHORED rather than derived because calling the
+// producers would need `@pendi/engine` as a devDependency here, and
+// `lastWatchedLabel` lives in a Svelte package this one must not depend on at
+// all. So the defence is `test-fixtures.test.ts`, which asserts the GRAMMAR each
+// producer can actually emit — dependency-free, and the thing to extend when a
+// fixture is wrong.
 //
-// **Deriving them by calling the producers was tried and reverted, and the
-// reason is worth recording.** Importing `cycleDonutModel` needs
-// `@pendi/engine` as a devDependency of this package; adding it made pnpm
-// renormalise the entire lockfile — 6,132 insertions and 10,930 deletions,
-// quote style rewritten throughout — which is a change outside this package's
-// territory and the kind of diff that destroys a merge. `lastWatchedLabel` is
-// worse: it lives in a Svelte package this one must never depend on.
-//
-// So the fixtures stay authored, and the defence moved instead to
-// `test-fixtures.test.ts`, which asserts the GRAMMAR each producer can actually
-// emit. That is dependency-free and would have caught three of the four findings
-// above on its own.
-//
-// **What each fixture is trusted to have got right**, since trust is now the
-// mechanism:
-//
-//   - `ENGINE_NEED_ROWS` — the labels, the `--kind-*` colours, the band numbers
-//     and the `note` strings, traced through `cycle-donut.ts` for the inputs
-//     named below. The `amount` grammar and the `src` domain are no longer
-//     trusted; they are asserted.
-//   - `LAST_WATCHED_LABEL` — that `lastWatchedLabel` formats a prior-year day as
-//     `"Aug 3, 2025"`. Its SHAPE is asserted; the month abbreviation and comma
-//     placement are trusted.
-//
-// This is a TEST support module, not part of the package's public surface: it is
-// imported by tests only and is not re-exported from `index.ts`.
+// What is asserted rather than trusted: `ENGINE_NEED_ROWS`'s `amount` grammar
+// and `src` domain, and `LAST_WATCHED_LABEL`'s shape. Everything else — the
+// labels, the `--kind-*` colours, the band numbers, the month abbreviation — is
+// trusted to the trace.
 
 import type { CycleNeedRow } from "@pendi/types";
 import type { WatchingCardPerson, WatchingCardSpec } from "./cards/index.js";
-
-// ── The balance card's rows, derived from the engine that makes them ────────
 
 /**
  * `cycleDonutModel(...).needRows` for one traced cycle.
@@ -170,8 +149,6 @@ export const ENGINE_NEED_ROWS_UNLOGGED: CycleNeedRow[] = [
     src: null,
   },
 ];
-
-// ── The watching card's people ──────────────────────────────────────────────
 
 /**
  * The last-watched day as the app actually labels it.

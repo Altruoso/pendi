@@ -60,8 +60,6 @@ export interface BrandConfig {
 	updatedBy?: string;
 }
 
-// ── Model hub (LLM provider/model routing + usage metrics) ───────────────────
-
 export interface LlmRouteOverride {
 	provider: string;
 	model: string;
@@ -116,8 +114,6 @@ export interface LlmOverview {
 	defaultRoute: LlmRouteOverride | null;
 	metrics: LlmMetrics;
 }
-
-// ── Billing / paywall (pricing, token limits, access codes, support) ─────────
 
 export type {
 	AccessCode,

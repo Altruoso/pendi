@@ -103,7 +103,6 @@
 	);
 	onMount(() => void auth.ensureSocialProviders());
 
-	// ── Custom server (the tiny corner button) ────────────────────────────────
 	let customOpen = $state(conn.loaded && conn.mode === 'custom' && conn.apiUrl !== DEFAULT_API_URL);
 	let customUrl = $state(conn.apiUrl && conn.apiUrl !== DEFAULT_API_URL ? conn.apiUrl : '');
 	let pingState = $state<'idle' | 'checking' | 'ok' | 'fail'>('idle');
@@ -130,7 +129,6 @@
 		}
 	}
 
-	// ── Email/password ────────────────────────────────────────────────────────
 	const form = superForm(defaults(zod4(Credentials)), {
 		SPA: true,
 		validators: zod4Client(Credentials),

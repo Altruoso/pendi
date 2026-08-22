@@ -88,8 +88,6 @@ function gaugeFill(svg: string, prefs: AppearancePrefs): number | undefined {
 }
 
 describe("the allowance card", () => {
-  // ── The rolling window has no reset, and the card may not invent one ───────
-
   // "No `resetsAt`: this is a rolling window, not a dated reset." Every state,
   // because the temptation is to add a date to exactly one of them.
   it("never names a date, a reset or a renewal", () => {
@@ -113,8 +111,6 @@ describe("the allowance card", () => {
     );
   });
 
-  // ── Running out is warm, and never an upsell ──────────────────────────────
-
   // The 429's own constant: "the client maps this to a warm 'limit reached'
   // state — NEVER an upsell (upselling an already-paying user is wrong)."
   it("never upsells anybody, spent or not", () => {
@@ -130,8 +126,6 @@ describe("the allowance card", () => {
       "Pendi AI — you have reached your limit for now. It frees up gradually over the next few days as your recent use rolls off.",
     );
   });
-
-  // ── Free is not "0 left" ──────────────────────────────────────────────────
 
   // A free account carries `tokenBudget: 0`, which makes `exhausted` trivially
   // true because `0 >= 0`. Reading that as exhaustion would print "you have
@@ -179,8 +173,6 @@ describe("the allowance card", () => {
     );
   });
 
-  // ── Unlimited and unmetered are different statements ──────────────────────
-
   // Nobody counting is not the same as counting with no ceiling, and a card
   // that collapsed them would tell a self-hosted user they have been granted
   // something.
@@ -199,8 +191,6 @@ describe("the allowance card", () => {
       expect(allowanceCard.alt(spec)).not.toMatch(/%/);
     }
   });
-
-  // ── The share is clamped away from both ends ──────────────────────────────
 
   // Both directions are the `ensureContrast` mistake in another costume: a
   // number that is true of the arithmetic and false of what a person reads.
@@ -222,8 +212,6 @@ describe("the allowance card", () => {
     // can only come from the gauge — and the gauge is empty there.
     expect(allowanceCard.alt(spent(BUDGET))).not.toMatch(/0%/);
   });
-
-  // ── The gauge and the numeral agree ───────────────────────────────────────
 
   // The fill is what is LEFT, so a reader glancing at a mostly-full pill beside
   // "78%" does not have to work out which quantity is which.
@@ -266,8 +254,6 @@ describe("the allowance card", () => {
     );
     expect(gaugeFill(sliver.svg, DEFAULT_APPEARANCE)).toBeGreaterThan(0);
   });
-
-  // ── Honest degradation ────────────────────────────────────────────────────
 
   // No gauge means no gauge row, not a gap where one would have been.
   it("is shorter when there is no gauge to draw", () => {
