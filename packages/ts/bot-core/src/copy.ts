@@ -776,13 +776,14 @@ export const copy = {
   // Shared by every command that draws a picture, because what they have to say
   // is a fact about the PLATFORM rather than about any of them.
   card: {
-    /** What a picture in a chat message actually is, said BEFORE anybody has a
-     *  chance to move it anywhere — required by docs/CARD_IMAGES.md, which also
-     *  records the three things this sentence is careful not to do. Drawn only
-     *  where a picture actually arrived; beside a reply that degraded to words
-     *  it is a notice about nothing. */
+    /** Said BEFORE anybody can move the picture anywhere — required by
+     *  docs/CARD_IMAGES.md, whose fourth point is the whole reason: a channel
+     *  keeps its own public copy that nothing here can take back, and a
+     *  `watching` card names other people. It is a consequence, not a
+     *  mechanism; the link's lifetime is ours to know. Drawn only where a
+     *  picture actually arrived. */
     publishes: () =>
-      "Wherever this picture ends up, that chat keeps its own copy — the link below expires, that copy doesn't.",
+      "Sharing this picture into a channel is permanent — everyone there keeps it, and it can't be unshared.",
     /** The mint didn't answer. Everything the picture would have said is
      *  already in the words above it — said out loud all the same, because a
      *  card that silently stops appearing is a thing people assume they

@@ -109,6 +109,48 @@ When in doubt, ask: "if I delete this, what does a reader lose that they could
 not have worked out?" If the answer is nothing, it was never documentation — it
 was narration.
 
+## User-Facing Copy Names the Outcome, Never the Mechanism (required)
+
+**A person reads Pendi's words to learn what happened and what they can do next
+— never to learn how Pendi is built.** Where a file is stored, that a link is
+presigned and expires while the bytes behind it do not, which queue a job sits
+in, how often something syncs, what a token is: those are our problems, and
+naming them in product copy hands the reader a fact they cannot act on and did
+not ask for. It also ages badly — copy that describes today's implementation is
+wrong the day the implementation changes, and nothing fails when it does. This
+holds everywhere words reach a person: the app, the bot, emails and
+notifications, empty states, and the message on a thrown error. The rule,
+concretely:
+
+- **The test is whether the reader could act differently.** "Your card is
+  ready" is the outcome; "the link below expires in 24h, but the copy in that
+  chat doesn't" is the mechanism. If knowing it changes nothing they would
+  choose or do, it does not belong in front of them.
+- **No infrastructure nouns.** No bucket, CDN, presigned URL, cache, queue,
+  worker, cron, webhook, retry, index, or sync interval. The user did not choose
+  our storage and cannot fix our queue. Say what they have, or what they can do.
+- **An error says what to do next, not what failed.** "Token expired", "session
+  invalid", "claim rejected", a bare HTTP status, or an internal id in a
+  message tells somebody they have hit a wall without telling them where the
+  door is. Where the server explains itself in words meant for humans, pass
+  those through; otherwise say what to try.
+- **Never surface an internal identifier**, a table or collection name, a wire
+  enum value, or a vendor the user never chose. A billing or storage provider is
+  an implementation detail of a thing the user bought from _Pendi_.
+- **Where the mechanism IS the message, say it — but say the consequence.** Some
+  facts are the user's to know precisely because they change what a reasonable
+  person would do: what a delete erases and from where; what leaves the device
+  in hosted, self-hosted, BYOK and on-device modes; that a picture shared into a
+  channel is **published to that channel, permanently, and cannot be taken
+  back** (`docs/CARD_IMAGES.md`, which is why that sentence exists at all). Each
+  of those is a consequence with an action attached, not a description of the
+  machinery. State the consequence and stop; the reason it is true is ours.
+  Privacy, legal and safety disclosure is never what this rule is trimming.
+
+When in doubt, ask: "would this sentence still be true, and still worth saying,
+if we rebuilt the whole thing behind it tomorrow?" If it would not survive the
+rewrite, it was never about the user.
+
 ## Design & Product (required reading for any UI work)
 
 The visual and product direction lives in [`DESIGN.md`](DESIGN.md) and
