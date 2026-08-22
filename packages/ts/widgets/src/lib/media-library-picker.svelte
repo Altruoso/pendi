@@ -1,12 +1,9 @@
 <script lang="ts">
-	// The shared library-media picker: the selected-order strip plus the library
-	// grid (upload / select / reorder / delete), extracted from the Showcase
-	// widget's config so other surfaces (the app-wide background in Settings ›
-	// Appearance) reuse the exact same picking machinery instead of growing a
-	// second one. Tapping media toggles it in/out of the bound selection; the
-	// strip shows order and lets you reorder/remove. All asset I/O goes through
-	// the app-injected `library` capability (the package never reaches the API
-	// client); with no server it degrades to a teach panel.
+	// The shared library-media picker: the selected-order strip plus the library grid
+	// (upload / select / reorder / delete), used by the Showcase config and by
+	// Settings › Appearance so neither grows a second one. All asset I/O goes through
+	// the app-injected `library` capability — the package never reaches the API
+	// client, and with no server this degrades to a teach panel.
 	import { cn } from '@pendi/ui/utils';
 	import Loader from '@pendi/ui/loader';
 	import { Upload, Trash2, ImageIcon, X, ChevronLeft, ChevronRight, Play } from '@lucide/svelte';

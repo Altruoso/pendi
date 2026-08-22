@@ -595,9 +595,7 @@ const tracker = Tracker.parse({
 	data: { counts: trackerCounts() }
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
 // Showcase + Tree fixtures — the CONFIGURED half of those two widgets
-// ─────────────────────────────────────────────────────────────────────────────
 
 /** An inline SVG "photo": a warm gradient with a horizon and a sun, at a given
  *  aspect. Data URIs keep the harness offline and deterministic — a network

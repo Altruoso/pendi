@@ -1,10 +1,9 @@
 <script lang="ts">
 	// Retroactive (and future) count editor: a month calendar where every day is
-	// tappable, so the user has COMPLETE control over the series — fix a miscount,
-	// backfill days you forgot, or pre-log ahead. Edits go straight to the shared
-	// tracker via `ctx.setTrackerCount` (optimistic + debounced in the store), so
-	// every placement updates live. Cells tint by value (more = darker), matching
-	// the widget. Read-only sources never open this (the widget gates on editable).
+	// tappable, so the person has COMPLETE control over the series — fix a
+	// miscount, backfill a day, or pre-log ahead. Edits go straight to the shared
+	// tracker through `ctx.setTrackerCount`, so every placement updates live.
+	// Read-only sources never open this; the widget gates on `editable`.
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
@@ -108,7 +107,6 @@
 	description="Tap any day to set its count. Backfill days you missed or log ahead — every placement updates."
 >
 	<div class="space-y-4">
-		<!-- Month nav -->
 		<div class="flex items-center justify-between">
 			<Button variant="ghost" size="icon" aria-label="Previous month" onclick={() => shift(-1)}>
 				<ChevronLeft class="size-4" />
@@ -119,7 +117,6 @@
 			</Button>
 		</div>
 
-		<!-- Calendar -->
 		<div class="space-y-1">
 			<div class="grid grid-cols-7 gap-1">
 				{#each WEEKDAY_LABELS as w (w)}
@@ -174,7 +171,6 @@
 			{/each}
 		</div>
 
-		<!-- Selected-day stepper -->
 		<div class="flex items-center gap-3 rounded-xl border p-3">
 			<div class="min-w-0 flex-1">
 				<p class="truncate text-sm font-medium">{label(selected)}</p>

@@ -1,39 +1,27 @@
 /**
  * Typesetting the ONE thing the Motivator shows: a line of text, sized so it
- * FILLS its measured box and still wraps WHOLE.
+ * FILLS its measured box and still wraps WHOLE. Every other widget budgets ROWS
+ * of known height; this one has a sentence, so "does it fit" is a question about
+ * line BREAKING — which depends on the string, the width, the size AND the face
+ * (the app ships five, and Atkinson/OpenDyslexic are materially wider than
+ * Fraunces). A character-count guess answers it wrong on at least two of them.
  *
- * Every other widget on the board budgets ROWS (`rowsIn`) — a row is a known
- * height and the only question is how many fit. This widget has no rows: it is
- * a single sentence, so "does it fit" is a question about line BREAKING, which
- * depends on the string, the box's width, the size the type is set at, and the
- * face the user picked (the app ships five, and Atkinson/OpenDyslexic are
- * materially wider than Fraunces). A character-count guess answers that wrong
- * on at least two of them, which is how the old `Math.sqrt(area / len)` fitter
- * produced a line clipped mid-word at 159 px and a 36 px line floating in a
- * 616 x 932 tower.
+ * So it MEASURES, with three properties that keep it honest:
  *
- * So this MEASURES, with three properties that keep it honest:
+ *  1. AT THE SIZE IT ASKS ABOUT — never once at a reference size scaled
+ *     linearly, because a face with size-dependent tracking (Apple's system font
+ *     resolves to a different optical cut at 100 px than at 55) then puts six
+ *     lines inside a four-line budget. `measureText` is microseconds.
+ *  2. NO FEEDBACK. Nothing here reads the rendered line's own size, so the chosen
+ *     size can never move the box it was chosen from.
+ *  3. AN HONEST FAILURE. {@link fitFontPx} returns 0 when the text cannot be set
+ *     legibly at all, so the widget shows a SHORTER line rather than shrinking
+ *     this one into unreadability (rule 2).
  *
- *  1. AT THE SIZE IT ASKS ABOUT. An earlier draft measured every word once at a
- *     reference size and scaled the widths linearly, which is ~4x cheaper and
- *     WRONG on a face with size-dependent tracking: Apple's system font is one
- *     (`-apple-system` resolves to a different optical cut at 100 px than at
- *     55 px), and it put six lines of 55 px type inside a four-line budget.
- *     `measureText` is microseconds; a whole fit is ~100 calls.
- *  2. NO FEEDBACK. Nothing here reads the rendered line's own size, so the
- *     chosen size can never move the box it was chosen from. (An `$effect` that
- *     shrank the type until it stopped overflowing would re-enter through the
- *     layout and take a frame per step — and the gallery's probe would scan it
- *     mid-convergence.)
- *  3. A HONEST FAILURE. {@link fitFontPx} returns 0 when the text cannot be set
- *     legibly in the box at all, so the widget shows a SHORTER line rather than
- *     shrinking this one into unreadability (DESIGN.md rule 2 — fewer facts
- *     rendered whole beats more rendered clipped).
- *
- * The wrap simulated here is a greedy one, which is what the browser does; the
- * rendered line uses `text-wrap: balance`, which keeps that line COUNT and only
- * evens the ragged edge. `text-wrap: pretty` would NOT be safe here — it moves a
- * word down to avoid an orphan, which is a line the fitter never budgeted for.
+ * The wrap simulated here is GREEDY, which is what the browser does; the rendered
+ * line uses `text-wrap: balance`, which keeps that line COUNT and only evens the
+ * ragged edge. `text-wrap: pretty` would NOT be safe — it moves a word down to
+ * avoid an orphan, which is a line the fitter never budgeted for.
  */
 
 /** The tightest line box the tile typesets at, as a multiple of the font size.
@@ -46,16 +34,13 @@ export const LINE_HEIGHT = 1.22;
 export const MAX_LINE_HEIGHT = 1.6;
 
 /**
- * The loosest a PORTRAIT box may set. Same words, other problem: in a 153 px
- * column the size is bounded by the WIDTH (a word wider than the column
- * overruns at any line count), so the height is left over no matter how many
- * lines are allowed — a five-word warm line tops out around 43 px and the
+ * The loosest a PORTRAIT box may set. In a 153 px column the size is bounded by
+ * the WIDTH, so height is left over however many lines are allowed and the
  * tightest leading leaves a third of a 1x3 rail empty. Air BETWEEN the lines is
  * what a poster wants; air under them is the floating rule 6 forbids.
  *
- * Only the caller's leading uses this. {@link faceLineHeight} stays clamped to
- * {@link MAX_LINE_HEIGHT}, because that is the FLOOR the fit budgets with and
- * raising it would make every fit conservative on a tall-metric face.
+ * Only the caller's leading uses this — {@link faceLineHeight} stays clamped to
+ * {@link MAX_LINE_HEIGHT}, which is the FLOOR the fit budgets with.
  */
 export const MAX_LINE_HEIGHT_PORTRAIT = 2;
 
@@ -63,44 +48,21 @@ export const MAX_LINE_HEIGHT_PORTRAIT = 2;
  * The narrowest MEASURE a line may be set at, in characters — averaged over the
  * lines the text really wrapped onto, not over a guess about the face.
  *
- * Every other bound in {@link fitFontPx} is about the box: does the ink
- * overrun, does the line count read as a wall. None of them is about the LINE,
- * and a tall narrow box is where that gap opens up — a 153 px column with
- * 480 px of height under it takes 43 px type happily, because 43 px type
- * overruns neither bound. What it sets is "Good / morning, / Ash. / There's /
- * studio time": seven characters a line, one sentence broken into a ladder of
- * single words. The tile then reads as a list of fragments, which is the
- * opposite of what it is for.
+ * Every other bound in {@link fitFontPx} is about the BOX, and a tall narrow one
+ * is where that gap opens: a 153 px column with 480 px under it takes 43 px type
+ * happily and sets seven characters a line, which is one sentence broken into a
+ * ladder of single words.
  *
  * 12 is ~2.2 words at English's ~5.5 characters plus a space, so the eye reads
- * phrases rather than words. `text-wrap: balance` evens the rendered lines to
- * within a word of each other, which is what makes the AVERAGE the thing you
- * actually see rather than a number hiding one three-character line.
+ * phrases. It trades against fill quadratically (a block can be at most
+ * `chars · W · lead / (minChars² · advance)` tall), which is why one step moves
+ * so far: on the 1x3 phone column 12 fills 62% and 14 fills 56% — the latter ON
+ * the audit's `UNDERFILL_MIN` bar. A FLOOR, not a target; boxes that can afford
+ * more already set more (a 616 x 300 strip sets 19 characters).
  *
- * WHY 12 AND NOT 14, measured rather than argued. The number trades against
- * rule 3 (fill the box) and the two meet on the 1x3 phone column, where a 77
- * character sentence is set in a 153 px measure with ~480 px of height under
- * it. Every line is `chars / minChars` of the block, so the block can be at
- * most `chars · W · lead / (minChars² · advance)` tall — quadratic in the
- * measure, which is why one step of it moves the fill so far. Rendered, at the
- * 390 and 430 columns:
- *
- *   minChars   set at   lines   real measure   fill   dead band
- *   (none)     25 px      8      9.6 chars     74%      11%      ← the finding
- *   12         20 px      6     12.8 chars     62%      25%
- *   14         17 px      5     15.4 chars     56%      31%
- *
- * 14 lands ON the audit's underfill bar (`UNDERFILL_MIN` = 0.55) — a widget one
- * rounding step from a rule 3 violation, and 17 px type in a 179 x 569 tile. 12
- * takes the measure from 1.7 words a line to 2.3 and keeps 7 points of fill in
- * hand. The boxes that can afford more already get more (a 616 x 300 strip sets
- * 19 characters, a 574 x 181 banner 26) — this is a FLOOR, not a target.
- *
- * It never costs legibility: where a box is too narrow to afford the measure at
- * all, {@link fitFontPx} keeps the line count the smallest legible size needs
- * instead (see `measureCap` there), so the constraint can only ever make type
- * that was too big smaller — never make a line unreadable, and never make a
- * candidate unfittable that would have fitted without it.
+ * It never costs legibility: where a box cannot afford the measure at all,
+ * {@link fitFontPx} keeps the line count the smallest legible size needs instead
+ * (`measureCap`), so this can only ever shrink type that was too big.
  */
 export const MIN_CHARS_PER_LINE = 12;
 

@@ -28,12 +28,11 @@ import HeatmapWidget from './impl/heatmap/heatmap.widget.svelte';
 import ProjectWidget from './impl/project/project.widget.svelte';
 
 /**
- * The widget catalog. Adding a new widget type = one entry here + a component;
- * the layout model + board need no changes (future types — chat quick-link,
- * show/game progress — slot in the same way, reading their per-placement config).
+ * The widget catalog: a new type is one entry here plus a component, with no change
+ * to the layout model or the board.
  *
- * First-party widgets are EXEMPLARY: each supports every size ({@link ALL_SIZES})
- * and renders well at each via the `shapeOf(size)` + `pixelDensity(cw,ch)` model.
+ * First-party widgets are EXEMPLARY — each supports every size ({@link ALL_SIZES})
+ * and renders well at each (DESIGN.md §"The tier ladder").
  */
 export const WIDGETS: Record<string, WidgetType> = {
 	'your-day': {
@@ -126,9 +125,8 @@ export const WIDGETS: Record<string, WidgetType> = {
 	project: {
 		id: 'project',
 		title: 'Project time',
-		// One project, deliberately: a concrete plan is a single-goal instrument,
-		// and a portfolio roll-up is the standing scoreboard the evidence rules
-		// out (docs/WELLBEING_EVIDENCE.md §4.3, §4.4).
+		// One project, deliberately: a portfolio roll-up is the standing scoreboard
+		// the evidence rules out (docs/WELLBEING_EVIDENCE.md §4.3, §4.4).
 		description: "Today's one project session and the step it's for.",
 		icon: FolderKanban,
 		allowedSizes: ALL_SIZES,

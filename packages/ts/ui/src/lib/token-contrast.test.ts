@@ -1,38 +1,31 @@
-// app.css's colour promises, measured rather than asserted.
+// app.css's colour promises, measured rather than asserted. DESIGN.md
+// §"Accent presets (`--primary`)" and §"Energy & kinds of time" carry the shipped
+// figures and the correction rule; this file is the guard on them.
 //
-// Three separate legibility claims live in the stylesheet, and every one of them
-// was measurably false somewhere before this file existed. They are not one
-// claim because they do not share a floor or a background:
+// Three separate legibility claims, kept apart because they share neither a floor
+// nor a background:
 //
-//   1. `--primary-mark` on any mark surface — a dot, a bar, an icon, a numeral.
-//      **3:1**, WCAG 2.2's non-text contrast bar for a graphical object (it is
-//      also the large-text bar). 14 of the 49 theme × accent pairings failed
-//      this on the raw accent, the shipped Dawn × Clementine default included.
-//   2. `--primary` under `--primary-foreground` — the accent as a FILL with text
-//      on it. **4.5:1**, because the dominant consumer is `button.svelte`, whose
-//      base is `bg-primary text-primary-foreground` at `text-sm` — 14px, which
-//      is ordinary body text and gets no large-text discount. 7 of the 14
-//      accent × family pairings failed this.
-//   3. `--kind-*-mark` on any mark surface — a kind of time drawn as a solid
-//      bar. **3:1** again, same reasoning as (1). 7 of the 42 theme × kind
-//      pairings failed, all of them on Light and Dawn. (Not "the two lightest
-//      themes" — Contrast's paper is lighter than Dawn's, at 0.913 relative
-//      luminance against 0.895, and it has no kind failure at all.) The two
-//      cross-budget lenses and the three energy levels take the same rule and
-//      the same floor; see `MARK_HUES`.
+//   1. `--primary-mark` on any mark surface — **3:1**, WCAG 2.2's non-text
+//      contrast bar for a graphical object (also the large-text bar).
+//   2. `--primary` under `--primary-foreground`, the accent as a FILL with text
+//      on it — **4.5:1**, because the dominant consumer is `button.svelte` at
+//      `text-sm` (14px), which is ordinary body text and gets no large-text
+//      discount.
+//   3. `--kind-*-mark` on any mark surface — **3:1** again. The two cross-budget
+//      lenses and the three energy levels take the same rule and floor; see
+//      `MARK_HUES`.
 //
-// "Any mark surface" is `MARK_SURFACES` below, and it is not just the page —
-// see that constant for why a ground-only guarantee is not one.
+// "Any mark surface" is `MARK_SURFACES` below, and it is not just the page — see
+// that constant for why a ground-only guarantee is not one.
 //
-// **What is measured here is the shipped token, not the rule that produced it.**
-// These tests resolve what app.css actually says through the real cascade and
-// measure the contrast RATIO against the floor. They deliberately do not
-// recompute the correction and compare a colour to itself — that passes by
-// construction and proves nothing. The one test that DOES compare against
-// `ensureContrast` is the anti-drift check at the bottom, which exists for the
-// opposite reason: to catch a literal edited by hand away from the rule.
+// WHAT IS MEASURED IS THE SHIPPED TOKEN, NOT THE RULE THAT PRODUCED IT. These
+// tests resolve what app.css says through the real cascade and measure the RATIO
+// against the floor; recomputing the correction and comparing a colour to itself
+// passes by construction and proves nothing. The one test that DOES compare
+// against `ensureContrast` is the anti-drift check at the bottom, which exists for
+// the opposite reason — to catch a literal edited by hand away from the rule.
 //
-// The pairings are enumerated rather than sampled, so a NEW accent or a new kind
+// The pairings are ENUMERATED rather than sampled, so a new accent or kind
 // inherits the guarantee instead of needing someone to remember to re-check it.
 
 import { readFileSync } from 'node:fs';
@@ -398,27 +391,17 @@ describe('the kind family as a bar on its own surface', () => {
 	);
 
 	/**
-	 * The third set, and the one that had no guard at all until now.
+	 * The third set. Neither sweep above covers energy, and it needs its own
+	 * because the three levels are a SCALE: colour is the only thing separating
+	 * "low" from "high" on a 4px edge, so a converged pair stops answering the
+	 * question the edge is drawn to answer while every ratio in this file stays
+	 * green (two levels at one colour each clear 3:1 perfectly well).
 	 *
-	 * Neither sweep above covers it: `PLOTTED_TOGETHER` is the chart's eight and
-	 * `KINDS` is the six, and energy is in neither. It needs its own because the
-	 * three levels are a SCALE — the only thing separating "low" from "high" on a
-	 * 4px edge is the colour, so a pair that converged would not merely look
-	 * duller, it would stop answering the question the edge is drawn to answer.
-	 *
-	 * Nothing is close to breaking today: the tightest shipped pair over all seven
-	 * themes is Contrast's medium↔high at 0.084, 2.8× the floor, and the
-	 * correction costs Dawn's worst pair 0.012 (0.114 → 0.101). The guard is for
-	 * the regeneration that has not happened yet — every ratio in this file would
-	 * stay green through a collapse, because two levels at one colour each clear
-	 * 3:1 perfectly well.
-	 *
-	 * Note where the separation actually LIVES, since it is not where the erosion
-	 * came from: the three sit at 230°, 95° and 55°, so hue and chroma carry it
-	 * almost entirely. Giving Dawn's medium the same lightness as its low leaves
-	 * the pair at 0.1014 — unchanged to four places. So this floor bites on a hue
-	 * or chroma convergence and NOT on a lightness flatten, which destroys a
-	 * different property entirely — the scale's ORDER, guarded separately below.
+	 * The separation LIVES in hue and chroma — the three sit at 230°, 95° and 55°,
+	 * and giving Dawn's medium its low's lightness leaves the pair at 0.1014,
+	 * unchanged to four places. So this floor bites on a hue or chroma convergence
+	 * and NOT on a lightness flatten, which destroys the scale's ORDER instead —
+	 * guarded separately below.
 	 */
 	it.each(CONCRETE_APPEARANCE_THEMES)(
 		'keeps the three energy levels tellable apart on %s',
@@ -427,30 +410,21 @@ describe('the kind family as a bar on its own surface', () => {
 
 	/**
 	 * The energy scale reads in the right DIRECTION: low < medium ≤ high.
-	 *
 	 * Distinctness is not order, and energy is the one family where order is part
-	 * of the meaning. DESIGN.md calls the levels "low (cool, restful), medium
-	 * (neutral-warm), high (warm, bright)", so a scale whose `medium` outshines
-	 * its `high` is not merely unusual — it says the opposite of what the document
-	 * promises, on a 4px edge whose whole job is to be read at a glance.
+	 * of the meaning — DESIGN.md calls the levels "low (cool, restful), medium
+	 * (neutral-warm), high (warm, bright)".
 	 *
-	 * **Unguarded, that inversion could return with every other test green**, and
-	 * it is the likeliest regression of the lot: `ensureContrast` moves LIGHTNESS
-	 * ONLY, so the sole axis the correction travels is the sole axis nothing else
-	 * here measures. Raise a raw `--energy-medium` above its `--energy-high` and
-	 * the ratios still clear 3:1, the pairwise separations still clear 0.03 (they
-	 * are carried by hue and chroma, per the note above), and the anti-drift pin
-	 * recomputes the mark from the mutated raw and agrees with it.
-	 *
-	 * This was also the state of the shipped base `:root` block before the
-	 * correction — L 0.70 / 0.75 / 0.72, `medium` above `high` — which is exactly
-	 * the defect being guarded, at 0.03 of lightness.
+	 * UNGUARDED, THAT INVERSION RETURNS WITH EVERY OTHER TEST GREEN, and it is the
+	 * likeliest regression of the lot: `ensureContrast` moves LIGHTNESS ONLY, so
+	 * the one axis the correction travels is the one axis nothing else here
+	 * measures. Raise a raw `--energy-medium` above its `--energy-high` and the
+	 * ratios still clear 3:1, the pairwise separations still clear 0.03 (hue and
+	 * chroma carry those), and the anti-drift pin recomputes the mark from the
+	 * mutated raw and agrees with it.
 	 *
 	 * `medium ≤ high` rather than `<`, because on five of the seven themes it is a
-	 * declared TIE: dusk, dark, contrast, sand and umber all state the two at one
-	 * lightness and separate them by chroma and hue instead. Only Dawn and Light
-	 * (which share the base block) take the correction and come out strictly
-	 * increasing.
+	 * declared TIE — separated by chroma and hue at one lightness. Only Dawn and
+	 * Light take the correction and come out strictly increasing.
 	 */
 	it.each(CONCRETE_APPEARANCE_THEMES)(
 		'keeps the energy scale in order on %s',

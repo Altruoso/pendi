@@ -69,12 +69,10 @@ describe('asking the host for the signal catalog', () => {
 	});
 });
 
-// ── The bug this module exists for ──────────────────────────────────────────
-// An empty catalog is a real answer. Told apart from "not asked yet" by the
-// catalog alone it isn't one, and the editor's effect asked again, and again:
-// a fresh `[]` is a new reference to the reactive graph even though it is the
-// same emptiness, so the effect that assigned it re-ran and re-asked in a
-// microtask chain that never yielded the main thread back.
+// An empty catalog is a real ANSWER, and the catalog alone cannot say so. Gated
+// on emptiness, the editor's effect asks again and again — a fresh `[]` is a new
+// reference to the reactive graph even though it is the same emptiness — in a
+// microtask chain that never yields the main thread back.
 describe('an empty catalog', () => {
 	it('is an answer, not a reason to ask again', async () => {
 		const h = host(() => []);
@@ -95,10 +93,9 @@ describe('an empty catalog', () => {
 	});
 
 	it('settles the loop it used to spin', async () => {
-		// The reactive graph, modelled as the loop Svelte actually runs: the effect
-		// gets another turn for as long as it keeps changing what it assigned. If
-		// emptiness is what says "ask", this never reaches the break; it only ever
-		// stopped here because of the cap.
+		// The reactive graph as the loop Svelte really runs: the effect gets another
+		// turn for as long as it keeps changing what it assigned. If emptiness is
+		// what says "ask", this never reaches the break and only the cap stops it.
 		const h = host(() => []);
 		const ask = createSignalCatalogAsk();
 		let catalog: TrackerSignalDef[] = [];
@@ -114,10 +111,10 @@ describe('an empty catalog', () => {
 	});
 
 	it('keeps the editor closed out of it: reopening does not re-ask', async () => {
-		// The set of signals a host can compute is reference data — it cannot change
-		// while somebody has this editor on screen — so a second open buys a
-		// round-trip for an identical answer. A remount asks afresh; that is the
-		// granularity at which a host's mode can actually have changed.
+		// The set of signals a host can compute cannot change while somebody has the
+		// editor on screen, so a second open buys a round-trip for an identical
+		// answer. A remount asks afresh — the granularity at which a host's mode can
+		// really have changed.
 		const h = host(() => []);
 		const ask = createSignalCatalogAsk();
 

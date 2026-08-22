@@ -1,16 +1,10 @@
 <script lang="ts">
-	// The Tree widget's OWN config UI (lives with the widget): pick one of your
-	// saved trees, or grow a new one in the Tree Studio (an isolated wasm page).
-	// Saving writes only { treeItemId } to the placement — growth/settings/tally
-	// live on the tree entity (shared by every placement). All asset I/O goes
-	// through the app-injected `library` capability; with no server it degrades to
-	// a teach panel + the "grow a new tree" door.
-	//
-	// ResponsiveModal, not a bare Dialog: this is a PICK surface, and the tile's
-	// empty state ("Plant a tree") is its main door — on the 320px phone that door
-	// is tapped from, a centred desktop dialog is the wrong shape (AI.md, "Modals
-	// are platform-aware"). The sibling settings panel already does this. It is
-	// height-capped and scrollable itself, so nothing here re-adds a `max-h`.
+	// The Tree widget's OWN config UI: pick one of your saved trees, or grow a new
+	// one in the Tree Studio (an isolated wasm page). Saving writes only
+	// `{ treeItemId }` to the placement — growth, settings and tally live on the
+	// tree entity, shared by every placement. All asset I/O goes through the
+	// app-injected `library` capability; with no server this degrades to a teach
+	// panel and the "grow a new tree" door.
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import ConfirmDialog from '@pendi/ui/confirm-dialog';
 	import Loader from '@pendi/ui/loader';
@@ -71,13 +65,11 @@
 	const treeLabel = (item: LibraryItem): string =>
 		item.treeSpec?.presetId ? item.treeSpec.presetId.replace(/[_-]+/g, ' ') : 'Saved tree';
 
-	// Deleting a saved tree is irreversible and it is not scoped to this placement —
-	// the tree leaves the library, so every board that placed it loses it. That is a
-	// confirm, not a tap: DESIGN.md's Components section says destructive actions use
-	// an AlertDialog, and @pendi/ui already ships the loss-framed one the chat bubble,
-	// the circle detail and projects all use. It matters more here than it reads: the
-	// trigger sits on the corner of an ~85 px thumbnail in a 3-column grid, one finger
-	// width from the pick target it overlaps.
+	// Deleting a saved tree is irreversible and NOT scoped to this placement — the
+	// tree leaves the library, so every board that placed it loses it. Hence a
+	// confirm rather than a tap, and it matters more here than it reads: the trigger
+	// sits on the corner of an ~85 px thumbnail in a 3-column grid, one finger width
+	// from the pick target it overlaps.
 	let pendingDelete = $state<LibraryItem | null>(null);
 	let confirmDeleteOpen = $state(false);
 	function askRemove(item: LibraryItem) {
@@ -125,12 +117,11 @@
 		{:else if items.length}
 			<div class="grid grid-cols-3 gap-2 py-1">
 				{#each items as item (item.id)}
-					<!-- The delete control is a SIBLING of the pick button, not a
-					     `role="button"` span nested inside it: a button inside a button
-					     is invalid, and keydown bubbles, so Enter on the nested one used
-					     to pick the tree it was meant to delete. It also stops being
-					     hover-only on a coarse pointer — this modal is a bottom sheet on
-					     a phone, where "reveal on hover" means "never". -->
+					<!-- The delete control is a SIBLING of the pick button, never nested in
+					     it: a button inside a button is invalid ARIA, and keydown bubbles,
+					     so Enter on the nested one picks the tree it meant to delete. It is
+					     also not hover-only on a coarse pointer — this modal is a bottom
+					     sheet on a phone, where hover means never. -->
 					<div
 						class={cn(
 							'group relative aspect-square overflow-hidden rounded-lg border bg-gradient-to-b from-sky-50 to-emerald-50/50 transition-all',

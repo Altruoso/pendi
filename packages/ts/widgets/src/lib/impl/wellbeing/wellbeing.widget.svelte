@@ -1,80 +1,26 @@
 <script lang="ts">
-	// The daily-balance ring — how the day's 24 hours sit against your targets,
-	// and the doorway into the wellbeing detail (`onOpen` → `detail.svelte`,
-	// morphed through the shared `wellbeing-donut` view-transition name).
+	// The daily-balance ring — how the day's 24 hours sit against your targets, and
+	// the doorway into the wellbeing detail (`onOpen` → `detail.svelte`, morphed
+	// through the shared `wellbeing-donut` view-transition name). DESIGN.md §"The
+	// tier ladder" and §"How a widget spends its vertical surplus" are the layout
+	// calibration.
 	//
-	// DENSITY IS DECIDED BY THE MEASURED BOX, never by the size token: the same
-	// `tall` token is 124 × 264 on an iPhone SE and 300 × 616 on an iPad mini in
-	// portrait. `WidgetShell` owns the frame, the padding, the one-line header
-	// (suppressed at micro) and the measurement; this body reads the `ContentBox`
-	// it is handed and picks what fits. The old `cw < 150 && ch < 150` /
-	// `bw - donutPx > 150` pair is exactly the bug the tier ladder replaced.
+	// The ring is always on; everything else is a BLOCK added in priority order
+	// while the ring keeps a floor of the box — the needs, then the REST of the
+	// ring in hours (the complement, never the whole: naming a slice the needs
+	// block already stated is a row spent saying nothing), then the lens legend.
 	//
-	// THE SHAPE OF THE LAYOUT. The ring is always on. Everything else is a BLOCK
-	// added in priority order while the ring keeps a floor of the box, so a small
-	// box shows fewer facts WHOLE rather than more of them clipped (DESIGN.md
-	// rule 2):
+	// EVERY BLOCK'S HEIGHT IS EXACT — explicit `leading-4`, a fixed-column grid
+	// rather than a wrap, meters whose line box Tailwind pins — so the budget
+	// cannot be off by a font. The ring is the flexible one, so any error lands on
+	// it and nothing overflows. It is also NOT given the surplus: an SVG
+	// letterboxes, so a taller ring box is the same circle inside more air, which
+	// MEASURES as filled while looking exactly as empty.
 	//
-	//   1. the needs — value against its band, as meters when they all fit and
-	//      the column has a second cell of width, as one-line facts otherwise,
-	//      ranked so a box that holds only some of them holds the ones that are
-	//      actually off
-	//   2. the REST of the ring — the slices the needs block did not already
-	//      name, in hours. The slices carry only an SVG <title>, which touch
-	//      never sees, so without this "Breaks & easing" is an unnamed colour.
-	//      It is the complement and not the whole ring on purpose: naming a
-	//      slice the needs block has already stated is a row spent saying
-	//      nothing.
-	//   3. the lens legend — the three hairline arcs inside the ring.
-	//
-	// At `micro` — the phone 1×1, 106–161 px of body — the ladder stops at (1)
-	// and takes ONE row of it, which is DESIGN.md's micro to the letter: one
-	// headline fact. A second row is 20 px off the only picture the widget has,
-	// and an unlabelled donut over the word "Today" is a shrug, not a glance.
-	//
-	// Every block's height is EXACT (explicit `leading-4`, a fixed-column grid
-	// rather than a wrap, meters whose line box Tailwind pins), so the budget
-	// cannot be off by a font: Atkinson and OpenDyslexic change the glyphs, not
-	// the line boxes, and a legend cell truncates instead of wrapping. The ring
-	// is the flexible one, so any error lands on it and nothing overflows.
-	//
-	// THE SURPLUS IS THE OTHER HALF OF THE JOB, and it is the harder half here.
-	// The ring is an SVG that letterboxes (`viewBox` + the default
-	// `preserveAspectRatio`), so in a COLUMN it cannot grow past `box.w` however
-	// much height it is given: a 274 × 880 body (the 1×3 on a 744 board) holds
-	// 274 of ring and ~230 of blocks, and 376 px — 43% of the body — is left
-	// over. Height a widget cannot spend has to go somewhere, and where it goes
-	// is a design decision, not a leftover:
-	//
-	//   1. BUY INFORMATION with it first. A column too narrow to put a legend's
-	//      hours beside its name (`legendHours`) can afford to put them UNDER it
-	//      when there is spare height — a whole fact recovered, not a hole.
-	//   2. Spend what is left as RHYTHM — extra pixels in EVERY gap, the ones
-	//      between ROWS included, and weighted so a gap between blocks stays
-	//      {@link BLOCK_RHYTHM_W}× a gap between two rows of one block.
-	//      `justify-between` spread it between the BLOCKS only, which is three
-	//      ~136 px holes with one legend row floating in each; the same 376 px
-	//      weighted over every gap is 37 px between meters and 82 px between
-	//      blocks, so the tile reads as three groups instead of eight strays.
-	//   3. Centre the remainder. `rhythm` is capped ({@link RHYTHM_MAX}) because
-	//      past that a gap stops reading as spacing and starts reading as a
-	//      hole again; whatever the cap refuses is split above and below the
-	//      whole stack, where it is margin rather than a void inside the layout.
-	//
-	// The ring is NOT given the surplus, and that is deliberate: a taller ring
-	// box letterboxes the same circle inside more air, which measures as filled
-	// (the probe takes an `<svg>`'s own box as ink) while looking exactly as
-	// empty. The pixels have to be spent where they can be seen.
-	//
-	// WHAT WAS CUT, AND WHERE IT WENT. The gloss: the header subtitle ("How
-	// today's hours sit"), the three quota state lines ("Sleep runs a little
-	// short", "You-time in a good place", …) and the needs bars' own notes ("runs
-	// short of the target", "plenty, spend some on something alive"). Each re-said
-	// in a sentence what the ring and the meter already show, and together they
-	// are what gave a 334 × 159 strip a scrollbar. The DATA is still here (the
-	// hours, the target, the meter); the sentences live in the detail, one tap
-	// away, which is where `composeFulfillment` already says the same thing with
-	// something to do about it.
+	// The tile carries the DATA (the hours, the target, the meter) and none of the
+	// gloss (rule 3) — the sentences live in the detail, one tap away, where
+	// `composeFulfillment` already says the same thing with something to do about
+	// it.
 	//
 	// Reality over allotment: measured sleep/movement win (threaded in via ctx —
 	// the package cannot reach the app's health snapshot directly).
@@ -130,32 +76,18 @@
 	});
 
 	/**
-	 * The ring the TILE draws, and the slices its legend names.
+	 * The ring the TILE draws, and the slices its legend names. The engine carves
+	 * `Projects` out of `Obligations`; folding it back makes the picture and the
+	 * needs block's number the same fact (the detail page keeps the split).
 	 *
-	 * The engine carves `Projects` OUT of `Obligations` — the same ceiling, its
-	 * own face on the ring — and a tile cannot pay for that distinction twice.
-	 * It costs exactly what a glance must not lose: the needs block reads
-	 * `Obligations 5h` (the quota's figure, project time INCLUDED) while the arc
-	 * carrying that colour is 3½h, and the 1½h difference then takes a whole
-	 * legend row to name. Folding it back makes the picture and the number the
-	 * same fact, and the detail page keeps the split.
-	 *
-	 * It also closes a hole in the ring, because that slice is currently
-	 * INVISIBLE. `PROJECT_COLOR` (`engine/src/cycle-donut.ts`) is the engine's
-	 * one computed colour — a `color-mix` of `--kind-work` with the accent's
-	 * Tailwind theme variable — and Tailwind v4 emits only the theme variables
-	 * it can SEE being used. That one is referenced nowhere a `@source` glob
-	 * reaches: `@theme inline` makes the utilities inline `--primary` instead,
-	 * and the engine is TypeScript, not a scanned template. So it is absent at
-	 * runtime, the mix is invalid at computed-value time, and the browser paints
-	 * `transparent` — the arc renders as bare track (a gap in a ring that has to
-	 * add up to 24h) and the legend dot renders as nothing at all. Measured in
-	 * the gallery (computed `rgba(0, 0, 0, 0)`), not deduced, and reported as
-	 * the engine/theme bug it is. Note the trap it comes with, and why the name
-	 * is spelled out nowhere above: writing that variable into any scanned
-	 * template is enough to make Tailwind emit it again, so a comment can change
-	 * what the ring looks like. The fold is right on density grounds either way,
-	 * so this file does not wait on the fix.
+	 * It also closes a hole, because that slice paints TRANSPARENT today.
+	 * `PROJECT_COLOR` (`engine/src/cycle-donut.ts`) mixes `--kind-work` with the
+	 * accent's Tailwind theme variable, and Tailwind v4 emits only theme variables
+	 * it can SEE used — the engine is TypeScript, not a scanned template, so the
+	 * variable is absent at runtime and the mix is invalid. NOTE THE TRAP: writing
+	 * that variable's name into any scanned template is enough to make Tailwind
+	 * emit it again, so a comment here can change what the ring looks like. The
+	 * fold is right on density grounds either way.
 	 */
 	const fold = (slices: CycleDonutSlice[]): CycleDonutSlice[] => {
 		const projects = slices.find((s) => s.label === 'Projects')?.minutes ?? 0;
@@ -203,7 +135,6 @@
 	/** The three cross-cutting arcs drawn inside the ring. */
 	const lensChips = $derived((model?.lenses ?? []).filter((l) => l.minutes > 0).map(chipOf));
 
-	// ── the block budget ──────────────────────────────────────────────────────
 	// Heights, in pixels, of everything this body can render. They are exact, not
 	// estimates: each is a line box Tailwind pins plus spacing this file sets.
 
@@ -242,29 +173,20 @@
 	 *  is for, and a whole fact beats a truncated pair (DESIGN.md rule 2). */
 	const LEGEND_COL_W = 124;
 	/**
-	 * Two typographic minimums for a fact row, measured rather than guessed: the
-	 * widest label the engine emits ("Obligations") beside the widest reading
-	 * ("3½h of 3½h" / "3½h/3½h") at 11 px, plus the dot and its gaps.
-	 *
-	 * Above {@link LINE_PROSE_W} the comparison is spelled out ("7h of 8h").
-	 * Between the two it goes compact ("7h/8h"). Below {@link LINE_TARGET_W} the
-	 * target is DROPPED rather than the label truncated: a 98 px column (the 320
-	 * phone's `tall`) fits one of them, and "You time 3½h" says more than
-	 * "You… 3½h/3½h". The comparison is still on every wider tile, on every
-	 * meter, and in the detail.
+	 * Two typographic minimums for a fact row, MEASURED: the widest label the
+	 * engine emits ("Obligations") beside the widest reading at 11 px, plus the dot
+	 * and its gaps. Above {@link LINE_PROSE_W} the comparison is spelled out, below
+	 * it compact, and below {@link LINE_TARGET_W} the TARGET is dropped rather than
+	 * the label truncated — a 98 px column fits one of them, and "You time 3½h"
+	 * says more than "You… 3½h/3½h".
 	 */
 	const LINE_PROSE_W = 150;
 	const LINE_TARGET_W = 118;
-	/**
-	 * The most a single gap may grow when the surplus is spread as rhythm.
-	 *
-	 * Rhythm is the answer to "this box is taller than the widget has facts";
-	 * past a point it stops being spacing and becomes the dead band it was meant
-	 * to remove. 40 is above the widest ROW gap any board actually asks for (the
-	 * 744 `column`, 376 px over a weighted ten gaps ≈ 37), so the cap is a guard
-	 * against a box we have not seen rather than a limit that bites on one we
-	 * have; whatever it refuses is centred, not pooled.
-	 */
+	/** The most a single gap may grow when the surplus is spread as rhythm — past
+	 *  this a gap stops being spacing and becomes the dead band it was meant to
+	 *  remove. Above the widest ROW gap any shipped board asks for (the 744
+	 *  `column`, ≈ 37), so it guards a box we have not seen. Whatever it refuses is
+	 *  centred, not pooled. */
 	const RHYTHM_MAX = 40;
 	/** How much more of the surplus a gap BETWEEN blocks takes than a gap between
 	 *  two rows of the same block. Proximity is what makes the meters read as one
@@ -363,15 +285,10 @@
 			factsW = box.w - ringW - BLOCK_GAP;
 		}
 
-		// Blocks, in priority order, each paying for the gap above it. The ring is
-		// a sibling in the stacked layout and a separate column in the row one.
-		//
-		// The two SLOT counts are the gaps rhythm can grow into: `blockSlots` is
-		// the one above each block, `rowSlots` the ones between a block's own
-		// rows. Counting only the block gaps is what made the surplus three
-		// holes — the rows are where spacing has to land for it to read as
-		// spacing — and counting them as one number is what made the meters as
-		// far apart as the blocks.
+		// Blocks, in priority order, each paying for the gap above it. The two SLOT
+		// counts are the gaps rhythm can grow into, kept apart because they are
+		// weighted differently: `blockSlots` is the gap above each block, `rowSlots`
+		// the gaps between a block's own rows.
 		let used = 0;
 		let siblings = row ? 0 : 1;
 		let blockSlots = 0;
@@ -414,10 +331,9 @@
 		const restLines = addLegend(rest.length);
 		const lensLines = detailed ? addLegend(lensChips.length) : 0;
 
-		// ── what to do with the height nothing claimed ─────────────────────────
-		// The ring takes what is left of the column, up to square — past that it
-		// is an SVG letterboxing in a taller box, which is air wearing the ring's
-		// name. So the real surplus is what remains once the ring is square.
+		// The ring takes what is left of the column, UP TO SQUARE — past that it is
+		// an SVG letterboxing, which is air wearing the ring's name. So the real
+		// surplus is what remains once the ring is square.
 		const ringH = row ? 0 : Math.min(box.w, Math.max(0, box.h - used));
 		let spare = row ? 0 : Math.max(0, box.h - used - ringH);
 
@@ -429,11 +345,9 @@
 		const legendStack = !legendHours && legendRows > 0 && spare >= legendRows * LEGEND_PX;
 		if (legendStack) spare -= legendRows * LEGEND_PX;
 
-		// The rest becomes rhythm — in every gap there is, but NOT in equal shares:
-		// a gap BETWEEN blocks takes {@link BLOCK_RHYTHM_W} times what a gap
-		// between two rows of the same block does. Spread it evenly and the meters
-		// end up as far from each other as they are from the legend, which is a
-		// list of eight unrelated rows; weighted, the eye still reads three groups.
+		// The rest becomes rhythm, in every gap there is but NOT in equal shares:
+		// spread it evenly and the meters end up as far from each other as they are
+		// from the legend, which is a list of eight unrelated rows.
 		const weighted = rowSlots + BLOCK_RHYTHM_W * blockSlots;
 		const rhythm = weighted > 0 ? Math.min(RHYTHM_MAX, Math.floor(spare / weighted)) : 0;
 
@@ -565,17 +479,11 @@
 
 {#snippet blocks(p: BodyPlan)}
 	{#if p.meters}
-		<!-- `NeedsBars` owns its own `space-y-2.5`, and the meters have to take part
-		     in the same rhythm as everything else or they stay a tight clump with a
-		     hole under it. The arbitrary variant is how a rhythm computed in pixels
-		     reaches a child component that only takes a `class` — and it lands on
-		     the same axis as the component's own spacing, so the two COLLAPSE
-		     (block boxes, adjacent siblings): the gap is `max(METER_GAP, rhythm)`,
-		     never their sum. That is why the budget can keep counting `METER_GAP`
-		     and still never overflow — the applied gap is at most what was planned,
-		     and the difference lands in the centring. `--wb-rhythm` is set by the
-		     branch below (0 in the row layout, where the meters keep their own
-		     10 px). -->
+		<!-- The arbitrary variant is how a rhythm computed in pixels reaches a child
+		     that only takes a `class`. It lands on the same axis as `NeedsBars`'s own
+		     `space-y-2.5`, so the two COLLAPSE (adjacent-sibling block margins): the
+		     applied gap is `max(METER_GAP, rhythm)` and never their sum, which is why
+		     the budget can keep counting `METER_GAP` and still never overflow. -->
 		<NeedsBars rows={meterRows} class="[&>*+*]:mt-[var(--wb-rhythm,0px)]" />
 	{:else if p.lines}
 		{@render facts(ranked.slice(0, p.lines), p)}

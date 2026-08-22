@@ -128,7 +128,6 @@
 			<span class="truncate text-xs text-muted-foreground">{hint}</span>
 		{/snippet}
 
-		<!-- Scene: sky + ground -->
 		<Collapsible.Root bind:open={sceneOpen} class="py-1.5">
 			<Collapsible.Trigger class="flex w-full items-center gap-2 py-2 text-left">
 				{@render trigger('Scene', 'Sky and ground', sceneOpen)}
@@ -236,7 +235,6 @@
 			</Collapsible.Content>
 		</Collapsible.Root>
 
-		<!-- Growth: years added per water tap -->
 		<Collapsible.Root bind:open={growthOpen} class="py-1.5">
 			<Collapsible.Trigger class="flex w-full items-center gap-2 py-2 text-left">
 				{@render trigger('Growth', `${waterPerTap.toFixed(2)} yr per tap`, growthOpen)}

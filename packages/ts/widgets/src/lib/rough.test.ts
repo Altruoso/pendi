@@ -69,11 +69,10 @@ describe('roughReader — the register picks the vocabulary', () => {
 });
 
 describe('roughReader — clamped to the container, like the timeline', () => {
-	// The regression the adversary caught: `windowFor` floors the low edge and
-	// ceils the high one to a 30-minute grain, so widening is NOT symmetric and
-	// can move the midpoint across a part-of-day boundary. Unbounded, this block
-	// reads "early morning"; clamped to the container that starts with it, the
-	// timeline reads "morning". Both surfaces must say the same thing.
+	// `windowFor` floors the low edge and ceils the high one to a 30-minute grain, so
+	// widening is NOT symmetric and can move the midpoint across a part-of-day
+	// boundary: unbounded this block reads "early morning", clamped to the container
+	// that starts with it, "morning". Both surfaces have to say the same thing.
 	const parent = block({
 		uid: 'work',
 		from: '07:30',

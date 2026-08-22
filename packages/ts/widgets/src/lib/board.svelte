@@ -1,15 +1,15 @@
 <script lang="ts">
-	// The home widget board — a gridstack grid the user can rearrange + resize in
-	// edit mode, across multiple typed dashboards (mobile/tablet/desktop set the
-	// grid columns). Persisted per-device (dashboards store). gridstack ↔ Svelte 5
-	// rule: Svelte owns *which widgets exist* + initial geometry (gs-* via an
-	// action); gridstack owns runtime drag/resize and reports back via `change`.
-	// Re-init only when the active dashboard / its set / its columns / edit-mode
-	// change (a remount key) — a plain drag/resize never remounts.
+	// The home widget board — a gridstack grid, rearrangeable in edit mode, across the
+	// typed dashboards the store persists. DESIGN.md §"The boxes are small, and they
+	// are known" is the geometry of record.
 	//
-	// This board is transport-agnostic: server sync is wired by the app (it owns
-	// the API client + session), via dashboards.configureSync(). Here we only
-	// init the store and drive the grid.
+	// THE gridstack ↔ SVELTE 5 LINE: Svelte owns *which widgets exist* and their
+	// initial geometry (gs-* via an action); gridstack owns runtime drag/resize and
+	// reports back through `change`. The grid re-inits only on `remountKey`, so a
+	// plain drag or resize never remounts.
+	//
+	// Transport-agnostic: the app wires server sync through
+	// dashboards.configureSync(), since it owns the API client and session.
 	import { onMount, tick } from 'svelte';
 	import { GridStack, type GridStackNode } from 'gridstack';
 	import 'gridstack/dist/gridstack.min.css';
@@ -37,16 +37,14 @@
 		onOpenWidget
 	}: {
 		ctx: WidgetContext;
-		/** Legacy tile-open hook. Widgets now OWN their detail (they open it
-		 *  internally), so this is optional — kept for any future widget that wants the
-		 *  app to react to a tile tap. */
+		/** Optional: a widget OWNS its detail and opens it internally, so this is only
+		 *  for a widget that wants the app to react to a tile tap. */
 		onOpenWidget?: (type: string) => void;
 	} = $props();
 
 	let editing = $state(false);
-	// The placement whose edit-mode gear was tapped — the widget OWNS its config
-	// UI, so the board just signals which one to open (via the `configuring` prop)
-	// and clears the flag when the widget reports it closed.
+	// The placement whose edit-mode gear was tapped. The widget OWNS its config UI, so
+	// the board only signals which one to open and clears the flag when it closes.
 	let configuringUid = $state<string | null>(null);
 	let paletteOpen = $state(false);
 	let switcherOpen = $state(false);
@@ -72,17 +70,17 @@
 
 	const NEW_TYPES: DashboardType[] = ['mobile', 'tablet', 'desktop'];
 
-	// gs-* geometry via an action (typed templates reject custom gs-* attrs).
-	// Child actions run before the parent's, so these are set before `gridstack`
-	// inits and reads them.
+	// gs-* geometry via an action, because typed templates reject custom gs-* attrs.
+	// Child actions run before the parent's, so these land before `gridstack` inits
+	// and reads them.
 	function geom(node: HTMLElement, w: PlacedWidget) {
 		node.setAttribute('gs-id', w.uid);
 		node.setAttribute('gs-x', String(w.x));
 		node.setAttribute('gs-y', String(w.y));
 		node.setAttribute('gs-w', String(w.w));
 		node.setAttribute('gs-h', String(w.h));
-		// Constrain dragging to the widget's allowed sizes' bounding box; the exact
-		// snap to an allowed shape happens on resize-stop (below).
+		// Constrain dragging to the allowed sizes' bounding box; the snap to an
+		// allowed shape itself happens on resize-stop.
 		const sizes = widgetType(w.type)?.allowedSizes ?? [];
 		if (sizes.length) {
 			const ws = sizes.map((s) => SIZE_SPANS[s].w);
@@ -99,9 +97,9 @@
 	const fittingSizes = (type: string) =>
 		(widgetType(type)?.allowedSizes ?? []).filter((s) => SIZE_SPANS[s].w <= dims.columns);
 
-	/** Nearest grid-fitting allowed size to a (w,h) span — widgets resize ONLY to
-	 *  their sizes. On a tie, prefer the LARGER size so a deliberate drag-bigger
-	 *  never snaps DOWN to a smaller box (the revert bug). */
+	/** Nearest grid-fitting allowed size to a (w,h) span — a widget resizes ONLY to
+	 *  its own sizes. A tie goes to the LARGER, so a deliberate drag-bigger never
+	 *  snaps back DOWN. */
 	function snapSize(type: string, w: number, h: number): PlacedWidget['size'] | null {
 		const sizes = fittingSizes(type);
 		if (!sizes.length) return null;
@@ -122,12 +120,11 @@
 	}
 
 	function gridstack(node: HTMLElement) {
-		// SQUARE cells, sized to the CONTAINER (not the window). gridstack's own
+		// SQUARE cells, sized to the CONTAINER and not the window. gridstack's own
 		// `cellHeight: 'auto'` divides by `_widthOrContainer()`, which falls back to
-		// `window.innerWidth` when the element's width reads 0 at init — so on a
-		// narrow board inside a wide window it made cells tall. We set the row height
-		// to the real column width ourselves (node.clientWidth ÷ columns) and re-apply
-		// it whenever the container resizes, so a 1×1 tile is always a square.
+		// `window.innerWidth` when the element reads 0 wide at init — so a narrow board
+		// inside a wide window gets tall cells. Set the row height from the real column
+		// width instead, and re-apply it on every container resize.
 		const squareCell = () => {
 			const w = node.clientWidth;
 			return w > 0 ? Math.round(w / dims.columns) : 0;
@@ -136,10 +133,9 @@
 			{
 				column: dims.columns,
 				cellHeight: squareCell() || 130,
-				// gridstack applies this on all four sides of a cell's content, so it
-				// costs a span 2× per axis. The constant is shared with the tier
-				// ladder and the dev gallery precisely so nobody re-derives that
-				// wrong (`n × cell − 2 × margin`, never `− margin`).
+				// gridstack applies this on all FOUR sides of a cell's content, so a
+				// span costs 2× per axis: `n × cell − 2 × margin`, never `− margin`.
+				// One constant, shared with the tier ladder and the dev gallery.
 				margin: BOARD_MARGIN_PX,
 				animate: !reduceMotion(),
 				float: true,
@@ -152,8 +148,8 @@
 			const px = squareCell();
 			if (px > 0) g.cellHeight(px);
 		};
-		// ResizeObserver delivers an initial callback (with the real, laid-out width)
-		// and one on every container resize — so a 0-width read at init self-corrects.
+		// ResizeObserver fires once with the real laid-out width, so a 0-width read at
+		// init self-corrects.
 		const ro =
 			typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => applySquare()) : undefined;
 		ro?.observe(node);
@@ -162,7 +158,6 @@
 				items.map((i) => ({ id: i.id as string | undefined, x: i.x, y: i.y, w: i.w, h: i.h }))
 			)
 		);
-		// Snap a free resize to the widget's nearest allowed size.
 		g.on('resizestop', (_e: Event, el: HTMLElement) => {
 			const n = (el as HTMLElement & { gridstackNode?: GridStackNode }).gridstackNode;
 			if (!n?.id) return;
@@ -185,8 +180,6 @@
 		};
 	}
 
-	// Inline rename in the switcher: click the ACTIVE board's name to edit it
-	// in place; Enter/blur saves (the store autosaves), Escape backs out.
 	let renamingId = $state<string | null>(null);
 	let renameDraft = $state('');
 	function startRename(id: string, name: string) {
@@ -199,18 +192,15 @@
 	}
 
 	/**
-	 * Add from the palette. Two things the raw `dashboards.add(t.id, t.defaultSize)`
-	 * got wrong on a phone:
+	 * Add from the palette. Two things a bare `dashboards.add(t.id, t.defaultSize)`
+	 * gets wrong on a phone:
 	 *
-	 *  1. THE SIZE HAS TO FIT THE BOARD. `day-digest` defaults to `panel` (3 wide)
-	 *     and a mobile board is 2 columns, so the default was unreachable — the same
-	 *     rule `fittingSizes` already encodes for resize, which the palette bypassed.
-	 *     Fall back to the largest size that does fit, so a widget that wants to be
-	 *     big still arrives as big as the board allows.
-	 *  2. AN ADD NOBODY CAN SEE READS AS A FAILED ADD. The board runs `float: true`,
-	 *     so a new widget lands in the first gap or below the last row — several
-	 *     screens down on a 2-column phone. The palette closed and nothing appeared
-	 *     to happen. Scroll the new tile into view.
+	 *  1. THE SIZE HAS TO FIT THE BOARD. `day-digest` defaults to `panel` (3 wide) and
+	 *     a mobile board is 2 columns, so the default is unreachable — the rule
+	 *     `fittingSizes` already encodes for resize. Falling back to the largest size
+	 *     that fits still lets a widget that wants to be big arrive big.
+	 *  2. AN ADD NOBODY CAN SEE READS AS A FAILED ADD, so scroll the new tile into
+	 *     view: `float: true` can land it several screens down on a 2-column phone.
 	 */
 	async function addWidget(type: string) {
 		const t = widgetType(type);
@@ -223,8 +213,8 @@
 		if (!size) return;
 		const uid = dashboards.add(type, size);
 		// The grid remounts on an add (`remountKey` tracks the uid list), so the tile
-		// does not exist until after the re-render — and gridstack positions it on
-		// the frame after that.
+		// does not exist until the re-render — and gridstack positions it a frame
+		// later still.
 		await tick();
 		requestAnimationFrame(() => {
 			const el = grid?.el?.querySelector<HTMLElement>(`[gs-id="${uid}"]`);
@@ -380,25 +370,22 @@
 			{#each active.widgets as w (w.uid)}
 				{@const T = widgetType(w.type)}
 				<div class="grid-stack-item" use:geom={w}>
-					<!-- THE CELL. gridstack owns this element's chrome and wins: its own
-					     `.grid-stack > .grid-stack-item > .grid-stack-item-content` (0,3,0)
-					     insets it by `margin` on all four sides and sets
-					     `overflow-x: hidden; overflow-y: auto`, and a `:global(...)` rule in
-					     this component is (0,1,0) and loses however late it comes. So the
-					     content box really is `n × cell − 2 × margin`, and a widget that
-					     overruns it makes the CELL scroll rather than clipping. The dev
-					     gallery reproduces exactly this chrome (routes/+page.svelte) — if
-					     you change it here, change it there, or the harness stops telling
-					     the truth about which layouts overflow. -->
+					<!-- THE CELL, whose chrome gridstack owns and WINS: its own
+					     `.grid-stack > .grid-stack-item > .grid-stack-item-content` is
+					     (0,3,0) against a `:global(…)` rule here at (0,1,0), however late
+					     ours comes. So the content box really is `n × cell − 2 × margin`
+					     and an overrun makes the CELL scroll rather than clip. The dev
+					     gallery reproduces this chrome exactly (routes/+page.svelte) —
+					     change it here, change it there, or the harness stops telling the
+					     truth about which layouts overflow. -->
 					<div class="grid-stack-item-content">
 						{#if T}
 							{@const C = T.component}
 							<div class="flex h-full flex-col">
 								{#if editing}
-									<!-- A rounded title pill that floats above the widget with a small
-									     gap (0.125rem) — the drag handle, size-cycle, and remove. It
-									     takes EDIT_PILL_PX (h-6 + mb-0.5 = 26px) off the widget's box
-									     while editing; keep the two in lockstep. -->
+									<!-- The drag handle, size-cycle and remove. It takes EDIT_PILL_PX
+									     (h-6 + mb-0.5 = 26px) off the widget's box while editing; keep
+									     the two in lockstep. -->
 									<div
 										class="widget-drag mb-0.5 flex h-6 shrink-0 cursor-grab items-center justify-between gap-2 rounded-md border bg-muted/80 px-2 backdrop-blur active:cursor-grabbing"
 									>
@@ -462,8 +449,6 @@
 	{/key}
 </div>
 
-<!-- No cell styling here on purpose. A `:global(.grid-stack-item-content)` rule
-     used to set `inset: 0; overflow: hidden` — both of which gridstack's own
-     three-class selector silently overrode, so the board's real geometry was
-     never what that rule said. Removing dead CSS that contradicts the shipped
-     behaviour is the point; see the comment on the cell above. -->
+<!-- No cell styling here, deliberately: a `:global(.grid-stack-item-content)` rule
+     loses to gridstack's own three-class selector (see THE CELL above), so it would
+     read as the board's geometry while changing nothing. -->

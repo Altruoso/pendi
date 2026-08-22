@@ -1,43 +1,19 @@
 /**
  * The geometry behind `comparison-chart.svelte` — day bucketing, path
- * segmentation and bridging, off-scale routing, label and face placement, and
- * palette assignment.
+ * segmentation and bridging, off-scale routing, label and face placement.
+ * `docs/COMPARISONS.md` is the doc of record; §"Two axes, and a percentage is
+ * never printed" and §"Drawing rules the wire shape cannot enforce" are the
+ * rules this module is the single implementation of.
  *
- * Pure and dependency-light on purpose: the component owns pixels and the
- * design tokens, this module owns every decision that has a right answer. It
- * computes NO statistics. The band, each member's `typical`/`total` and the
- * `aboveAxis` flag all arrive already decided by `robustBand`/`median` in
- * `@pendi/types`, and re-deriving any of them here would let the chart and the
- * API disagree about the same person.
+ * It computes NO statistics: the band, `typical`/`total` and `aboveAxis` all
+ * arrive already decided by `robustBand`/`median` in `@pendi/types`, and
+ * re-deriving any of them here would let the chart and the API disagree about
+ * the same person.
  *
- * **The rule this file exists to enforce** (stated on `ComparisonOutlierPoint`
- * and `ComparisonSeriesResponse` in `@pendi/types`, and binding): a member
- * whose `aboveAxis` is true is ONE off-scale series carrying one real number,
- * not a scatter of per-day exceptions. Somebody logging twenty glasses among
- * people logging twelve is having their ordinary days, higher up — drawing
- * that flat produces about thirty "beyond the chart" badges a month aimed at
- * one person, which is scorekeeping dressed as chart furniture.
- * {@link routeOutliers} is the single place that split is made, so no renderer
- * can make it a second, different way.
- *
- * **THERE ARE TWO AXES HERE, AND THE DIVISION LIVES ONLY IN THE GEOMETRY.**
- * `ComparisonBand.axis` decides which (see `ComparisonAxis` in `@pendi/types`,
- * where the whole argument is): raw VALUES, everybody on one axis, honest only
- * when everybody is counting the same thing; or FRACTIONS of each member's OWN
- * daily goal, where a finished day is the same height whatever it is measured
- * in, so eight of twelve cups sits exactly where three of eight litres does and
- * neither was converted into the other. {@link resolveAxis} is the single place
- * that decision is made, and {@link toTrack} is the single place a raw number
- * becomes a height.
- *
- * What does NOT change with the axis is every number a human reads. `value` on
- * a {@link PlotPoint}, `typical` on an {@link OffScaleMember},
- * `ComparisonOutlierPoint.value` and every string {@link describeChart} builds
- * are RAW and in their owner's own unit, in both modes. The fraction is how
- * tall something is drawn and nothing else — a chevron reads "20 cups", never a
- * share of anybody's day. That refusal is load-bearing rather than fussy: mixed
- * units are exactly what makes ranking impossible, and a printed share is
- * precisely what would put "Sam's at 120%, you're at 40%" back on the screen.
+ * Every number a human reads — `PlotPoint.value`, `OffScaleMember.typical`,
+ * every string {@link describeChart} builds — is RAW and in its owner's own
+ * unit on BOTH axes. A fraction is how tall something is drawn and has no
+ * printed or spoken form at all.
  */
 
 import { parseDate } from '@internationalized/date';
@@ -48,27 +24,19 @@ import {
 } from '@pendi/types';
 import { COMPARISON_PALETTE } from './comparison-palette.js';
 
-/**
- * The member colours — re-exported, never redeclared.
- *
- * The list itself lives in `comparison-palette.ts` because `@pendi/app-core`
- * needs the identical eight tokens in the identical order to build the explicit
- * per-member colours its surfaces pass in, and a second copy here would be a
- * copy neither package's tests could see drift in. See that module for why
- * every entry has to be accent-independent.
- */
+/** Re-exported, never redeclared — `@pendi/app-core` needs the identical tokens
+ *  in the identical order, and a second copy here is one neither package's tests
+ *  could see drift in. */
 export { COMPARISON_PALETTE };
 
 /**
  * The palette entry for a member at `index`, wrapping past the end.
  *
- * **Positional, and deliberately blind to who is looking.** This is the chart's
- * fallback for a series that arrived with no `color`; the viewer-aware
- * assignment (slot 0 reserved for whoever is reading, wherever they sit in the
- * member list) is `seriesColors` in `@pendi/app-core`, and the two disagree
- * whenever the viewer is not first. A presentational component has no notion of
- * a viewer, so it cannot reproduce that — which is why every surface passes
- * explicit colours and this stays a floor rather than a second opinion.
+ * POSITIONAL, and blind to who is looking — a floor for a series that arrived
+ * with no `color`, not a second opinion. The viewer-aware assignment (slot 0
+ * reserved for whoever is reading) is `seriesColors` in `@pendi/app-core`, and
+ * the two disagree whenever the viewer is not first, so every surface passes
+ * explicit colours.
  */
 export function paletteColor(index: number): string {
 	const n = COMPARISON_PALETTE.length;
@@ -79,12 +47,11 @@ export function paletteColor(index: number): string {
 /**
  * Every ISO day in `[from, to]` inclusive, ascending.
  *
- * `@internationalized/date` rather than `Date` arithmetic: a plain
- * `+86400000` walk crosses a DST boundary and starts emitting the same
- * calendar day twice (or skipping one), which silently shifts every point
- * after it. Returns `[]` when the window is inverted or either end is
- * unparseable, so a bad window renders an empty chart instead of throwing
- * inside a template.
+ * `@internationalized/date` rather than `Date` arithmetic: a `+86400000` walk
+ * crosses a DST boundary and starts emitting the same calendar day twice (or
+ * skipping one), silently shifting every point after it. Returns `[]` for an
+ * inverted or unparseable window, so a bad one renders an empty chart instead
+ * of throwing inside a template.
  */
 export function enumerateDays(from: string, to: string): string[] {
 	let cursor;
@@ -109,12 +76,10 @@ export function enumerateDays(from: string, to: string): string[] {
 /**
  * A goal that can actually be divided by, or nothing at all.
  *
- * `ComparisonMemberSeries.goal` is already `.positive().optional()` on the
- * wire, and an ABSENT goal is a first-class answer rather than a failure — a
- * target of zero (an abstinence goal) resolves to no goal at all, because it is
- * a real thing to have set and cannot be a denominator. This is the same
- * question asked defensively: a payload that reached here with a 0, a negative
- * or a NaN must fall back to drawing raw numbers, not divide by it.
+ * An ABSENT goal is a first-class answer rather than a failure, and so is a
+ * target of ZERO — an abstinence goal is a real thing to have set and cannot be
+ * a denominator. A payload reaching here with 0, a negative or a NaN falls back
+ * to raw numbers rather than dividing by it.
  */
 function usableGoal(goal: number | undefined): number | undefined {
 	return typeof goal === 'number' && Number.isFinite(goal) && goal > 0 ? goal : undefined;
@@ -130,15 +95,9 @@ function finite(n: number | undefined | null): number {
  * {@link toSegments} applies day by day, so "drawable" here and "has a line"
  * there can never come apart.
  *
- * The member it exists for is one with no days in the window: somebody whose
- * bound tracker has been deleted, or who simply has not logged. They are still
- * in the comparison and still in the strip, and they draw nothing.
- *
- * Note that "no days" and "no goal" are separate questions and neither implies
- * the other. `memberCriterion` in `@pendi/types` hands a member with a DELETED
- * tracker the comparison's shared default (its rule 4), so they can hold a goal
- * while drawing nothing at all — which is why this asks about days and says
- * nothing about goals.
+ * "No days" and "no goal" are separate questions and neither implies the other:
+ * `memberCriterion` (`@pendi/types`) hands a member with a DELETED tracker the
+ * comparison's shared default, so they can hold a goal while drawing nothing.
  */
 function hasDrawableDays(counts: Record<string, number> | undefined): boolean {
 	if (!counts) return false;
@@ -156,7 +115,9 @@ export interface PlotAxis {
 	 * they measure it in.
 	 */
 	fraction: boolean;
-	/** The y-domain top, in whatever units `fraction` says the chart is in. */
+	/** The y-domain top, in whatever units `fraction` says the chart is in. The
+	 *  goal line therefore sits at `1 / axisMax` of the height and DESCENDS as a
+	 *  group overshoots — never assume the floor case (`GOAL_HEADROOM_SCALE`). */
 	axisMax: number;
 	/**
 	 * The shared target line's value, or NULL where no such line may be drawn.
@@ -167,111 +128,43 @@ export interface PlotAxis {
 	 */
 	target: number | null;
 	/**
-	 * Whether the band's own four numbers are in the units this chart is drawing
-	 * — and so whether the shading, the centre line and the axis rail may carry
-	 * a number at all.
-	 *
-	 * False for a fraction band in BOTH of its cases, for two different reasons
-	 * that happen to agree. Drawn in fraction mode, the shading would say "how
-	 * far through their own day most people get", which is a follow-through
-	 * distribution and makes "my days land below the band" the reading that
-	 * `ComparisonMemberSeries.aboveAxis` refuses to allow; the 1.0 goal line does
-	 * its reference job instead. And where the gate REFUSED fraction mode, the
-	 * band's numbers are in a space the chart is no longer drawing in, so
-	 * painting them as raw amounts would be a straightforward lie.
+	 * Whether the band's four numbers are in the units this chart is drawing, and
+	 * so whether the shading, the centre line and the axis rail may carry a
+	 * number at all. Keyed off the BAND's stamp rather than off `fraction`: where
+	 * the gate below vetoed fraction mode the band's numbers are still normalised,
+	 * and painting them as raw amounts would be a straightforward lie.
+	 * (`docs/COMPARISONS.md` §"The band is computed in fraction mode, and
+	 * deliberately not drawn" is the other half of the reason.)
 	 */
 	bandDrawable: boolean;
 	/**
-	 * Whether the 1.0 goal line may be drawn — fraction mode, plus at least one
-	 * member who actually HOLDS a goal.
+	 * Whether the 1.0 goal line may be drawn.
 	 *
-	 * **Currently implied by `fraction`, and kept anyway.** The gate below refuses
-	 * fraction mode unless at least one drawable member has a usable goal, so
-	 * there is no input that separates the two today. It stays a field because
-	 * "may this chart be drawn in goal-fractions" and "is there a goal to label a
-	 * line with" are different questions that happen to share an answer: loosen
-	 * the gate later — readmit the vacuous case, admit a member with no days and
-	 * no goal — and the two come apart immediately, with the failure being a line
-	 * labelled "goal" that refers to nothing in the payload. A separate field
-	 * costs one boolean; rediscovering that is a bug report.
+	 * Implied by `fraction` on today's gate, and a separate field ON PURPOSE: "may
+	 * this chart be drawn in goal-fractions" and "is there a goal to label a line
+	 * with" are different questions that only happen to share an answer. Loosen
+	 * the gate and they part immediately, the failure being a line labelled "goal"
+	 * that refers to nothing in the payload.
 	 */
 	goalLine: boolean;
 }
 
 /**
  * Which of the two axes this chart is on, how tall it is, and what may be drawn
- * against it. The single place that decision is made.
+ * against it. The single place that decision is made; `docs/COMPARISONS.md`
+ * §"Two axes, and a percentage is never printed" is the argument.
  *
- * **The band's stamp chooses the axis; the series can only veto it.** Fraction
- * mode is all-or-nothing — every member the chart can actually DRAW needs a
- * resolved goal, because somebody who has set none is not dropped from the
- * picture so the others can have a tidier axis. The whole chart falls back to
- * raw values instead, and nobody is exiled for not having a goal.
+ * A VETO CONJOINED WITH THE BAND'S STAMP, NEVER A PROMOTION. It can only turn a
+ * fraction band into a value chart; nothing here draws goal-fractions the band
+ * did not ask for. The asymmetry is what makes disagreeing with the server safe:
+ * the reverse would paint a normalised band's numbers as raw amounts.
  *
- * **A member with nothing to draw is not part of that vote**, and leaving them
- * out is the difference between a working feature and one that decays. Somebody
- * whose bound tracker was deleted has no days in the window, so counting them
- * would let a single deletion hold an entire group on the raw axis forever —
- * and there is nothing to gain for it, because a member with no line cannot be
- * mis-positioned by a goal they may not have.
+ * Gate on the series the chart was GIVEN, never on the visible subset — the band
+ * arrives computed, so letting a legend toggle flip the axis would hand a
+ * value-space band to a fraction-space chart the moment a reader hid the one
+ * member without a goal.
  *
- * **This is a VETO conjoined with the stamp, never a promotion.** It can only
- * turn a fraction band into a value chart; nothing here can draw goal-fractions
- * that the band did not ask for. That asymmetry is what makes disagreeing with
- * the server safe in one direction only — and the direction that matters, since
- * vetoing a band the server stamped `fraction` would paint that band's
- * normalised numbers as raw amounts.
- *
- * **The vacuous case — nobody drawable — is `value`, and that is a decision
- * rather than a fallout.** `ComparisonBand` describes fraction mode as each
- * contributor's days divided by their own goal, a normalisation that did not and
- * could not happen over an empty set, and the stamp's one renderer-visible
- * consequence would be a 1.0 "finished day" line with no finished day under it.
- * `ComparisonAxis` names value mode the fallback for "no goal to be a fraction
- * of", and nothing to draw is the furthest case of it.
- *
- * **`length > 0` is a LIVE path, not a defensive one, because the server counts
- * a different set.** The API's gate asks whether a member's bound TRACKER is
- * still there; this one asks whether they have DAYS. Days require a tracker that
- * exists and could be read, so the set gated on here is a SUBSET of the one the
- * server gated on — which is what keeps the disagreement one-directional and so
- * keeps the veto safe. The two come apart on an ordinary payload: everybody's
- * tracker live and carrying a goal, and nobody having logged inside this window.
- * The server stamps `fraction` on that quite correctly — it has goals, and an
- * axis that could not accommodate the day somebody logs tomorrow would have to
- * move the moment they did — and the chart still has nothing to draw and reads
- * `value`.
- *
- * That divergence is not a fault to repair on either side. With no line on the
- * plot the two axes are indistinguishable, `bandDrawable` is already false for
- * any fraction band so none of its normalised numbers can be painted as raw
- * amounts, and `value` is the reading that declines to label a goal line on a
- * chart where nobody has a day.
- *
- * Gate on the series the chart was GIVEN, never on the ones currently visible.
- * The band arrives computed and is never re-derived from who is toggled on, so
- * letting a legend toggle flip the axis would hand a value-space band to a
- * fraction-space chart the moment a reader hid the one member without a goal.
- *
- * **`target` is value-space only, and fraction mode ignores it — including
- * inside this expression.** That is the single most likely composition bug in
- * the whole feature: a fraction band whose `axisMax` is 1.25 meeting a raw
- * `target` of 12 would take `Math.max` and hand back an axis ten times too tall,
- * on which every member's finished day is drawn at 8% of the height. In fraction
- * space the floor is `GOAL_HEADROOM_SCALE`, there is nothing raw to clear, and
- * the returned `target` is null so no caller can draw the line either.
- *
- * **`axisMax` is passed through untouched above the floor, and that is what
- * makes the goal line DESCEND.** It sits at `1 / axisMax` of the height: 80% for
- * a group at or under their goals, 45% at twice them, 30% at three times, 9% at
- * ten. Read `1 / axisMax`; never assume 80%. Pinning the line would mean the
- * axis stops at 1.25 whatever people log, which clamps and marks every member of
- * an overshooting group every day — see `GOAL_HEADROOM_SCALE` in
- * `@pendi/types`, which has the table and the argument.
- *
- * `band.axis` is optional here and absent reads as `value`, matching the wire
- * default: a payload written before fraction mode existed means exactly what it
- * always meant.
+ * `band.axis` absent reads as `value`, matching the wire default.
  */
 export function resolveAxis(input: {
 	band: { axisMax: number; axis?: ComparisonAxis };
@@ -281,11 +174,14 @@ export function resolveAxis(input: {
 	target?: number;
 }): PlotAxis {
 	const { band, series, target } = input;
-	// Only the members who put a line on the plot get a vote; see above for the
-	// deleted tracker this excludes and why counting it would be worse. The
-	// non-empty check is not ceremony around `every`: with nobody drawable there
-	// is no goal in play at all, and goal-fractions over no goals is a 1.0 line
-	// referring to nobody.
+	// Only members who put a line on the plot get a vote: counting a deleted
+	// tracker would let one deletion hold a whole group on the raw axis forever,
+	// and a member with no line cannot be mis-positioned by a goal they lack.
+	// `length > 0` is a live path, not ceremony around `every` — the server gates
+	// on whether a member's TRACKER exists, this on whether they have DAYS, so an
+	// ordinary payload (goals everywhere, nobody logged this window) reaches here
+	// stamped `fraction` with nothing to draw. Goal-fractions over no goals is a
+	// 1.0 line referring to nobody.
 	const drawable = series.filter((s) => hasDrawableDays(s.counts));
 	const fraction =
 		band.axis === 'fraction' &&
@@ -297,6 +193,9 @@ export function resolveAxis(input: {
 	const shared = Math.max(0, finite(target));
 	return {
 		fraction,
+		// `target` is VALUE-SPACE ONLY and must stay out of the fraction branch: a
+		// raw 12 taken as `Math.max` against a fraction axis of 1.25 returns an axis
+		// ten times too tall, on which every finished day is a stub.
 		axisMax: fraction ? Math.max(top, GOAL_HEADROOM_SCALE) : Math.max(top, shared, 1),
 		target: fraction || target == null ? null : target,
 		bandDrawable: band.axis !== 'fraction',
@@ -304,21 +203,14 @@ export function resolveAxis(input: {
 	};
 }
 
-/** One plotted day: `x` is the day's index in the window, `y` the height the */
-/*  path uses (clamped to the axis), `value` the real number logged. */
+/** One plotted day. `x` is the day's index in the window. */
 export interface PlotPoint {
 	x: number;
-	/**
-	 * The height the line is drawn at, clamped to `axisMax`: the raw value in
-	 * value mode, and the raw value over this member's OWN goal in fraction mode.
-	 * Never a number anybody reads.
-	 */
+	/** The height the line is drawn at, clamped to `axisMax`. Never a number
+	 *  anybody reads. */
 	y: number;
-	/**
-	 * What the member actually logged — RAW, in their own unit, in both modes.
-	 * This is the number every label, tooltip and description prints. It equals
-	 * `y` only in value mode and only where nothing was clamped.
-	 */
+	/** What the member logged — RAW, in their own unit, in both modes, and the
+	 *  number every label, tooltip and description prints. */
 	value: number;
 	/** True when the height exceeded the axis and `y` was pulled down to it. */
 	clamped: boolean;
@@ -328,29 +220,15 @@ export interface PlotPoint {
 /**
  * Contiguous runs of LOGGED days, values clamped to `axisMax`.
  *
- * The gaps are the point. An absent day is un-logged, never a measured zero
- * (`ComparisonMemberSeries.counts`), so the line BREAKS there instead of
- * diving to the floor and back: back-filling zeros turns "I did not record
- * this" into "I did none of this", which is false, unkind, and drags the
- * picture down for everybody. A stored `0` is treated the same way as an
- * absent key, because that is what it means upstream — `robust-stats.ts`
- * cannot tell absence from zero either, which is why the API filters to
- * positive values before banding.
+ * The gaps are the point: an absent day is un-logged, never a measured zero, so
+ * the line BREAKS rather than diving to the floor and back (`docs/COMPARISONS.md`
+ * §"Absence is not zero"). A stored `0` is read the same way as an absent key,
+ * because that is what it means upstream.
  *
- * This is the SOLID half of a member's line, and on its own it is not enough to
- * draw one — see {@link toTrack}, the only caller a renderer should have. A run
- * needs two consecutive logged days to be a line at all, so somebody who logs
- * Mon/Wed/Fri produces three one-point runs and nothing joins them. Runs say
- * where the line is CONTINUOUS; `toTrack` adds the bridges over everything
- * else.
- *
- * **`goal` is the whole of fraction mode.** Given one, every day is positioned
- * at `value / goal`, so a finished day lands on 1.0 whatever it was counted in
- * — and `value` keeps the raw number, because that is what gets printed. The
- * clamp is judged in the same space the axis is in, so a day is off-scale when
- * `value / goal` clears `axisMax`, not when the raw number does. Omitted (and,
- * defensively, zero or non-finite) means value mode: heights are the raw numbers
- * themselves.
+ * The SOLID half of a line only — a renderer wants {@link toTrack}, which adds
+ * the bridges. `goal` selects fraction mode; the clamp is judged in the space
+ * the axis is in, so a day is off-scale when `value / goal` clears `axisMax`,
+ * not when the raw number does.
  */
 export function toSegments(
 	counts: Record<string, number>,
@@ -408,35 +286,15 @@ export interface PlotTrack {
 /**
  * A member's logged days as ONE followable line, with absence still visible.
  *
- * The bug this exists to end: {@link toSegments} alone renders a person who
- * logs Mon/Wed/Fri as three separate one-point runs, and a one-point run is a
- * bare dot with no path. Sparse logging is most real logging, so the chart was
- * a scatter of disconnected dots for almost everybody — you could not follow a
- * person through it at all.
+ * Connecting the dots and drawing the line down to zero across a gap are not the
+ * same fix, and only the first is honest — nothing here invents a value for an
+ * un-logged day. A BRIDGE carries how many days it skipped so the renderer can
+ * draw the reader's own inference as visibly less than a measurement.
  *
- * Connecting the dots and drawing the line down to zero across the gap are NOT
- * the same fix, and only the first one is honest. An absent day is un-logged,
- * never a measured zero (`ComparisonMemberSeries.counts`), so nothing here ever
- * invents a value for it. What it adds is a **bridge**: a join between the two
- * days that were logged, carrying how many days it skipped so the renderer can
- * draw it as visibly less than a measurement — fainter and dashed — while still
- * letting the eye walk from one end of a person's month to the other. The dots
- * in `points` are the measurements; the solid `runs` are days that really did
- * follow one another; the `bridges` are the reader's own inference, drawn as
- * such.
- *
- * Degenerate by design at both extremes: log every day and there are no
- * bridges, just one solid run; log twice in a month and there are no runs at
- * all, just two dots and the long faint bridge between them.
- *
- * `goal` is this member's OWN daily goal in fraction mode and omitted in value
- * mode; see {@link toSegments}. **Reaching it is not an event.** A day at the
- * goal produces exactly the point a day short of it does and exactly the point a
- * day past it does — same fields, same shape, nothing set — so no renderer
- * downstream can find a completion to reward. That is deliberate: a chart
- * several people read is the one place a finished-day badge becomes a per-person
- * verdict rendered to an audience, and it would make the smallest goal the
- * winning move.
+ * REACHING THE GOAL IS NOT AN EVENT. A day at the goal produces exactly the
+ * point a day short of it does, same fields and same shape, so no renderer
+ * downstream can find a completion to reward (`docs/COMPARISONS.md` §"Nothing is
+ * paid out for reaching the goal line").
  */
 export function toTrack(
 	counts: Record<string, number>,
@@ -466,33 +324,26 @@ export interface OffScaleMember {
 
 /** The two populations `outlierPoints` actually contains, told apart. */
 export interface RoutedOutliers {
-	/**
-	 * Days that stand out for someone whose ordinary day fits on the axis.
-	 * These DO become individual markers: a genuinely unusual day, clamped at
-	 * the top edge with its real number legible.
-	 */
+	/** Days that stand out for someone whose ordinary day fits on the axis. */
 	dayMarkers: ComparisonOutlierPoint[];
 	/**
-	 * Members drawn once, off-scale, in the order they appear in `series`.
-	 * Their points are deliberately DISCARDED rather than returned — there is
-	 * no caller for them, and a caller who had them would draw the thirty
-	 * badges this split exists to prevent.
+	 * Members drawn once, off-scale, in the order they appear in `series`. Their
+	 * points are DISCARDED rather than returned: a caller who had them would draw
+	 * the thirty per-day badges this split exists to prevent.
 	 */
 	offScale: OffScaleMember[];
 }
 
 /**
- * Split `outlierPoints` into the two things it is really carrying.
+ * Split `outlierPoints` into the two things it is really carrying — the single
+ * place that decision is made (`docs/COMPARISONS.md` §"Drawing rules the wire
+ * shape cannot enforce").
  *
- * `aboveAxis` decides it, per member, exactly once. Everything belonging to an
- * off-scale member collapses into a single entry labelled with their real
- * `typical`; everything else stays a per-day marker. A point whose `userId` is
- * not in `series` (a member who left mid-window, a stale payload) is dropped
- * rather than drawn anonymously — an unattributable marker is a number
- * hovering over the chart accusing nobody in particular.
- *
- * Hidden members are filtered by the caller through `series`, so toggling
- * somebody off in the legend removes their rail and their markers together.
+ * A point whose `userId` is not in `series` (a member who left mid-window, a
+ * stale payload) is DROPPED rather than drawn anonymously: an unattributable
+ * marker is a number hovering over the chart accusing nobody in particular.
+ * Hidden members are filtered by the caller through `series`, so a legend toggle
+ * removes somebody's rail and their markers together.
  */
 export function routeOutliers(
 	series: readonly { userId: string; typical: number; aboveAxis: boolean }[],
@@ -519,39 +370,25 @@ export interface PlacedLabel<T> {
 	 * and the caller multiplies it out.
 	 *
 	 * {@link StackRise} form: 0 if the label sits on its own anchor and 1 if
-	 * anything moved it — NOT a rung index. The rise form settles on positions a
-	 * ladder alone cannot reach, so no integer could describe where it ended up,
-	 * and {@link PlacedLabel.y} is the only answer to that question.
+	 * anything moved it — NOT a rung index. That form settles on positions no
+	 * ladder rung describes, and {@link PlacedLabel.y} is the only answer.
 	 */
 	row: number;
-	/**
-	 * Where the label actually landed on the rise axis.
-	 *
-	 * Set ONLY by the {@link StackRise} form, and the value to draw at. Deriving
-	 * a position from `row` instead reproduces exactly the escape `bounds` exists
-	 * to prevent, and for the rise form there is nothing to derive it from.
-	 */
+	/** Where the label actually landed on the rise axis. Set ONLY by the
+	 *  {@link StackRise} form, and the value to draw at — deriving one from `row`
+	 *  reproduces the escape `bounds` exists to prevent. */
 	y?: number;
 }
 
 /**
  * Rung `row` of the ladder the {@link StackRise} form tries first, in pixels
- * off the anchor.
+ * off the anchor. Rungs ALTERNATE — 0 stays put, 1 up, 2 down, 3 twice up — so a
+ * face pinned to a line along the top of the plot spreads downward rather than
+ * marching off the edge it started nearest.
  *
- * Rungs ALTERNATE — 0 stays put, 1 goes up, 2 goes down, 3 goes twice up, and
- * so on. A one-directional ladder is fine for the day markers, which hang off
- * the ceiling and have the whole chart below them, but a face pinned to a line
- * running along the top of the plot has no room above it and plenty below.
- * Alternating offers both, so a crowded cluster spreads around its anchors
- * rather than marching off whichever edge it started nearest.
- *
- * **Alternating is not containment**, and reading it as such is how faces ended
- * up outside the plot: this decides which positions are OFFERED and in what
- * order, never which one is taken or where it lands. {@link StackRise.bounds}
- * is what keeps a label inside its box.
- *
- * The flat form does not use this at all — there, `row` is a row index the
- * caller multiplies out by its own label height.
+ * ALTERNATING IS NOT CONTAINMENT: this decides which positions are OFFERED and
+ * in what order, never which is taken. {@link StackRise.bounds} is what keeps a
+ * label inside its box. The flat form does not use this at all.
  */
 export function rowOffset(row: number, step: number): number {
 	if (row <= 0) return 0;
@@ -570,48 +407,32 @@ export interface StackRise<T> {
 	/** How close two PLACED labels may sit vertically before they overprint. */
 	minRise: number;
 	/**
-	 * The box the labels may not leave, on the rise axis.
+	 * The box the labels may not leave, on the rise axis. When nothing inside it
+	 * is free the label is pulled back to the nearest edge and allowed to sit
+	 * closer to a neighbour than it would like — containment beats clearance,
+	 * because both LayerCake layers are `overflow: visible` and an escaped face
+	 * really does paint over the day rail and the name strip.
 	 *
-	 * A rung outside it is skipped rather than taken, and when NOTHING inside the
-	 * box is free the label is pulled back to the nearest edge and allowed to sit
-	 * closer to a neighbour than it would like. That order of preference is
-	 * deliberate: a crowded face is still a face on the chart, while a face that
-	 * left the plot paints over the day rail, the name strip, or whatever the
-	 * page put above the chart — and both LayerCake layers are `overflow:
-	 * visible`, so it really does paint there.
-	 *
-	 * Omitted means unbounded, which is right for the flat day-marker case and
-	 * wrong for anything anchored inside a box.
+	 * Omitted means unbounded: right for the flat day-marker case, wrong for
+	 * anything anchored inside a box.
 	 */
 	bounds?: { min: number; max: number };
 }
 
 /**
- * Stack labels into rows so two of them close together never overprint.
+ * Stack labels into rows so two of them close together never overprint. Greedy,
+ * left-to-right, deterministic — equal x values keep their input order, so a
+ * re-render never reshuffles the rows under the reader.
  *
- * Greedy and left-to-right, deterministic: equal x values keep their input
- * order, so a re-render never reshuffles the rows under the reader.
+ * Without `rise`, "too close" is only a question about x. With it, two labels
+ * contend only when they are close in BOTH axes, and the test is against PLACED
+ * positions rather than anchors: three faces 14px apart each clear their
+ * neighbour by ANCHOR, and the third lands on the second once the second has
+ * been lifted.
  *
- * **Two shapes, one algorithm.** Without `rise` this is the flat case — labels
- * that all sit at the same height (the day markers along the ceiling), where
- * "too close" is only ever a question about x, and each label takes the lowest
- * row whose last occupant ended at least `minGap` away. With `rise` it is the
- * two-dimensional case — faces pinned to their own line's last point, which
- * carry a y of their own — and two labels contend only when they are close in
- * BOTH axes. Members drawn far apart vertically therefore stay on row 0 and on
- * their own point, which is the whole reason the second axis is worth having.
- *
- * The 2-D form checks PLACED positions, not anchors, and that distinction is
- * load-bearing: three faces at the same x and 14px apart would each clear their
- * neighbour by anchor, and the third would land straight on top of the second
- * once the second had been lifted. So every candidate row is tested against
- * where the already-placed labels actually ended up.
- *
- * It also honours {@link StackRise.bounds}, and a caller drawing into a box must
- * pass them. Without them the ladder happily walks a label off the top or the
- * bottom of the plot — three anchors near an edge is enough — and no amount of
- * arithmetic about the ladder's SPAN prevents that, because the span says how
- * far apart the rungs are and nothing at all about where they sit.
+ * A caller drawing into a box MUST pass {@link StackRise.bounds}. No arithmetic
+ * about the ladder's SPAN substitutes — the span says how far apart the rungs
+ * are and nothing about where they sit.
  */
 export function stackLabels<T>(
 	items: readonly T[],
@@ -641,11 +462,10 @@ export function stackLabels<T>(
 	const EPS = 1e-9;
 	const taken: { x: number; y: number }[] = [];
 	for (const entry of ordered) {
-		// The ladder climbs from the anchor pulled INSIDE the box, not from the
-		// raw anchor. A member whose last day sat exactly on the axis top has an
-		// anchor half a face above the legal range: climbing from there makes rung
-		// 0 illegal and throws the face a whole rung away from its own line, when
-		// the honest answer is the pixel at the edge.
+		// The ladder climbs from the anchor pulled INSIDE the box, not the raw
+		// anchor: a member whose last day sat on the axis top is half a face above
+		// the legal range, and climbing from there makes rung 0 illegal and throws
+		// the face a whole rung off its own line.
 		const base = Math.min(Math.max(rise.yOf(entry.item), lo), hi);
 		const near = taken.filter((t) => Math.abs(t.x - entry.x) < minGap);
 		const free = (at: number) =>
@@ -653,22 +473,14 @@ export function stackLabels<T>(
 			at <= hi + EPS &&
 			near.every((t) => Math.abs(t.y - at) >= rise.minRise - EPS);
 
-		// Every position worth considering, nearest to this label's own anchor
-		// first. Two families, and BOTH are needed:
-		//
-		//  - the ladder, whole `step`s off the anchor, which keeps a crowded
-		//    cluster evenly spaced and on one lattice;
-		//  - the edges of the box, and one `minRise` either side of somebody
-		//    already placed — the only places a gap can begin.
-		//
-		// The ladder alone is not enough and cannot be made enough. Each label
-		// climbs a lattice pinned to its OWN anchor, so two labels a few pixels
-		// apart climb lattices a few pixels out of phase: a label can exhaust
-		// every rung while legal room sits between two of them, and the rung it
-		// settles for can be so far out that it strands the label after it. The
-		// second family is what makes {@link avatarDiameter}'s sizing guarantee
-		// real — a window of `count * minRise` always leaves a gap, and this is
-		// where the gaps are.
+		// Two families of candidate, and BOTH are needed: the ladder (whole `step`s
+		// off the anchor, which keeps a cluster on one lattice), and the box edges
+		// plus one `minRise` either side of somebody already placed. The ladder
+		// alone cannot be made enough — each label climbs a lattice pinned to its
+		// OWN anchor, so two labels a few pixels apart climb lattices out of phase
+		// and one can exhaust every rung while legal room sits between two of them.
+		// The second family is where the gaps are, and what makes
+		// {@link avatarDiameter}'s sizing guarantee real.
 		const cap = 2 * ordered.length + 1;
 		const candidates: number[] = [];
 		// Only when there IS an edge. An unbounded caller would otherwise sort a
@@ -691,13 +503,10 @@ export function stackLabels<T>(
 			break;
 		}
 
-		// Nothing clears everybody. That happens on a genuinely full plot — every
-		// member's last day on one day, values spread just wider than a label so
-		// each of them pins its own position and the leftovers have nowhere legal
-		// — and containment still is not negotiable, so the label stays in the box
-		// and takes the roomiest spot it can reach. Better a pair sitting closer
-		// than they would like than two labels on the same pixel, which is what
-		// falling back to the anchor produced.
+		// Nothing clears everybody — a genuinely full plot. Containment is still not
+		// negotiable, so the label stays in the box and takes the roomiest spot it
+		// can reach: a pair sitting closer than they would like beats two labels on
+		// the same pixel, which is what falling back to the anchor gives.
 		if (!settled) {
 			const clearance = (at: number) =>
 				near.reduce((least, t) => Math.min(least, Math.abs(t.y - at)), Number.POSITIVE_INFINITY);
@@ -718,24 +527,17 @@ export const PLOT_MIN_HEIGHT = 24;
 /**
  * How much of the chart's top chrome a box this tall can actually host.
  *
- * The off-scale rails and the day-marker numbers live in the plot's TOP PADDING,
- * so each one takes its room out of the plot rather than out of the page. Ask
- * for more than the box has and LayerCake does not clamp — it hands `yScale` a
- * range like `[-3, 0]`, which inverts the axis into the padding band and draws
- * a chart nobody can read. Two off-scale members on a 4rem card is enough to get
- * there, and `axisMax` is a percentile, so two heavy loggers both clearing it is
- * an ordinary Tuesday.
+ * The off-scale rails and day-marker numbers live in the plot's TOP PADDING, and
+ * LayerCake DOES NOT CLAMP: ask for more than the box has and it hands `yScale`
+ * a range like `[-3, 0]`, inverting the axis into the padding band. Two
+ * off-scale members on a 4rem card reaches that.
  *
- * So the bands are all-or-nothing and the plot wins. Partial bands would be
- * worse than none: drawing three of five rails says two members are on the axis
- * when they are not. When they are dropped, the strip under the chart still
- * flags every off-scale member and each unusual day still gets its chevron at
- * the ceiling — what is lost is the printed number, which is in both tooltips
- * and in the chart's description.
+ * The bands are therefore all-or-nothing — three of five rails would say two
+ * members are on the axis when they are not. Dropping them loses only the
+ * printed number; the strip under the chart still flags every off-scale member.
  *
- * `boxHeight` of 0 means "not measured yet", and asks for everything: the first
- * frame is not where this bites, and LayerCake draws nothing at zero height
- * anyway. Every other answer satisfies `boxHeight - padTop - padBottom >= 0`.
+ * `boxHeight` of 0 means "not measured yet" and asks for everything. Every other
+ * answer satisfies `boxHeight - padTop - padBottom >= 0`.
  */
 export function fitChrome(input: {
 	/** Measured height of the plot container, or 0 before the first measure. */
@@ -783,12 +585,10 @@ export const AVATAR_GAP = 2;
 /**
  * Whether a plot this tall can host faces at all.
  *
- * Deliberately independent of how many members are anchored IN the plot, because
- * the two questions are not the same one. The off-scale rails carry faces too,
- * and they live in the top padding rather than among the line ends — so gating
- * them on the in-plot anchor count means a comparison where everybody is
- * off-scale (or where the reader has toggled the on-axis members away) silently
- * strips the faces off the rails of the very people still being drawn.
+ * Independent of how many members are anchored IN the plot: the off-scale rails
+ * carry faces too and live in the top padding, so gating on the in-plot anchor
+ * count strips the faces off the rails of a comparison where everybody is
+ * off-scale.
  */
 export function fitsFaces(plotHeight: number): boolean {
 	return Number.isFinite(plotHeight) && plotHeight >= AVATAR_MIN_PLOT_HEIGHT;
@@ -797,27 +597,19 @@ export function fitsFaces(plotHeight: number): boolean {
 /**
  * The face diameter this plot can host for `count` line ends, or 0 for none.
  *
- * Sized from the room available rather than fixed, because the same component
- * draws a 4rem card preview and a 14rem full view. Two limits pick the number:
- * a face never takes more than a third of the plot's height, and the plot must
- * be able to absorb the WORST case of {@link stackLabels}' ladder — every
+ * Two limits: a face never takes more than a third of the plot's height, and the
+ * plot must absorb the WORST case of {@link stackLabels}' ladder — every
  * member's most recent day landing on the same spot.
  *
- * That second limit is `count + 1` faces wide, not `count`, and the extra one is
- * not padding. The legal window for a face CENTRE is `plotHeight - size` tall,
- * and a ladder climbing from an anchor somewhere inside it reaches
- * `⌊(hi−anchor)/pitch⌋ + ⌊(anchor−lo)/pitch⌋ + 1` rungs — the two floors throw
- * away up to two rungs between them whenever the anchor does not sit on the
- * lattice. Asking only for `count − 1` rungs of span therefore leaves an
- * off-centre anchor one rung short, which is how nine faces at one value ended
- * up with the ninth having nowhere legal to go. One rung of slack makes the
- * count hold for every anchor position.
+ * That second limit is `count + 1` faces wide, NOT `count`, and the extra one is
+ * not padding. A ladder climbing from an anchor inside a window of
+ * `plotHeight − size` reaches `⌊(hi−anchor)/pitch⌋ + ⌊(anchor−lo)/pitch⌋ + 1`
+ * rungs, and the two floors throw away up to two rungs between them whenever the
+ * anchor is off the lattice — so `count − 1` rungs of span leaves an off-centre
+ * anchor one rung short.
  *
- * Where the answer would be smaller than {@link AVATAR_MIN_SIZE} — a card-sized
- * plot, or a circle far larger than the chart is tall — it is 0 instead, and the
- * faces live only in the strip below. That is a real answer and not a failure:
- * shrink a face past that floor and it stops reading as a face. The floor itself
- * is a size the component draws happily; the rails use exactly it.
+ * Below {@link AVATAR_MIN_SIZE} the answer is 0 and the faces live only in the
+ * strip: a face shrunk past that floor stops reading as a face.
  */
 export function avatarDiameter(plotHeight: number, count: number): number {
 	if (!fitsFaces(plotHeight)) return 0;
@@ -852,32 +644,14 @@ export interface PlacedAvatar {
 /**
  * Place member faces at the ends of their lines without letting them overprint.
  *
- * Anchored on each member's most recent logged day, so a face sits where that
- * person's line actually stops rather than in a column at the edge — somebody
- * who last logged on the 6th is found on the 6th. Crowding is resolved through
- * {@link stackLabels}' two-dimensional form, the same helper the day markers
- * use, so there is one overlap rule in this file and not two.
- *
- * `cx` is pulled inside the plot by half a face so the rightmost member never
- * covers the axis numbers in the gutter, and that pull happens BEFORE the
- * stacking rather than after — two members two-thirds of a face apart in x need
- * no lift, but if one of them is then dragged in off the edge they end up
- * overlapping anyway. Stacking on where the face really lands is the only
- * version that holds.
- *
- * `cy` is bounded the same way, through {@link StackRise.bounds}, and that is
- * not optional decoration. The ladder alternates, which spreads a cluster in
- * both directions but does not keep it anywhere: three members who last logged
- * on the same day at nearly the same value, near either edge, walk the third
- * face clean out of the plot and over the day rail or the strip. Bounding the
- * rungs is what stops it; the ladder's span never could.
- *
- * Input order is restored on the way out; the chart never reorders members, not
- * even the ones it is only drawing.
+ * The `cx` pull inside the plot happens BEFORE the stacking, not after: two
+ * members two-thirds of a face apart in x need no lift, but overlap anyway once
+ * one of them is dragged in off the edge.
  *
  * Two invariants, and what the tests check: every face lies wholly inside the
  * plot box, and no two faces are within `size` of each other in both axes at
- * once. Where the box is too small to have both, containment wins.
+ * once. Where the box is too small for both, containment wins. Input order is
+ * restored on the way out.
  */
 export function placeAvatars(
 	anchors: readonly AvatarAnchor[],
@@ -913,11 +687,8 @@ export function placeAvatars(
 /**
  * Up to two uppercase initials, for a member with no photo.
  *
- * Not an import: `initialsFromName` in `@pendi/app-core` is the same idea, but
- * that package depends on this one and the arrow cannot point back. Deliberately
- * the same shape as the copy in `AvatarChip`, down to the friendly face when
- * there is nothing to derive — a nameless member still gets a legible glyph
- * rather than an empty circle.
+ * NOT an import: `initialsFromName` (`@pendi/app-core`) is the same idea, but
+ * that package depends on this one and the arrow cannot point back.
  */
 export function initials(name: string | null | undefined): string {
 	return (
@@ -948,36 +719,20 @@ export function dayTicks(dayCount: number, maxTicks = 4): number[] {
 /**
  * The chart's text alternative — who is in it and roughly what it says.
  *
- * Deliberately flat prose with no ordering claim: members are described in the
- * order given, never sorted by value, and nobody is called ahead or behind.
- * An off-scale member is described as logging more, with their real number,
- * which is the whole of what the data says about them.
+ * Flat prose with NO ORDERING CLAIM: members are described in the order given,
+ * never sorted by value, and nobody is called ahead or behind.
  *
- * **`members` is who is VISIBLE; `memberCount` is how many series the chart was
- * given.** The two differ exactly when the reader has toggled somebody off, and
- * the empty case has to tell those apart: a chart whose members are all hidden
- * must not tell a screen-reader user that nobody has logged anything, while the
- * visible overlay says they are merely tucked away. Two modalities disagreeing
- * about what is true is worse than either message alone.
+ * `members` is who is VISIBLE; `memberCount` is how many series the chart was
+ * given. The empty case has to tell those apart — a chart whose members are all
+ * hidden must not tell a screen-reader user that nobody has logged anything
+ * while the visible overlay says they are merely tucked away. Neither number is
+ * the size of the comparison: a member may join to WATCH, binding no tracker, so
+ * nothing here may be phrased as a count of who is in it.
  *
- * Neither number is the size of the comparison. A member may join to WATCH
- * (`ComparisonMemberKind`), binding no tracker and contributing no series, so
- * nothing here may be phrased as a count of who is in it — hence "nobody has
- * picked a tracker" rather than "nobody has joined" for the empty case.
- *
- * **Every number in the prose is RAW and in its owner's own unit, on both
- * axes.** Nothing here is ever a share of anybody's day, in figures or in words:
- * a fraction is how tall a line is drawn and has no spoken form at all. That is
- * the same refusal the visible chart makes, and it has to hold here or the text
- * alternative becomes the one surface that hands a reader the scoreboard.
- *
- * **The description names whatever the chart is actually measured against, and
- * nothing else.** In value mode that is the group's shared goal and the band's
- * ordinary range, both of which are drawn. In fraction mode neither is: the band
- * is deliberately not shaded (see {@link PlotAxis.bandDrawable}), and there is no
- * single shared amount to name because everybody is measured against their own —
- * so each member's own goal is spoken beside their own numbers instead. Two
- * modalities describing different charts is worse than either alone.
+ * It names whatever the chart is actually measured against and nothing else — a
+ * shared goal and the band in value mode, each member's own goal in fraction
+ * mode, where neither is drawn. Two modalities describing different charts is
+ * worse than either alone.
  */
 export function describeChart(input: {
 	/** The members actually drawn right now. */
@@ -992,19 +747,15 @@ export function describeChart(input: {
 		goal?: number;
 	}[];
 	/**
-	 * How many series the chart was GIVEN, hidden included — NOT the size of the
-	 * comparison, which also counts watchers who appear in no series at all.
-	 * Passing the roster count here re-breaks the empty case: it would call a
-	 * comparison of one participant and four watchers "five hidden".
-	 *
-	 * Omitted means nobody is hidden, so it defaults to the visible count.
+	 * How many series the chart was GIVEN, hidden included — NOT the roster count,
+	 * which also counts watchers who appear in no series at all and would call a
+	 * comparison of one participant and four watchers "five hidden". Omitted means
+	 * nobody is hidden.
 	 */
 	memberCount?: number;
-	/**
-	 * The group's ordinary range. Omit it where the band's numbers are not in the
-	 * units the chart is drawing — {@link PlotAxis.bandDrawable} is that
-	 * question, and `fraction` suppresses the sentence a second way regardless.
-	 */
+	/** The group's ordinary range. Omit where the band's numbers are not in the
+	 *  units the chart is drawing — {@link PlotAxis.bandDrawable} is that
+	 *  question. */
 	band?: { low: number; high: number };
 	/** The comparison's shared unit — the fallback for a member who names none. */
 	unit?: string;

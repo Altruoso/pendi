@@ -174,31 +174,20 @@
 
 	const interactive = $derived(!!(onEdit || onMove || onResize || onAdd));
 
-	// ── Provenance + clashes ─────────────────────────────────────────────────
-	// Two per-block reads that have to survive the worst case a block can be in:
-	// 32px tall, in a shared lane, beside the very meeting it collides with. So
-	// both live in the header row alongside the icon chip — never on their own
-	// line, and never behind the `roomy` gate that hides the prose exactly when
-	// two blocks are packed side by side, which is precisely when a person needs
-	// to know which calendar each one came from.
+	// Both live in the header row beside the icon chip, never on their own line and
+	// never behind the `roomy` gate — that gate hides the prose exactly when two
+	// blocks are packed side by side, which is when a person most needs to know
+	// which calendar each one came from.
 	const origins = $derived(blocks.map((b) => sourceLabel(b.origin)));
 	const clashes = $derived(markDoubleBooked(blocks, conflicts));
-	/**
-	 * The clash marker's chip.
-	 *
-	 * Warm amber — the same "worth a glance" register this component already uses
-	 * for the sunrise/sunset and easing-awake chips — and deliberately NOT
-	 * `destructive`, not red, and not the filled accent the "done" chip owns.
-	 * A double-booking is information, not a failure: two things a person said
-	 * yes to landed on the same minutes, and Pendi is not going to rewrite either
-	 * commitment on its own. It gets its own slot rather than another edge
-	 * treatment because this block's borders are already spent on energy, on
-	 * window/waiting dashes, and on the running-now ring.
-	 */
+	/** The clash marker's chip. Warm amber, deliberately NOT `destructive` and not
+	 *  the filled accent the "done" chip owns: a double-booking is information, not
+	 *  a failure. Its own slot rather than an edge treatment, because this block's
+	 *  borders are already spent on energy, window dashes and the running-now
+	 *  ring. */
 	const CLASH_CHIP =
 		'flex size-5 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400';
 
-	// ── Weather bands: calm tints behind the day, one per forecast stretch ────
 	const WX_HUE: Record<WeatherEvent['kind'], number> = {
 		cloudy: 260,
 		fog: 260,
@@ -322,23 +311,12 @@
 		)
 	);
 
-	// ── Containment + register granularity ───────────────────────────────────
-	// Everything geometric happens on NOMINAL minutes:
-	//
-	//  1. Containment resolves on them — a project session paired `during` its
-	//     commitment is a child of it, and so is a coffee that simply falls
-	//     inside the workday. Declared parent first, time second, sibling when
-	//     neither holds (see internal/containment.ts).
-	//  2. Lanes pack them, so a day of strictly sequential blocks still renders
-	//     as one column, the way it always has.
-	//
-	// A `window` block's roughness is a LABELLING property, not a geometric one:
-	// it gets a dashed edge, a part-of-day phrase and no clock, plus a soft halo
-	// drawn BEHIND everything showing the stretch it really lives in. Widening
-	// the box itself and then computing collisions against the widened box turns
-	// a 40-minute lunch into a 2.5-hour obstacle and columns the whole afternoon
-	// for nothing — so the halo never touches the packing, and never moves the
-	// visible day either (it is clipped to it).
+	// EVERYTHING GEOMETRIC HAPPENS ON NOMINAL MINUTES — containment
+	// (internal/containment.ts) and lane packing alike. A `window` block's
+	// roughness is a LABELLING property, not a geometric one: widening its box and
+	// then colliding against the widened box turns a 40-minute lunch into a
+	// 2.5-hour obstacle and columns the whole afternoon for nothing. So its halo
+	// never touches the packing, and never moves the visible day either.
 	/** Horizontal indent per nesting level, per side. */
 	const NEST_PX = 10;
 	/** A window block's fill, faded out over its first and last few pixels so it
@@ -352,16 +330,12 @@
 	const MAX_INDENT_SHARE = 0.3;
 	/** Shortest a block may be drawn. */
 	const MIN_BLOCK_H_PX = 32;
-	/** Everything a block spends ABOVE its prose, so `blockH` minus this is the
-	 *  height available for text: 2px of border + 8px of `py-2` + a 24px `size-6`
-	 *  icon row + the paragraph's 4px `mt-1`.
+	/** Everything a block spends ABOVE its prose: 2px border + 8px of `py-2` + a
+	 *  24px `size-6` icon row + the paragraph's 4px `mt-1`.
 	 *
-	 *  The CLOSING 8px of `py-2` is deliberately not charged. It is padding, not
-	 *  content — a last line settling into it is the breathing room doing its job,
-	 *  and billing for it costs a whole line: a 45-minute block measures 64px, and
-	 *  charging the far edge left 19px against a 20px line, so a paragraph that
-	 *  fits with 6px to spare was suppressed on exactly the blocks this was
-	 *  supposed to rescue. */
+	 *  The CLOSING 8px of `py-2` is deliberately NOT charged — it is padding, not
+	 *  content, and billing for it costs a whole line (a 45-minute block measures
+	 *  64px, and charging the far edge leaves 19px against a 20px line). */
 	const HEADER_H_PX = 38;
 	/** One line of block prose: `text-sm` (14px) at `leading-snug` (1.375),
 	 *  rounded up. The `Start small:` and phase lines are smaller, so budgeting
@@ -369,24 +343,16 @@
 	const PROSE_LINE_PX = 20;
 
 	/**
-	 * All of it, or none of it — a block's prose is shown only when the WHOLE
-	 * sentence is on screen.
+	 * All of it, or none of it — a block's prose shows only when the WHOLE sentence
+	 * is on screen. The line budget stops text being sliced by the card's edge but
+	 * cannot know whether the sentence FITS those lines, because that depends on a
+	 * lane width no stylesheet can predict. An ellipsis is a promise of more with
+	 * no way to collect it; tapping the block is the way, so the timeline stays
+	 * quiet instead.
 	 *
-	 * The line budget above decides how many lines a card can hold, which stops
-	 * text being sliced by the card's edge. It cannot know whether the sentence
-	 * FITS in those lines, because that depends on where the words wrap, which
-	 * depends on a lane width no stylesheet can predict. So the clamp still
-	 * truncated: "Ease off with Gaming. Rest is doing…" is a sentence that stops
-	 * mid-thought, and a phone full of them reads as clutter rather than help.
-	 *
-	 * An ellipsis is a promise that there is more, with no way to collect it —
-	 * except there is: tapping the block opens the details sheet with the full
-	 * text. So the timeline stays quiet and lets the tap do the telling.
-	 *
-	 * Measured rather than estimated, and re-measured on resize, because the same
-	 * sentence fits on a desktop lane and does not on a phone. `data-fits` drives
-	 * `visibility` only — the paragraph keeps its box either way, so nothing
-	 * reflows when the answer changes and there is no layout flash on first paint.
+	 * MEASURED, and re-measured on resize. `data-fits` drives `visibility` only, so
+	 * the paragraph keeps its box either way and nothing reflows when the answer
+	 * changes.
 	 */
 	function onlyWhenWhole(node: HTMLElement) {
 		// A clamped element reports more content than it can show. +1 absorbs the
@@ -454,37 +420,25 @@
 	 * The spans blocks are actually DRAWN at, and the containment that survived
 	 * being drawable.
 	 *
-	 * A child is pushed below its container's header row so the container stays
-	 * identifiable — but the shift has to happen HERE, before packing, not at
-	 * render time. Lanes pack the spans they are handed: shift only the pixels
-	 * and two children starting minutes apart both land on the same clamped top
-	 * with `cols: 1`, one covering the other completely. Shift the spans and the
-	 * packer sees the collision it now really is, and splits them.
-	 *
-	 * A container too short to spare a header AND a legible child cannot nest at
-	 * all, so that edge is DROPPED and the child renders as a sibling. That is
-	 * the same degradation the module takes everywhere else: containment is a
-	 * hint, and a hint that cannot be drawn honestly is not drawn.
+	 * The header-gutter shift happens HERE, BEFORE PACKING, never at render time:
+	 * lanes pack the spans they are handed, so shifting only the pixels lands two
+	 * children minutes apart on the same clamped top with `cols: 1`, one covering
+	 * the other. A container too short for a header AND a legible child drops the
+	 * edge and renders the child as a sibling — containment is a hint, and a hint
+	 * that cannot be drawn honestly is not drawn.
 	 */
 	const layout = $derived(
 		applyHeaderGutter(nominal, containment, { gutter: GUTTER_MIN, minSpan: MIN_SPAN_MIN })
 	);
 	/**
-	 * Every box is floored to the shortest span that can actually be DRAWN,
-	 * before packing — the same rule the gutter follows, and for the same reason.
+	 * Every box floored to the shortest span that can actually be DRAWN, BEFORE
+	 * packing. Flooring at render time instead draws the gap as an overlap: a
+	 * 15-minute coffee packs as 15 minutes, so the packer sees no collision with a
+	 * session starting as it ends, then paints the coffee 32px tall — ~24 minutes
+	 * of the rail — and the two land on top of each other at the seam.
 	 *
-	 * `applyHeaderGutter` already floors CHILDREN to `minSpan`; roots kept their
-	 * true span and were then clamped to `MIN_BLOCK_H_PX` at render time. Those
-	 * are different numbers, and the gap between them is drawn as an overlap: a
-	 * 15-minute coffee packs as 15 minutes, so the packer sees no collision with
-	 * a session starting the moment it ends and gives both the full width — then
-	 * paints the coffee 32px tall, which is ~24 minutes of the rail. The two
-	 * boxes land on top of each other at the seam, one covering the other's text.
-	 *
-	 * Flooring here instead means the packer sees the collision it really is and
-	 * lanes them side by side. Nothing moves: a block's START is untouched, so
-	 * the hour rail still pins where it always did; only the drawn end extends to
-	 * the height it was always going to be given.
+	 * Nothing moves: a block's START is untouched, so the hour rail still pins
+	 * where it always did.
 	 */
 	const boxes = $derived(floorToDrawable(layout.boxes, MIN_SPAN_MIN));
 	const drawable = $derived(layout.containment);
@@ -605,7 +559,6 @@
 		}
 		return all.filter((m) => m.min >= win.start && m.min <= win.end);
 	});
-	// ── Unified label layer ───────────────────────────────────────────────
 	// Every chip (weather, melatonin, easing-awake, markers) flows through ONE
 	// collision-aware layout: same-minute labels share a row, and rows that
 	// would touch get pushed down — labels can never cover each other. Bands
@@ -708,7 +661,6 @@
 		};
 	});
 
-	// ── Drag (move / resize), snapped to the 15-minute grid ──────────────────
 	let drag = $state<null | {
 		id: string;
 		mode: 'move' | 'resize';
@@ -732,19 +684,15 @@
 	}
 
 	/**
-	 * Horizontal geometry for a placement: the indent that makes nesting legible,
-	 * capped so it can never take more than `MAX_INDENT_SHARE` of the block's own
-	 * slot.
+	 * Horizontal geometry for a placement: the nesting indent, capped at
+	 * `MAX_INDENT_SHARE` of the block's own slot.
 	 *
-	 * The cap is what makes containment PROVABLE rather than hoped for. A flat
-	 * pixel floor (`max(W% - 24px, 44px)`) fails at narrow widths in both
-	 * directions at once: it can hand back a negative width, and it can hand back
-	 * a width wider than the parent it is supposed to sit inside. With
+	 * The cap is what makes containment PROVABLE. A flat pixel floor
+	 * (`max(W% - 24px, 44px)`) fails at narrow widths in both directions at once —
+	 * a negative width, and a width wider than the parent. With
 	 * `min(indent, share·W)` on the left and `min(2·indent, 2·share·W)` off the
-	 * width, both mins saturate together (they cross at the same indent), so a
-	 * child's left is never left of its parent's, its width never exceeds its
-	 * parent's, and its right edge never passes its parent's — at any track width,
-	 * at any depth. The block shrinks instead, which is the honest failure.
+	 * width, both mins saturate together, so a child's box can never leave its
+	 * parent's at any track width or depth. It shrinks instead.
 	 */
 	function xStyle(place: { left: number; width: number; depth: number }, gap = 0): string {
 		const l = place.left * 100;
@@ -769,13 +717,9 @@
 		return b ? { s: b.start, e: b.end } : span(block);
 	}
 
-	/**
-	 * The soft stretch a `window` block really lives in, drawn as a tint BEHIND
-	 * the blocks. Clipped to the visible day and to the block's own container, so
-	 * it can neither move the axis nor escape its parent — and it is not part of
-	 * any lane calculation, which is the whole point (see the note above the
-	 * containment block).
-	 */
+	/** The soft stretch a `window` block really lives in, drawn as a tint BEHIND
+	 *  the blocks. Clipped to the visible day and to its own container, and part of
+	 *  no lane calculation — which is the whole point. */
 	function haloSpan(i: number, block: PlanBlock): { start: number; end: number } {
 		const live = boxSpan(i, block);
 		const p = drawable.parent[i];
@@ -1143,19 +1087,14 @@
 						     nothing is nested on top of it. -->
 						{@const roomy = place.cols < 2 && kids === 0}
 						<!--
-							How many lines of prose this block can actually HOLD.
+							How many lines of prose this block can actually HOLD. `roomy`
+							answers a different question — whether prose is APPROPRIATE — and
+							says nothing about size, so on its own a 45-minute block renders a
+							two-line paragraph into 63px of card and the card's own
+							`overflow-hidden` slices the rest.
 
-							`roomy` answers a different question — whether prose is
-							appropriate (a block sharing its lane, or with things nested on
-							top, deliberately stays quiet). It says nothing about size, so a
-							45-minute block passed it and rendered a two-line paragraph into
-							63px of card: header 40, one line 20, and the rest sliced by the
-							card's own `overflow-hidden`. Half a sentence with no ending is
-							worse than no sentence, and it was the FIRST thing a phone showed.
-
-							So height decides how much, the way `showPhases` above already
-							decides whether. Falls to 0 on its own for a short block, which is
-							why nothing here needs a viewport breakpoint.
+							Falls to 0 on its own for a short block, which is why nothing here
+							needs a viewport breakpoint.
 						-->
 						{@const proseLines = roomy
 							? Math.max(0, Math.floor((blockH - HEADER_H_PX) / PROSE_LINE_PX))
@@ -1244,18 +1183,9 @@
 								>
 									<Icon class="size-3.5" />
 								</span>
-								<!--
-									THE TITLE COMES FIRST, and it is the one thing here that is
-									allowed to take the space it needs.
-
-									It used to sit third, `truncate`, behind a `shrink-0` clock — so
-									it was the only element in the row permitted to give way, and on
-									a phone "12:30 AM–1:15 AM" spent ~95px of a ~250px card to leave
-									the title 60 and render "Wi…". That is backwards: a card that
-									cannot say WHAT it is has failed, and the one beside it saying
-									WHEN is a fact the gutter is already printing on both of its
-									edges.
-								-->
+								<!-- THE TITLE COMES FIRST and holds `flex-1`: a card that cannot
+								     say WHAT it is has failed, and the clock beside it is a fact
+								     the gutter already prints on both of its edges. -->
 								<h3
 									class={cn(
 										'min-w-0 flex-1 truncate text-sm font-medium',
@@ -1264,26 +1194,17 @@
 								>
 									{block.title}
 								</h3>
-								<!--
-									WHEN, at the precision the card can afford — measured against the
-									CARD (`@container` above), never the viewport, because a block's
-									width is a share of a lane it may be splitting with others.
-
-									Narrow keeps the duration and drops the rest. Duration is the one
-									fact the timeline cannot already tell you: the card's top and
-									bottom edges land on the gutter's own labelled rows, so a range
-									is the axis said a third time, while "45m" is new information.
-									Both forms are rendered and CSS chooses, so this costs no
-									measurement and no layout pass.
-								-->
+								<!-- WHEN, at the precision the CARD can afford (`@container`, never
+								     the viewport — a block's width is a share of a lane). Narrow
+								     keeps the DURATION and drops the range: the card's edges already
+								     land on the gutter's labelled rows, so a range is the axis said
+								     a third time. Both forms render and CSS chooses. -->
 								{#if rough}
-									<!-- A window never wears a clock time. A start time alone is
-									     enough to turn the thing into an errand and cost the
-									     enjoyment it exists for (WELLBEING_EVIDENCE §4.2), so this
-									     says WHERE in the day it lives and roughly how long it
-									     takes, and holds the person to neither end. Narrow drops the
-									     part-of-day, not the duration — vertical position on the
-									     timeline is already saying "evening". -->
+									<!-- A window never wears a clock time: a start time alone turns
+									     the thing into an errand and costs the enjoyment it exists
+									     for (WELLBEING_EVIDENCE §4.2). Narrow drops the part-of-day
+									     and not the duration — vertical position already says
+									     "evening". -->
 									<span
 										class="text-muted-foreground flex shrink-0 items-center gap-1 text-[11px] whitespace-nowrap"
 										title="Sometime in this stretch, not at a set time"
@@ -1307,18 +1228,12 @@
 									</span>
 								{/if}
 								{#if src}
-									<!-- Which of your calendars this came from — ALWAYS, not only when
-									     there is room for prose. Two names ("Work · Personal") mean one
-									     real meeting arrived on both feeds and was kept as one block,
-									     which is the whole visible payoff of reconciling them.
-
-									     It still gives way before the title does: the title now holds
-									     `flex-1`, so it asks for the leftover space outright, while this
-									     keeps only `min-w-0` and shrinks by content width — a short
-									     "Work" barely moves, a four-calendar label truncates to an
-									     ellipsis and then, on the narrowest lanes, to the glyph alone,
-									     which still keeps the `title` a hover/long-press away. `min-w-0`
-									     is what lets the inner `truncate` engage at all in a flex row. -->
+									<!-- Which calendar this came from — ALWAYS, not only where there is
+									     room for prose. Two names ("Work · Personal") mean one meeting
+									     arrived on both feeds and was kept as one block. It gives way
+									     before the title does (`min-w-0` only, no `flex-1`), down to
+									     the glyph alone, which still keeps the `title` a long-press
+									     away. -->
 									<span
 										class="text-muted-foreground/85 flex min-w-0 items-center gap-1 text-[11px]"
 										title={src.title}
@@ -1330,15 +1245,11 @@
 								<span class="ml-auto flex shrink-0 items-center gap-1">
 									{#if clash}
 										{@const label = conflictMarkLabel(clash, !!onResolveConflict)}
-										<!-- Two things the day cannot move sit on the same minutes. The
-										     blocks still render side by side — that packing is correct and
-										     stays — so this adds only the SEMANTICS the layout cannot say:
-										     "these two genuinely fight."
-
-										     Glyph-only, and that is the design, not a shortcut: the chips
+										<!-- The side-by-side packing is already correct; this adds only
+										     the semantics it cannot say. GLYPH-ONLY by design: the chips
 										     in this row never shrink, so a word here would eat the title
-										     of every block in a shared lane — which is exactly the blocks
-										     that carry this mark. -->
+										     of every block in a shared lane — exactly the blocks that
+										     carry this mark. -->
 										{#if onResolveConflict}
 											<button
 												type="button"
@@ -1385,16 +1296,13 @@
 										</span>
 									{/if}
 									{#if block.outcome}
-										<!-- A FILLED chip, not a tinted one, and the fill is why. At
-										     11px this label owes 4.5:1, and colour is its only
-										     difference from "skipped" — there is no icon and the words
-										     are the same length. On a 10% accent tint it measured
-										     2.89:1 against the block's own kind-tinted ground, which no
-										     member of the mark family can fix: the tint pulls the
-										     ground toward the label faster than the label can move.
-										     `bg-primary text-primary-foreground` now measures 4.90 and
-										     is the same pattern the "skipped" branch on the line below
-										     already uses. -->
+										<!-- A FILLED chip, not a tinted one. At 11px this label owes
+										     4.5:1 and colour is its only difference from "skipped": on a
+										     10% accent tint it measures 2.89:1 against the block's own
+										     kind-tinted ground, which no member of the mark family can
+										     fix — the tint pulls the ground toward the label faster than
+										     the label can move. `bg-primary text-primary-foreground`
+										     measures 4.90. -->
 										<span
 											class={cn(
 												'rounded-full px-2 py-0.5 text-[11px] font-medium',
@@ -1532,28 +1440,20 @@
 				></div>
 			{/each}
 			<!--
-				The one label layer: collision-free rows, BENEATH the blocks.
+				The one label layer: collision-free rows, BENEATH the blocks. Weather and
+				sun times are AMBIENT — they say what the day is like around your plans,
+				and ambient context may never obscure the thing it is context for.
 
-				It used to sit at `z-10`, above them, and these chips are wide — "Sunset
-				6:42 PM", "Last big meal 10:30 PM" — so on a phone they landed squarely
-				across block titles and ate the first word of each ("…ading" for Reading,
-				"…ase off" for Ease off). Weather and sun times are AMBIENT: they say what
-				the day is like around your plans. A block is the plan. Ambient context
-				may never obscure the thing it is context for.
-
-				Nothing is lost by going under. Each marker's dashed RULE is drawn
-				separately above and still crosses the full width, so the moment in time
-				is still marked; only the pill is covered, and only exactly where a card
-				sits on it. On the empty stretches — most of the timeline — it reads
-				exactly as before.
+				Nothing is lost by going under: each marker's dashed RULE is drawn
+				separately above and still crosses the full width, so only the pill is
+				covered, and only where a card sits on it.
 			-->
 			{#each labelRows as row (row.key)}
-				<!-- BOUNDED on both edges. `left-0` alone let a row of nowrap chips grow
-				     past the timeline: a long marker ("Bedtime 11:00 PM → up 07:00 ·
-				     suggested") pushed the whole PAGE ~37px wide on a 390px phone, which
-				     is the horizontal body scroll nothing is allowed to cause. The chips
-				     shrink and ellipsize instead; each already carries its full text in
-				     `title`, and the icon never squashes. -->
+				<!-- BOUNDED on both edges. `left-0` alone lets a row of nowrap chips grow
+				     past the timeline — a long marker pushes the whole PAGE ~37px wide on
+				     a 390px phone, which is the horizontal body scroll nothing may cause.
+				     The chips shrink and ellipsize instead, each keeping its full text in
+				     `title`. -->
 				<div
 					class="pointer-events-none absolute inset-x-0 z-0 flex items-center gap-1 overflow-hidden"
 					style="top:{row.top}px"

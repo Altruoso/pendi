@@ -11,17 +11,10 @@
 		label: string;
 		/** Any CSS colour. Omitted, the component assigns one by position. */
 		color?: string;
-		/**
-		 * An `<img>`-usable URL for this member's photo — a presigned link, a
-		 * provider CDN URL or a `data:` URL, whatever the consumer's avatar
-		 * resolver hands back.
-		 *
-		 * **Absent or null is ordinary, not an error.** Plenty of people have no
-		 * photo, and one who does not is drawn with their initials at the same
-		 * size in the same ring, which identifies them just as well. Resolving a
-		 * `userId` to a picture is the consumer's job, exactly as resolving it to
-		 * a `label` is; this component never fetches.
-		 */
+		/** An `<img>`-usable URL for this member's photo. ABSENT OR NULL IS
+		 *  ORDINARY: the member is drawn with their initials at the same size in
+		 *  the same ring. Resolving a `userId` to a picture is the consumer's job,
+		 *  exactly as resolving it to a `label` is. */
 		avatarUrl?: string | null;
 		/** Local ISO day → that day's value. An ABSENT day is un-logged, never a
 		 *  measured zero, and is drawn as a bridge rather than a dive to the
@@ -36,29 +29,19 @@
 		 *  instruction, never a verdict about a person. */
 		aboveAxis: boolean;
 		/**
-		 * The unit THIS member's numbers speak — their own tracker's, already
-		 * resolved server-side by `memberCriterion`, falling back to the chart's
-		 * `unit` prop where they name none.
-		 *
-		 * Per member rather than per chart because they genuinely differ: one
-		 * person counts cups while another counts litres, and NOTHING anywhere
-		 * converts between them. Every number this component prints for a member
-		 * — tooltip, rail, marker, strip, description — is stated in this unit.
+		 * The unit THIS member's numbers speak — their own tracker's, resolved
+		 * server-side by `memberCriterion`, falling back to the chart's `unit` prop.
+		 * Per member because they genuinely differ, and NOTHING anywhere converts
+		 * between them: every number printed for a member is in this unit.
 		 */
 		unit?: string;
 		/**
-		 * This member's own daily goal, in their own `unit` — the denominator
-		 * behind a line drawn in fraction mode.
+		 * This member's own daily goal, in their own `unit` — the denominator behind
+		 * a line drawn in fraction mode. A DRAWING INPUT and never a verdict.
 		 *
-		 * A DRAWING INPUT and never a verdict: it decides how tall this member's
-		 * line is and nothing else. It is never printed as a share of their day,
-		 * reaching it changes no colour and sets no state, and the chart only
-		 * enters fraction mode at all when EVERY member has one — somebody who has
-		 * set none is not dropped so the others can have a tidier axis.
-		 *
-		 * Absent means there is nothing here to be a fraction of, which includes a
-		 * goal of zero: an abstinence goal is a real thing to have set and cannot
-		 * be a denominator.
+		 * ABSENT means there is nothing here to be a fraction of, which includes a
+		 * goal of ZERO: an abstinence goal is a real thing to have set and cannot be
+		 * a denominator.
 		 */
 		goal?: number;
 	};
@@ -92,63 +75,17 @@
 	import { cn } from '$lib/utils.js';
 
 	/**
-	 * A metric several friends watch together, drawn so that everybody's
-	 * ordinary day stays legible.
+	 * A metric several friends watch together, drawn so everybody's ordinary day
+	 * stays legible. `docs/COMPARISONS.md` is the doc of record — §"Two axes, and a
+	 * percentage is never printed", §"Nothing is paid out for reaching the goal
+	 * line" and §"Drawing rules the wire shape cannot enforce" are the refusals
+	 * this component implements. The geometry is `internal/comparison-plot.ts`.
 	 *
-	 * **The axis tops out at `band.axisMax`, never at the largest value.** That
-	 * is the whole point: one person's enormous Saturday must not squash four
-	 * people's twelve into the floor of the chart. Anything past the ceiling is
-	 * drawn APART rather than by stretching the picture to meet it, and there
-	 * are exactly two ways that happens:
-	 *
-	 *  - A member whose `aboveAxis` is true gets ONE rail above the plot,
-	 *    labelled with their real number. Not one badge per day — someone
-	 *    logging twenty among people logging twelve is having their ordinary
-	 *    days, higher up, and thirty "beyond the chart" markers aimed at one
-	 *    person is scorekeeping dressed as chart furniture.
-	 *  - A single unusual day from someone whose ordinary day DOES fit gets a
-	 *    per-day marker, pinned at the top edge with its real value printed. The
-	 *    number is never hidden; it is just not allowed to set the scale.
-	 *
-	 * **Each member's line ends in their face**, so finding yourself and your
-	 * friends is looking at the picture rather than cross-referencing a key. A
-	 * member with no photo gets their initials in the same ring at the same size
-	 * — the second identity channel, and the one that matters, because the
-	 * palette repeats past eight members and several themes put two slots within
-	 * 30° of hue. Colour alone never says who somebody is here; the face and the
-	 * name do, and the strip under the plot keeps the name attached to the face.
-	 *
-	 * Nobody is ranked. The strip keeps the order it was given, never sorts by
-	 * value, and there is no "behind" state to derive — the wire deliberately
-	 * carries a high-side flag and no low-side one. A member who logs less gets
-	 * a shorter line, which is the whole of what the data says.
-	 *
-	 * **It draws on either of two axes, and `band.axis` decides which.** In VALUE
-	 * mode everybody's raw numbers share one axis, which is honest only while
-	 * everybody is counting the same thing. In FRACTION mode each member's days
-	 * are divided by their OWN daily goal, so eight of twelve cups is drawn at
-	 * exactly the height three of eight litres is, and neither was converted into
-	 * the other — which is the only way people measuring different things can
-	 * share a picture at all. `resolveAxis` makes that choice once, and it falls
-	 * back to values unless EVERY member has a goal.
-	 *
-	 * Two things follow from that, and both are refusals rather than omissions:
-	 *
-	 *  - **A share of somebody's day is never printed, anywhere.** Not on a rail,
-	 *    a marker, a tooltip, the strip or the description. The fraction is
-	 *    geometry and only geometry; every number a person reads stays raw and in
-	 *    its OWNER'S own unit, so "2 cups" beside "8 cups" stays legible and a
-	 *    reader can see for themselves what each person's day was. Mixed units
-	 *    are exactly what makes ranking impossible, and a printed share is
-	 *    precisely what would put "Sam's at 120%, you're at 40%" back on screen.
-	 *  - **Nothing is paid out for reaching the goal line.** Crossing it changes
-	 *    no colour, adds no marker, sets no state and unlocks no tick — a reached
-	 *    goal is drawn exactly as an approached one. Pay something out there and
-	 *    the smallest goal becomes the winning move, which is a leaderboard and
-	 *    an incentive to aim lower. DESIGN.md's gentle completion check is right
-	 *    where somebody is looking at their OWN day alone; on a surface other
-	 *    people read, the same affordance is a per-person verdict with an
-	 *    audience.
+	 * COLOUR NEVER SAYS WHO SOMEBODY IS. The palette repeats past eight members and
+	 * several themes put two slots within 30° of hue, so identity is carried by the
+	 * face at the end of each line and by the strip that keeps the name attached to
+	 * it. A member with no photo gets their initials in the same ring at the same
+	 * size — the second channel, not a fallback.
 	 *
 	 * Purely presentational: series in, paths out. No store, no fetching — a
 	 * member's photo arrives as a resolved `avatarUrl`, never a `userId` this
@@ -204,19 +141,13 @@
 		ariaLabel: string;
 		/**
 		 * Sizes the PLOT, not the whole component — the name strip always grows
-		 * underneath it at its natural height.
+		 * underneath it at its natural height, so pass a height and the component
+		 * adds the strip to it. Put the class on the outer column instead and the
+		 * plot collapses: its only content is an absolutely-positioned `<svg>`, so
+		 * its min-content height is zero and the strip takes the budget.
 		 *
-		 * That split is the only one that works for both callers. A compact card
-		 * wants a 4rem plot and the full view wants 14rem, but each still needs a
-		 * legible strip below: putting the class on the outer column instead made
-		 * `h-16` a 4rem budget for plot AND strip, and since the plot's only
-		 * content is an absolutely-positioned `<svg>` its min-content height is
-		 * zero, so it shrank to a few pixels behind its own axis labels while the
-		 * strip held its line. `h-56` on the full view lost about 30px the same
-		 * way. Pass a height; the component adds the strip to it.
-		 *
-		 * It also decides whether faces fit IN the plot: a 4rem card has no room
-		 * for one, so there they live only in the strip (`avatarDiameter`).
+		 * It also decides whether faces fit IN the plot: a 4rem card has no room for
+		 * one, so there they live only in the strip (`avatarDiameter`).
 		 */
 		class?: string;
 	} = $props();
@@ -232,13 +163,9 @@
 	const days = $derived(enumerateDays(from, to));
 	const dayCount = $derived(days.length);
 
-	/**
-	 * Which axis this chart is on, how tall it is, and what may be drawn against
-	 * it. Resolved ONCE, from the full `series` rather than the visible subset:
-	 * the band arrives computed and is never re-derived from who is toggled on,
-	 * so letting the legend flip the axis would hand a value-space band to a
-	 * fraction-space chart the moment somebody hid the one member with no goal.
-	 */
+	/** Resolved ONCE, from the full `series` and never the visible subset — letting
+	 *  the legend flip the axis would hand a value-space band to a fraction-space
+	 *  chart the moment somebody hid the one member with no goal. */
 	const axis = $derived(resolveAxis({ band, series, target }));
 	const axisMax = $derived(axis.axisMax);
 
@@ -310,26 +237,15 @@
 	const markerBand = $derived(markerRows * 13);
 	const chrome = $derived(fitChrome({ boxHeight, railBand, markerBand }));
 
-	/** Each member's line, in the pieces the plot draws separately: solid where
-	 *  their days ran consecutively, faint bridges over the days they did not
-	 *  log, a dot on every day they did. An off-scale member has no line at all
-	 *  — they are their rail.
+	/** Each member's line, in the pieces the plot draws separately. An off-scale
+	 *  member has no line at all — they are their rail.
 	 *
-	 *  In fraction mode each line is positioned against that member's OWN goal,
-	 *  which is what puts everybody's finished day at one height. The raw numbers
-	 *  ride along untouched inside each point; only the height is a fraction.
-	 *
-	 *  A member can reach here in FRACTION mode with NO goal, and it is DAYS that
-	 *  let them: `resolveAxis` gives a vote only to members it can actually draw,
-	 *  so somebody with nothing on the plot cannot veto the mode however little
-	 *  they hold. "No days" is the reason and "no goal" never is — the two are
-	 *  separate questions and neither implies the other, because `memberCriterion`
-	 *  rule 4 hands a member whose tracker was deleted the comparison's shared
-	 *  default, so a deletion usually leaves a goal behind and an absent one means
-	 *  no default was set either. `toTrack` divides by 1 rather than by
-	 *  `undefined` for them — a NaN would reach a path `d` and render as nothing
-	 *  at all, with no error anywhere to find it by. They have no days either, so
-	 *  the honest answer and the guarded one agree: an empty track. */
+	 *  A member CAN reach here in fraction mode with NO goal: `resolveAxis` gives a
+	 *  vote only to members it can draw, so somebody with no days cannot veto the
+	 *  mode. `toTrack` divides by 1 rather than by `undefined` for them — a NaN
+	 *  would reach a path `d` and render as nothing at all, with no error to find
+	 *  it by. They have no days either, so the honest answer and the guarded one
+	 *  agree: an empty track. */
 	const trackOf = $derived(
 		new Map(
 			visible
@@ -489,24 +405,14 @@
 				)}
 				<!-- Whether a rail can carry a face is a question about the PLOT's
 				     height alone. It must not follow `faceSize`, which is 0 whenever
-				     nothing is anchored in the plot — a comparison where everyone is
-				     off-scale, or one where the reader toggled the on-axis members
-				     away, would otherwise strip the faces off the only rails left. -->
+				     nothing is anchored in the plot: a comparison where everyone is
+				     off-scale would otherwise lose the faces off its only rails. -->
 				{@const railFaces = chrome.bands && fitsFaces(height)}
 				<Svg label={description}>
 					<!-- The group's ordinary range: a soft home, not a target and not a
-					     pass/fail line. Neutral on purpose — the band belongs to
-					     everybody, so it never wears one member's colour.
-
-					     Drawn in VALUE mode only. Normalised, the same shading stops
-					     saying "what most people log" — an amount, with no virtue
-					     attached to being inside it — and starts saying "how far through
-					     their own day most people get", which is a follow-through
-					     distribution and makes "my days land below the band" the reading
-					     the wire's missing low-side flag exists to prevent. The 1.0 goal
-					     line does the band's reference job there instead. The band is
-					     still COMPUTED either way: the trimming is what stops one wild
-					     day setting the axis. Computed, and not rendered. -->
+					     pass/fail line. Neutral, because the band belongs to everybody.
+					     Drawn in VALUE mode only — docs/COMPARISONS.md §"The band is
+					     computed in fraction mode, and deliberately not drawn". -->
 					{#if axis.bandDrawable && band.high > band.low}
 						{@const top = yScale(Math.min(band.high, axisMax))}
 						<rect
@@ -557,27 +463,15 @@
 						</text>
 					{/if}
 
-					<!-- Everybody's own finished day, all at one height. The reference
-					     the fraction axis is built around, and the reason it is safe to
-					     put people counting different things on one chart at all.
+					<!-- Everybody's own finished day, at one height. Labelled "goal" and
+					     NOTHING else: each member's goal is a different number in a
+					     different unit, so a figure here would state one person's day as
+					     everyone's. Theirs is in their own tooltip, raw.
 
-					     Labelled "goal" and nothing else. Every member's goal is a
-					     different number in a different unit, so printing one here would
-					     state somebody's day as everyone's — and printing how far along
-					     anybody is would be the scoreboard this whole axis exists to
-					     avoid. The number each person is measured against is in their own
-					     tooltip, raw and in their own unit.
-
-					     It is NOT pinned at 80%. That is where it sits for a group at or
-					     under their goals; it descends as a group routinely overshoots —
-					     45% at twice, 30% at three times — because the axis grows to
-					     cover what the band judges ordinary. `yScale(1)` reads it off the
-					     domain, which is the only way to get that right.
-
-					     And CROSSING IT PAYS NOTHING. No colour change, no marker, no
-					     completed state, no tick: a reached goal is drawn exactly as an
-					     approached one. Reward the line and the smallest goal wins, which
-					     ranks the group by who aimed lowest.
+					     NOT PINNED at the floor case — the line DESCENDS as a group
+					     routinely overshoots, because the axis grows to cover what the
+					     band judges ordinary. `yScale(1)` reads it off the domain, which
+					     is the only way to get that right.
 
 					     `goalLine` rather than `fraction`, though the gate makes the two
 					     agree today. They are different questions — "may this chart be
@@ -688,18 +582,11 @@
 								stroke-linecap="round"
 								stroke-linejoin="round"
 							/>
-							<!-- The number lives in the top padding, so it is only drawn
-							     where `fitChrome` found the room. The chevron always is: it
-							     sits at the plot's own ceiling, and the value stays in the
-							     tooltip and the description either way.
-
-							     It carries its unit exactly where the axis cannot. In value
-							     mode the rail on the right prints the shared unit's scale
-							     and every number on the chart is in it, so a bare figure is
-							     unambiguous. In fraction mode the axis has no unit at all
-							     and the person beside them may be counting something else,
-							     so the chevron reads "20 cups" — raw, theirs, and never a
-							     share of their day. -->
+							<!-- The number lives in the top padding, so it is drawn only
+							     where `fitChrome` found the room; the chevron always is, and
+							     the value stays in the tooltip either way. It carries its
+							     unit exactly where the axis cannot — on a fraction axis the
+							     person beside them may be counting something else. -->
 							{#if chrome.bands}
 								<text
 									x={mx}
@@ -755,16 +642,11 @@
 						</g>
 					{/each}
 
-					<!-- Right rail. The top is where the chart stops, not where the
-					     data does — the band edges say what "ordinary" was.
-
-					     Every figure on it belongs to the band, so it is drawn exactly
-					     where the band's numbers are in the units the chart is in. On a
-					     fraction axis all three are multiples of a day nobody shares:
-					     printing them would be printing how far through their own day
-					     people get, which is the one thing this chart never says. The
-					     "goal" line carries the reference there, and each member's own
-					     amounts stay in their own tooltip. -->
+					<!-- Right rail. The top is where the CHART stops, not where the data
+					     does. Every figure on it belongs to the band, so it is drawn
+					     exactly where the band's numbers are in the chart's own units —
+					     on a fraction axis all three are multiples of a day nobody
+					     shares. -->
 					{#if axis.bandDrawable}
 						<text x={width + 4} y="3" class="fill-muted-foreground text-[9px] tabular-nums"
 							>{fmt(axisMax)}</text
@@ -796,12 +678,11 @@
 					{/each}
 				</Svg>
 
-				<!-- The faces, in real HTML on top of the plot. An `<image>` in the SVG
-				     could carry a photo but has no answer for the many members who have
-				     none, and hand-rolling a second initials fallback in SVG would be a
-				     lesser copy of the `Avatar` every other surface already uses. The
-				     layer takes no pointer events so the SVG's own tooltips still work;
-				     each face takes its own back. -->
+				<!-- The faces, in real HTML on top of the plot: an SVG `<image>` has no
+				     answer for a member with no photo, and a second initials fallback in
+				     SVG would be a lesser copy of `Avatar`. The layer takes no pointer
+				     events so the SVG's own tooltips still work; each face takes its
+				     own back. -->
 				<Html pointerEvents={false}>
 					<!-- Hidden from assistive tech on purpose: every name and number here
 					     is already in the chart's description and in the strip below, and
@@ -854,14 +735,11 @@
 			{/if}
 		</div>
 
-		<!-- The name strip. It used to be a legend — a colour swatch, a name and a
-		     sentence of statistics per member — and the swatch's job is now done in
-		     the plot, by the faces. What is left is the face beside its name, so
-		     the picture can be read without looking anything up, and the toggle,
-		     which is a real control and not a key. The numbers moved to each
-		     member's tooltip and stayed in the chart's description; a per-member
-		     line of statistics under the chart was a wall in a nine-member circle,
-		     and the surfaces around the chart are where a table belongs.
+		<!-- The name strip: a face beside its name so the picture can be read
+		     without looking anything up, and the toggle, which is a real control and
+		     not a key. NOT a statistics legend — a per-member line of numbers is a
+		     wall in a nine-member circle, so those live in each member's tooltip and
+		     in the chart's description.
 
 		     Kept in the order it was given: no ranking, never sorted by value. -->
 		<ul class="flex flex-wrap gap-x-2 gap-y-1.5">
@@ -892,20 +770,11 @@
 		</ul>
 
 		{#if series.length === 1}
-			<!-- One line in the chart. Says who is drawn, in person-language, without
-			     claiming who is HERE and without promising anyone else will bind.
-
-			     Three things it must not do, each learned the hard way. It must not
-			     say "you": the reader may be a WATCHER, who binds nothing and is not
-			     the person named in the strip. It must not say the rest will fill
-			     in: watchers never do pick a tracker, and one participant among
-			     several watchers is a whole comparison rather than a half-built one,
-			     so nobody may be told they are waiting. And it must not retreat into
-			     counting things to stay safe — a line about one person's effort,
-			     read most often by that person, should sound like the rest of this
-			     component ("as soon as someone picks a tracker, they show up") and
-			     not like an inventory of trackers. Person-language, conditional
-			     tense, no second person. -->
+			<!-- One line in the chart. Person-language, conditional tense, NO SECOND
+			     PERSON: the reader may be a WATCHER, who binds nothing and is not the
+			     person named in the strip. It must not say the rest will fill in
+			     either — one participant among several watchers is a whole comparison,
+			     not a half-built one, and nobody may be told they are waiting. -->
 			<p class="text-muted-foreground text-[11px]">
 				One person's days so far — anyone who picks a tracker shows up beside them.
 			</p>

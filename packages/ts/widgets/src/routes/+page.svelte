@@ -1,30 +1,16 @@
 <script lang="ts">
-	// THE WIDGET DENSITY GALLERY — the dev harness for `pnpm --filter @pendi/widgets dev`.
+	// THE WIDGET DENSITY GALLERY — the dev harness for `pnpm --filter @pendi/widgets
+	// dev`, and the review surface every widget track screenshots. DESIGN.md §"The
+	// gallery harness" and §"The audit script" are the docs of record: what it
+	// renders, what the three outline colours mean, and how the audit drives it.
 	//
-	// Every widget in the registry, at every size in its `allowedSizes`, inside a box
-	// sized to the REAL pixels the board hands out on a real device. The whole point
-	// is that the numbers are not invented: the board is a gridstack of square cells
-	// (`cellHeight = boardWidth / columns`), gridstack insets a cell's content by its
-	// margin on ALL FOUR sides, so an n-cell span measures `n × cell − 2 × margin`
-	// (`spanContentPx`) — the same function the board and the tier tests use.
-	//
-	// The probe wrapper wears the PRODUCTION cell's chrome (`overflow-x: hidden;
-	// overflow-y: auto`, which is gridstack's own rule and wins over anything the
-	// board's stylesheet says). That matters: in the app an over-tall widget makes
-	// the CELL scroll, and a harness that let content spill instead would show no
-	// fault at all for the exact symptom in the bug report.
-	//
-	// It also FLAGS both failure modes, because a reviewer eyeballing 108 tiles will
-	// miss a two-pixel clip AND will not notice a tile that quietly uses a third of
-	// its box. Red = content is lost, amber = it scrolls, blue = it underfills
-	// (rule 3). The measurement lives in `lib/dev/probe.ts` and is SHARED with
-	// `scripts/widget-audit.mjs` — one probe, so the harness and the gallery can
-	// never disagree about whether a tile is clean.
-	//
-	// Every control is also a URL PARAM (`?widget=todos&device=744&editing=1`), which
-	// is how the audit script drives it; and the page publishes its scan on
-	// `window[GALLERY_BRIDGE]` so the script reads the gallery's own answers rather
-	// than re-deriving them.
+	// The two things a change here must not break. The probe wrapper wears the
+	// PRODUCTION cell's chrome, gridstack's own `overflow-x: hidden; overflow-y:
+	// auto`, because in the app an over-tall widget makes the CELL scroll and a
+	// harness that let content spill would show no fault for exactly that symptom. And
+	// the measurement is `lib/dev/probe.ts`, SHARED with `scripts/widget-audit.mjs`
+	// through `window[GALLERY_BRIDGE]`, so a PNG and the script's table can never
+	// disagree about whether a tile is clean.
 	//
 	// Dev-only: `src/routes` is not in the package's `files`, so none of this ships.
 	import { onMount } from 'svelte';
@@ -69,10 +55,9 @@
 		{ id: '360', label: '360 · small Android', type: 'mobile', board: 320, note: '360 − 40' },
 		{ id: '390', label: '390 · iPhone 14/15', type: 'mobile', board: 350, note: '390 − 40' },
 		{ id: '430', label: '430 · Pro Max', type: 'mobile', board: 390, note: '430 − 40' },
-		// The mobile band does NOT stop at 430. `getDeviceType()` puts everything
-		// under 768 on the 2-column board, and `max-w-2xl px-5` caps it at 632 — so
-		// this is a MOBILE board whose 2×1 is 616 × 300, bigger than a desktop 3×2.
-		// No track can fix what it cannot see.
+		// The mobile band does NOT stop at 430: everything under 768 is on the
+		// 2-column board, capped at 632 by `max-w-2xl px-5`. So this is a MOBILE
+		// board whose 2×1 is 616 × 300, bigger than a desktop 3×2.
 		{
 			id: '744',
 			label: '744 · iPad mini portrait / unfolded Fold',
@@ -92,14 +77,13 @@
 
 	const THEMES = ['dawn', 'dusk', 'light', 'dark'] as const;
 	/** The shipped font axis. Atkinson and OpenDyslexic are materially WIDER than
-	 *  Inter, so "it fits at 124px" is only a claim about the face it was measured
-	 *  in — a truncation fix has to hold on all of them. */
+	 *  Inter, so "it fits at 124px" is only a claim about the face it was measured in
+	 *  — a truncation fix has to hold on all of them. */
 	const FONTS = ['default', 'atkinson', 'opendyslexic', 'grotesk', 'apple'] as const;
 
-	// ── URL params ────────────────────────────────────────────────────────────
-	// Every control is addressable, so the audit harness (and a bug report) can
-	// name an exact board state instead of describing one. Read once at init;
-	// `+layout.ts` turns SSR off for this route, so `location` is always there.
+	// Every control is addressable, so the audit harness (and a bug report) can NAME
+	// an exact board state. Read once at init; `+layout.ts` turns SSR off, so
+	// `location` is always there.
 	const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 	const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
 		const v = params.get(key);
@@ -121,21 +105,19 @@
 	let font = $state(pick('font', FONTS, 'default'));
 	let only = $state(params.get('widget') ?? 'all');
 	let flaggedOnly = $state(flag('flagged', false));
-	// The board's state, not just its geometry. The complaint was about "the first
-	// page the user sees after onboarding" — the SPARSEST board — and every one of
-	// these is a state a widget has to fit the same nine boxes in.
+	// The board's STATE, not just its geometry: each of these is a day a widget has to
+	// fit the same nine boxes in, and the sparsest is the board right after onboarding.
 	let empty = $state(flag('empty', false));
 	let planLoading = $state(flag('loading', false));
 	let isToday = $state(flag('today', true));
 	let hour12 = $state(flag('hour12', true));
 	let editing = $state(flag('editing', false));
-	// The Showcase and the Tree have two first-class states; this picks which one
-	// is on screen. Configured by default, because the unconfigured state was the
-	// only one the fixture could reach and those two layouts went unreviewed.
+	// The Showcase and the Tree each have two first-class layouts; this picks which is
+	// on screen, so neither goes unreviewed.
 	let configured = $state(flag('configured', true));
-	// The reference `WidgetShell` block. Collapsed by default (it is a primitive,
-	// not a widget), but addressable — it is the worked example eleven tracks copy,
-	// so it has to be measurable by the same instrument as everything else.
+	// The reference `WidgetShell` block, collapsed by default because it is a
+	// primitive and not a widget — but addressable, since it is audited on the same
+	// bar as a real one (`--widget __shell`).
 	let shellOpen = $state(flag('shell', false));
 
 	const device = $derived(DEVICES.find((d) => d.id === deviceId) ?? DEVICES[2]);
@@ -179,9 +161,9 @@
 						clampedFrom: cols === span.w ? undefined : size
 					};
 				})
-				// Shortest first. A wrapped flex line is as tall as its tallest cell, so
+				// Shortest first: a wrapped flex line is as tall as its tallest cell, so
 				// mixing a 159px tile with a 509px canvas leaves a screen of dead space
-				// between rows and makes the harness miserable to read.
+				// between rows.
 				.sort((a, b) => a.h - b.h || a.w - b.w)
 		);
 	}
@@ -201,19 +183,13 @@
 	const px = (n: number) => (Number.isInteger(n) ? `${n}` : n.toFixed(1));
 	const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-	// ── the probe ─────────────────────────────────────────────────────────────
-	// The measurement itself lives in `lib/dev/probe.ts`; this page owns WHEN it
-	// runs and what it does with the answer.
-	//
-	// A plain record, not a Map: this is a registry of DOM nodes the probe action
-	// fills in, never rendered from — reactivity here would just re-run the scan on
-	// every mount.
+	// A plain record, not a Map: a registry of DOM nodes the probe action fills in and
+	// nothing renders from, so reactivity here would only re-run the scan on mount.
 	const nodes: Record<string, { el: HTMLElement; widget: string; size: string }> = {};
 	let flags = $state<Record<string, CellProbe>>({});
-	// A screenshot has to carry its own provenance: an un-run scan and a clean
-	// board look identical, and this page is the review surface for every track.
-	// `scannedAt === ''` means NO scan has landed yet — which is the state the
-	// header must never render as "0 flagged".
+	// A screenshot has to carry its own provenance, because an un-run scan and a clean
+	// board look identical. `scannedAt === ''` means NO scan has landed yet — the one
+	// state the header must never render as "0 flagged".
 	let scanning = $state(false);
 	let scannedAt = $state('');
 	let scannedCount = $state(0);
@@ -241,9 +217,9 @@
 	};
 
 	/** Whichever comes first: a painted frame, or `ms`. Never a bare
-	 *  `requestAnimationFrame` — it does not fire in a BACKGROUND tab, and a
-	 *  harness that sits on "scanning…" forever when something screenshots it
-	 *  headlessly is worse than one that measures a frame early. */
+	 *  `requestAnimationFrame` — it does not fire in a BACKGROUND tab, and a harness
+	 *  stuck on "scanning…" under a headless screenshot is worse than one that
+	 *  measures a frame early. */
 	const settle = (ms = 50) =>
 		new Promise<void>((resolve) => {
 			let done = false;
@@ -256,12 +232,9 @@
 			setTimeout(finish, ms);
 		});
 
-	/**
-	 * Scan once the layout has SETTLED, never on a stopwatch. Fonts decide text
-	 * metrics (Fraunces and Inter are not Georgia and system-ui), and a scan that
-	 * lands before they do measures a page that no longer exists — then reports an
-	 * all-clean board a reviewer can screenshot in good faith.
-	 */
+	/** Scan once the layout has SETTLED, never on a stopwatch: fonts decide text
+	 *  metrics, so a scan landing before they do measures a page that no longer
+	 *  exists — and reports an all-clean board a reviewer screenshots in good faith. */
 	async function rescan(): Promise<void> {
 		if (scanning) return;
 		scanning = true;
@@ -273,14 +246,13 @@
 			await settle();
 			const next: Record<string, CellProbe> = {};
 			for (const [key, node] of Object.entries(nodes)) {
-				// A cell inside a COLLAPSED `<details>` is in the DOM but has no box.
-				// Measuring it would report every shell cell as 0% filled forever —
-				// a permanent nine-cell lie in the header. Skip it; opening the
-				// details mutates an attribute, which re-kicks the scan.
+				// A cell inside a COLLAPSED `<details>` is in the DOM with no box, and
+				// measuring it would report every shell cell 0% filled forever. Opening
+				// the details mutates an attribute, which re-kicks the scan.
 				if (node.el.clientWidth === 0 && node.el.clientHeight === 0) continue;
 				next[key] = probeCell(node.el);
 			}
-			// Only assign on a real change: the flags drive outline classes, and the
+			// Only assign on a real change: the flags drive outline classes, so the
 			// MutationObserver below would otherwise see its own paint and re-scan
 			// forever.
 			if (!sameFlags(flags, next)) flags = next;
@@ -293,10 +265,9 @@
 
 	let board: HTMLElement | undefined = $state();
 
-	// Re-scan whenever the rendered board actually CHANGES — a resize, a state
-	// toggle, or an async ctx method (reminders, releases, feeds) landing and
-	// growing a tile. Timeouts were a guess at when that happens; these are the
-	// event itself.
+	// Re-scan whenever the rendered board actually CHANGES — a resize, a state toggle,
+	// or an async ctx method landing and growing a tile. A timeout would be a guess at
+	// when that happens; these are the event itself.
 	$effect(() => {
 		if (!board) return;
 		let queued: ReturnType<typeof setTimeout> | undefined;
@@ -305,10 +276,9 @@
 			const now = performance.now();
 			if (!firstKick) firstKick = now;
 			clearTimeout(queued);
-			// Debounced, but never starved: a widget that mutates continuously (a
-			// canvas, a ticking clock) would reset a plain debounce forever and the
-			// header would never leave "scanning…". After 800 ms of churn, scan
-			// anyway.
+			// Debounced, but never starved: a continuously mutating widget (a canvas,
+			// a ticking clock) resets a plain debounce forever, so after 800 ms of
+			// churn, scan anyway.
 			queued = setTimeout(
 				() => {
 					firstKick = 0;
@@ -329,9 +299,8 @@
 		};
 	});
 
-	// The bridge the audit harness drives. It reads THIS page's scan rather than
-	// running a probe of its own, so a violation in a PNG and a violation in the
-	// script's table are the same measurement by construction.
+	// The bridge the audit harness drives, reading THIS page's scan rather than
+	// probing for itself.
 	$effect(() => {
 		const bridge: GalleryBridge = {
 			ready: () => !scanning && scannedAt !== '',
@@ -410,11 +379,6 @@
 						? 'outline-2 outline-offset-2 outline-dashed outline-sky-500'
 						: '';
 
-	// ── the reference WidgetShell demo ────────────────────────────────────────
-	// This is the worked example eleven tracks copy, so it has to obey the rules
-	// it is demonstrating. It used to slice with `box.tall ? 3 : 1` — a bare tier
-	// flag standing in for a row budget — which rendered ONE row inside a body
-	// that fitted five, and bottom-aligned a number in 143 px at `micro`.
 	const DEMO_SOURCE = [
 		'Send the studio invoice',
 		'Book the dentist',
@@ -429,15 +393,13 @@
 		'Back up the shoot',
 		'Email the framer'
 	];
-	/** Deliberately LONGER than any box can hold (a 744-board tower fits 35 rows),
-	 *  so what limits the list on screen is always the budget — which is the thing
-	 *  being demonstrated. A real widget with four to-dos and room for twenty has a
-	 *  different problem, and it is rule 3's: fill the remainder on purpose (a
-	 *  larger row, a summary, an empty line), never leave the dead space. */
+	/** Deliberately LONGER than any box can hold — a 744-board tower fits 35 rows — so
+	 *  what limits the list on screen is always the budget, which is the thing being
+	 *  demonstrated. */
 	const DEMO_ROWS = Array.from({ length: 48 }, (_, i) => DEMO_SOURCE[i % DEMO_SOURCE.length]);
-	/** The "+N more" line's own height (10px line box + `pt-1`) — what rule 2's
-	 *  `reserve` means: fixed chrome the widget puts in the body, which `box.h`
-	 *  includes and the row budget must not spend twice. */
+	/** The "+N more" line's own height (10px line box + `pt-1`) — i.e. rule 2's
+	 *  `reserve`: chrome inside the body that `box.h` includes and the row budget must
+	 *  not spend twice. */
 	const DEMO_FOOT_PX = 17;
 </script>
 
@@ -465,10 +427,10 @@
 
 			<label class="flex flex-col gap-1 text-[11px] font-medium text-muted-foreground uppercase">
 				Widget
-				<!-- Named, because the audit harness reads the registry OUT of this select
-				     rather than hard-coding a list that goes stale on the twelfth widget —
-				     and an unnamed `select option` sweep picks up the theme and font
-				     options too, then reports "no cells rendered" for `opendyslexic`. -->
+				<!-- NAMED: the audit harness reads the registry out of this select rather
+				     than hard-coding a list that goes stale on the twelfth widget, and an
+				     unnamed `select option` sweep picks up the theme and font options too,
+				     then reports "no cells rendered" for `opendyslexic`. -->
 				<select
 					data-select="widget"
 					class="rounded-md border bg-card px-2 py-1 text-sm text-foreground"
@@ -506,8 +468,6 @@
 			>
 		</div>
 
-		<!-- BOARD STATE. Every one of these is a board a real user sees, and the
-		     sparsest one is the board the bug report is about. -->
 		<div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
 			<span class="text-[11px] font-medium text-muted-foreground uppercase">State</span>
 			<label class="flex items-center gap-1.5">
@@ -576,13 +536,9 @@
 	</header>
 
 	<main bind:this={board} class="space-y-8 px-5 py-6">
-		<!-- The shared frame, at every size, so the primitive the tracks adopt is
-		     visible next to the widgets that will adopt it: the header suppresses
-		     itself at micro/nano, the padding steps down with the tier, and the
-		     body fills whatever is left.
-
-		     Read this as the REFERENCE for rules 2 and 6: the list length comes from
-		     `rowsIn(box, { reserve })`, never from a tier flag, and both branches
+		<!-- The shared frame at every size, beside the widgets that adopt it. Read it
+		     as the REFERENCE for rules 2 and 6: the list length comes from
+		     `rowsIn(box, { reserve })` and never from a tier flag, and both branches
 		     let their content own the height instead of pinning it to an edge. -->
 		<details open={shellOpen} class="rounded-lg border px-3 py-2">
 			<summary class="cursor-pointer text-sm font-medium">
@@ -596,7 +552,7 @@
 				{#each cellsFor(ALL_SIZES, '__shell') as c (c.key)}
 					{@const f = flags[c.key]}
 					<figure class="flex flex-col gap-1">
-						<!-- The PRODUCTION cell: gridstack's own overflow, and the drag pill
+						<!-- The PRODUCTION cell: gridstack's own overflow, plus the drag pill
 						     above the widget in edit mode. -->
 						<div
 							use:probe={{ key: c.key, widget: c.widget, size: c.size }}
@@ -620,12 +576,11 @@
 										onActivate={noop}
 										actionFrom="card"
 									>
-										<!-- The tier gate is `actionFrom`, NOT an `{#if}` in here. A
-										     snippet is truthy whatever its body emits, so a shell that
-										     read `!!action` took `role="button"` off tiles whose action
-										     had correctly dropped itself — and a 36 px Add button does
-										     not fit a 124 px strip, so it really does drop below `card`
-										     (rule 7; adding is still reachable at every larger size). -->
+										<!-- The tier gate is `actionFrom`, NOT an `{#if}` in here: a
+										     snippet is truthy whatever its body emits, so the shell
+										     would take `role="button"` off the tile to make room for
+										     nothing. A 36 px Add really does drop below `card` — it
+										     does not fit a 124 px strip (rule 7). -->
 										{#snippet action()}
 											<button
 												type="button"
@@ -637,11 +592,11 @@
 										{#snippet children(box)}
 											{#if box.tier === 'nano' || box.tier === 'micro'}
 												<!-- ONE headline fact. The number's OWN element takes the
-												     height (`flex-1`) and centres inside it — it does not
-												     hug its content and pin the lump to an edge. That is
+												     height (`flex-1`) and centres inside it rather than
+												     hugging its content and pinning the lump to an edge —
 												     the difference between filling a box and floating in
-												     one (rule 6), and it is exactly what the underfill
-												     probe measures. -->
+												     one (rule 6), which is what the underfill probe
+												     measures. -->
 												<div class="flex h-full min-h-0 w-full flex-col">
 													<p
 														class="flex min-h-0 flex-1 items-center justify-center text-4xl leading-none font-semibold tabular-nums"
@@ -655,8 +610,8 @@
 													</p>
 												</div>
 											{:else}
-												<!-- Rule 2, as the API states it: the list is as long as the
-												     BOX allows, after the footer this body also renders.
+												<!-- Rule 2 as the API states it: the list is as long as the
+												     BOX allows after the footer this body also renders.
 												     Never `box.tall ? 3 : 1` — a tier flag is not a budget. -->
 												{@const foot = tierAtLeast(box.tier, 'card')}
 												{@const n = rowsIn(box, { reserve: foot ? DEMO_FOOT_PX : 0 })}
