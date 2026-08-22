@@ -7,23 +7,18 @@ const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 /**
  * The one clock this file reads.
  *
- * A stamp written onto a row IS a wall-clock read — that is what "when did this
- * happen" means at the data boundary — so it is taken here rather than accepted
- * from a caller. The house does the same wherever a write records an instant
- * (`CalendarFeedRepository.getOrCreate`, `BillingRepository`); the `nowIso`
- * PARAMETERS elsewhere in this package all belong to reads, where the caller
- * genuinely picks a horizon. Handing the instant in is precisely what let the
- * chat door and the HTTP door disagree about completion in the first place.
+ * **A stamp written onto a row is taken HERE, never accepted from a caller** —
+ * otherwise two doors writing the same row disagree about when it happened. The
+ * `nowIso` PARAMETERS elsewhere in this package all belong to reads, where the
+ * caller genuinely picks a horizon.
  */
 const nowIso = () => new Date().toISOString();
 
-/** Wrap a batch so it applies all-or-nothing. SurrealDB commits each statement
- *  of an unwrapped multi-statement query SEPARATELY, so a status write and the
- *  completion stamp that belongs to it would otherwise be interruptible exactly
- *  between the two — leaving an OPEN to-do carrying a completion instant, or a
- *  done one carrying none. The same idiom guards the other multi-statement
- *  writes in this package (`AvailabilityMarksRepository.atomically`,
- *  `CalendarRepository.replaceForSource`, `BillingRepository`'s alias fold). */
+/** Wrap a batch so it applies all-or-nothing. **SurrealDB commits each statement
+ *  of an unwrapped multi-statement query SEPARATELY**, so a status write and the
+ *  completion stamp that belongs to it are interruptible between the two —
+ *  leaving an OPEN to-do carrying a completion instant, or a done one carrying
+ *  none. */
 const atomically = (stmts: readonly string[]): string =>
   ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n");
 
@@ -40,12 +35,9 @@ export interface TodoLinkedReminders {
 
 /**
  * The rows that hang off a todo from OUTSIDE it (issue #180): a `time_slice`
- * whose target is this todo, and its ledger.
- *
- * A slice of the cohesion repositories, declared here for the same reason
- * {@link TodoLinkedReminders} is — see {@link TodoRepository.remove}. Optional
- * on the constructor so a read-only caller need not wire it, but every runtime
- * that can DELETE a todo passes it.
+ * whose target is this todo, and its ledger. Optional on the constructor so a
+ * read-only caller need not wire it, but every runtime that can DELETE a todo
+ * passes it.
  */
 export interface TodoDependents {
   removeSlicesByTarget(userId: string, targetId: string): Promise<void>;
@@ -53,14 +45,14 @@ export interface TodoDependents {
 }
 
 /**
- * The fields an edit can REMOVE, not merely leave alone — the exact set
- * `UpdateTodoRequest` makes nullable, and the reason both halves have to agree:
- * a `null` the request accepts and this type narrows away never reaches the
- * MERGE, so the clear is lost one layer below the one that promised it.
+ * The fields an edit can REMOVE rather than merely leave alone. **Must stay the
+ * exact set `UpdateTodoRequest` makes nullable**: a `null` the request accepts
+ * and this type narrows away never reaches the MERGE, so the clear is lost one
+ * layer below the one that promised it.
  *
- * `priority` is deliberately absent: an absent priority IS `DEFAULT_PRIORITY`,
- * so there is no removed state to reach. `subtasks` too — an empty list already
- * says "none left".
+ * `priority` is deliberately absent — an absent priority IS `DEFAULT_PRIORITY`,
+ * so there is no removed state to reach — and `subtasks` too, since an empty
+ * list already says "none left".
  */
 type TodoClearable =
   | "remindAt"
@@ -76,16 +68,15 @@ type TodoClearable =
 /**
  * A todo patch, plus the fields that must be able to say "cleared".
  *
- * Those are re-declared (via `Omit` + a mapped type) rather than intersected:
- * an intersection would narrow `string | null` back to `string`, which is the
- * whole bug. `null` MERGEs as a stored NULL and `plain()` strips NULLs at read,
- * so a cleared field parses as absent again — the house mechanism documented on
- * `cohesion.repository.ts`.
+ * Re-declared through `Omit` + a mapped type rather than intersected: an
+ * intersection narrows `string | null` back to `string`, which loses the clear.
+ * A `null` MERGEs as a stored NULL and `plain()` strips NULLs at read, so a
+ * cleared field parses as absent again — the mechanism `cohesion.repository.ts`
+ * documents.
  *
- * `completedAt` is omitted outright: it is DERIVED from the status transition
- * by {@link TodoRepository.completionWrite}, never handed in. `UpdateTodoRequest`
- * has no such field either, so no door can express it, and the row's answer to
- * "when did you finish this" has exactly one author.
+ * `completedAt` is omitted outright: it is DERIVED from the status transition by
+ * {@link TodoRepository.completionWrite}, so the row's answer to "when did you
+ * finish this" has exactly one author.
  */
 export type TodoPatch = Omit<
   Partial<Omit<Todo, "id">>,
@@ -100,11 +91,8 @@ export type TodoPatch = Omit<
 export class TodoRepository extends BaseRepository {
   protected tableName = "todo";
 
-  /**
-   * The linked-reminder collaborator. Optional so a caller that only reads
-   * todos need not wire it, but every WRITE path in the product passes it —
-   * see the lifecycle note on {@link syncReminder}.
-   */
+  /** Optional so a read-only caller need not wire it, but every WRITE path in
+   *  the product passes it — see {@link syncReminder}. */
   constructor(
     handle: DbHandle,
     private readonly reminders?: TodoLinkedReminders,
@@ -115,20 +103,15 @@ export class TodoRepository extends BaseRepository {
   }
 
   /**
-   * The same rule as {@link patch}, at the other door: the completion instant
-   * is DERIVED from the status, never handed in.
+   * The same rule as {@link patch} at the other door: the completion instant is
+   * DERIVED from the status, never handed in. No live caller creates a finished
+   * to-do, but the parameter type admits one, so deriving here means a future
+   * "log something I already did" door is stamped without having to remember to
+   * be.
    *
-   * No live caller creates a finished to-do — the HTTP form, the on-device
-   * door and `create_todo` all hard-code `status: 'open'` — but the parameter
-   * type admits one, and a row born done-without-a-stamp (or open-WITH one) is
-   * exactly the pair `patch` now makes unreachable. Deriving here rather than
-   * forbidding it means a future "log something I already did" door is stamped
-   * without having to remember to be.
-   *
-   * The type is left wide on purpose: narrowing it to `Omit<…, "completedAt">`
-   * while `TodosPort.createFor` stays wide would recreate at THIS method the
-   * accepted-by-the-type / discarded-by-the-runtime drift that the port's
-   * `patch` omit exists to prevent. Both surfaces stay wide, and agree.
+   * The type stays wide on purpose. Narrowing it while `TodosPort.createFor`
+   * stays wide recreates here the accepted-by-the-type / discarded-by-the-runtime
+   * drift the port's `patch` omit exists to prevent.
    */
   async createFor(userId: string, todo: Omit<Todo, "id">): Promise<Todo> {
     const { completedAt: _derived, ...fields } = todo;
@@ -146,22 +129,19 @@ export class TodoRepository extends BaseRepository {
     data: TodoPatch,
     opts?: { emailReminder?: boolean },
   ): Promise<Todo | null> {
-    // The stamp belongs to the transition, not to the patch. `TodoPatch` omits
-    // `completedAt` so no typed caller can send one, but the native local door
-    // hands its body through `as never`, so strip it here rather than trust
-    // every call site's types — one author for the field, no exceptions.
+    // `TodoPatch` omits `completedAt` so no typed caller can send one, but the
+    // native local door hands its body through `as never` — so strip it here
+    // rather than trust every call site's types.
     const { completedAt: _derived, ...fields } = data as TodoPatch & {
       completedAt?: string;
     };
     const completion = this.completionWrite(data.status);
     // ONE query, and a TRANSACTION the moment there are two statements: the
-    // status and its stamp are a single fact about the row, and SurrealDB
-    // commits each statement of an unwrapped batch separately. Split across two
-    // round trips, a crash in between leaves `status: 'open'` beside a stale
-    // instant — and set-once cannot heal that, because `??` only fills a
-    // MISSING value, never corrects a wrong one. (The reminder lifecycle below
-    // is a separate call and stays one: its equivalent half-write self-corrects
-    // on the next patch, where this one would be permanent.)
+    // status and its stamp are a single fact about the row. A crash between two
+    // round trips leaves `status: 'open'` beside a stale instant, and set-once
+    // cannot heal that — `??` fills a MISSING value, it never corrects a wrong
+    // one. (The reminder lifecycle below stays a separate call: its half-write
+    // self-corrects on the next patch, where this one would be permanent.)
     const stmts = [
       `UPDATE todo MERGE $__data WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
       ...(completion ? [completion.sql] : []),
@@ -172,8 +152,6 @@ export class TodoRepository extends BaseRepository {
       uid: userId,
       ...completion?.bind,
     });
-    // The write lands before the read, so the row this returns is the row the
-    // next reader sees.
     const [rows] = await this.db.query<[unknown[]]>(
       `SELECT *, meta::id(id) AS id FROM todo WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
       { tid: id, uid: userId },
@@ -185,32 +163,17 @@ export class TodoRepository extends BaseRepository {
   }
 
   /**
-   * The statement that stamps (or unstamps) `completedAt`, for the caller to
-   * run in the SAME query as the status write — see {@link patch}. It returns
-   * SQL rather than executing it precisely so the two cannot be torn apart.
+   * The statement that stamps (or unstamps) `completedAt`, returned as SQL
+   * rather than executed so the caller runs it in the SAME query as the status
+   * write and the two cannot be torn apart — see {@link patch}.
    *
-   * This lives HERE for the same reason {@link syncReminder} does, and it was
-   * the same bug: the HTTP controller stamped the instant itself, and the chat
-   * tool `update_todo` and the on-device `updateTodo` write straight through
-   * this repository, so "Pendi, I did that one" completed a to-do with no
-   * completion time at all. The row that came out depended on which door you
-   * walked through — and an unstamped done to-do sorts to the bottom of "Done
-   * lately" (both the API's sort and the plate's read on `completedAt ?? ''`),
-   * so the thing you just finished is the one that vanishes.
-   *
-   * Two transitions, and the SurrealQL is the house idiom for each:
-   * - **→ done**: `completedAt = (completedAt ?? $now)` — set-once, exactly the
-   *   guard `CalendarFeedRepository.getOrCreate` uses. Re-asserting done keeps
-   *   the ORIGINAL instant: the field records when the person finished the
-   *   thing, not when a write last mentioned it, and a retry, an offline replay
-   *   or a second Confirm on the same chat card must not walk the item back to
-   *   the top of "Done lately" for something that already happened. The `??`
-   *   also HEALS a legacy row completed through chat before this existed: the
-   *   next write of `done` fills the blank rather than leaving it forever.
-   * - **→ anything else**: `completedAt = NONE`. A MERGE cannot remove a field
-   *   (an `undefined` never leaves the caller), which is why re-opening used to
-   *   leave a stale completion time on an open to-do; the explicit UNSET is how
-   *   `ProjectRepository.clearCompletion` and its siblings do it.
+   * - **→ done**: set-once, so re-asserting done keeps the ORIGINAL instant. The
+   *   field records when the person finished the thing, not when a write last
+   *   mentioned it, so a retry or a second Confirm on the same chat card must
+   *   not walk the item back to the top of "Done lately". The `??` also fills a
+   *   legacy row that was completed without a stamp.
+   * - **→ anything else**: `completedAt = NONE`, because a MERGE cannot remove a
+   *   field and re-opening would otherwise leave a stale completion time.
    *
    * A patch that says nothing about status touches nothing: a retitle is not a
    * statement about when the work finished.
@@ -238,42 +201,35 @@ export class TodoRepository extends BaseRepository {
       `DELETE todo WHERE meta::id(id) = $tid AND ${USER_WHERE};`,
       { tid: id, uid: userId },
     );
-    // A deleted todo's reminder has nothing left to point at, and would fire
-    // naming something that no longer exists.
+    // A deleted todo's reminder would fire naming something that no longer
+    // exists.
     await this.reminders?.removeByEntity(userId, "todo", id);
-    // Same argument, two more tables (issue #180). `TimeSliceTarget` has a
-    // `todo` arm and `ProgressSubjectKind` has a `todo` member, both checked at
-    // write, so these rows are routinely real. Deleting a todo is an explicit
-    // erase with no parent to re-home to — unlike a project STEP, whose
-    // its rows are detached rather than dying with it.
+    // Same argument, two more tables (issue #180): deleting a todo is an
+    // explicit erase with no parent to re-home to, unlike a project STEP, whose
+    // rows are detached rather than dying with it.
     //
-    // This lives in the repository, not the controller, for exactly the reason
-    // the reminder lifecycle above does: the chat tool `remove_todo` writes
-    // straight through here on BOTH runtimes, so a rule enforced one level up
-    // would be bypassed by "Pendi, I did that one" and leave a slice pointing
-    // at nothing.
+    // In the repository and not the controller for the same reason
+    // {@link syncReminder} is: the chat tool `remove_todo` writes straight
+    // through here on both runtimes, so a rule enforced one level up is bypassed
+    // and leaves a slice pointing at nothing.
     await this.dependents?.removeSlicesByTarget(userId, id);
     await this.dependents?.removeLedgerBySubject(userId, id);
   }
 
   /**
-   * Keep a todo's linked reminder honest. This lives HERE, in the data layer,
-   * rather than in the HTTP controller, because the controller is only one of
-   * the doors: the AI chat tools (`update_todo` / `remove_todo`) write straight
-   * through this repository, so a lifecycle enforced one level up would be
-   * bypassed entirely by "Pendi, I paid that bill" — the reminder would stay
-   * pending and buzz hours later for finished work. One crossing point, one
-   * rule, so the manual form and the tool cannot drift (see AI.md).
+   * Keep a todo's linked reminder honest. **In the data layer, not the HTTP
+   * controller**, because the AI chat tools write straight through this
+   * repository — a lifecycle enforced one level up leaves the reminder pending
+   * to buzz hours later for finished work. One crossing point, one rule, so the
+   * manual form and the tool cannot drift (see AI.md).
    *
-   * Three transitions matter:
    * - completed → drop the cue; there is nothing left to remind about.
    * - `remindAt` cleared (explicit null) → drop the cue; the user removed it.
-   * - `remindAt` moved → replace the cue, so it fires at the new instant and
-   *   not the old one. The message is rebuilt too, in case the title or
+   * - `remindAt` moved → replace the cue, message rebuilt in case the title or
    *   deadline moved with it.
    *
-   * Re-opening a todo does NOT resurrect a cue: its instant has passed, and
-   * choosing a new one would be inventing a time the user never picked.
+   * Re-opening does NOT resurrect a cue: its instant has passed, and choosing a
+   * new one would be inventing a time the user never picked.
    */
   private async syncReminder(
     userId: string,
@@ -287,8 +243,8 @@ export class TodoRepository extends BaseRepository {
       return;
     }
     if (!patch.remindAt) return;
-    // The email choice carries forward unless this patch restates it, so
-    // moving a time never silently downgrades how the reminder reaches you.
+    // The email choice carries forward unless this patch restates it, so moving
+    // a time never silently downgrades how the reminder reaches you.
     const existing = (await this.reminders.listByUser(userId)).find(
       (r) => r.entityRef?.kind === "todo" && r.entityRef.id === todo.id,
     );
@@ -371,8 +327,8 @@ export class ReminderRepository extends BaseRepository {
     );
   }
 
-  /** Drop every reminder tied to one entity (e.g. all of an exam plan's
-   *  confirm/eve notes when the plan is removed). */
+  /** Drop every reminder tied to one entity — all of an exam plan's notes when
+   *  the plan is removed, say. */
   async removeByEntity(
     userId: string,
     kind: NonNullable<Reminder["entityRef"]>["kind"],

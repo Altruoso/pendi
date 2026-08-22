@@ -4,19 +4,15 @@ import { BaseRepository } from "../base.repository";
 /**
  * One queued "this block is about to start" nudge.
  *
- * NOTE there is deliberately no `id` field, for exactly the reason documented on
- * `ReleaseNoticeRow`: this table uses a COMPOSITE (array) record id, and the
- * house `meta::id(id) AS id` idiom cannot round-trip one. SurrealDB returns the
- * id as an array, `BaseRepository.plain` joins it into `"u1:2026-07-20:uid"`,
- * and feeding that string back into `WHERE meta::id(id) IN $ids` matches
- * NOTHING — silently, so a write reports success while updating zero rows and
- * the same nudge re-sends every sweep. Every query here therefore addresses rows
- * by a RECONSTRUCTED {@link RecordId} built from the three identity columns.
+ * NOTE there is deliberately no `id` field, for the reason `ReleaseNoticeRow`
+ * documents: the house `meta::id(id) AS id` idiom cannot round-trip a COMPOSITE
+ * record id, so every query here addresses rows by a RECONSTRUCTED
+ * {@link RecordId} built from the three identity columns.
  *
- * The id is `[user, date, uid]`: one nudge per user, per LOCAL day, per block.
- * That is what makes reconciliation natural — a re-materialization of the same
- * day addresses exactly the same rows, so a block that moved updates in place
- * and a block that vanished is deleted, with no chance of a duplicate.
+ * The id is `[user, date, uid]` — one nudge per user, per LOCAL day, per block —
+ * which is what makes reconciliation natural: re-materializing the same day
+ * addresses exactly the same rows, so a block that moved updates in place and a
+ * block that vanished is deleted, with no chance of a duplicate.
  */
 export interface PlanBlockNoticeRow {
   user: string;
@@ -24,7 +20,7 @@ export interface PlanBlockNoticeRow {
   date: string;
   /** The plan block's `uid` — stable across re-generation of the same day. */
   uid: string;
-  /** Block title at materialization time, for the copy. */
+  /** Block title AT MATERIALIZATION TIME, for the copy. */
   title: string;
   /** The block's start instant (ISO, a REAL instant). Also the staleness
    *  bound: past this, an "about to start" nudge would be a plain lie, so it is
@@ -43,7 +39,7 @@ export interface PlanBlockNoticeRow {
   createdAt: string;
   sentAt?: string;
   /** Failed delivery attempts so far — drives the backoff that keeps a
-   *  permanently unreachable row from squatting at the head of the work-list. */
+   *  permanently unreachable row off the head of the work-list. */
   attempts?: number;
   /** Not eligible for delivery before this instant (backoff parking). */
   nextAttemptAt?: string;
@@ -69,8 +65,8 @@ export type PlanBlockNoticeInput = Pick<
 >;
 
 /** One local day marked as materialized, so the daily pass runs once and not
- *  once per sweep. Durable on purpose: a cache-held marker would evaporate on a
- *  Valkey blip and re-generate every user's plan every five minutes. */
+ *  once per sweep. DURABLE on purpose: a cache-held marker evaporates on a
+ *  Valkey blip and re-generates every user's plan every five minutes. */
 export interface PlanNoticeRunRow {
   user: string;
   date: string;
@@ -79,13 +75,13 @@ export interface PlanNoticeRunRow {
 
 /**
  * The durable queue for per-block "about to start" nudges, plus the per-day
- * materialization marker that feeds it.
+ * materialization marker that feeds it, and the source of truth for both "do we
+ * owe this nudge" and "have we already given it".
  *
- * This is the source of truth for both "do we owe this nudge" and "have we
- * already given it" — deliberately NOT the cache: CacheService returns null on
- * any Valkey error, silently drops failed writes, and degrades to a per-process
- * Map when VALKEY_URL is unset, so cache-held markers would mean duplicate
- * pushes from every replica. Valkey stays the cross-replica TICK LOCK only.
+ * Deliberately NOT the cache: `CacheService` returns null on any Valkey error,
+ * silently drops failed writes, and degrades to a per-process Map when
+ * VALKEY_URL is unset, so cache-held markers mean duplicate pushes from every
+ * replica. Valkey stays the cross-replica TICK LOCK only.
  */
 export class PlanBlockNoticeRepository extends BaseRepository {
   protected tableName = "plan_block_notice";

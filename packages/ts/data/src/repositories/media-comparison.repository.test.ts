@@ -7,28 +7,22 @@ import {
 /**
  * The two tables behind watching a title together, pinned at the SQL they emit.
  *
- * A repository layer this thin has no behaviour of its own to test — which is
- * exactly why the things that DO go wrong here are silent. Four of them, and
- * all four are invisible to `tsc`:
+ * A repository this thin has no behaviour of its own to test, which is exactly
+ * why what goes wrong here is silent. Four failures, all invisible to `tsc`:
  *
  *  - **A member SELECT that forgets a column.** Every read lists its columns
  *    explicitly, so a column added to the row type and not to all four lists is
- *    dropped on every read. For `kind` that turns every watcher back into a
- *    participant, with nothing to show for it.
+ *    dropped on every read — for `kind`, turning every watcher back into a
+ *    participant.
  *  - **A write that splits what must be one statement.** Binding IS the upgrade
- *    from watcher to participant; if `media` and `kind` land in separate
- *    statements there is a window where somebody has a copy bound and is still
- *    contributing nothing, and a failure between the two makes it permanent.
+ *    from watcher to participant, so separate statements leave a window where
+ *    somebody has a copy bound and is still contributing nothing.
  *  - **A read that forgets to scope by user.** `listByMedia` runs on somebody
  *    else's write path, so an unscoped predicate turns one person's progress
- *    into another person's.
- *  - **An accept that touches `kind`.** A watcher accepting must not be able to
- *    rewrite what they were invited AS, and a participant reaching the watcher
- *    door must not be silently downgraded.
- *
- * The fakes answer in the shape the SDK really answers in for these calls:
- * `db.query()` resolves to one entry per statement, and every read here
- * destructures `[rows]`.
+ *    into another's.
+ *  - **An accept that touches `kind`.** A watcher accepting must not rewrite
+ *    what they were invited AS, and a participant reaching the watcher door must
+ *    not be silently downgraded.
  */
 
 interface Call {
@@ -82,12 +76,7 @@ const memberRow = {
 };
 
 describe("every member SELECT lists the same columns", () => {
-  /**
-   * The regression is a column added to `MediaComparisonMemberRow` and to three
-   * of the four lists. Nothing fails; the fourth read just quietly answers with
-   * a hole in it. Enumerating the reads here means adding a fifth one without
-   * its columns fails too.
-   */
+  /** Enumerated, so a FIFTH read added without its columns fails here too. */
   it("names all seven on each of the four reads", async () => {
     const { r, calls } = members(
       [memberRow],
@@ -107,15 +96,15 @@ describe("every member SELECT lists the same columns", () => {
           column,
         );
       }
-      // A `SELECT *` would satisfy the loop above while abandoning the
-      // convention the loop exists to protect.
+      // A `SELECT *` satisfies the loop above while abandoning the convention
+      // the loop exists to protect.
       expect(flat(sql)).not.toContain("SELECT *");
     }
   });
 
   it("addresses one member by the composite natural id", async () => {
     // Joining twice is then unrepresentable: the second write lands on the same
-    // record rather than adding a row a read would have to choose between.
+    // record.
     const { r, calls } = members([memberRow]);
     await r.get("c1", "u1");
     expect(flat(calls[0]!.sql)).toContain(
@@ -127,10 +116,9 @@ describe("every member SELECT lists the same columns", () => {
 
 describe("listByMedia — the read on somebody else's write path", () => {
   it("scopes by user as well as media", async () => {
-    // A tracked_media id already belongs to exactly one account, so this looks
-    // redundant — it is not. A membership row that somehow named a media row
-    // its user does not own would otherwise turn one person's marked episode
-    // into another person's progress.
+    // A `tracked_media` id already belongs to exactly one account, so this looks
+    // redundant and is not: a membership row naming a media row its user does
+    // not own turns one person's marked episode into another's progress.
     const { r, calls } = members([memberRow]);
     await r.listByMedia("u1", "m1");
     expect(flat(calls[0]!.sql)).toContain("WHERE user = $uid AND media = $mid");
@@ -139,19 +127,10 @@ describe("listByMedia — the read on somebody else's write path", () => {
 
   it("reads in the same column order as the index it uses", async () => {
     /**
-     * `media_comparison_member_user_media` is on (user, media), and this
-     * predicate is written in that order to match it.
-     *
-     * **This is a READABILITY assertion, not a performance one, and the
-     * distinction is the point.** Verified on the pinned 3.1.3: both predicate
-     * orders normalise to the identical plan — the full two-column seek, no
-     * filter — with literals and with bound params alike. The planner does not
-     * read source order, and there is no prefix-seek-plus-filter alternative to
-     * avoid.
-     *
-     * It is asserted anyway because a reader checking this query against the
-     * index should not have to transpose it in their head, and because the
-     * comment that used to sit here claimed the opposite and was believed.
+     * **A READABILITY assertion, not a performance one**, so that a reader
+     * checking this query against `media_comparison_member_user_media` need not
+     * transpose it in their head. Verified on the pinned 3.1.3, both predicate
+     * orders normalise to the identical two-column seek.
      */
     const { r, calls } = members([memberRow]);
     await r.listByMedia("u1", "m1");
@@ -172,9 +151,8 @@ describe("binding IS the upgrade, in one statement", () => {
   });
 
   it("offers no inverse — there is no unbind to call", () => {
-    // A participant does not quietly stop showing their progress while carrying
-    // on reading everybody else's; the exit for somebody who is done is to
-    // leave. `kind` only ever moves watcher → participant.
+    // `kind` only ever moves watcher → participant; the exit for somebody who is
+    // done is to leave.
     const names = Object.getOwnPropertyNames(
       MediaComparisonMemberRepository.prototype,
     );
@@ -185,9 +163,8 @@ describe("binding IS the upgrade, in one statement", () => {
 
 describe("accepting", () => {
   it("accepts and binds in ONE statement, kind included", async () => {
-    // Not sugar over setStatus + bind: those can land apart, and the state
-    // between them is a member who counts as accepted while showing no
-    // progress — which a failure between the two calls would make permanent.
+    // Not sugar over setStatus + bind: those can land apart, permanently leaving
+    // a member who counts as accepted while showing no progress.
     const { r, calls } = members([]);
     await r.acceptWithMedia("c1", "u1", "m1", "2026-08-10T00:00:00.000Z");
     expect(calls).toHaveLength(1);
@@ -203,15 +180,15 @@ describe("accepting", () => {
   });
 
   it("leaves kind untouched when a watcher accepts", async () => {
-    // What somebody was invited AS was settled when the invitation was written.
-    // Leaving the column alone also means this door can never silently
-    // downgrade a participant who reached it by mistake.
+    // What somebody was invited AS was settled when the invitation was written,
+    // and leaving the column alone stops this door silently downgrading a
+    // participant who reached it by mistake.
     const { r, calls } = members([]);
     await r.acceptWithoutMedia("c1", "u1", "2026-08-10T00:00:00.000Z");
     const sql = flat(calls[0]!.sql);
     expect(sql).toContain("status: 'accepted'");
     expect(sql).toContain("joinedAt: $at");
-    // Matched as column ASSIGNMENTS, not as bare words: the table is called
+    // Matched as column ASSIGNMENTS and not bare words: the table is called
     // `media_comparison_member`, so a substring check for "media" passes and
     // fails for reasons that have nothing to do with the row.
     expect(sql).not.toContain("kind:");
@@ -219,8 +196,7 @@ describe("accepting", () => {
   });
 
   it("re-stamps joinedAt on both accept doors", async () => {
-    // A watcher's row ages from the moment they accepted like everybody else's:
-    // member ordering and the stewardship heir both read it.
+    // Member ordering and the stewardship heir both read `joinedAt`.
     const { r, calls } = members([], []);
     await r.acceptWithMedia("c1", "u1", "m1", "2026-08-10T00:00:00.000Z");
     await r.acceptWithoutMedia("c1", "u2", "2026-08-11T00:00:00.000Z");
@@ -231,8 +207,8 @@ describe("accepting", () => {
 
 describe("leaving removes the row rather than parking it", () => {
   it("deletes the member record outright", async () => {
-    // Declining, leaving and being removed are one act, because none of them
-    // leaves anything worth keeping — the same call `friendship` makes.
+    // Declining, leaving and being removed are one act: there is no status for
+    // a member who has gone.
     const { r, calls } = members([]);
     await r.remove("c1", "u1");
     expect(flat(calls[0]!.sql)).toBe(
@@ -262,8 +238,8 @@ const comparisonRow = {
 
 describe("listByTitle — the read with no tracker analogue", () => {
   it("binds BOTH halves of the identity", async () => {
-    // Catalog ids collide freely between catalogs, so neither half identifies
-    // anything alone and a query on one of them is a query on the wrong thing.
+    // Ids collide freely between catalogs, so neither half identifies anything
+    // alone and a query on one of them is a query on the wrong thing.
     const { r, calls } = comparisons([comparisonRow]);
     await r.listByTitle("anilist", "1");
     const sql = flat(calls[0]!.sql);
@@ -273,9 +249,8 @@ describe("listByTitle — the read with no tracker analogue", () => {
   });
 
   it("answers across the deployment — it is a dedupe read, not a permission check", async () => {
-    // Stated as a test because the name invites the opposite reading. A caller
-    // must intersect this with the viewer's own membership before showing
-    // anything.
+    // Stated as a test because the name invites the opposite reading: a caller
+    // must intersect this with the viewer's own membership before showing it.
     const { r, calls } = comparisons([comparisonRow]);
     await r.listByTitle("anilist", "1");
     expect(flat(calls[0]!.sql)).not.toContain("user");
@@ -312,8 +287,7 @@ describe("patch — the display, and only the display", () => {
 describe("the audience cascade", () => {
   it("removes every comparison scoped to a deleted circle", async () => {
     // A circle-scoped comparison outlives its circle as a group nobody is in
-    // any more. Named for the COLUMN, not the kind — `listByCircle` would be
-    // the per-audience naming the scope enum exists to keep out of this layer.
+    // any more.
     const { r, calls } = comparisons([]);
     await r.removeByAudienceId("circle1");
     expect(flat(calls[0]!.sql)).toBe(
@@ -325,9 +299,9 @@ describe("the audience cascade", () => {
 
 describe("ids cross the boundary as plain strings", () => {
   it("exposes meta::id(id) rather than a record link", async () => {
-    // Matching circle_member.circle and every other join column in this
-    // package, so the purge's predicates and the index definitions read the
-    // same values the repositories write.
+    // Plain id strings, like every other join column in this package, so the
+    // purge's predicates and the index definitions read what the repositories
+    // write.
     const { r, calls } = comparisons([comparisonRow]);
     const out = await r.byId("c1");
     expect(flat(calls[0]!.sql)).toContain("meta::id(id) AS id");

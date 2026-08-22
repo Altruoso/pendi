@@ -36,9 +36,8 @@ const normalize = (p: OnboardingProfile): OnboardingProfile =>
 /** Profiles are keyed by the user's id (`profile:⟨userId⟩` — one per account). */
 /**
  * The one thing that hangs off a COMMITMENT from outside the profile row: the
- * time slices carved out of it (issue #180). Declared as a narrow slice of
- * {@link TimeSliceRepository}, like `TodoLinkedReminders` — see
- * {@link ProfileRepository.save} for why the cascade lives this deep.
+ * time slices carved out of it (issue #180). See {@link ProfileRepository.save}
+ * for why the cascade lives this deep.
  */
 export interface ProfileCommitmentDependents {
   removeSlicesByContainer(userId: string, containerId: string): Promise<void>;
@@ -68,31 +67,26 @@ export class ProfileRepository extends BaseRepository {
     userId: string,
     profile: OnboardingProfile,
   ): Promise<OnboardingProfile> {
-    // Persist a fresh age so the stored row and the caller's return value (used
-    // to build the base schedule) both reflect the current dob-derived age —
-    // and the migrated break list, so a legacy row converts on its next write.
+    // A fresh age, so the stored row and the caller's return value both reflect
+    // the current dob-derived one, plus the migrated break list, so a legacy row
+    // converts on its next write.
     const data = normalize(profile);
-    // A commitment that just left the profile takes its time slices with it.
+    // A commitment that just left the profile takes its time slices with it,
+    // and this is deep in the repository ON PURPOSE: `save` is the ONE crossing
+    // point every door shares, including the chat tool `remove_commitment`.
+    // Enforced any higher, "drop my Tuesday class" in chat strands slices whose
+    // container no longer exists — reachable by nothing, and cleared only by
+    // account deletion.
     //
-    // This is deep in the repository ON PURPOSE, and it is the same argument
-    // the todo/reminder lifecycle makes one file over: `save` is the ONE
-    // crossing point every door shares. The hosted controller, the on-device
-    // `saveProfile`, and the chat tool `remove_commitment` (which reaches
-    // `ctx.profiles.save`, i.e. exactly this method, on both runtimes) all
-    // arrive here. Enforced any higher and "drop my Tuesday class" in chat
-    // strands slices whose container no longer exists — reachable by nothing
-    // and cleared only by account deletion, which is the orphan class #180 set
-    // out to kill.
-    //
-    // Read-before-write, so it costs one extra SELECT on a save. Worth it: the
-    // profile is written on onboarding and on Life edits, not in a loop.
+    // Read-before-write, so one extra SELECT per save. The profile is written on
+    // onboarding and on Life edits, not in a loop.
     const dropped = await this.droppedCommitmentIds(userId, data);
     await this.db.query(`UPSERT type::record('profile', $uid) CONTENT $data;`, {
       uid: userId,
       data,
     });
     for (const id of dropped) {
-      // Best-effort: the profile write is authoritative and has landed, and
+      // Best-effort: the profile write is authoritative and has landed, so
       // failing here would tell the caller their edit did not save.
       await this.dependents
         ?.removeSlicesByContainer(userId, id)
@@ -101,8 +95,8 @@ export class ProfileRepository extends BaseRepository {
     return data;
   }
 
-  /** Commitment ids present before this save and absent after it. Empty (and
-   *  free of the read) when nothing is wired to care. */
+  /** Commitment ids present before this save and absent after it. Empty, and
+   *  free of the read, when nothing is wired to care. */
   private async droppedCommitmentIds(
     userId: string,
     next: OnboardingProfile,
@@ -145,11 +139,12 @@ export type AvatarResult =
   | { kind: "url"; url: string };
 
 /**
- * The `avatar:⟨userId⟩` row. A pure DB layer — it never talks to S3 itself.
- * The API stages/promotes object keys (the controller does the S3 presign/HEAD/
- * delete); the embedded engine stores inline base64. Mutually-exclusive fields:
- * `key` (S3), `data`+`mime` (inline), `url` (provider). `pendingKey`/`pendingAt`
- * hold an in-flight upload until finalize promotes it.
+ * The `avatar:⟨userId⟩` row. **A pure DB layer that never talks to S3 itself** —
+ * the controller does every presign, HEAD and delete.
+ *
+ * `key` (S3), `data`+`mime` (inline) and `url` (provider) are MUTUALLY
+ * EXCLUSIVE; `pendingKey`/`pendingAt` hold an in-flight upload until finalize
+ * promotes it.
  */
 export class AvatarRepository extends BaseRepository {
   protected tableName = "avatar";
@@ -162,11 +157,9 @@ export class AvatarRepository extends BaseRepository {
     });
   }
 
-  /**
-   * Promote a finalized upload to the live avatar (clearing any provider URL,
-   * inline bytes and the pending markers). Returns the PREVIOUS S3 key, if any
-   * and different, so the caller can delete the now-orphaned object.
-   */
+  /** Promote a finalized upload to the live avatar. Returns the PREVIOUS S3 key
+   *  when there is a different one, so the caller can delete the now-orphaned
+   *  object. */
   async promote(userId: string, key: string): Promise<string | null> {
     const prev = await this.getKey(userId);
     await this.db.query(`UPSERT type::record('avatar', $uid) CONTENT $data;`, {
@@ -201,11 +194,8 @@ export class AvatarRepository extends BaseRepository {
     });
   }
 
-  /**
-   * Point the avatar at a remote provider URL (synced from a linked OAuth
-   * account), replacing any previously-uploaded image. Returns the previous S3
-   * key (if any) for cleanup.
-   */
+  /** Point the avatar at a provider URL synced from a linked OAuth account.
+   *  Returns the previous S3 key for cleanup. */
   async putUrl(userId: string, url: string): Promise<string | null> {
     const prev = await this.getKey(userId);
     await this.db.query(`UPSERT type::record('avatar', $uid) CONTENT $data;`, {
@@ -223,7 +213,7 @@ export class AvatarRepository extends BaseRepository {
     });
     const row = meta?.[0];
     if (!row) return null;
-    // Inline bytes (on-device) win first — robust regardless of mode.
+    // Inline bytes win first, so the answer holds in either mode.
     if (row.data && row.mime)
       return { kind: "bytes", bytes: base64ToBytes(row.data), mime: row.mime };
     if (row.key) return { kind: "s3", key: row.key };
@@ -266,8 +256,8 @@ export class AvatarRepository extends BaseRepository {
     );
   }
 
-  /** Which of these users have an avatar set — batches `hasAvatar` for circles.
-   *  Counts uploaded (S3/inline), synced (provider URL) and an OAuth `user.image`. */
+  /** Which of these users have an avatar set. Counts uploaded (S3 or inline),
+   *  synced (provider URL) and an OAuth `user.image` alike. */
   async hasAvatarFor(userIds: string[]): Promise<Set<string>> {
     if (!userIds.length) return new Set();
     const [rows] = await this.db.query<
@@ -280,8 +270,8 @@ export class AvatarRepository extends BaseRepository {
     for (const r of rows ?? []) {
       if (r?.id && (r.key || r.data || r.url)) out.add(String(r.id));
     }
-    // OAuth users may have only a provider picture on the Better Auth `user`
-    // row — count that too so their photo shows in member/DM lists.
+    // An OAuth user may have only a provider picture on the Better Auth `user`
+    // row; counting it is what puts their photo in member and DM lists.
     const [users] = await this.db.query<[{ id?: unknown; image?: unknown }[]]>(
       `SELECT meta::id(id) AS id, image FROM user WHERE meta::id(id) IN $ids;`,
       { ids: userIds },

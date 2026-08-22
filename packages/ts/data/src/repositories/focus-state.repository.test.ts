@@ -2,36 +2,31 @@ import { describe, expect, it } from "vitest";
 import { FocusStateRepository } from "./focus-state.repository";
 
 /**
- * The live timer is the one row four surfaces hold at once — a phone, a laptop,
- * a widget and a chat bot — so every write here is a race by construction, and
- * the two failures worth engineering against are both silent:
+ * The live timer is the one row four surfaces hold at once, so every write here
+ * is a race by construction and both failures worth engineering against are
+ * silent:
  *
- *  - **A stale write winning.** A device that has had the timer on screen for
- *    ten minutes must not be able to pause a phase that already turned over.
- *    Every mutation is compare-and-set on `version`, and the loser is TOLD
- *    (`null` → 409 with the fresh state) rather than quietly applied.
- *  - **A double stop recording twice.** Two taps, or one retried request, must
- *    produce one `focus_session`. The version check and the record live in the
- *    same transaction, so the second attempt writes nothing at all.
+ *  - **A stale write winning.** A device holding the timer on screen for ten
+ *    minutes must not pause a phase that already turned over. Every mutation is
+ *    compare-and-set on `version`, and the loser is TOLD rather than applied.
+ *  - **A double stop recording twice.** The version check and the record live in
+ *    the same transaction, so the second attempt writes nothing at all.
  *
- * **These fakes answer in the shape the SDK really answers in**, and that is
- * not a detail: an earlier revision faked `new Error("An error occurred:
- * focus_version_skew")`, which no engine has ever produced. `db.query()` rejects
- * with only the FIRST statement's error, so a sentinel thrown inside a
- * transaction arrives as a generic line and the branch reading it was dead. The
- * same fiction hid a second, larger bug: the recorded stop bound `$session`, a
- * PROTECTED SurrealDB variable, so every stop that had something to record
- * failed outright. Both are asserted below against the real shapes.
+ * **These fakes answer in the shape the SDK really answers in.** `db.query()`
+ * rejects with only the FIRST statement's error, so a faked thrown sentinel
+ * arrives as a generic line and the branch reading it is dead code — and a fake
+ * that never looks at the bindings hides a protected-variable rejection
+ * entirely.
  *
  * **Verified against the pinned engine (surrealdb/surrealdb:v3.1.3) with the
- * pinned SDK (2.0.3).** Confirmed on a real database: binding `$session` fails
- * with "'session' is a protected variable and cannot be set"; a guarded
- * `UPDATE … WHERE version = $expected RETURN AFTER` applies and bumps
- * atomically and returns `[]` on a stale version; `phaseEndsAt = NONE` ERASES
- * the key; `UPSERT … CONTENT` replaces the whole row; a conditional write is
- * accepted inside a transaction only in the `LET $x = (IF … { … })` form; and
- * stopping the SAME timer twice leaves exactly ONE `focus_session` row, the
- * second attempt answering `ok: false`.
+ * pinned SDK (2.0.3)**, where a real database confirmed: binding `$session`
+ * fails with "'session' is a protected variable and cannot be set"; a guarded
+ * `UPDATE … WHERE version = $expected RETURN AFTER` applies and bumps atomically
+ * and returns `[]` on a stale version; `phaseEndsAt = NONE` ERASES the key;
+ * `UPSERT … CONTENT` replaces the whole row; a conditional write is accepted
+ * inside a transaction only in the `LET $x = (IF … { … })` form; and stopping the
+ * SAME timer twice leaves exactly ONE `focus_session` row, the second attempt
+ * answering `ok: false`.
  */
 
 interface Call {
@@ -80,8 +75,8 @@ describe("FocusStateRepository.casUpdate — compare and set", () => {
     expect(sql).toContain("WHERE version = $expected");
     expect(sql).toContain("version = version + 1");
     expect(sql).toContain("updatedAt = $now");
-    // One statement: there is no instant where the row carries a new phase
-    // under an old version, which is the window a second writer sails through.
+    // ONE statement, so no instant exists where the row carries a new phase
+    // under an old version — the window a second writer sails through.
     expect(calls).toHaveLength(1);
     expect(calls[0]?.params.expected).toBe(3);
     expect(out?.version).toBe(4);
@@ -105,8 +100,8 @@ describe("FocusStateRepository.casUpdate — compare and set", () => {
   });
 
   it("returns null when the version has moved on", async () => {
-    // The engine matched nothing — somebody else's write landed first. The
-    // caller answers 409 with the fresh state rather than applying this one.
+    // The engine matched nothing, so somebody else's write landed first and the
+    // caller answers 409 with the fresh state.
     const { r } = repo([ok([])]);
     expect(await r.casUpdate("u1", 3, { phase: "break" })).toBeNull();
   });
@@ -115,8 +110,8 @@ describe("FocusStateRepository.casUpdate — compare and set", () => {
     const { r, calls } = repo([ok([LIVE])]);
     await r.casUpdate("u1", 3, {
       todoId: "t1",
-      // A key outside the allowlist must not reach the statement: the SET
-      // clause is built from THIS repository's names, never the caller's.
+      // A key outside the allowlist must not reach the statement: the SET clause
+      // is built from THIS repository's names, never the caller's.
       version: 99,
       user: "someone-else",
     } as never);
@@ -147,7 +142,7 @@ describe("FocusStateRepository.createFor — one timer, or a straight answer", (
     const { r, calls } = repo([ok([])], [ok([LIVE])]);
     await r.createFor("u1", LIVE as never, { replace: true });
     // A MERGE would leave a displaced timer's `pausedFrom` standing beside a
-    // running phase — an invariant break written by the replacement itself.
+    // running phase.
     expect(calls[0]?.sql).toContain("UPSERT");
     expect(calls[0]?.sql).toContain("CONTENT $row");
     expect(calls[0]?.sql).not.toContain("MERGE");
@@ -164,9 +159,9 @@ describe("FocusStateRepository.stopAndRecord — end it once", () => {
   const answered = (payload: unknown) => [ok(), ok(payload), ok()];
 
   it("never binds $session, which SurrealDB refuses outright", async () => {
-    // `session` is a PROTECTED variable name (with `auth`, `token`, `access`).
-    // Binding it rejects the statement, so every recorded stop failed — and the
-    // old fake, which answered without looking at the bindings, said nothing.
+    // `session` is a PROTECTED variable name, alongside `auth`, `token` and
+    // `access`, and binding it rejects the statement outright — so a fake that
+    // answers without looking at the bindings would say nothing.
     const { r, calls } = repo(
       answered({ ok: true, recorded: [{ id: "fs1", ...SESSION, user: "u1" }] }),
     );
@@ -194,8 +189,8 @@ describe("FocusStateRepository.stopAndRecord — end it once", () => {
   });
 
   it("reports skew as a returned value, never a thrown sentinel", async () => {
-    // The bug this replaced: a THROWn sentinel never reaches the client, so the
-    // skew branch was unreachable and a lost race surfaced as a hard failure.
+    // A THROWn sentinel never reaches the client, so a skew branch reading one
+    // is unreachable and a lost race surfaces as a hard failure.
     const { r, calls } = repo(answered({ ok: false, recorded: [] }));
     expect(await r.stopAndRecord("u1", 2, SESSION)).toBeNull();
     expect(calls[0]?.sql).not.toContain("THROW");
@@ -203,8 +198,8 @@ describe("FocusStateRepository.stopAndRecord — end it once", () => {
   });
 
   it("writes no session at all when there is nothing worth keeping", async () => {
-    // An abandon, or a finish with no completed interval: a stopwatch stopped
-    // at four minutes is not a pomodoro, and recording one inflates every stat.
+    // An abandon, or a finish with no completed interval: a stopwatch stopped at
+    // four minutes is not a pomodoro, and recording one inflates every stat.
     const { r, calls } = repo(answered({ ok: true, recorded: [] }));
     const out = await r.stopAndRecord("u1", 3, null);
     expect(calls[0]?.sql).not.toContain("CREATE focus_session");

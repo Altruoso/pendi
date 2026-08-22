@@ -1,20 +1,16 @@
 /**
- * The canonical "erase all of one user's app data" statement list, shared by
- * the product API's `PurgeService` (Better Auth account deletion) and the
- * admin API's user purge — one list, so the two paths can never drift.
+ * The canonical "erase all of one user's app data" statement list, shared by the
+ * product API's `PurgeService` and the admin API's user purge so the two can
+ * never drift. Every statement binds `$uid`, the Better Auth user id.
  *
- * Every statement binds `$uid` (the Better Auth user id). Semantics preserved
- * from the product purge: messages the user sent into circles they do NOT own
- * are kept (group history stays readable — callers tombstone the account via
- * `deleted_user` when survivors remain), while their DMs and the whole threads
- * of circles they own are deleted.
+ * Messages the user sent into circles they do NOT own are KEPT, so group history
+ * stays readable and the caller tombstones the account through `deleted_user`;
+ * their DMs and the whole threads of circles they own go.
  *
- * NOT covered here (caller-owned): S3 objects (avatars/stories/circle photos),
- * Better Auth rows (user/session/account), billing money-safety
- * (`BillingDeletionService.onBeforeDelete` must run BEFORE these statements),
- * and the deletion-surviving billing tables (`trial_ledger`,
- * `billing_cancel_tombstone`, `billing_timeline`) which must NEVER be purged
- * (money-safety: the timeline is the durable record of what was charged/refunded).
+ * Caller-owned and NOT here: S3 objects, Better Auth rows, and billing
+ * money-safety — `BillingDeletionService.onBeforeDelete` must run BEFORE these
+ * statements, and `trial_ledger`, `billing_cancel_tombstone` and
+ * `billing_timeline` must NEVER be purged.
  */
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
@@ -57,10 +53,9 @@ export const STATEMENTS: readonly string[] = [
   `DELETE type::record('notification_prefs', $uid);`,
   `DELETE type::record('notification_quiet_hours', $uid);`,
   `DELETE type::record('appearance_prefs', $uid);`,
-  // Purged BY the owner column, not through whatever the picture was of: a row
-  // reachable only through a parent leaks every orphan, permanently — and a
-  // card image outliving its account is a picture of a deleted person still
-  // answering on a public URL.
+  // BY the owner column, not through whatever the picture was of: a card image
+  // reachable only through a parent leaks as an orphan, and an orphan here is a
+  // picture of a deleted person still answering on a public URL.
   `DELETE card_image WHERE ${USER_WHERE};`,
   `DELETE chat_message WHERE ${USER_WHERE};`,
   `DELETE type::record('health_snapshot', $uid);`,
@@ -87,24 +82,15 @@ export const STATEMENTS: readonly string[] = [
      OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
   `DELETE invite WHERE inviter = $uid OR invitedUserId = $uid
      OR circle IN (SELECT VALUE meta::id(id) FROM circle WHERE owner = $uid);`,
-  // Tracker comparisons — the shared metric and one row per participant.
+  // Tracker comparisons. This block sits HERE, and not beside the tracker
+  // deletes above, because the collection reads `circle` — a comparison scoped
+  // to a circle this user owns must be gathered while that circle row still
+  // exists, and the circle is deleted two statements below. Move it after them
+  // and the subquery silently returns nothing.
   //
-  // Three statements rather than two, and they sit HERE rather than beside the
-  // tracker deletes above, because the collection reads `circle`: a comparison
-  // scoped to a circle this user owns has to be gathered while that circle row
-  // still exists, and the circle is deleted two statements below. Move this
-  // block after those and the subquery silently returns nothing.
-  //
-  // What goes: every comparison the user OWNS (nobody else can rename or
-  // delete it, so it would be unreachable), every comparison scoped to a
-  // circle they own (the circle is going, exactly as its hangouts and invites
-  // do), and their own membership row in anyone else's comparison. What stays:
-  // other people's comparisons, minus this user's row and series.
-  //
-  // `scope = 'circle'` is what makes `audienceId` mean a circle id. It is not
+  // `scope = 'circle'` is what makes `audienceId` mean a circle id, and is not
   // redundant: the column is keyed by the scope enum, so the day a second
-  // audience stores ITS id there, this predicate still selects only circles
-  // instead of quietly matching on a collision.
+  // audience stores ITS id there, this predicate still selects only circles.
   `LET $delComparisonIds = (SELECT VALUE meta::id(id) FROM tracker_comparison
      WHERE owner = $uid
        OR (scope = 'circle'
@@ -112,30 +98,12 @@ export const STATEMENTS: readonly string[] = [
   `DELETE tracker_comparison_member WHERE user = $uid
      OR comparison IN $delComparisonIds;`,
   `DELETE tracker_comparison WHERE meta::id(id) IN $delComparisonIds;`,
-  // Watching a title together — the same three statements over the media
-  // comparison, and HERE for the same reason: the collection reads `circle`,
-  // and the circle rows are deleted two statements below. Move this block after
-  // them and the subquery silently returns nothing, stranding every
-  // circle-scoped comparison of a departing owner.
+  // Watching a title together — the same shape, HERE for the same reason.
   //
-  // A separate `LET` from the tracker block's rather than one shared list,
-  // because the two id spaces are different tables: a `meta::id` collision
-  // between a `tracker_comparison` and a `media_comparison` is unlikely rather
-  // than impossible, and reusing one variable would make it a cross-table
-  // delete. Same shape, separate scope.
-  //
-  // What goes and what stays is the tracker block's answer exactly: every
-  // comparison the user OWNS, every comparison scoped to a circle they own, and
-  // their own membership row in anyone else's — leaving other people's
-  // comparisons standing, minus this user's row and progress. The
-  // `scope = 'circle'` guard is what makes `audienceId` mean a circle id, and is
-  // not redundant: the column is keyed by the scope enum, so the day a second
-  // audience stores ITS id there this predicate still selects only circles.
-  //
-  // `tracked_media` is purged separately above, which is deliberate and not a
-  // gap: a member row points AT a media row, so dropping the membership is what
-  // ends the sharing, and the library going with it is the same delete either
-  // way.
+  // A separate `LET` rather than sharing the tracker block's list: the two id
+  // spaces are different tables, and a `meta::id` collision between them is
+  // unlikely rather than impossible, so reusing one variable would make it a
+  // cross-table delete.
   `LET $delMediaComparisonIds = (SELECT VALUE meta::id(id) FROM media_comparison
      WHERE owner = $uid
        OR (scope = 'circle'
@@ -150,43 +118,30 @@ export const STATEMENTS: readonly string[] = [
   `DELETE meetup WHERE proposer = $uid OR invitee = $uid;`,
   `DELETE type::record('subscription', $uid);`,
   `DELETE ai_usage WHERE ${USER_WHERE};`,
-  // Calendar interop: drop the imported events first, then the sources they
-  // point at, then the outbound feed token (deleting the token is what revokes
-  // any calendar still subscribed to the departing user's plan).
+  // Imported events first, then the sources they point at, then the outbound
+  // feed token — deleting which is what revokes any calendar still subscribed
+  // to the departing user's plan.
   `DELETE external_event WHERE ${USER_WHERE};`,
   `DELETE calendar_source WHERE ${USER_WHERE};`,
-  // Takes the public busy token and its uid salt with it — the whole row goes,
-  // so no new column here needs its own statement.
+  // The whole row, so the public busy token and its uid salt go with it and no
+  // new column here ever needs its own statement.
   `DELETE type::record('calendar_feed', $uid);`,
-  // Standing answers to plan clashes. Purged BY USER and not through any parent
-  // row: these outlive the day they were made on, so reaching them through a
-  // plan or an override would strand every one of them permanently.
+  // Standing answers to plan clashes, purged BY USER: they outlive the day they
+  // were made on, so reaching them through a plan or an override would strand
+  // every one permanently.
   `DELETE plan_conflict_decision WHERE ${USER_WHERE};`,
-  // Chat-platform links, and the live focus timer.
+  // Chat-platform links, and the live focus timer. Both go BY COLUMN even
+  // though `focus_state`'s record id is the user id, so the delete stays
+  // independent of the id convention.
   //
-  // Both are purged BY COLUMN even though `focus_state`'s record id is the user
-  // id: the column is what makes the delete independent of the id convention,
-  // so a row written by any future door still goes. Deleting the link rows is
-  // also what makes the departing account unreachable from the platform — a
-  // bot asking "who is this?" afterwards resolves nobody.
-  //
-  // DELIBERATE EXCEPTION — `integration_link_request` is NOT here, and has no
+  // DELIBERATE EXCEPTION — `integration_link_request` is NOT here and has no
   // `user` column to purge by, because no Pendi user exists yet when the row is
-  // written: a pending approval names a PLATFORM account, and only the approval
-  // that consumes it decides whose it was.
-  //
-  // What that leaves behind, stated exactly rather than waved away: an approval
-  // this person STARTED and never completed keeps its `platform`,
-  // `platformUserId`, an optional display `label`, and a code hash. That is a
-  // third-party handle and a name they chose to show a bot — no Pendi identity,
-  // nothing that links it back to the deleted account, and nothing that can be
-  // approved onto it (approval requires a signed-in user, and there is no
-  // longer one). It is not zero data; it is data that no longer names anybody.
-  //
-  // And the sweep bound is a CALL, not a clock: expired rows go when the next
-  // `createRequest` runs, so a deployment where nobody starts another link
-  // keeps them indefinitely. Correct for the retention promise (they name no
-  // user), worth knowing before anyone cites this as a TTL.
+  // written: it names a PLATFORM account, and only the approval that consumes
+  // it decides whose it was. An approval this person started and never finished
+  // therefore survives as a third-party handle, a label and a code hash — data
+  // that no longer names anybody, and that nothing can approve onto the deleted
+  // account. Its sweep bound is a CALL and not a clock (the next
+  // `createRequest`), so it is not a TTL and must not be cited as one.
   `DELETE integration_link WHERE ${USER_WHERE};`,
   `DELETE focus_state WHERE ${USER_WHERE};`,
 ];
@@ -197,9 +152,8 @@ export function userPurgeStatements(): string[] {
 }
 
 /**
- * Every table the statement list touches — consumers (the admin purge) use it
- * to know which registered tables still need a belt-and-braces delete of their
- * own (a table added to a registry but forgotten here).
+ * Every table the statement list touches. The admin purge reads it to find
+ * registered tables still needing a belt-and-braces delete of their own.
  */
 export const USER_PURGE_TABLES: ReadonlySet<string> = new Set([
   "profile",

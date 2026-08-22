@@ -2,46 +2,33 @@ import { describe, expect, it } from "vitest";
 import { AvailabilityMarksRepository } from "./availability-marks.repository";
 
 /**
- * Availability marks went from one row per user per day — a row whose RECORD ID
- * was the composite `[user, date]` — to many, each addressed by an opaque id.
- * Rows of the old shape exist in production and must stay readable, editable
- * and deletable through the new id-addressed API forever, because nothing
- * migrates them.
+ * **Rows whose RECORD ID is the composite `[user, date]` exist in production and
+ * nothing migrates them**, so they must stay readable, editable and deletable
+ * through the id-addressed API forever. The fake below holds BOTH id shapes, and
+ * every round trip runs list → take the token the repository handed out → write
+ * through it → check the right row, and only it, moved.
  *
- * That claim is the risky part of this change, so it is not asserted here, it
- * is exercised: the fake below models storage with BOTH id shapes in it, and
- * every round trip runs list → take the token the repository handed out →
- * write through that token → check the right row (and only the right row)
- * moved.
- *
- * WHAT THE FAKE MODELS, precisely — the four SurrealDB behaviours this
- * repository leans on, and nothing else:
+ * WHAT THE FAKE MODELS — four SurrealDB behaviours, and nothing else:
  *
  *   1. `meta::id(id)` yields a record's id part verbatim: a string for an
- *      ordinary record id, an ARRAY for a composite one. That is the behaviour
- *      `BaseRepository.plain` already documents and relies on.
- *   2. `=` compares values structurally, so an array id equals a bound array
- *      of the same elements.
- *   3. A multi-statement query commits each statement SEPARATELY unless it is
- *      wrapped in `BEGIN TRANSACTION; … COMMIT TRANSACTION;`. The fake refuses
- *      an unwrapped batch that writes more than once, and applies a wrapped one
- *      to a copy that only replaces the table at COMMIT — so `failAfterWrites`
- *      below can kill a batch halfway and the test can check what survived,
- *      instead of a comment claiming nothing would be lost.
- *   4. A statement filters by exactly the predicates it carries and no others.
- *      `matches` reads every one of them — `user` as much as `date` and the id
- *      — out of the emitted SQL, so a statement that drops a clause loses that
- *      filtering here as well. This is what lets the cross-user tests below be
- *      an attack rather than a restatement of the fake's own manners.
+ *      ordinary record id, an ARRAY for a composite one.
+ *   2. `=` compares values structurally, so an array id equals a bound array of
+ *      the same elements.
+ *   3. A multi-statement query commits each statement SEPARATELY unless wrapped
+ *      in `BEGIN … COMMIT`. The fake refuses an unwrapped batch that writes more
+ *      than once, and applies a wrapped one to a copy that replaces the table
+ *      only at COMMIT — so `failAfterWrites` can kill a batch halfway and the
+ *      test can check what SURVIVED.
+ *   4. A statement filters by exactly the predicates it carries. `matches` reads
+ *      every one of them out of the emitted SQL, which is what makes the
+ *      cross-user tests an attack rather than a restatement of the fake's own
+ *      manners.
  *
  * WHAT IT CANNOT PROVE: that a given SurrealDB build implements those the way we
- * say. It is a model, not the engine. So the SQL the repository emits is ALSO
- * pinned by text below — if someone changes the projection to `meta::id` and
- * leaves the predicate on something else, the pin fails even though the model
- * would happily keep agreeing with itself. The text pins carry one guard the
- * model provably cannot: the per-row drop inside `saveWindow` addresses ids that
+ * say. So the emitted SQL is ALSO pinned by text below — and one guard can ONLY
+ * be pinned that way: the per-row drop inside `saveWindow` addresses ids that
  * came from the CALLER's own read, so no reachable input makes its `user = $uid`
- * observable. It is pinned by text precisely because it cannot be attacked.
+ * observable.
  */
 
 type Rid = string | [string, string];
@@ -66,15 +53,12 @@ interface Call {
 /**
  * Does a row satisfy this statement's WHERE clause? EVERY predicate — owner
  * included — is read out of the emitted SQL and applied only if the statement
- * carries it, so a statement that loses a clause loses it here too.
+ * carries it: **no clause in the SQL, no filtering here.**
  *
- * The owner clause is the one that matters most and the one easiest to model
- * wrongly. A fake that filtered by `user` unconditionally would report every
- * cross-user attack below as repelled even against a repository that had
- * dropped `user = $uid` entirely — the guard would be the fake's, not the
- * code's, and the tests claiming to attack it would be decorative. So it is
- * gated exactly like `date` and the id predicate: no clause in the SQL, no
- * filtering here.
+ * A fake that filtered by `user` unconditionally would report every cross-user
+ * attack below as repelled even against a repository that had dropped
+ * `user = $uid` entirely — the guard would be the fake's, and those tests
+ * decorative.
  */
 const matches = (sql: string, p: Record<string, unknown>, r: Stored) => {
   if (sql.includes("user IN $uids") && !(p.uids as string[]).includes(r.user)) {
@@ -88,9 +72,8 @@ const matches = (sql: string, p: Record<string, unknown>, r: Stored) => {
     return false;
   }
   if (sql.includes("date = $date") && r.date !== p.date) return false;
-  // The id predicate this statement carries, if any — read straight out of the
-  // SQL, so the test evaluates the bindings the repository actually emitted
-  // rather than bindings it assumed.
+  // Read straight out of the SQL, so the test evaluates the bindings the
+  // repository actually emitted rather than bindings it assumed.
   const idm = /meta::id\(id\) = \$(\w+) OR meta::id\(id\) = \$(\w+)/.exec(sql);
   if (idm && !deepEq(r.rid, p[idm[1]]) && !deepEq(r.rid, p[idm[2]])) {
     return false;
@@ -113,8 +96,8 @@ function store(
   let budget = opts.failAfterWrites ?? Number.POSITIVE_INFINITY;
 
   const select = (sql: string, p: Record<string, unknown>) =>
-    // Exactly the projection `SELECT meta::id(id) AS id, user, date, start, end`
-    // produces: the record id's id part under the name `id`.
+    // Exactly what the repository's projection produces: the record id's id
+    // part under the name `id`.
     rows
       .filter((r) => matches(sql, p, r))
       .map((r) => ({
@@ -151,14 +134,13 @@ function store(
             sql,
         );
       }
-      // A wrapped batch works on a COPY that replaces the table only once
-      // COMMIT is reached. An unwrapped one writes straight through, statement
-      // by statement — which is exactly the difference being tested.
+      // A wrapped batch works on a COPY that replaces the table only at COMMIT;
+      // an unwrapped one writes straight through, statement by statement.
       const into = wrapped ? rows.map((r) => ({ ...r })) : rows;
       let out: unknown[] = [];
       for (const stmt of stmts) {
-        // SELECTs read committed state; the repository never issues one inside
-        // a transaction (its merge is computed in JS from an earlier read),
+        // SELECTs read committed state. The repository never issues one inside
+        // a transaction — its merge is computed in JS from an earlier read —
         // which is the isolation gap `saveWindow` documents.
         if (stmt.startsWith("SELECT")) out = select(stmt, params);
         else if (isWrite(stmt)) {
@@ -169,8 +151,8 @@ function store(
               Stored,
               "rid"
             >;
-            // A fresh row gets an ordinary random record id — alphanumeric, as
-            // SurrealDB's generated ids are, so it can never look legacy.
+            // Alphanumeric, as SurrealDB's generated ids are, so a fresh row's
+            // id can never look legacy.
             into.push({ rid: `mk${(seq++).toString(36)}abc`, ...c });
           }
         }
@@ -222,12 +204,10 @@ describe("both live id shapes read back as an opaque token", () => {
   });
 
   it("returns only the users it was asked for, and only inside the window", async () => {
-    // `listByUsers` is the shared-graph read: one query for me plus a friend, or
-    // for a circle's members, and the ONLY thing deciding whose days come back
-    // is `user IN $uids`. Every other test of this method happens to ask for
-    // every user it stored, which would let that clause disappear unnoticed — so
-    // this one stores a row it must NOT see. Drop the owner clause and u2's day
-    // arrives in u1's graph; drop the date range and the far-off row does.
+    // Every other test of this method asks for every user it stored, which
+    // would let `user IN $uids` disappear unnoticed — so this one stores rows it
+    // must NOT see. Drop the owner clause and u2's day arrives in u1's graph;
+    // drop the date range and the far-off row does.
     const { calls, repo } = store([
       LEGACY, // u1, 2026-08-01 — the only row this read may return
       { ...LEGACY, rid: ["u2", "2026-08-01"], user: "u2" },
@@ -248,9 +228,9 @@ describe("both live id shapes read back as an opaque token", () => {
 
   it("returns distinct tokens for distinct rows, across both shapes", async () => {
     // Injectivity is what makes the token safe to address a row with: a legacy
-    // token is unique per (user, date) — one row each, by the old record id —
-    // and an ordinary one is unique by construction. The two can't collide
-    // either: a generated record id has no colon in it.
+    // token is unique per (user, date), an ordinary one is unique by
+    // construction, and the two cannot collide because a generated record id
+    // carries no colon.
     const { repo } = store([
       LEGACY,
       MODERN,
@@ -270,8 +250,6 @@ describe("removeById round-trips the token it handed out", () => {
   it("pins the predicate the token is matched with", async () => {
     const { calls, repo } = store([MODERN]);
     await repo.removeById("u1", "01jabcxyz");
-    // Same expression on both sides of the round trip: the read projects
-    // `meta::id(id)`, the write matches `meta::id(id)`.
     expect(calls[0].sql).toContain("user = $uid");
     expect(calls[0].sql).toContain("(meta::id(id) = $t OR meta::id(id) = $l)");
   });
@@ -281,7 +259,7 @@ describe("removeById round-trips the token it handed out", () => {
     const [legacy] = await repo.listByUsers(["u1"], "2026-08-01", "2026-08-03");
     await repo.removeById("u1", legacy.id);
     // The legacy branch reconstructs the ARRAY record id the row is stored
-    // under; string equality alone would never have found it.
+    // under; string equality alone finds nothing.
     expect(calls[1].params.l).toEqual(["u1", "2026-08-01"]);
     expect(rows).toEqual([MODERN]);
   });
@@ -309,7 +287,7 @@ describe("removeById round-trips the token it handed out", () => {
     ];
     const { rows, repo } = store(theirs);
     const seen = await repo.listByUsers(["u2"], "2026-08-01", "2026-08-03");
-    // u1 holds u2's tokens (the graph shows everyone's marks) and tries both.
+    // u1 holds u2's tokens — the graph shows everyone's marks — and tries both.
     for (const m of seen) await repo.removeById("u1", m.id);
     expect(rows).toEqual(theirs);
   });
@@ -394,7 +372,6 @@ describe("saveWindow keeps a date canonical", () => {
       end: "11:00",
     });
     expect(day.map((w) => [w.start, w.end])).toEqual([["10:00", "11:00"]]);
-    // The composite row is gone — the legacy array id was addressable.
     expect(rows.some((r) => Array.isArray(r.rid))).toBe(false);
   });
 
@@ -410,8 +387,8 @@ describe("saveWindow keeps a date canonical", () => {
     expect(day.map((w) => [w.date, w.start, w.end])).toEqual([
       ["2026-08-02", "09:00", "12:00"],
     ]);
-    // The row it came from is gone rather than duplicated — and it was the
-    // LEGACY composite row, addressed across dates by its token.
+    // The row it came from was the LEGACY composite one, addressed across dates
+    // by its token.
     expect(rows.filter((r) => r.date === "2026-08-01")).toEqual([]);
   });
 
@@ -453,11 +430,9 @@ describe("saveWindow keeps a date canonical", () => {
   });
 
   it("treats an empty id as no id at all, and issues no unscoped delete for it", async () => {
-    // `''` used to be read two ways in adjacent lines — absent when deciding
-    // what to merge, present when deciding whether the window had MOVED — so a
-    // save carrying one emitted a DELETE that was scoped by user but not by
-    // date. It matched nothing, which is exactly what makes that kind of thing
-    // survive: the guard keeping it harmless was the accidental one.
+    // `''` must be read the SAME way in both places it is read — what to merge,
+    // and whether the window MOVED — or a save carrying one emits a DELETE
+    // scoped by user but not by date.
     const { calls, repo } = store([MODERN]);
     const day = await repo.saveWindow("u1", {
       id: "",
@@ -478,10 +453,9 @@ describe("saveWindow keeps a date canonical", () => {
 
   it("refuses a draw covering nothing instead of deleting the window it names", async () => {
     // `mergeClockWindows` drops a window with `end <= start`, so with an id the
-    // merge comes out empty and a method called "save" would silently DELETE
-    // the row — a resize clamped to zero width destroying the user's window.
-    // The request schema refuses it first, but this is a shared seam that both
-    // tracks call directly, so the contract lives here too.
+    // merge comes out empty and a method called "save" would silently DELETE the
+    // row. The request schema refuses it first, but this seam is called
+    // directly, so the contract lives here too.
     const { rows, repo } = store([LEGACY]);
     const [mark] = await repo.listForUserDate("u1", "2026-08-01");
     await expect(
@@ -503,15 +477,11 @@ describe("saveWindow keeps a date canonical", () => {
   });
 
   it("scopes both deletes it can emit by user, not by id alone", async () => {
-    // `removeById`, `removeForDate` and `purgeForUser` each have their scoping
-    // pinned where they are tested; these two are the rest of the statements
-    // that delete an availability row, and the only ones a refactor of
-    // `saveWindow`'s statement builder would touch. One of them — the per-row
-    // drop — is unattackable from outside: it addresses ids that came from the
-    // caller's own read of the date, so removing its `user = $uid` changes
-    // nothing any input can observe. Text is the only guard available for it,
-    // so it gets text. (The move branch, which CAN be handed a token from
-    // elsewhere, is attacked for real below.)
+    // The per-row drop is unattackable from outside: it addresses ids that came
+    // from the caller's own read of the date, so removing its `user = $uid`
+    // changes nothing any input can observe. Text is the only guard available.
+    // (The move branch beside it CAN be handed a foreign token, and is attacked
+    // for real below.)
     const { calls, repo } = store([LEGACY]); // u1, 2026-08-01, 09:00–12:00
     await repo.saveWindow("u1", {
       id: "01jelsewhere", // names nothing here → the move branch fires
@@ -544,12 +514,10 @@ describe("saveWindow keeps a date canonical", () => {
   });
 
   it("loses nothing when the connection dies between the delete and the create", async () => {
-    // The failure the transaction exists for. Extending 09:00–12:00 to
-    // 09:00–14:00 is "drop the old row, create the merged one"; unwrapped, a
-    // death in between leaves the day EMPTY, and nothing else stores a
-    // hand-drawn mark, so it is gone for good. The fake commits a wrapped batch
-    // only at COMMIT, so this asserts what survived rather than trusting the
-    // wrapper's presence.
+    // Extending 09:00–12:00 to 09:00–14:00 is "drop the old row, create the
+    // merged one"; unwrapped, a death in between leaves the day EMPTY, and
+    // nothing else stores a hand-drawn mark. The fake commits only at COMMIT, so
+    // this asserts what SURVIVED rather than trusting the wrapper's presence.
     const { rows, repo } = store([LEGACY], { failAfterWrites: 1 });
     await expect(
       repo.saveWindow("u1", {
@@ -563,8 +531,8 @@ describe("saveWindow keeps a date canonical", () => {
 
   it("never leaves two windows of one person over the same minute", async () => {
     // A pseudo-random sequence of drags, deletes and day-clears against one
-    // date, asserting the stored invariant after every step. Deterministic
-    // seed: a failure here is reproducible.
+    // date, asserting the stored invariant after every step. The seed is fixed,
+    // so a failure here is reproducible.
     let s = 12345;
     const next = () => {
       s = (s * 1664525 + 1013904223) >>> 0;
@@ -604,11 +572,9 @@ describe("saveWindow keeps a date canonical", () => {
 });
 
 describe("a write addressed with another user's token", () => {
-  // The id used to CONTAIN the owner, so "whose window is this?" was answered
-  // by the key itself. It is an opaque token now, and the graph hands every
-  // viewer everyone else's tokens — so the only thing standing between a
-  // viewer and someone else's day is the `user = $uid` clause on every
-  // statement. That is worth attacking rather than asserting.
+  // The graph hands every viewer everyone else's tokens, so the only thing
+  // between a viewer and somebody else's day is the `user = $uid` clause on
+  // every statement. Worth attacking rather than asserting.
   const theirs = (): Stored[] => [
     { ...LEGACY, rid: ["u2", "2026-08-01"], user: "u2" },
     { ...MODERN, rid: "01jtheirs", user: "u2" },
@@ -624,30 +590,22 @@ describe("a write addressed with another user's token", () => {
         start: "20:00",
         end: "21:00",
       });
-      // The save is honoured — a stale or foreign id is a create, never a 404
-      // that throws away the drag — but it creates a window for u1.
+      // Honoured as a CREATE — a stale or foreign id never 404s away a drag —
+      // but the window it creates is u1's.
       expect(day.map((w) => [w.user, w.start, w.end])).toEqual([
         ["u1", "20:00", "21:00"],
       ]);
     }
-    // …and u2's two rows are exactly as they were: not moved, not deleted.
     expect(rows.filter((r) => r.user === "u2")).toEqual(theirs());
   });
 
   it("cannot delete their window through the move branch either", async () => {
-    // A re-draw onto a DIFFERENT date deletes the row the id names, which is
-    // the one path in `saveWindow` that deletes something outside the date it
-    // was handed — and the one delete INSIDE `saveWindow` whose id predicate a
-    // token from another lane can reach, since the per-row drop beside it only
-    // ever names ids that came from the caller's own read. (`removeById` is the
-    // other delete a foreign token reaches; it is attacked in its own describe
-    // above.) The modern token is what does the reaching: it is the row's
-    // record id verbatim, so `meta::id(id) = $mt` matches u2's row and
-    // `user = $uid` is the sole thing left refusing it.
-    // (The legacy token is stopped a step earlier — `legacyRecordId` rebuilds
-    // the array id from the CALLER's own user id, so `u2:2026-08-01` handed to
-    // u1 reconstructs to nothing.) Both are tried; take the clause out and this
-    // fails on the modern one.
+    // The move branch is the one delete inside `saveWindow` a foreign token can
+    // reach: a MODERN token is the row's record id verbatim, so
+    // `meta::id(id) = $mt` matches u2's row and `user = $uid` is the sole thing
+    // left refusing it. A legacy token is stopped a step earlier, since
+    // `legacyRecordId` rebuilds the array id from the CALLER's own user id. Both
+    // are tried; take the clause out and this fails on the modern one.
     const { rows, repo } = store(theirs());
     const seen = await repo.listByUsers(["u2"], "2026-08-01", "2026-08-03");
     for (const m of seen) {
@@ -672,10 +630,9 @@ describe("purging a user", () => {
   });
 
   it("takes only that user's rows with it", async () => {
-    // The account-deletion sweep runs unattended over the whole table, so its
-    // `user = $uid` is the only thing between one person leaving and everyone
-    // else's marks going with them. Attacked rather than pinned by text alone:
-    // drop the clause and this test is left holding an empty table.
+    // The sweep runs unattended over the whole table, so its `user = $uid` is
+    // the only thing between one person leaving and everyone else's marks going
+    // with them. Drop the clause and this test holds an empty table.
     const other: Stored = { ...MODERN, rid: "01jtheirs", user: "u2" };
     const { rows, repo } = store([LEGACY, MODERN, other]);
     await repo.purgeForUser("u1");
