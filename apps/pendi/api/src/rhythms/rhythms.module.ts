@@ -6,9 +6,8 @@ import { RhythmsService } from './rhythms.service';
 import { RhythmNotificationsService } from './rhythm-notifications.service';
 
 @Module({
-  // `NotificationsModule` is not global on purpose — a module that can reach out
-  // to people declares it here, where it is auditable. This one can: see
-  // `RhythmNotificationsService`.
+  // `NotificationsModule` is not global on purpose: a module that can reach out
+  // to people declares it here, where that is auditable.
   imports: [WeatherModule, NotificationsModule],
   controllers: [RhythmsController],
   providers: [RhythmsService, RhythmNotificationsService],

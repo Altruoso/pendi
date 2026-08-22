@@ -2,8 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { MediaRelease, MediaSearchResult } from '@pendi/types';
 import { TvmazeClient } from '@pendi/media-providers';
 
-/** TVmaze — live-action TV metadata + episode schedule. Keyless. Thin
- *  `@Injectable` shim over the shared `@pendi/media-providers` client. */
+/** A thin `@Injectable` shim over the shared `@pendi/media-providers` client;
+ *  TVmaze needs no key. */
 @Injectable()
 export class TvmazeProvider {
   readonly id = 'tvmaze';

@@ -12,16 +12,14 @@ import { USER_CUE_SINK } from './user-cue.port';
  * That the sink is actually WIRED, and to the right thing.
  *
  * `pickUserCueSink` is unit-tested next door, but a correct function bound to a
- * provider that cannot resolve is an API that dies at import — `RealtimeModule`
- * declares no import of its own and reaches `ConfigService` and
+ * provider that cannot resolve is an API that dies at import: `RealtimeModule`
+ * declares no imports of its own and reaches `ConfigService` and
  * `EventsPublisher` through their global modules, which is a fact about the
- * assembled graph and not about any file `tsc` reads. Nothing else in this suite
- * compiles a module, so without this the first thing to notice would be a boot.
+ * ASSEMBLED graph and not about any file `tsc` reads.
  *
- * It is an `.esm.spec.ts` because `RealtimeModule` carries the SSE controller,
- * whose guard imports better-auth; the stub module below stands in for the
- * AuthModule/DbModule that the real `AppModule` provides globally, so the only
- * thing under test is the binding.
+ * `.esm.spec.ts` because `RealtimeModule` carries the SSE controller, whose
+ * guard imports better-auth. The stub module below stands in for the globals the
+ * real `AppModule` provides, so only the binding is under test.
  */
 @Global()
 @Module({
@@ -37,9 +35,8 @@ const build = async () =>
   Test.createTestingModule({
     imports: [
       ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
-      // `url: null` — the publisher no-ops rather than dialling a broker. Which
-      // object the token resolves to is the question; whether it can reach
-      // RabbitMQ is not.
+      // `url: null` so the publisher no-ops rather than dialling a broker: which
+      // object the token resolves to is the question, not whether it connects.
       EventsModule.forRoot({ url: null }),
       StubAuthModule,
       RealtimeModule,

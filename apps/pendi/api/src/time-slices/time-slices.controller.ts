@@ -19,16 +19,15 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { TimeSlicesService } from './time-slices.service';
 
 /**
- * The manual door onto time slices (issue #180). It exists BEFORE any chat
- * tool does, which is the order AI.md requires: the form is the capability, a
- * tool would only ever be a faster way to fill the same fields.
+ * The manual door onto time slices (#180), built BEFORE any chat tool: the form
+ * is the capability, and a tool would only ever be a faster way to fill these
+ * same fields.
  */
 @Controller('time-slices')
 @UseGuards(AuthGuard)
 export class TimeSlicesController {
   constructor(private readonly slices: TimeSlicesService) {}
 
-  /** Every slice, or just one container's when `containerId` is given. */
   @Get()
   async list(
     @CurrentUserId() userId: string,

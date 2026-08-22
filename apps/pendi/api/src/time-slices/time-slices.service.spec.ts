@@ -2,10 +2,10 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { TimeSlicesService } from './time-slices.service';
 
 /**
- * Time slices (issue #180). Repositories are mocked; what is under test is the
- * three things the service exists to guarantee — that a row carries `user` and
- * its flat `containerId`, that a container/target must be the caller's own, and
- * that `days` narrows the container rather than widening it.
+ * Time slices (#180). Repositories are mocked, so what is under test is the
+ * three guarantees the service owns: the row carries `user` and its flat
+ * `containerId`, a container and target must be the caller's own, and `days`
+ * narrows a container rather than widening it.
  */
 describe('TimeSlicesService', () => {
   const USER = 'u1';
@@ -23,10 +23,9 @@ describe('TimeSlicesService', () => {
     const created: Record<string, unknown>[] = [];
     const rows = new Map<string, Record<string, unknown>>();
     const slices = {
-      // Stands in for the repository's own `createFor`, which is what actually
-      // stamps `user` + `containerId`; here we assert the SERVICE handed it a
-      // complete entity (archived + createdAt), since a half-built row is the
-      // thing that later fails `TimeSlice.parse`.
+      // The real repository is what stamps `user` and `containerId`. This one
+      // exists so the assertions can read what the SERVICE handed it: a
+      // half-built row is what later fails `TimeSlice.parse`.
       createFor: jest.fn(
         async (userId: string, slice: Record<string, unknown>) => {
           const row = {
@@ -87,11 +86,10 @@ describe('TimeSlicesService', () => {
     const { svc, created } = build();
     await svc.create(USER, req() as never);
     expect(created).toHaveLength(1);
-    // Both are load-bearing: `user` is what the purge deletes by, `containerId`
-    // is what `time_slice_user_container` indexes.
+    // `user` is what the purge deletes by; `containerId` is what
+    // `time_slice_user_container` indexes.
     expect(created[0].user).toBe(USER);
     expect(created[0].containerId).toBe('c1');
-    // The service completes the entity the DTO deliberately omits.
     expect(created[0].archived).toBe(false);
     expect(typeof created[0].createdAt).toBe('string');
   });
@@ -134,23 +132,20 @@ describe('TimeSlicesService', () => {
   it('validates the RESULTING pair on a patch, not just the half that was sent', async () => {
     const { svc } = build();
     const slice = await svc.create(USER, req({ days: ['MO'] }) as never);
-    // Only `days` moves; the stored container still has to allow them.
+    // Only `days` moves; the STORED container still has to allow them.
     await expect(
       svc.update(USER, slice.id, { days: ['SA'] } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   /**
-   * `days: null` is "clear the narrowing", and it is the ONLY way a merge can
-   * reach "every day the container runs" from a narrowed row — an `undefined`
-   * does not survive JSON. Three states, not two: absent means "leave it",
-   * `null` means "erase it", an array means "set it".
+   * Three states on `days`, not two: absent leaves it, `null` erases it, an
+   * array sets it. `null` is the only way back to "every day the container runs"
+   * from a narrowed row, since `undefined` does not survive JSON.
    *
-   * The bug this pins: `patch.days ?? existing.days` folds `null` into "not
-   * sent" and validates the STORED days against the NEW container. Clearing the
-   * days while moving a slice was refused, although the resulting row has no
-   * days at all and is trivially narrow — leaving the edit form in a dead end
-   * whose own controls could not undo it.
+   * `patch.days ?? existing.days` folds `null` into "not sent" and so validates
+   * days that are being erased against the new container — a dead end the edit
+   * form's own controls cannot undo.
    */
   it('clears the day narrowing while moving container, rather than validating days that are being erased', async () => {
     const weekend = {
@@ -172,7 +167,7 @@ describe('TimeSlicesService', () => {
 
   it('still refuses days that widen the container it is moving INTO', async () => {
     // The guard rail the test above must not have removed: `null` is exempt
-    // because it erases, an explicit array is still checked.
+    // because it erases; an explicit array is still checked.
     const weekend = { ...commitment, id: 'c2', days: ['SA', 'SU'] };
     const { svc } = build({ commitments: [commitment, weekend] });
     const slice = await svc.create(USER, req({ days: ['MO'] }) as never);

@@ -20,7 +20,6 @@ import { USER_CUE_SINK, type UserCueSink } from '../realtime/user-cue.port';
 /** A timer is already running and the caller did not say `replace`. */
 export const FOCUS_ALREADY_ACTIVE = 'FOCUS_ALREADY_ACTIVE';
 
-/** The caller's `version` is not the stored one — somebody moved first. */
 export const FOCUS_VERSION_CONFLICT = 'FOCUS_VERSION_CONFLICT';
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -29,21 +28,11 @@ const iso = (ms: number) => new Date(ms).toISOString();
  * The LIVE pomodoro: one server-held row per person, so a phone, a laptop and a
  * chat bot render the same timer and none of them ticks (docs/BOT.md).
  *
- * Two rules shape every method here.
- *
- * **Derive, don't tick.** The row stores explicit ACTIONS only — start, pause,
- * resume, retarget — and `deriveFocusNow` reads it forward to any instant. So
- * each mutation reads the row, derives what it MEANS right now, and writes the
- * result of applying the action to THAT, rather than to whatever the row last
- * recorded. A timer left alone through three cycles is paused at the phase it is
- * genuinely in, not the one it was in yesterday.
- *
- * **Compare-and-set on `version`, always.** Every write carries the version the
- * caller rendered, and the loser of a race is TOLD (409 with the fresh state)
- * rather than applied. That is not belt-and-braces for a rare case: three
- * devices and a bot can hold this timer on screen at once, and a device that has
- * had it up for ten minutes must not be able to pause a phase that already
- * turned over.
+ * The row records ACTIONS only and `deriveFocusNow` reads it forward, so a
+ * mutation applies to what the row MEANS at this instant rather than to what it
+ * last recorded. Every write is then compare-and-set on `version`: three devices
+ * and a bot can hold this timer at once, and the loser of a race is TOLD rather
+ * than applied.
  */
 @Injectable()
 export class FocusService {
@@ -52,28 +41,16 @@ export class FocusService {
     @Optional() @Inject(USER_CUE_SINK) private readonly cues?: UserCueSink,
   ) {}
 
-  /**
-   * Tell every surface holding this timer that it moved.
-   *
-   * This goes through {@link USER_CUE_SINK} rather than the local SSE hub
-   * because the audience is not only this process: the chat adapter is its own
-   * container, and it redraws its focus card off the bus. A cue that reached
-   * only the sockets held here would leave that card frozen at whatever the
-   * last press said — the exact failure a server-held timer exists to prevent.
-   */
+  /** Through {@link USER_CUE_SINK} and not the local SSE hub: the chat adapter
+   *  is its own container and redraws its focus card off the bus, so a cue that
+   *  reached only the sockets held here would leave that card frozen. */
   private changed(userId: string): void {
     this.cues?.emitToUser(userId, { type: 'focus.changed' });
   }
 
-  /**
-   * The 409 a stale writer gets, carrying what the server actually holds.
-   *
-   * The body carries the fresh row because the ONLY correct response to this is
-   * to re-render from it; a caller that retries with the same stale version
-   * conflicts forever. Fetching it here (rather than returning the row we
-   * happened to read on the way in) is deliberate — the write lost to somebody,
-   * and what that somebody wrote is the thing worth reporting.
-   */
+  /** The 409 a stale writer gets. Its body is a FRESH read, not the row we came
+   *  in on: re-rendering from what the winner wrote is the only response that
+   *  ends the conflict, since a retry on the same version loses forever. */
   private async conflict(userId: string): Promise<never> {
     throw new ConflictException({
       code: FOCUS_VERSION_CONFLICT,
@@ -82,20 +59,13 @@ export class FocusService {
     });
   }
 
-  /**
-   * The running timer, or null.
-   *
-   * A stale row (nothing has touched it in over twelve hours) is returned like
-   * any other, NOT swept: `DerivedFocus.stale` exists so a surface can offer to
-   * tidy up — "still going?" — and deleting it here would answer that question
-   * on the person's behalf and silently discard a session they might have meant
-   * to finish. Pendi does not repair what it does not own.
-   */
+  /** A stale row is returned like any other, never swept: `DerivedFocus.stale`
+   *  exists so a surface can ask "still going?", and deleting it here would
+   *  answer that on the person's behalf. */
   get(userId: string): Promise<LiveFocusSession | null> {
     return this.state.get(userId);
   }
 
-  /** The live row, or a 404 — the read every mutation starts from. */
   private async live(userId: string): Promise<LiveFocusSession> {
     const row = await this.state.get(userId);
     if (!row) throw new NotFoundException('No live focus session');
@@ -103,14 +73,10 @@ export class FocusService {
   }
 
   /**
-   * Begin a run.
-   *
-   * An existing timer refuses with `FOCUS_ALREADY_ACTIVE` and the fresh state,
-   * so a second device can ASK before it throws away what the first one is
-   * doing. `replace` is that question already answered: it abandons the standing
-   * timer outright, recording NOTHING — this is the Reset gesture, not a stop,
-   * and quietly filing a half-run as a completed session would inflate every
-   * stat that reads those rows.
+   * Begin a run. An existing timer refuses, so a second device can ASK before it
+   * throws away what the first is doing; `replace` is that question already
+   * answered and abandons the standing timer recording NOTHING — it is the Reset
+   * gesture, not a stop, and a half-run filed as a session inflates every stat.
    */
   async start(
     userId: string,
@@ -133,10 +99,8 @@ export class FocusService {
     const created = await this.state.createFor(userId, session, {
       replace: req.replace,
     });
-    // `createFor` answers null when a row already existed — which covers both
-    // "one was already running" and the narrow race where another caller
-    // created one between our read and our write, so there is no separate
-    // pre-check to keep in step with it.
+    // Null covers both "one was already running" and the race where another
+    // caller created one behind us, so there is no pre-check to keep in step.
     if (!created) {
       throw new ConflictException({
         code: FOCUS_ALREADY_ACTIVE,
@@ -148,14 +112,9 @@ export class FocusService {
     return created;
   }
 
-  /**
-   * Apply a patch under the caller's version, or 409 with what is really there.
-   *
-   * Every mutation funnels through here so that the CAS can't be forgotten on
-   * one path: `casUpdate` answers null for BOTH a version mismatch and a row
-   * that has since vanished, and those are the same fact from the caller's side
-   * — what you are holding is not what is stored.
-   */
+  /** Every mutation funnels through here so the CAS cannot be forgotten on one
+   *  path. Null means a version mismatch OR a row that has since vanished —
+   *  from the caller's side the same fact, so both answer 409. */
   private async write(
     userId: string,
     version: number,
@@ -168,24 +127,19 @@ export class FocusService {
   }
 
   /**
-   * Hold the current phase, keeping its remainder.
-   *
-   * The remainder is taken from the DERIVED state, so pausing a timer that
-   * rolled over unattended holds the phase it is actually in with the time
-   * actually left in it. Clearing `phaseEndsAt` is what "paused" MEANS
-   * structurally (LiveFocusSession's invariant 1) — a pause that only rewrote
-   * the label would leave a deadline standing that the next reader counts down.
+   * Hold the current phase, keeping its remainder. Clearing `phaseEndsAt` is
+   * what "paused" MEANS structurally (`LiveFocusSession`): a pause that only
+   * rewrote the label leaves a deadline standing that the next reader counts
+   * down.
    */
   async pause(userId: string, version: number): Promise<LiveFocusSession> {
     const row = await this.live(userId);
-    // One clock read per mutation: the instant the state is DERIVED at and the
-    // instant it is STAMPED with have to be the same one, or the row records a
-    // remainder measured a beat before the moment it claims to describe.
+    // One clock read per mutation — the instant the state is derived at and the
+    // instant it is stamped with must be the same one.
     const at = Date.now();
     const now = deriveFocusNow(row, at);
-    // Already held: there is no change to make, so make none — but still refuse
-    // a caller holding a stale version, who would otherwise read this as proof
-    // their view was current.
+    // No change to make, but a caller on a stale version is still refused: this
+    // must not read to them as proof their view was current.
     if (now.phase === 'paused') {
       if (row.version !== version) await this.conflict(userId);
       return row;
@@ -200,11 +154,6 @@ export class FocusService {
     });
   }
 
-  /**
-   * Pick the held phase back up from exactly where it stopped — a fresh
-   * deadline built from the remainder, and the pause fields cleared so the row
-   * reads as running by structure and not merely by label.
-   */
   async resume(userId: string, version: number): Promise<LiveFocusSession> {
     const row = await this.live(userId);
     const at = Date.now();
@@ -224,13 +173,9 @@ export class FocusService {
   }
 
   /**
-   * Re-point a running timer at (or away from) what it is for.
-   *
-   * Absent leaves the field; an explicit `null` REMOVES it. Only those two
-   * fields are written: the phase columns are left exactly as they are because
-   * `deriveFocusNow` reproduces the current phase from them at any instant, so
-   * rewriting them to equivalent values would add arithmetic without adding
-   * truth — and a retarget is not a claim about the clock.
+   * Re-point a running timer at (or away from) what it is for: absent leaves the
+   * field, an explicit `null` REMOVES it. The phase columns are untouched — a
+   * retarget makes no claim about the clock.
    */
   async update(
     userId: string,
@@ -244,18 +189,14 @@ export class FocusService {
   }
 
   /**
-   * End the run.
+   * End the run. `finish` files what was completed, `abandon` throws it away —
+   * and a finish with no COMPLETED interval also files nothing, because a
+   * stopwatch stopped at four minutes is not a pomodoro and inventing one
+   * inflates every stat that reads those rows.
    *
-   * `finish` writes down what was completed; `abandon` throws it away — the
-   * difference between "that was my session" and "never mind, mis-tap". A
-   * finish with no COMPLETED interval records nothing either: a stopwatch
-   * stopped at four minutes is not a pomodoro, and inventing one inflates every
-   * focus stat that reads those rows.
-   *
-   * Both halves — the record and the delete — are one version-guarded
-   * transaction in the repository, which is what makes a double stop safe: two
-   * taps, or a retried request, and the second holds a version that no longer
-   * exists, so it writes nothing at all rather than filing the session twice.
+   * Record and delete are one version-guarded transaction in the repository,
+   * which is what makes a double stop safe: the second press holds a version
+   * that no longer exists and writes nothing rather than filing twice.
    */
   async stop(
     userId: string,
@@ -268,8 +209,8 @@ export class FocusService {
       req.outcome === 'finish' && now.completedIntervals > 0
         ? {
             startedAt: row.startedAt,
-            // The same instant the intervals were counted at, so a session can
-            // never be filed as ending before the last one it claims.
+            // The instant the intervals were counted at, so a session can never
+            // be filed as ending before the last one it claims.
             endedAt: iso(at),
             workMin: row.workMin,
             breakMin: row.breakMin,
@@ -283,9 +224,8 @@ export class FocusService {
       req.version,
       worthKeeping,
     );
-    // Null is version skew — and note that the guarded delete is what runs even
-    // when there is nothing to record, so an abandon cannot slip past the CAS
-    // through an unguarded erase.
+    // The guarded delete runs even with nothing to record, so an abandon cannot
+    // slip past the CAS through an unguarded erase.
     if (!out) await this.conflict(userId);
     this.changed(userId);
     return out as StopFocusResponse;

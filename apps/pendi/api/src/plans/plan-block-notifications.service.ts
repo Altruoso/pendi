@@ -30,53 +30,27 @@ import {
 } from './plan-change.notifier';
 import { PlansService } from './plans.service';
 
-/**
- * Cross-replica per-sweep tick lock TTL. Released in a `finally`, so this is
- * only the crash backstop, not the normal path. Comfortably longer than the
- * sweep interval, comfortably shorter than two of them.
- */
+/** Released in a `finally`, so the TTL is only the crash backstop: longer than
+ *  the sweep interval, shorter than two of them. */
 const TICK_TTL_SEC = 4 * 60;
 const TICK_KEY = 'plans:block-notice:sweep:tick';
 
-/** How many due notices one sweep will look at. */
 const DUE_PAGE = 5000;
 
-/** How many device-carrying users the materialization pass considers per sweep.
- *  Only the ones whose local wake has just passed do any real work. */
+/** Only the candidates whose local wake has just passed do any real work. */
 const CANDIDATE_PAGE = 20_000;
 
-/** Backoff for rows that could not be delivered at all (no device, transport
- *  down): 5m, 10m, 20m … capped. Short, because unlike a release roll-up this
- *  row expires on its own the moment its block starts. */
+/** 5m, 10m, 20m … capped. Short, because unlike a release roll-up this row
+ *  expires on its own the moment its block starts. */
 const RETRY_BACKOFF_BASE_MS = 5 * 60 * 1000;
 const RETRY_BACKOFF_MAX_MS = 60 * 60 * 1000;
 
 /**
- * "That block is about to start" nudges — the per-block opt-in.
- *
- * TWO opt-ins gate every push here, and both are deliberate. The `planBlocks`
- * CATEGORY is off by default, and on top of that each block carries its own
- * `notifyAtStart` flag. A blanket "tell me about every block on my plan" is a
- * taskmaster standing over the day, which is the one thing this product will
- * not be; marking the two or three things you actually want a hand remembering
- * is a companion. Category off means nothing fires regardless of any flag.
- *
- * The sweep is two passes over a DURABLE QUEUE (`plan_block_notice`), never a
- * per-minute plan regeneration:
- *
- *  1. MATERIALIZE — once per user per LOCAL day, at the first sweep after their
- *     local wake, the day is regenerated deterministically (`refine: false`, so
- *     it is free and needs no AI key), the blocks flagged `notifyAtStart` are
- *     found, and one row per block is enqueued at `start - lead`. Keyed by
- *     (user, local date, block uid), which is what makes RECONCILIATION fall
- *     out for free: re-running the pass for a day that has changed moves the
- *     pending row of a block that moved and deletes the row of a block that is
- *     gone, because both address the very same record id.
- *  2. DELIVER — rows whose moment has arrived are sent. A row flips to `sent`
- *     ONLY on a real delivery (`delivered > 0`); an unreachable device leaves it
- *     pending for a later sweep, and a row whose block has already STARTED is
- *     deleted rather than sent, because "about to start" after the fact is
- *     simply false.
+ * "That block is about to start" nudges — the per-block opt-in, gated by BOTH
+ * the `planBlocks` category and the block's own `notifyAtStart`
+ * (docs/NOTIFICATIONS.md § "Defaults are a decision about people who never
+ * opened the screen"). Two passes over the durable `plan_block_notice` queue:
+ * materialize once per user per local day, then deliver what is due.
  *
  * State lives in SurrealDB, never the cache: CacheService returns null on any
  * Valkey error, drops failed writes, and degrades to a per-process Map when
@@ -88,9 +62,8 @@ export class PlanBlockNotificationsService
   implements OnModuleInit, PlanChangeHandler
 {
   private readonly log = new Logger(PlanBlockNotificationsService.name);
-  /** In-process re-entrancy guard: a sweep that overruns its interval must not
-   *  be joined by the next tick in THIS process, which would let both read the
-   *  queue before either writes. */
+  /** A sweep that overruns its interval must not be joined by the next tick in
+   *  THIS process — both would read the queue before either writes. */
   private running = false;
 
   constructor(
@@ -108,28 +81,19 @@ export class PlanBlockNotificationsService
   }
 
   /**
-   * Every five minutes.
-   *
-   * The cadence is set by what this feature promises: a nudge a few minutes
-   * BEFORE a block, never after it. A row becomes due at `start - lead` and is
-   * sent by the next sweep, so with the default ten-minute lead the push lands
-   * between ten and five minutes ahead of the block — always early, never late,
-   * and never more than the lead the user asked for. The release sweep's hourly
-   * beat would be useless here (an hour of slack on a ten-minute promise), and a
-   * per-minute beat would cost twelve times the work to move a boundary nobody
-   * can perceive. Five minutes is where those meet.
+   * The cadence is the promise: a row due at `start - lead` is sent by the next
+   * sweep, so a default ten-minute lead lands between ten and five minutes ahead
+   * — always early, never late, never more than the lead the user asked for. An
+   * hourly beat cannot keep a ten-minute promise; a per-minute one costs twelve
+   * times the work to move a boundary nobody can perceive.
    */
   @Cron(CronExpression.EVERY_5_MINUTES)
   async sweep(now: number = Date.now()): Promise<void> {
     if (this.running) return;
-    // Fail OPEN on infra errors. `setNx` cannot tell "another replica holds the
-    // tick" apart from "Valkey is down" — both are false — so using it would
-    // mean that while Valkey is degraded NO replica sweeps at all, and every
-    // queued row silently ages past its block and is pruned. A cache outage
-    // must not be able to switch the feature off. The in-process `running`
-    // guard still holds, so the worst case is two replicas sweeping at once,
-    // which the durable queue already tolerates: delivery marks `sent` only on
-    // a real delivery, and a double-send is a far smaller harm than silence.
+    // Fail OPEN on infra errors: a bare `setNx` cannot tell "another replica
+    // holds the tick" from "Valkey is down", so a cache outage would stop every
+    // replica sweeping and age every queued row past its block. Worst case here
+    // is two replicas sweeping at once, which the durable queue tolerates.
     const tick = await this.cache.tryAcquireLock(TICK_KEY, TICK_TTL_SEC);
     if (tick === 'held') return;
     if (tick === 'unavailable') {
@@ -143,14 +107,12 @@ export class PlanBlockNotificationsService
       await this.deliver(now);
     } finally {
       this.running = false;
-      // Release rather than lean on the TTL, so a long sweep cannot have the
-      // next tick start beside it on another replica.
       await this.cache.del(TICK_KEY).catch(() => undefined);
     }
   }
 
-  /** Hourly housekeeping: settled rows and expired markers. Separate from the
-   *  sweep so the five-minute beat stays a pure read/write of due work. */
+  /** Separate from the sweep so the five-minute beat stays a pure read/write of
+   *  due work. */
   @Cron(CronExpression.EVERY_HOUR)
   async prune(now: number = Date.now()): Promise<void> {
     const dropped = await this.notices.prune(new Date(now)).catch(() => 0);
@@ -161,11 +123,9 @@ export class PlanBlockNotificationsService
     }
   }
 
-  /**
-   * Pass 1: once per user per local day, turn the day's flagged blocks into
-   * queued nudges. Idempotent by construction — running it again for the same
-   * day RECONCILES rather than duplicates.
-   */
+  /** Pass 1: once per user per local day. Idempotent by construction — rows are
+   *  keyed by (user, local date, block uid), so re-running RECONCILES rather
+   *  than duplicates. */
   private async materialize(now: number): Promise<void> {
     let candidates: string[];
     try {
@@ -182,17 +142,12 @@ export class PlanBlockNotificationsService
       .timezonesForUsers(candidates)
       .catch(() => new Map<string, string>());
 
-    // One batched prefs read for the whole candidate set. Awaiting this per
-    // user inside the loop was a round trip each for up to CANDIDATE_PAGE
-    // users, every five minutes, to answer a question that is `false` for
-    // almost all of them.
     const prefsByUser = await this.notifications
       .getPrefsForUsers(candidates)
       .catch(() => new Map<string, { planBlocks: boolean }>());
 
-    // Who is due for materialization right now? Resolve each user's local day
-    // first, then ask the queue in ONE batched read which of those days are
-    // already done, so the common case (nothing to do) costs no plan work.
+    // Local days first, then ONE batched read of which are already done, so the
+    // common case (nothing to do) costs no plan work.
     const due: Array<{
       userId: string;
       profile: OnboardingProfile;
@@ -201,29 +156,27 @@ export class PlanBlockNotificationsService
     }> = [];
     let zoneless = 0;
     for (const userId of candidates) {
-      // The category is opt-IN and defaults false, so this is the common exit.
-      // Checking it BEFORE any plan work keeps the pass cheap for everyone who
-      // never asked for this.
+      // The common exit: the category is opt-IN, so checking it before any plan
+      // work keeps the pass cheap for everyone who never asked for this.
       if (!prefsByUser.get(userId)?.planBlocks) continue;
       const profile = await this.profiles.get(userId).catch(() => null);
       if (!profile) continue;
       const zone = resolveZone(profile, deviceZones.get(userId));
       const clock = localClock(zone, now);
-      // No usable zone means we cannot place their day at all. Hold: the app
-      // re-registers its timezone on every launch, so this resolves itself,
-      // and guessing would schedule their nudges against the wrong clock.
+      // Hold rather than guess — the app re-registers its timezone on every
+      // launch, so this resolves itself, and a guess schedules their nudges
+      // against the wrong clock.
       if (!clock.known) {
         zoneless += 1;
         continue;
       }
-      // Wait for their morning. Materializing at local midnight would work, but
-      // anchoring to wake means a day edited overnight is read AFTER the edits.
+      // Anchored to wake rather than local midnight so a day edited overnight is
+      // read AFTER the edits.
       if (clock.minutes < bandOf(profile).wake) continue;
       due.push({ userId, profile, zone, clock });
     }
-    // An opted-in user we can never place in time gets NOTHING, forever, and
-    // the first cut said so nowhere. Surfaced once per sweep rather than per
-    // user, so it is visible without being a flood.
+    // An opted-in user we cannot place in time gets NOTHING, forever. Once per
+    // sweep rather than per user, so it is visible without being a flood.
     if (zoneless) {
       this.log.warn(
         `Plan-block sweep: ${zoneless} opted-in user(s) held with no resolvable timezone.`,
@@ -258,11 +211,7 @@ export class PlanBlockNotificationsService
     }
   }
 
-  /**
-   * Build (or rebuild) one user's queue for one local date. Public so the plan
-   * edit path can re-run it the moment the day changes, rather than leaving a
-   * stale nudge pointing at a block that has moved.
-   */
+  /** Public so the plan edit path can re-run it the moment a day changes. */
   async materializeUserDay(
     userId: string,
     date: string,
@@ -279,12 +228,11 @@ export class PlanBlockNotificationsService
         .catch(() => new Map<string, string>());
       zone = resolveZone(profile, zones.get(userId));
     }
-    // Without a zone a wall-clock block cannot be turned into an instant at
-    // all. Hold rather than guess.
+    // Without a zone a wall-clock block cannot become an instant at all.
     if (!zone) return;
 
-    // `refine: false` is the deterministic engine only — no AI credits, no key
-    // required, and identical output for the same inputs, which is what makes
+    // `refine: false` is the deterministic engine only — no AI key needed, and
+    // identical output for the same inputs, which is what makes
     // re-materialization a safe reconcile rather than a re-roll.
     const plan = await this.plans.generateForDate(userId, date, {
       profile,
@@ -296,13 +244,10 @@ export class PlanBlockNotificationsService
   }
 
   /**
-   * One day changed under us. Re-reconcile it so a pending nudge never points
-   * at a block that has moved, been renamed, or been deleted.
-   *
-   * Deliberately a no-op for a day not yet materialized: those rows do not
-   * exist, the daily pass will build them from the edited plan anyway, and
-   * materializing early would burn the once-per-day marker before the morning
-   * read.
+   * Re-reconcile one changed day, so a pending nudge never points at a block
+   * that has moved. Deliberately a no-op for a day not yet materialized: the
+   * daily pass builds it from the edited plan anyway, and materializing early
+   * would burn the once-per-day marker before the morning read.
    */
   async dayChanged(userId: string, date: string): Promise<void> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
@@ -313,13 +258,9 @@ export class PlanBlockNotificationsService
     await this.materializeUserDay(userId, date);
   }
 
-  /**
-   * The standing schedule changed, so every day built off the old one is
-   * suspect at once — a recurring block's `notifyAtStart` lives on the master,
-   * and a schedule recreate wipes upcoming per-day edits outright. Re-reconcile
-   * every already-materialized day from today onward; days not yet built are
-   * left to the daily pass, which will read the new schedule anyway.
-   */
+  /** Every day built off the old schedule is suspect at once — a recurring
+   *  block's `notifyAtStart` lives on the master, and a recreate wipes upcoming
+   *  per-day edits outright. Days not yet built are left to the daily pass. */
   async scheduleChanged(userId: string): Promise<void> {
     const profile = await this.profiles.get(userId).catch(() => null);
     const zones = await this.deviceTokens
@@ -363,22 +304,18 @@ export class PlanBlockNotificationsService
     const sentRows: PlanBlockNoticeRow[] = [];
 
     for (const row of due) {
-      // The block has already begun. An "about to start" push now would be a
-      // plain untruth, and a late one is worse than none — bin it.
+      // "About to start" after the fact is a plain untruth, and a late nudge is
+      // worse than none.
       if (Date.parse(row.startAt) <= now) {
         stale.push(row);
         continue;
       }
-      // Either opt-in can be withdrawn between materialization and delivery;
-      // the block-level one is reconciled by the next materialization, but the
-      // category is checked here so switching it off goes quiet immediately.
-      //
-      // Drop ONLY on an affirmative "off". `catch(() => null)` collapses "the
-      // category is off" and "the database blipped for two seconds" into the
-      // same IRREVERSIBLE delete — a hiccup at 13:50 would destroy the 14:00
-      // nudge with no retry and no trace, while every other failure in this
-      // file is a retry. An unknown answer parks the row instead; it costs one
-      // sweep, and the row self-expires at `startAt` anyway.
+      // The category is re-read here (not just at materialization) so switching
+      // it off goes quiet immediately — but drop ONLY on an affirmative "off".
+      // `catch(() => null)` cannot tell that from "the database blipped", and
+      // this delete is IRREVERSIBLE: a hiccup at 13:50 would destroy the 14:00
+      // nudge with no retry and no trace. An unknown answer parks the row
+      // instead, which costs one sweep.
       const prefs = await this.notifications
         .getPrefs(row.user)
         .catch(() => null);
@@ -411,7 +348,7 @@ export class PlanBlockNotificationsService
         )
         .catch(() => null);
 
-      // notifyUser resolves even when nobody was reachable, so the OUTCOME is
+      // `notifyUser` resolves even when nobody was reachable, so the OUTCOME is
       // the only honest signal that they were told.
       if (!outcome || outcome.delivered === 0) {
         park.push(row);
@@ -430,17 +367,12 @@ export class PlanBlockNotificationsService
               ),
             )
         : undefined,
-      // Stale rows and affirmative opt-outs are both simply gone; neither is
-      // owed to anyone.
       stale.length || drop.length
         ? this.notices.deleteMany([...stale, ...drop]).catch(() => undefined)
         : undefined,
-      // Backoff is computed PER ROW. Taking the batch-wide max let one user's
-      // long-dead token (attempts 4 → a 60-minute park) be applied to another
-      // user's very first failure, whose block starts in ten minutes: the row
-      // would sit parked past its own start and be deleted, logged as
-      // "expired before delivery" — a line that means the sweep did not run,
-      // so the misattribution actively sent you looking in the wrong place.
+      // Backoff is PER ROW. A batch-wide delay would apply one user's long-dead
+      // token (attempts 4 → a 60-minute park) to another user's first failure on
+      // a block ten minutes out, parking it past its own start.
       ...groupByBackoff(now, park).map(([next, rows]) =>
         this.notices.deferMany(rows, next, true).catch(() => undefined),
       ),
@@ -450,8 +382,8 @@ export class PlanBlockNotificationsService
       this.log.log(`Plan-block sweep: sent ${sentRows.length} nudge(s).`);
     }
     if (stale.length) {
-      // Visible on purpose: a nudge expiring unsent means the sweep did not run
-      // when it should have, and that must not be silent.
+      // A nudge expiring unsent means the sweep did not run when it should have,
+      // which must not be silent.
       this.log.warn(
         `Plan-block sweep: ${stale.length} nudge(s) expired before delivery.`,
       );
@@ -459,37 +391,17 @@ export class PlanBlockNotificationsService
   }
 }
 
-// ── Materialization (unit-tested directly) ───────────────────────────────────
-
 /**
- * Which nudges a resolved day owes, as durable rows.
+ * Which nudges a resolved day owes, as durable rows. A nudge whose lead has
+ * already elapsed but whose block is still ahead is clamped to now, so flagging
+ * something twenty minutes out still nudges rather than missing its window.
  *
- * Every filter here is a promise the feature makes:
- *  - only blocks the user FLAGGED (`notifyAtStart`) are ever considered;
- *  - a block that has already started is skipped — there is nothing to be early
- *    for;
- *  - a nudge whose lead has already elapsed but whose block is still ahead is
- *    clamped to now, so flagging something twenty minutes out still nudges
- *    rather than silently missing its window.
- *
- * There is deliberately NO waking-band filter, and that is a reversal worth
- * recording. An earlier cut dropped any nudge landing outside the profile's
- * wake/sleep band. But reaching this queue at all already takes three
- * deliberate acts: turning the category on, flipping the switch on this
- * specific block, and choosing a lead. Silencing a flagged 05:00 departure
- * would be Pendi overruling a decision the person made three separate times,
- * and it did so SILENTLY — nothing in the editor, the details sheet, or any
- * log said the nudge would never come. The honest place to raise it is the
- * point of consent, so the editor now says "that lands at 4:50 AM, before your
- * usual 7:00 start" and still lets them have it.
- *
- * It also fixed a bug the filter created: `notifyAt` is by construction earlier
- * than `startAt`, so a flagged block AT the wake time (07:00 with a 07:00 wake)
- * computed a 06:50 nudge that fell outside the band and could never fire — the
- * first block of the day being exactly the one you would flag.
- *
- * The one time check that remains is `startAt <= now`, which is about truth
- * rather than protection: "about to start" is simply false after the fact.
+ * There is deliberately NO waking-band filter: reaching this queue already takes
+ * three deliberate acts (category, per-block flag, lead), so dropping a flagged
+ * 05:00 departure would overrule the person silently. The editor raises it at
+ * the point of consent instead — docs/NOTIFICATIONS.md § "Defaults are a
+ * decision about people who never opened the screen". The one time check left is
+ * `startAt <= now`, which is about truth, not protection.
  */
 export function desiredNotices(
   plan: GeneratedDayPlan,
@@ -531,8 +443,8 @@ export function desiredNotices(
   return out;
 }
 
-/** The block's requested head start, defaulted and clamped to the range the
- *  type allows (a hand-written override could carry anything). */
+/** Minutes, clamped to the range the type allows — a hand-written override could
+ *  carry anything. */
 export function leadMinOf(block: Pick<PlanBlock, 'notifyLeadMin'>): number {
   const raw = block.notifyLeadMin;
   if (raw == null || !Number.isFinite(raw)) return DEFAULT_NOTIFY_LEAD_MIN;
@@ -540,14 +452,11 @@ export function leadMinOf(block: Pick<PlanBlock, 'notifyLeadMin'>): number {
 }
 
 /**
- * Minutes-of-day for a plan block's `start`.
- *
- * Read as WALL CLOCK, deliberately. The engine stamps block times with `isoAt`,
- * which renders a local time with a `Z` suffix it does not mean
- * (`2026-07-20T14:00:00Z` is 14:00 wherever the user is). `Date.parse` here
- * would silently schedule a Los Angeles user's afternoon block for their
- * breakfast, so the literal HH:MM is what we take, and
- * {@link instantOfLocal} turns it into a real instant with their zone.
+ * Minutes-of-day for a plan block's `start`, read as WALL CLOCK deliberately:
+ * the engine renders a local time with a `Z` suffix it does not mean
+ * (`2026-07-20T14:00:00Z` is 14:00 wherever the user is), so `Date.parse` would
+ * schedule a Los Angeles afternoon block for their breakfast.
+ * {@link instantOfLocal} turns the literal HH:MM into a real instant.
  */
 export function minutesOfPlanTime(iso: string): number | null {
   const m = /T(\d{2}):(\d{2})/.exec(iso);
@@ -559,16 +468,12 @@ export function minutesOfPlanTime(iso: string): number | null {
 }
 
 /**
- * The clock time a nudge names.
+ * The clock time a nudge names, read off the row's stored WALL CLOCK and never
+ * off `startAt` — that is a real instant, so formatting it would tell a Tokyo
+ * user their 14:00 block starts at 05:00.
  *
- * Read off the row's stored WALL CLOCK, never off `startAt` — that is a real
- * instant, so formatting it would print a UTC hour and tell a Tokyo user their
- * 14:00 block starts at 05:00.
- *
- * Rendered 12-hour because the server has no view of the user's 24-hour
- * display preference (it lives client-side in `pendi_prefs`); see the deferral
- * note. The stored value is the unambiguous 24-hour form, so the day a profile
- * carries that preference this becomes a one-line change.
+ * 12-hour because the user's 24-hour display preference lives client-side in
+ * `pendi_prefs` and the server cannot see it.
  */
 export function formatBlockTime(
   row: Pick<PlanBlockNoticeRow, 'startLocal'>,
@@ -578,7 +483,7 @@ export function formatBlockTime(
   return fmtClock(h, m, true);
 }
 
-/** This row's own backoff instant, from its OWN attempt count. */
+/** From this row's OWN attempt count. */
 export function backoffFor(now: number, row: PlanBlockNoticeRow): string {
   const attempts = Math.max(0, row.attempts ?? 0);
   const delay = Math.min(
@@ -588,11 +493,8 @@ export function backoffFor(now: number, row: PlanBlockNoticeRow): string {
   return new Date(now + delay).toISOString();
 }
 
-/**
- * Bucket rows by their own backoff instant, so one `deferMany` per distinct
- * delay still writes the RIGHT delay to each row. Rows share a bucket only when
- * they genuinely earned the same backoff.
- */
+/** One `deferMany` per distinct delay, so a batched write still gives each row
+ *  the backoff it earned. */
 export function groupByBackoff(
   now: number,
   rows: PlanBlockNoticeRow[],

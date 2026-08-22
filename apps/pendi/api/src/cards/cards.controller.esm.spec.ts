@@ -8,23 +8,16 @@ import { CardsService } from './cards.service';
 import { AuthGuard } from '../auth/auth.guard';
 
 /**
- * The transport layer, driven through a real Express router.
+ * The transport layer, through a real Express router, for the properties that
+ * are invisible to `tsc` and to a service-level test.
  *
- * Every property here is invisible to `tsc` and to a service-level test:
+ * **The guard installed below REFUSES everything**, so a GET that succeeds
+ * proves the guard never ran on it and a POST that 401s proves it ran there.
+ * Overriding it to ALLOW — the usual shape — would prove neither, because both
+ * routes then answer the same whether or not `@UseGuards` is present at all.
  *
- *  - that `:id.png` still routes under Express 5's path parser at all;
- *  - **that the serve route is genuinely unauthenticated and the mint route
- *    genuinely is not.** The guard installed below REFUSES everything, so a GET
- *    that succeeds proves the guard never ran on it, and a POST that 401s
- *    proves it ran there. Overriding the guard to allow — the usual shape —
- *    would have proved neither, because both routes would answer the same
- *    whether or not `@UseGuards` were present at all;
- *  - that the response really carries `image/png` and a `Cache-Control` that a
- *    proxy will honour, since those are set by hand on a bare `@Res()`;
- *  - that a 404 leaves as a 404 with no body that distinguishes it.
- *
- * `.esm.spec.ts` rather than `.spec.ts`: `auth.guard` imports `better-auth/node`,
- * which ships ESM, and only the `esm` jest project transforms it.
+ * `.esm.spec.ts` because `auth.guard` imports `better-auth/node`, which ships
+ * ESM, and only the `esm` jest project transforms it.
  */
 describe('card image transport', () => {
   let app: NestExpressApplication;
@@ -50,8 +43,6 @@ describe('card image transport', () => {
       providers: [{ provide: CardsService, useValue: cards }],
     })
       .overrideGuard(AuthGuard)
-      // Refuses everything. See the block above — this is what makes the two
-      // assertions below mean something.
       .useValue({
         canActivate: () => {
           throw new UnauthorizedException();
@@ -77,8 +68,6 @@ describe('card image transport', () => {
       .get(`/api/cards/${ID}.png`)
       .expect(200);
 
-    // No cookie, no bearer, and a guard that would have thrown — so this
-    // answering 200 IS the proof that the route is unguarded.
     expect(res.headers['content-type']).toBe('image/png');
     expect(res.body).toEqual(png);
     expect(res.headers['cache-control']).toBe(
@@ -94,7 +83,6 @@ describe('card image transport', () => {
       .send({ kind: 'progress', spec: {}, appearance: DEFAULT_APPEARANCE })
       .expect(401);
 
-    // The guard stopped it before the service was ever consulted.
     expect(cards.mint).not.toHaveBeenCalled();
   });
 
@@ -106,9 +94,8 @@ describe('card image transport', () => {
   });
 
   it('404s a malformed id rather than mismatching the route', async () => {
-    // The service is what rejects the shape; what this pins is that such a
-    // request still REACHES it as an id, instead of falling off the router into
-    // some other handler.
+    // The service rejects the shape; what this pins is that the request reaches
+    // it as an id instead of falling off the router into another handler.
     await request(app.getHttpServer())
       .get('/api/cards/nonsense.png')
       .expect(404);
@@ -124,17 +111,15 @@ describe('card image transport', () => {
     const res = await request(app.getHttpServer())
       .get(`/api/cards/${ID}.png`)
       .expect(200);
-    // A filename is the one part of a card that travels everywhere the picture
-    // does — into a channel, a proxy's cache, somebody's downloads folder.
+    // A filename travels everywhere the picture does — into a channel, a
+    // proxy's cache, somebody's downloads folder.
     expect(res.request.url).toContain(`/${ID}.png`);
     expect(res.request.url).not.toMatch(/vs|-vs-|name/i);
   });
 });
 
-/**
- * The same routes with the guard ALLOWING, which is the only way to see the
- * mint path's own behaviour.
- */
+/** The same routes with the guard ALLOWING, which is the only way to reach the
+ *  mint path's own behaviour. */
 describe('minting a card', () => {
   let app: NestExpressApplication;
   const ID = 'abcdef0123456789abcdef0123456789';
@@ -187,8 +172,8 @@ describe('minting a card', () => {
 
     expect(res.body.id).toBe(ID);
     expect(res.body.alt).toBe('a card for user-1');
-    // Built from the request that arrived, including the global prefix — so
-    // the url handed to a bot is one that actually resolves.
+    // Built from the request that arrived, global prefix included, so the url
+    // handed to a bot is one that resolves.
     expect(res.body.url).toMatch(
       /^http:\/\/[^/]+\/api\/cards\/[0-9a-f]{32}\.png$/,
     );

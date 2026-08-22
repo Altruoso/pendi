@@ -14,10 +14,9 @@ import { IS_PUBLIC, type AdminRequest } from '../common/admin-request';
 import { ADMIN_BETTER_AUTH, type AdminAuthInstance } from './better-auth';
 
 /**
- * Default-deny gate for the whole admin API. A request must carry a valid
- * Better Auth session (bearer token minted by the normal Pendi login) AND the
- * session's email must be on the ADMIN_EMAILS allowlist. An empty/unset
- * allowlist denies everyone — the safe default for a god-mode tool.
+ * Default-deny gate for the whole admin API: a valid Better Auth session AND an
+ * email on the `ADMIN_EMAILS` allowlist. An empty or unset allowlist denies
+ * EVERYONE, which is the safe default for a god-mode tool.
  */
 @Injectable()
 export class AdminGuard implements CanActivate {
@@ -43,10 +42,9 @@ export class AdminGuard implements CanActivate {
   }
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
-    // This gate authorizes HTTP admins. RMQ event-bus handlers (@EventPattern)
-    // run in a non-HTTP context with no request/headers to authorize — and are
-    // reachable only from the internal broker, never an external caller — so let
-    // them through rather than crashing on switchToHttp().
+    // An `@EventPattern` handler runs in a non-HTTP context with no request to
+    // authorize, and is reachable only from the internal broker. Letting it
+    // through is deliberate; `switchToHttp()` would throw here.
     if (ctx.getType() !== 'http') return true;
 
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, [

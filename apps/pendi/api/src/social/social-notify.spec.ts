@@ -1,7 +1,6 @@
 import { SocialService } from './social.service';
 
-/** What a captured `notifyUsers` call looks like, so assertions on the data
- *  bag stay typed rather than sinking to `never`. */
+/** Keeps assertions on the data bag typed rather than sinking to `never`. */
 type PushCall = {
   ids: string[];
   payload: {
@@ -11,10 +10,7 @@ type PushCall = {
   };
   category: string;
 };
-/**
- * Meetup notices. Both sides were realtime-only before, which meant a proposal
- * reached you only if you happened to have the app open.
- */
+/** Meetup notices, which must reach somebody who does NOT have the app open. */
 describe('SocialService meetup notices', () => {
   const PROPOSER = 'u-prop';
   const INVITEE = 'u-inv';
@@ -61,7 +57,7 @@ describe('SocialService meetup notices', () => {
     return { svc, calls };
   }
 
-  /** Wait out the fire-and-forget `void this.pushMeetup(...)`. */
+  /** Waits out the fire-and-forget `void this.pushMeetup(...)`. */
   const settle = () => new Promise((r) => setImmediate(r));
 
   it('tells the invitee when a meetup is proposed', async () => {

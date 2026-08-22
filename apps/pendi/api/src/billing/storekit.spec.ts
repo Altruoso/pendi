@@ -6,7 +6,7 @@ import {
 } from '@pendi/billing';
 import { PENDI_IAP_NAMESPACE, uuidV5 } from '@pendi/types';
 
-/** Fabricate a StoreKit-2-shaped JWS (header.payload.signature, base64url). */
+/** A StoreKit-2-shaped JWS: header.payload.signature, base64url. */
 const jwsWith = (payload: Record<string, unknown>): string => {
   const b64 = (o: Record<string, unknown>) =>
     Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -40,11 +40,10 @@ describe('extractAppAccountToken', () => {
 });
 
 /**
- * The iap/validate account check (called BEFORE the receipt reaches
- * RevenueCat): a receipt whose appAccountToken names a DIFFERENT user must be
- * refused — registering it under the signed-in user's app_user_id would
- * re-attribute someone else's purchase. The purchase itself is never stranded
- * (it stays attributed to its buyer at RC; validating from that account works).
+ * Runs BEFORE the receipt reaches the provider: a receipt whose
+ * `appAccountToken` names a DIFFERENT user is refused, because registering it
+ * under the signed-in user would re-attribute someone else's purchase. The
+ * purchase is not stranded — it stays attributed to its buyer.
  */
 describe('verifyIapAccountToken', () => {
   it("409s IAP_ACCOUNT_MISMATCH on another user's token", async () => {

@@ -12,12 +12,10 @@ import { HealthSnapshotRepository } from '@pendi/data';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 
 /**
- * Cross-device sync for the compact health snapshot: the native app (the
- * only platform that can read HealthKit / Health Connect) uploads its latest
- * derived summary; the web reads it back so the same melatonin/grogginess
- * bands, bedtime guidance, and insights appear there too — and server-side
- * plan generation falls back to it when a request carries none. Always the
- * compact summary, never raw samples; DELETE is the "stop syncing" action.
+ * Cross-device sync for the health snapshot. Only the native app can read the
+ * platform health stores, so it uploads its derived summary and the web reads it
+ * back; server-side plan generation falls back to it when a request carries
+ * none. Always the compact SUMMARY, never raw samples. DELETE is "stop syncing".
  */
 @Controller('health')
 @UseGuards(AuthGuard)

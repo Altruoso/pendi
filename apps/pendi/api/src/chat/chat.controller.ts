@@ -37,14 +37,11 @@ const ChatRequest = z.object({
       timezone: z.string().max(60),
     })
     .optional(),
-  /** Compact device-health summary (native mobile) — request-scoped, lets
-   *  the assistant see sleep/workouts and plan health-aware days. */
+  /** Request-scoped: it shapes the turn and is never persisted. */
   health: HealthSnapshot.optional(),
-  /** First-run setup: open by asking about commitments, practices, and
-   *  amenities, and fill each via the tools. */
   onboarding: z.boolean().optional(),
-  /** This client can answer mid-turn `lookup` stream events (browser-side
-   *  keyless media search on the user's own IP). */
+  /** This client can answer mid-turn `lookup` stream events, running the keyless
+   *  media search on the user's own IP. */
   lookups: z.boolean().optional(),
 });
 
@@ -58,7 +55,6 @@ export class ChatController {
     private readonly ent: EntitlementService,
   ) {}
 
-  /** One conversational turn, streamed as SSE (text / tool_* / plan_updated / done). */
   @Post()
   @UseGuards(AiEntitledGuard, AiRateLimitGuard)
   async turn(
@@ -87,9 +83,8 @@ export class ChatController {
     );
   }
 
-  /** The browser's answer to a mid-turn `lookup` stream event — results from
-   *  the keyless providers it ran on its own IP. Auth-gated only: it carries
-   *  data the user could search by hand, scoped to their own pending turn. */
+  /** Auth-gated only: it carries data the user could search by hand, scoped to
+   *  their own pending turn. */
   @Post('lookup')
   async lookup(
     @Body() body: unknown,
@@ -101,10 +96,9 @@ export class ChatController {
     return { ok: this.lookups.deliver(userId, id, { results, providers }) };
   }
 
-  /** Confirm ONE previewed change: re-run its exact tool with confirm forced on,
-   *  so a per-card Confirm commits a single form (not the whole turn's batch).
-   *  Not AI-gated — it's a form edit the user could also make by hand, scoped to
-   *  their own account. */
+  /** Re-runs that one tool with confirm forced on, so a per-card Confirm commits
+   *  a single form rather than the whole turn's batch. Not AI-gated: it is a form
+   *  edit the user could make by hand. */
   @Post('commit')
   async commit(
     @Body() body: unknown,
@@ -123,10 +117,8 @@ export class ChatController {
     }
   }
 
-  /** Dismiss ONE previewed change durably — the mirror of `commit`. Flags the
-   *  stored card so a reopened/reloaded chat shows it settled ("not done")
-   *  rather than re-offering the buttons. Reuses the commit request shape (the
-   *  tool + input identify which preview to settle). */
+  /** The durable mirror of {@link commit}: flags the STORED card, so a reloaded
+   *  chat shows it settled rather than re-offering the buttons. */
   @Post('dismiss')
   async dismiss(
     @Body() body: unknown,
@@ -151,9 +143,9 @@ export class ChatController {
     return { ok: true };
   }
 
-  /** Whether hosted chat is usable for THIS user (key configured AND entitled)
-   *  — the web gates the tab UI on it. Not itself gated (it reports the state).
-   *  BYOK/on-device stay available via their own local capabilities. */
+  /** Whether HOSTED chat is usable for this user — a key configured AND
+   *  entitlement. Not itself gated, since it reports the state; BYOK and
+   *  on-device answer through their own local capabilities. */
   @Get('capabilities')
   async capabilities(
     @CurrentUserId() userId: string,

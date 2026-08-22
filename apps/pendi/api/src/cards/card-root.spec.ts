@@ -2,12 +2,10 @@ import type { Request } from 'express';
 import { cardRootFrom } from './card-root';
 
 /**
- * The two callers that matter, as they actually arrive.
- *
- * `internal` is the chat bot: it reaches the API on the compose service name,
- * with no proxy in front and therefore no forwarded headers. `browser` is
- * somebody's own client coming through the edge, which is where the
- * request-derived answer is the right one.
+ * The two callers as they actually arrive: `internal` is the bot, on a compose
+ * service name with no proxy in front and therefore no forwarded headers;
+ * `throughEdge` is a person's own client, where the request-derived answer is
+ * the right one.
  */
 function reqFrom(host: string, headers: Record<string, string> = {}): Request {
   return {
@@ -27,8 +25,8 @@ const throughEdge = () =>
 
 describe('where a card picture will be reachable from', () => {
   it('uses the configured public API when the caller came in privately', () => {
-    // The whole point: a bot minting over the compose network must not stamp
-    // `api:3000` into a link Discord is going to fetch from the open internet.
+    // A bot minting over the compose network must not stamp a service name
+    // into a link that will be fetched from the open internet.
     expect(
       cardRootFrom(internal(), {
         PUBLIC_API_URL: 'https://app.example.com/api',
@@ -42,7 +40,7 @@ describe('where a card picture will be reachable from', () => {
 
   it('treats a blank setting as unset rather than as an empty origin', () => {
     // An operator who left `PUBLIC_API_URL=` in a file means "I have not set
-    // this", and the alternative is every card link starting `/cards/…`.
+    // this"; the alternative is every card link starting `/cards/…`.
     expect(cardRootFrom(throughEdge(), { PUBLIC_API_URL: '   ' })).toBe(
       'https://app.example.com/api',
     );
@@ -57,9 +55,9 @@ describe('where a card picture will be reachable from', () => {
   });
 
   it('prefers configuration even when the request looks public', () => {
-    // Deliberate: one deployment, one name for its API. Following the Host
-    // header when it happens to look right would mean cards minted through the
-    // edge and cards minted by the bot carry different origins for one picture.
+    // One deployment, one name for its API. Following the Host header whenever
+    // it looks right gives two origins for one picture, depending on who minted
+    // the card.
     expect(
       cardRootFrom(throughEdge(), {
         PUBLIC_API_URL: 'https://cdn.example.com/api',

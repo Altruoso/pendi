@@ -3,9 +3,9 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { CirclesService } from './circles.service';
 
 /**
- * Keeps recurring hangouts materialized on every "going" member's calendar over
- * a rolling horizon — so a weekly hangout keeps appearing as the weeks roll on.
- * `applyOverride` is idempotent per (date, uid), so a daily top-up is safe.
+ * Keeps recurring hangouts materialized on every "going" member's calendar over a
+ * rolling horizon. `applyOverride` is idempotent per (date, uid), so a daily
+ * top-up is safe.
  */
 @Injectable()
 export class HangoutsPoller {

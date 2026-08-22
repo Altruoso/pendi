@@ -13,13 +13,8 @@ interface SarvamChatResponse {
 }
 
 /**
- * Sarvam provider. Sarvam's chat-completions API is OpenAI-compatible
- * (POST https://api.sarvam.ai/v1/chat/completions, `api-subscription-key`
- * header). Structured output uses Sarvam's native
- * `response_format: { type: 'json_schema', json_schema: {...} }`, and reasoning
- * is switched off for schema'd calls so `content` is the bare object rather
- * than a reasoning preamble. Configured from `SARVAM_API_KEY`; dormant + hidden
- * when that's unset.
+ * An OpenAI-compatible chat-completions API behind an `api-subscription-key`
+ * header. Dormant and hidden from the hub when `SARVAM_API_KEY` is unset.
  */
 @Injectable()
 export class SarvamProvider implements LlmProvider {
@@ -29,8 +24,8 @@ export class SarvamProvider implements LlmProvider {
   private readonly baseUrl: string;
 
   constructor(config: ConfigService) {
-    // Empty-string-safe (prod forwards optional vars as `${VAR:-}`): an empty
-    // SARVAM_API_KEY must read as "no key", not a present-but-blank key.
+    // trim + `||`: prod forwards optional vars as `${VAR:-}`, and an empty key
+    // must read as NO key rather than a present-but-blank one.
     this.apiKey = config.get<string>('SARVAM_API_KEY')?.trim() || undefined;
     this.baseUrl = (
       config.get<string>('PENDI_SARVAM_BASE_URL')?.trim() ||
@@ -62,7 +57,8 @@ export class SarvamProvider implements LlmProvider {
         type: 'json_schema',
         json_schema: { name: req.json.name, schema: req.json.schema },
       };
-      // Disable reasoning so the reply is the bare JSON object.
+      // Otherwise `content` opens with a reasoning preamble instead of the
+      // bare object the schema promised.
       body.reasoning_effort = null;
     }
 
@@ -75,8 +71,7 @@ export class SarvamProvider implements LlmProvider {
       body: JSON.stringify(body),
     });
 
-    // Read the body once and log everything Sarvam returned — status, the model
-    // we asked for, and the full raw response (success or error).
+    // Read once: the body is a stream, and the error path needs it too.
     const raw = await res.text();
     this.logger.log(`Sarvam ${res.status} (${req.model}) → ${raw}`);
 

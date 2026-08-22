@@ -103,7 +103,7 @@ describe('trialWindow (one 7-day window per identity)', () => {
       opts(now),
     );
     expect(flagged.abuseFlag).toBe(true);
-    // abuse alone (no stamp) is not history — the flag is what withholds.
+    // Abuse alone, with no stamp, is not history — the flag is what withholds.
     expect(flagged.hasHistory).toBe(false);
     expect(flagged.remainingMs).toBe(WEEK);
   });

@@ -52,7 +52,6 @@ import { StorageService } from '../storage/storage.service';
 import { UserResolver } from '../db/user-resolver.service';
 import { EmbedService } from './embed.service';
 
-/** ClipKind subset of MessageMediaKind — the kinds Klipy can track. */
 const CLIP_KINDS = new Set<MessageMediaKind>([
   'gif',
   'sticker',
@@ -62,7 +61,6 @@ const CLIP_KINDS = new Set<MessageMediaKind>([
 const asClipKind = (k: MessageMediaKind): ClipKind | undefined =>
   CLIP_KINDS.has(k) ? (k as ClipKind) : undefined;
 
-/** Mime types allowed for user-uploaded message attachments. */
 const ATTACH_MIME = new Set<string>([
   'image/jpeg',
   'image/png',
@@ -71,8 +69,8 @@ const ATTACH_MIME = new Set<string>([
   'video/mp4',
   'video/webm',
   'application/pdf',
-  // Voice notes (MediaRecorder output + common uploaded audio). The client
-  // strips any `;codecs=…` parameter before presigning so these match exactly.
+  // The client strips any `;codecs=…` parameter before presigning, so a
+  // MediaRecorder type matches one of these exactly.
   'audio/webm',
   'audio/ogg',
   'audio/mp4',
@@ -89,19 +87,16 @@ function clean<T>(obj: Record<string, unknown>): T {
   ) as T;
 }
 
-/** Read marker for a conversation never opened — everything counts as unread. */
+/** The read marker for a conversation never opened: everything is unread. */
 const EPOCH = '1970-01-01T00:00:00.000Z';
 const PREVIEW_LEN = 140;
-/** How much of the parent message to snapshot into a reply quote. */
 const REPLY_PREVIEW_LEN = 200;
 
 /**
- * Human↔human (friend DM) and circle group messaging. Conversations are derived
- * ids (`dm:<lo>:<hi>` / `circle:<id>`), never a stored table. The AI assistant
- * is NOT a message thread here — it lives in the Life tab off `chat_message`,
- * and `ai:` conversation ids are rejected. Server-only. Supports multi-reply,
- * edit, soft delete, user-uploaded attachments (private S3 + presigned GET on
- * read), and async link embeds.
+ * Human↔human (friend DM) and circle group messaging. A conversation id is
+ * DERIVED (`dm:<lo>:<hi>` / `circle:<id>`) and never a stored table. Pendi's own
+ * chat is not a thread here — it lives off `chat_message`, and an `ai:` id is
+ * rejected.
  */
 @Injectable()
 export class MessagesService {
@@ -129,8 +124,6 @@ export class MessagesService {
       Number(config.get<string>('MESSAGE_ATTACHMENT_MAX_BYTES')) ||
       DEFAULT_ATTACH_MAX_BYTES;
   }
-
-  // ── Conversation list ──────────────────────────────────────────────────────
 
   async listConversationSummaries(
     userId: string,
@@ -182,7 +175,6 @@ export class MessagesService {
       });
     }
 
-    // Most recently active first; never-messaged threads sink down but stay listed.
     summaries.sort((a, b) =>
       (b.lastActivityAt ?? '').localeCompare(a.lastActivityAt ?? ''),
     );
@@ -190,7 +182,6 @@ export class MessagesService {
     return summaries;
   }
 
-  /** Last-message preview + unread for one conversation. */
   private async summaryStats(
     conversationId: string,
     reads: Map<string, string>,
@@ -217,8 +208,6 @@ export class MessagesService {
     };
   }
 
-  // ── Thread ─────────────────────────────────────────────────────────────────
-
   async getThread(
     userId: string,
     conversationId: string,
@@ -239,7 +228,6 @@ export class MessagesService {
     return { messages, hasMore };
   }
 
-  /** A single message by id (used by the client to patch on `message.updated`). */
   async getMessage(userId: string, messageId: string): Promise<Message> {
     const row = await this.messages.byId(messageId);
     if (!row) throw new NotFoundException('Message not found');
@@ -249,9 +237,8 @@ export class MessagesService {
     return msg;
   }
 
-  /** Fill each message's `reactions[]` with the viewer-aware grouped summary,
-   *  re-signing every custom emoji/sticker image fresh from its stable key (so
-   *  stored reactions never carry an expiring or client-forged url). */
+  /** Every custom emoji image is re-signed from its STABLE key, so a stored
+   *  reaction never carries an expiring or client-forged url. */
   private async enrichReactions(
     messages: Message[],
     viewerId: string,
@@ -260,7 +247,6 @@ export class MessagesService {
     if (!ids.length) return;
     const map = await this.reactions.summaries(ids, viewerId);
 
-    // Presign each distinct custom-emoji key once for this page.
     const keys = new Set<string>();
     for (const list of map.values()) {
       for (const s of list) if (s.imageKey) keys.add(s.imageKey);
@@ -293,8 +279,6 @@ export class MessagesService {
     }
   }
 
-  // ── Reactions ────────────────────────────────────────────────────────────────
-
   async addReaction(
     userId: string,
     messageId: string,
@@ -303,9 +287,8 @@ export class MessagesService {
     const row = await this.messages.byId(messageId);
     if (!row || row.deleted) throw new NotFoundException('Message not found');
     await this.requireParticipant(userId, row.conversation);
-    // For a custom reaction, resolve the shortcode against the reactor's own
-    // library (their personal items + global) and store the STABLE key — never
-    // a client-supplied url. enrichReactions re-signs it fresh on every read.
+    // The shortcode is resolved against the REACTOR's own library, and what is
+    // stored is the stable key — never a client-supplied url.
     let imageKey: string | undefined;
     if (input.kind === 'custom') {
       const item = await this.library.findByShortcode(userId, input.value);
@@ -350,8 +333,6 @@ export class MessagesService {
     await this.requireParticipant(userId, conversationId);
     await this.reads.markRead(userId, conversationId, new Date().toISOString());
   }
-
-  // ── Sending ────────────────────────────────────────────────────────────────
 
   async sendDirectMessage(
     userId: string,
@@ -458,8 +439,6 @@ export class MessagesService {
     return row;
   }
 
-  // ── Edit / delete / embeds ──────────────────────────────────────────────────
-
   async editMessage(
     userId: string,
     messageId: string,
@@ -478,7 +457,6 @@ export class MessagesService {
     if (!newText && !hasAttachments) {
       throw new BadRequestException('A message needs text or an attachment');
     }
-    // Clear stale embeds now; re-enable resolution so the new text re-unfurls.
     const updated = await this.messages.update(messageId, {
       text: newText,
       editedAt: new Date().toISOString(),
@@ -504,9 +482,8 @@ export class MessagesService {
       deletedAt: new Date().toISOString(),
       deletedBy: userId,
     });
-    // Best-effort: drop the uploaded objects so deleted media doesn't linger.
-    // Library-sourced keys (`library/…`) are shared/reusable, so never delete
-    // those — only the message's own `messages/{userId}/…` uploads.
+    // Only the message's OWN uploads. A `library/…` key is shared and reusable,
+    // so deleting it would take the asset out of every other message too.
     if (this.storage) {
       for (const a of row.attachments ?? []) {
         if (a.source === 'upload' && a.key && a.key.startsWith('messages/')) {
@@ -543,9 +520,8 @@ export class MessagesService {
     return this.toWireOne(updated);
   }
 
-  /** Resolve link previews for a freshly sent/edited message, then patch + emit.
-   *  Re-reads the row before writing so a slow resolution can't resurrect a
-   *  preview the author just cleared, or stamp stale-text embeds onto an edit. */
+  /** Re-reads the row before writing, so a slow resolution cannot resurrect a
+   *  preview the author just cleared or stamp stale-text embeds onto an edit. */
   private async resolveEmbeds(
     row: MessageRow,
     audience: string[],
@@ -569,8 +545,6 @@ export class MessagesService {
       /* best-effort */
     }
   }
-
-  // ── Attachments (presign; finalize folded into send via HEAD) ───────────────
 
   async presignAttachment(
     userId: string,
@@ -599,14 +573,8 @@ export class MessagesService {
     };
   }
 
-  // ── Validation / normalization ──────────────────────────────────────────────
-
-  /**
-   * Validate + normalize send-time attachments to row form. Klipy entries echo
-   * CDN urls (host-allowlisted); uploads reference an S3 key under the sender's
-   * own prefix which we HEAD (existence + size) — a client can never smuggle an
-   * arbitrary url or another user's object.
-   */
+  /** Both branches exist so a client can never smuggle an arbitrary url or
+   *  another user's object into a message. */
   private async normalizeAttachments(
     userId: string,
     attachments?: SendAttachment[],
@@ -626,8 +594,7 @@ export class MessagesService {
     return out;
   }
 
-  /** A Klipy CDN entry — echo its (host-allowlisted) urls to row form. Every
-   *  url must pass the allowlist, so a client can never smuggle an arbitrary one. */
+  /** EVERY url is host-allowlisted, including the ones a viewer never clicks. */
   private normalizeKlipyAttachment(
     a: Extract<SendAttachment, { source: 'klipy' }>,
   ): MessageMediaRow {
@@ -650,9 +617,6 @@ export class MessagesService {
     });
   }
 
-  /** An upload — the key must live under the sender's own prefix (or a library
-   *  asset they may send), the mime must pass the allowlist, and the object must
-   *  exist within the size cap (HEADed here) so nothing is smuggled. */
   private async normalizeUploadAttachment(
     userId: string,
     a: Extract<SendAttachment, { source: 'upload' }>,
@@ -660,10 +624,10 @@ export class MessagesService {
     if (!this.storage) {
       throw new BadRequestException('Uploads are not available');
     }
-    // Reject anything that could escape the prefix allowlist below: the key
-    // is an opaque client string, so a `..` / leading-slash / backslash /
-    // double-slash could (on some S3 gateways) resolve a different object.
-    // Also block the pre-transcode `raw/` staging area.
+    // The key is an opaque client string, and on some S3 gateways a `..`,
+    // leading slash, backslash or double slash resolves a DIFFERENT object —
+    // which would walk straight out of the prefix allowlist below. `/raw/` is
+    // the pre-transcode staging area, which is nobody's to send.
     if (
       a.key.includes('..') ||
       a.key.includes('//') ||
@@ -673,18 +637,15 @@ export class MessagesService {
     ) {
       throw new BadRequestException('Invalid attachment key');
     }
-    // The sender's own message uploads, or a reusable library asset they're
-    // allowed to send (their own personal library, or the shared global one).
     const isLibrary =
       a.key.startsWith(`library/${userId}/`) ||
       a.key.startsWith('library/global/');
     if (!a.key.startsWith(`messages/${userId}/`) && !isLibrary) {
       throw new BadRequestException('Invalid attachment key');
     }
-    // Don't trust the client's mimeType/kind — re-validate the mime against
-    // the allowlist. For ordinary uploads the render kind is DERIVED from the
-    // mime; library assets are pre-transcoded WebP, so honor the picked
-    // gif/sticker kind (else they'd render as a plain image).
+    // The kind is DERIVED from the (re-validated) mime rather than taken from
+    // the client — except for a library asset, which is pre-transcoded WebP and
+    // would otherwise render as a plain image instead of a gif or sticker.
     if (!ATTACH_MIME.has(a.mimeType)) {
       throw new BadRequestException('Unsupported file type');
     }
@@ -703,8 +664,8 @@ export class MessagesService {
     if (head.size > this.attachMaxBytes) {
       throw new BadRequestException('Attachment is too large');
     }
-    // A voice note carries its waveform peaks + duration so every viewer
-    // renders the same bars without decoding the (maybe-undecodable) blob.
+    // The peaks ride along so every viewer draws the same bars without decoding
+    // a blob their browser may not decode at all.
     const isAudio = kind === 'audio';
     return clean<MessageMediaRow>({
       source: 'upload',
@@ -720,7 +681,7 @@ export class MessagesService {
     });
   }
 
-  /** Snapshot up to MAX_REPLIES valid same-conversation parents (frozen at send). */
+  /** Frozen at send: a quote never re-reads the parent it snapshotted. */
   private async resolveReplies(
     conversationId: string,
     replyToIds?: string[],
@@ -743,7 +704,7 @@ export class MessagesService {
     return out;
   }
 
-  /** Fire Klipy's required share signal for each Klipy attachment (best-effort). */
+  /** Klipy's terms require the share signal; it is not analytics of ours. */
   private trackClipShares(
     userId: string,
     attachments: MessageMediaRow[],
@@ -759,7 +720,6 @@ export class MessagesService {
     }
   }
 
-  /** Conversation/notification preview: tombstone, text, a media label, or both. */
   private previewFor(row: MessageRow): string {
     if (row.deleted) return 'Message removed';
     const first = row.attachments?.[0] ?? row.media;
@@ -769,8 +729,6 @@ export class MessagesService {
     if (label) return label;
     return row.text.slice(0, PREVIEW_LEN);
   }
-
-  // ── Realtime ────────────────────────────────────────────────────────────────
 
   private emitCreated(userIds: string[], row: MessageRow): void {
     this.realtime?.emitToUsers(userIds, {
@@ -807,7 +765,6 @@ export class MessagesService {
     });
   }
 
-  /** Everyone who should see an update to a conversation (dm pair / circle members). */
   private async audienceOf(conversationId: string): Promise<string[]> {
     if (conversationId.startsWith('dm:')) {
       return conversationId.slice(3).split(':').filter(Boolean);
@@ -818,8 +775,6 @@ export class MessagesService {
     }
     return [];
   }
-
-  // ── Push (offline/other-device delivery; best-effort, never blocks send) ────
 
   private async pushDirect(
     row: MessageRow,
@@ -879,18 +834,14 @@ export class MessagesService {
             collapseKey: row.conversation,
           },
         },
-        // A circle thread is the noisiest thing we send, so it has its own key:
-        // muting a busy circle must never cost someone their DMs. (A user who
-        // silenced `messages` before the split stays silent on both —
-        // `resolveNotificationPrefs`, read through getPrefs, carries that across.)
+        // Its own key, because a circle thread is the noisiest thing we send and
+        // muting a busy circle must never cost somebody their DMs.
         'circleMessages',
       );
     } catch {
       /* best-effort */
     }
   }
-
-  // ── Permission ─────────────────────────────────────────────────────────────
 
   private async requireParticipant(
     userId: string,
@@ -915,8 +866,6 @@ export class MessagesService {
       throw new ForbiddenException('You are not in this circle');
     }
   }
-
-  // ── Wire mapping (resolve sender → PublicUser, mint presigned GETs) ──────────
 
   private async toWireOne(row: MessageRow): Promise<Message> {
     const users = await this.resolveUsers([row.sender]);
@@ -959,8 +908,7 @@ export class MessagesService {
       attachments: await this.wireAttachments(row),
       replyTos: this.wireReplies(row),
       embeds: (row.embeds ?? []) as MessageEmbed[],
-      // Populated by enrichReactions() where the viewer is known (thread/single
-      // reads); new/edited messages carry none yet.
+      // Empty until enrichReactions fills it, which needs a viewer.
       reactions: [],
       ...(row.editedAt ? { editedAt: row.editedAt } : {}),
     };
@@ -969,8 +917,8 @@ export class MessagesService {
   private async wireAttachments(row: MessageRow): Promise<MessageMedia[]> {
     const rows = row.attachments ?? (row.media ? [row.media] : []);
     const wired = await Promise.all(rows.map((a) => this.wireAttachment(a)));
-    // Drop any that couldn't resolve a url (e.g. storage gone) so one bad
-    // attachment never fails the whole message's wire parse.
+    // One attachment whose storage is gone must not fail the whole message's
+    // wire parse.
     return wired.filter((a): a is MessageMedia => !!a.url);
   }
 
@@ -1022,8 +970,8 @@ export class MessagesService {
     return [];
   }
 
-  // A hard-deleted account keeps its circle messages but loses its `user` row —
-  // tombstoning surfaces a "Deleted user" so those messages still render.
+  // A hard-deleted account keeps its circle messages and loses its `user` row,
+  // so without a tombstone those messages stop rendering at all.
   private resolveUsers(ids: string[]): Promise<Map<string, PublicUser>> {
     return this.userResolver.resolve(ids, { tombstoneDeleted: true });
   }

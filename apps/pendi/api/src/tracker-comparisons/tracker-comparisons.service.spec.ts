@@ -8,21 +8,19 @@ import { ComparisonFanoutService } from './comparison-fanout.service';
 import { TrackerComparisonsService } from './tracker-comparisons.service';
 
 /**
- * Tracker comparisons. Repositories are in-memory fakes rather than stubs that
- * answer one question, because almost everything worth testing here is about
- * the SECOND read: a membership row says somebody accepted, and the friendship
- * row says whether that acceptance still means anything today.
- *
- * The fan-out service is the REAL one, so the live-consent rule under test is
- * the shipped one and not a re-implementation of it in the harness.
+ * Tracker comparisons. Repositories are in-memory fakes rather than one-question
+ * stubs because almost everything here turns on the SECOND read: a membership
+ * row says somebody accepted, and the friendship row says whether that
+ * acceptance still means anything today. The fan-out service is the REAL one, so
+ * the live-consent rule under test is the shipped one.
  */
 
 const OWNER = 'u-owner';
 const FRIEND = 'u-friend';
 const THIRD = 'u-third';
 const STRANGER = 'u-stranger';
-/** Somebody invited to WATCH: they accept, contribute no series of their own,
- *  and may still end up looking after the comparison. */
+/** Accepts, contributes no series of their own, and may still end up looking
+ *  after the comparison. */
 const WATCHER = 'u-watcher';
 
 const pairKey = (a: string, b: string) => [a, b].sort().join('~');
@@ -37,15 +35,10 @@ interface Seed {
   /** userId → trackerId → that tracker's stored counts. */
   trackers?: Record<string, Record<string, Record<string, number>>>;
   /**
-   * `${userId}~${trackerId}` → that tracker's own unit and daily goal.
-   *
-   * Kept apart from `trackers` above rather than folded into it, because these
-   * two are the only things a member's completion criterion is resolved from
-   * and almost every test in this file wants neither. A comparison whose
-   * participants have no goals of their own is drawn in raw VALUES, which is
-   * what every assertion written before criteria existed assumes — so the
-   * default seed has to stay goal-less, and a test that wants the other axis
-   * says so here.
+   * `${userId}~${trackerId}` → that tracker's own unit and daily goal. Kept apart
+   * from `trackers` because a comparison whose participants have no goals is
+   * drawn in raw VALUES, and the default seed has to stay goal-less: a test that
+   * wants the fraction axis says so here.
    */
   trackerMeta?: Record<string, { unit?: string; target?: number }>;
   /** userId → trackerId, for trackers whose series is computed on read. */
@@ -115,8 +108,7 @@ function build(seed: Seed = {}) {
       const current = comparisons.get(id);
       if (!current) return null;
       // MERGE stores an explicit null and `plain()` strips nulls on read, so a
-      // nulled field comes back ABSENT. Reproduced here, because "null clears
-      // the shared goal" is otherwise untestable.
+      // nulled field comes back ABSENT.
       const next = { ...current, ...data } as Record<string, unknown>;
       for (const [k, v] of Object.entries(next)) {
         if (v === null) delete next[k];
@@ -156,10 +148,9 @@ function build(seed: Seed = {}) {
       [...members.values()].filter((m) => m.user === uid && m.tracker === tid),
     ),
     // Both binding writes set `kind` in the SAME statement the real repository
-    // does. Mirroring that here is not decoration: without it a watcher who
-    // binds stays `kind: 'watcher'` in the fake while carrying a tracker, and
-    // every kind-dependent assertion below would be testing the harness's
-    // invention rather than the shipped upgrade.
+    // does; without it a watcher who binds would stay `kind: 'watcher'` here
+    // while carrying a tracker, and every kind assertion below would be testing
+    // the harness's invention.
     bind: jest.fn(async (cid: string, uid: string, tid: string) => {
       const row = members.get(memberKey(cid, uid));
       if (row) {
@@ -184,9 +175,9 @@ function build(seed: Seed = {}) {
         }
       },
     ),
-    /** Accepting with nothing bound — a WATCHER joining. `kind` is deliberately
-     *  untouched, exactly as the real statement leaves it: it was settled by the
-     *  invitation, and this call is the person agreeing to that arrangement. */
+    /** A WATCHER joining. `kind` is untouched, exactly as the real statement
+     *  leaves it: the invitation settled it, and this call is the person
+     *  agreeing to that arrangement. */
     acceptWithoutTracker: jest.fn(
       async (cid: string, uid: string, at: string) => {
         const row = members.get(memberKey(cid, uid));
@@ -324,11 +315,8 @@ function build(seed: Seed = {}) {
     realtime,
     /** Block after the fact, the way a real one lands: mid-comparison. */
     block: (a: string, b: string) => blockPairs.add(pairKey(a, b)),
-    /**
-     * Edit somebody's own tracker meta, the way the ordinary tracker form does
-     * — a surface with no comparison anywhere in it. This is the write that
-     * moves a denominator for everybody watching.
-     */
+    /** The ordinary tracker form, a surface with no comparison anywhere in it —
+     *  and the write that moves a denominator for everybody watching. */
     retarget: (
       uid: string,
       tid: string,
@@ -337,19 +325,18 @@ function build(seed: Seed = {}) {
       const t = trackers.get(`${uid}~${tid}`);
       if (t) trackers.set(`${uid}~${tid}`, { ...t, ...meta });
     },
-    /** Make one tracker's read THROW, the way a database having a moment does.
+    /** One tracker's read THROWS, the way a database having a moment leaves it.
      *  Not the same event as deleting it, and the chart must not confuse the
      *  two. */
     breakRead: (uid: string, tid: string) => unreadable.add(`${uid}~${tid}`),
     /** …and the moment it passes. */
     healRead: (uid: string, tid: string) => unreadable.delete(`${uid}~${tid}`),
-    /** Log a day onto somebody's tracker — the one event that must never move
-     *  which axis the chart is drawn on. */
+    /** The one event that must never move which axis the chart is drawn on. */
     log: (uid: string, tid: string, day: string, value: number) => {
       const t = trackers.get(`${uid}~${tid}`);
       if (t) t.data.counts[day] = value;
     },
-    /** Break a friendship without deleting a thing else — the whole point. */
+    /** Breaks the friendship and nothing else — the whole point. */
     unfriend: (a: string, b: string) => friends.delete(pairKey(a, b)),
     refriend: (a: string, b: string) => friends.set(pairKey(a, b), 'accepted'),
   };
@@ -358,21 +345,20 @@ function build(seed: Seed = {}) {
 /** Wait out the fire-and-forget `void this.push…` on the send paths. */
 const settle = () => new Promise((r) => setImmediate(r));
 
-/** A `joinedAt` planted on a stored row before an act that must not re-stamp
- *  it. Far enough back that a restamp is unmistakable, so the assertion pins
- *  the write rather than racing the millisecond the test runs in. */
+/** Planted before an act that must not re-stamp it, far enough back that a
+ *  restamp is unmistakable rather than a race against the millisecond the test
+ *  runs in. */
 const JOINED_LONG_AGO = '2020-01-01T00:00:00.000Z';
 
-/** Series rows by member, for the assertions that are about WHOSE numbers came
- *  back rather than about the order they arrived in. The shipped order is
- *  joinedAt then user id, and `joinedAt` is a real clock — two rows written
- *  inside one millisecond tie and fall back to the id, so position is not
- *  something a test may hold still. */
+/** Series rows by member, for assertions about WHOSE numbers came back. The
+ *  shipped order is joinedAt then user id, and `joinedAt` is a real clock — two
+ *  rows written inside one millisecond tie and fall back to the id, so position
+ *  is not something a test may hold still. */
 const byUser = <T extends { userId: string }>(rows: readonly T[]): T[] =>
   [...rows].sort((a, b) => a.userId.localeCompare(b.userId));
 
-/** The refusal a call produced, as a comparable string — for the cases where
- *  what matters is that two different situations answer IDENTICALLY. */
+/** The refusal a call produced, as a comparable string — for the cases where two
+ *  different situations must answer IDENTICALLY. */
 async function refusal(call: Promise<unknown>): Promise<string> {
   try {
     await call;
@@ -391,12 +377,9 @@ const friendReq = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('TrackerComparisonsService', () => {
-  // ── Gate 1: you bind only your own tracker ────────────────────────────────
-  //
-  // Every one of these three is the same leak from a different door: a member
-  // row naming somebody else's tracker id turns their private series into a
-  // thing other people read.
-
+  // Each of the next three is the same leak from a different door: a member row
+  // naming somebody else's tracker id turns their private series into a thing
+  // other people read.
   it('refuses to start a comparison on a tracker that is not yours', async () => {
     const { svc } = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -413,8 +396,7 @@ describe('TrackerComparisonsService', () => {
       trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
     });
     const cmp = await w.svc.create(OWNER, friendReq() as never);
-    // The owner's tracker id is visible to the owner and guessable to anyone;
-    // binding it must not be possible from another account.
+    // The owner's tracker id is visible to the owner and guessable to anyone.
     await expect(
       w.svc.accept(FRIEND, cmp.id, { trackerId: 't-owner' } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -435,8 +417,6 @@ describe('TrackerComparisonsService', () => {
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.tracker).toBe('t-friend');
   });
 
-  // ── Gate 2: scope decides what audienceId means ───────────────────────────
-
   it('refuses a friend comparison with somebody who has not accepted a friendship', async () => {
     const pending = build({
       friends: [[OWNER, FRIEND, 'pending']],
@@ -447,8 +427,8 @@ describe('TrackerComparisonsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
 
     const none = build({ trackers: { [OWNER]: { 't-owner': {} } } });
-    // A stranger id and a non-friend id must produce the SAME answer, so the
-    // error never reports whether an account exists.
+    // A stranger id and a non-friend id must answer the SAME, so the error never
+    // reports whether an account exists.
     const a = await refusal(none.svc.create(OWNER, friendReq() as never));
     const b = await refusal(
       none.svc.create(OWNER, friendReq({ audienceId: STRANGER }) as never),
@@ -508,8 +488,6 @@ describe('TrackerComparisonsService', () => {
     expect(w.comparisons.get(cmp.id)?.audienceId).toBeUndefined();
   });
 
-  // ── Gate 2b: reading needs membership, the series needs acceptance ────────
-
   it('does not let a non-member read a comparison', async () => {
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -530,9 +508,7 @@ describe('TrackerComparisonsService', () => {
       trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
     });
     const cmp = await w.svc.create(OWNER, friendReq() as never);
-    // A pending invitee may see WHAT they were invited to…
     await expect(w.svc.get(FRIEND, cmp.id)).resolves.toBeDefined();
-    // …and nothing anybody logged.
     await expect(
       w.svc.series(FRIEND, cmp.id, '2026-08-01', '2026-08-07', 0),
     ).rejects.toBeInstanceOf(ForbiddenException);
@@ -541,8 +517,6 @@ describe('TrackerComparisonsService', () => {
       w.svc.series(FRIEND, cmp.id, '2026-08-01', '2026-08-07', 0),
     ).resolves.toBeDefined();
   });
-
-  // ── Gate 3: the relationship is the consent, re-checked every read ────────
 
   it('goes dormant when the friendship ends, and comes back intact when it resumes', async () => {
     const w = build({
@@ -557,12 +531,10 @@ describe('TrackerComparisonsService', () => {
 
     w.unfriend(OWNER, FRIEND);
 
-    // The ex-friend loses the comparison entirely…
     await expect(w.svc.get(FRIEND, cmp.id)).rejects.toBeInstanceOf(
       NotFoundException,
     );
     expect(await w.svc.list(FRIEND)).toEqual([]);
-    // …and the owner keeps the comparison but loses THEIR numbers at once.
     const owned = await w.svc.get(OWNER, cmp.id);
     expect(owned.members.map((m) => m.user.id)).toEqual([OWNER]);
     const chart = await w.svc.series(
@@ -574,7 +546,7 @@ describe('TrackerComparisonsService', () => {
     );
     expect(chart.series.map((s) => s.userId)).toEqual([OWNER]);
 
-    // Nothing was deleted, so re-friending restores the comparison AND the
+    // Nothing was deleted, so re-friending restores the comparison and the
     // tracker each of them had already bound.
     w.refriend(OWNER, FRIEND);
     const back = await w.svc.get(FRIEND, cmp.id);
@@ -606,14 +578,10 @@ describe('TrackerComparisonsService', () => {
     expect(owned.members.map((m) => m.user.id)).toEqual([OWNER]);
   });
 
-  // ── Gate 3b: a block stops the numbers, not just the pushes ───────────────
-  //
-  // `ModerationService.block` severs the friendship but deliberately leaves any
-  // shared CIRCLE intact, so circle liveness alone keeps a blocked pair reading
-  // each other's days. Meanwhile the blocker has watched the other person
-  // vanish from their stories, DMs and lists, and has every reason to believe
-  // the cut-off worked.
-
+  // `ModerationService.block` severs the friendship but deliberately leaves a
+  // shared CIRCLE intact, so circle liveness alone would keep a blocked pair
+  // reading each other's days — while the blocker, having watched them vanish
+  // from stories, DMs and lists, has every reason to believe the cut-off worked.
   it('stops a blocked pair seeing each other in a circle they both remain in', async () => {
     const w = build({
       circles: { 'c-1': [OWNER, FRIEND, THIRD] },
@@ -637,29 +605,26 @@ describe('TrackerComparisonsService', () => {
     const friendChart = await w.svc.series(FRIEND, cmp.id, ...window, 0);
     const thirdChart = await w.svc.series(THIRD, cmp.id, ...window, 0);
 
-    // Neither of them can read the other's per-day counts any more…
     expect(ownerChart.series.map((s) => s.userId).sort()).toEqual(
       [OWNER, THIRD].sort(),
     );
     expect(friendChart.series.map((s) => s.userId).sort()).toEqual(
       [FRIEND, THIRD].sort(),
     );
-    // …nor their name and membership…
     expect(
       (await w.svc.get(OWNER, cmp.id)).members.map((m) => m.user.id).sort(),
     ).toEqual([OWNER, THIRD].sort());
-    // …but the block is between the two of THEM. It does not evict either from
-    // a circle they both still belong to, and the bystander sees everyone.
+    // The block is between the two of THEM: it evicts neither from a circle they
+    // both still belong to, and the bystander sees everyone.
     expect(thirdChart.series.map((s) => s.userId).sort()).toEqual(
       [OWNER, FRIEND, THIRD].sort(),
     );
-    // And neither of them loses the comparison itself.
     expect((await w.svc.list(FRIEND)).map((c) => c.id)).toEqual([cmp.id]);
   });
 
   it('stops a blocked pair who are both merely friends OF the owner', async () => {
     // The gap liveness cannot see: neither blocked party is the owner, so both
-    // of their edges to the owner survive and both stay live.
+    // edges to the owner survive and both members stay live.
     const w = build({
       friends: [
         [OWNER, FRIEND, 'accepted'],
@@ -690,7 +655,6 @@ describe('TrackerComparisonsService', () => {
         .map((s) => s.userId)
         .sort(),
     ).toEqual([OWNER, THIRD].sort());
-    // The owner, who blocked nobody, still sees the whole comparison.
     expect(
       (await w.svc.series(OWNER, cmp.id, ...window, 0)).series
         .map((s) => s.userId)
@@ -717,12 +681,11 @@ describe('TrackerComparisonsService', () => {
     w.emitted.length = 0;
 
     await w.svc.update(OWNER, cmp.id, { name: 'Glasses' } as never);
-    // The event says a particular comparison changed at a particular moment,
-    // and the owner is what changed it. That is a thing they are doing.
+    // The event says a particular comparison changed at a particular moment, and
+    // the owner is what changed it — a thing they are doing, not a thing about
+    // the blocked member.
     expect(w.emitted.flatMap((e) => e.ids)).toEqual([THIRD]);
   });
-
-  // ── The per-viewer projection ─────────────────────────────────────────────
 
   it('fills in trackerId on the viewer’s own row only, and hasBound on everybody’s', async () => {
     const w = build({
@@ -738,7 +701,7 @@ describe('TrackerComparisonsService', () => {
     const theirs = seen.members.find((m) => m.user.id === OWNER);
     expect(mine?.trackerId).toBe('t-friend');
     expect(mine?.hasBound).toBe(true);
-    // The other person's tracker id addresses a record in their private list.
+    // Another member's tracker id addresses a record in their private list.
     expect(theirs?.trackerId).toBeUndefined();
     expect(theirs?.hasBound).toBe(true);
   });
@@ -753,8 +716,6 @@ describe('TrackerComparisonsService', () => {
     expect(pending?.hasBound).toBe(false);
     expect(pending?.trackerId).toBeUndefined();
   });
-
-  // ── Who may change what ───────────────────────────────────────────────────
 
   it('keeps renaming, retargeting, deleting and inviting with the owner', async () => {
     const w = build({
@@ -775,8 +736,6 @@ describe('TrackerComparisonsService', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  // ── Stewardship: a shared thing always has somebody who can decide ────────
-
   it('hands a circle comparison to the earliest-joined member left when its owner leaves the circle', async () => {
     const w = build({
       circles: { 'c-1': [OWNER, FRIEND, THIRD] },
@@ -792,7 +751,7 @@ describe('TrackerComparisonsService', () => {
     );
     await w.svc.accept(THIRD, cmp.id, { trackerId: 't-third' } as never);
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
-    // Pin the join order rather than racing the clock: THIRD accepted first.
+    // THIRD accepted first; stamped rather than raced against the clock.
     const stamp = (user: string, joinedAt: string) => {
       const row = w.members.get(memberKey(cmp.id, user));
       if (!row) throw new Error(`no member row for ${user}`);
@@ -803,25 +762,24 @@ describe('TrackerComparisonsService', () => {
 
     w.circles.set('c-1', [FRIEND, THIRD]);
 
-    // Left as it was, this comparison would sit in the circle with every one of
-    // its controls belonging to somebody no remaining member can even see.
+    // Otherwise the comparison sits in the circle with every one of its controls
+    // belonging to somebody no remaining member can even see.
     const asHeir = await w.svc.get(THIRD, cmp.id);
     const asOther = await w.svc.get(FRIEND, cmp.id);
 
-    // `owner` stays the CREATOR — a historical fact, the same for both readers,
-    // and carrying no signal about who is currently present.
+    // `owner` stays the CREATOR: the same for both readers, so it carries no
+    // signal about who is currently present.
     expect(asHeir.owner).toBe(OWNER);
     expect(asOther.owner).toBe(OWNER);
 
-    // Stewardship rides `role`, and ONLY on the reader's own row. The heir is
-    // told they may act; nobody is told who else may.
+    // Stewardship rides `role`, and ONLY on the reader's own row: the heir is
+    // told they may act, nobody is told who else may.
     expect(asHeir.members.find((m) => m.role === 'owner')?.user.id).toBe(THIRD);
     expect(asOther.members.find((m) => m.role === 'owner')).toBeUndefined();
     expect(asOther.members.map((m) => m.user.id).sort()).toEqual(
       [FRIEND, THIRD].sort(),
     );
 
-    // And the stewardship is real, not cosmetic.
     await expect(
       w.svc.update(FRIEND, cmp.id, { name: 'Nope' } as never),
     ).rejects.toBeInstanceOf(ForbiddenException);
@@ -852,8 +810,7 @@ describe('TrackerComparisonsService', () => {
     expect(await iAmSteward(FRIEND)).toBe(true);
 
     // Derived, not written: a temporary absence must not permanently hand away
-    // somebody's comparison, the same way a lapsed friendship does not delete
-    // one.
+    // somebody's comparison, any more than a lapsed friendship deletes one.
     w.circles.set('c-1', [OWNER, FRIEND]);
     expect(await iAmSteward(FRIEND)).toBe(false);
     expect(await iAmSteward(OWNER)).toBe(true);
@@ -863,12 +820,11 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('never lets the payload reveal that a blocked person is still here running it', async () => {
-    // The residue the split was made for. Steward S is hidden from V by a
-    // block; naming S in `owner` would hand V an id they already hold — it is
-    // in their own block list — and thereby announce that S is still present.
-    // Marking a visible steward would leak the same fact by ABSENCE: an
-    // accepted, live viewer seeing no `role: 'owner'` anywhere could only
-    // conclude the steward was hidden from them.
+    // Steward S is hidden from V by a block. Naming S in `owner` would hand V an
+    // id they already hold — it is in their own block list — and thereby announce
+    // S is still present; marking a VISIBLE steward would leak the same fact by
+    // absence, since an accepted live viewer seeing no `role: 'owner'` anywhere
+    // could only conclude the steward was hidden from them.
     const w = build({
       circles: { 'c-1': [OWNER, FRIEND, THIRD] },
       trackers: {
@@ -886,20 +842,18 @@ describe('TrackerComparisonsService', () => {
     w.block(FRIEND, OWNER);
 
     const seen = await w.svc.get(FRIEND, cmp.id);
-    // The creator's id ships, because it is a historical fact — but the creator
-    // IS the steward here, so this is precisely the case where naming the
-    // steward would have leaked. It reads the same as any other comparison.
+    // The creator IS the steward here, so this is the case where naming the
+    // steward would have leaked — and it reads like any other comparison.
     expect(seen.owner).toBe(OWNER);
     expect(seen.members.map((m) => m.user.id).sort()).toEqual(
       [FRIEND, THIRD].sort(),
     );
-    // Absence is uninformative: a non-steward viewer sees no `role: 'owner'`
-    // whether or not a block is involved, which is what makes it say nothing.
+    // A non-steward viewer sees no `role: 'owner'` whether or not a block is
+    // involved, which is what makes the absence say nothing.
     expect(seen.members.find((m) => m.role === 'owner')).toBeUndefined();
     const unblocked = await w.svc.get(THIRD, cmp.id);
     expect(unblocked.members.find((m) => m.role === 'owner')).toBeUndefined();
 
-    // And the flag still means what it must for the person it is about.
     expect(
       (await w.svc.get(OWNER, cmp.id)).members.find((m) => m.role === 'owner')
         ?.user.id,
@@ -907,9 +861,8 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('never offers an affordance the server would refuse', async () => {
-    // The property that rules out a per-viewer steward: `role` is computed from
-    // the SAME steward `requireSteward` enforces, so a rendered button cannot
-    // 403.
+    // `role` is computed from the SAME steward `requireSteward` enforces, so a
+    // rendered button cannot 403.
     const w = build({
       circles: { 'c-1': [OWNER, FRIEND] },
       trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
@@ -957,8 +910,8 @@ describe('TrackerComparisonsService', () => {
       )?.role,
     ).toBe('owner');
 
-    // An heir never asked to look after this. Cornering them into "delete it or
-    // stay in it forever" would be a worse trap than the one being fixed.
+    // An heir never asked to look after this, and cornering them into "delete it
+    // or stay forever" would be a worse trap than the one stewardship undoes.
     await expect(w.svc.leave(FRIEND, cmp.id)).resolves.toBeUndefined();
     expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
   });
@@ -975,7 +928,7 @@ describe('TrackerComparisonsService', () => {
       BadRequestException,
     );
     await w.svc.leave(FRIEND, cmp.id);
-    // Leaving removes the row outright — there is no "declined" to read back.
+    // Leaving removes the row outright: there is no "declined" to read back.
     expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
     await expect(w.svc.get(FRIEND, cmp.id)).rejects.toBeInstanceOf(
       NotFoundException,
@@ -1019,8 +972,6 @@ describe('TrackerComparisonsService', () => {
     expect(cleared.name).toBe('Glasses');
   });
 
-  // ── Inviting ──────────────────────────────────────────────────────────────
-
   it('adds only people already in the audience, and says nothing about the rest', async () => {
     const w = build({
       friends: [
@@ -1039,8 +990,8 @@ describe('TrackerComparisonsService', () => {
     expect(after.members.map((m) => m.user.id).sort()).toEqual(
       [OWNER, FRIEND, THIRD].sort(),
     );
-    // No throw for the ids that did not qualify: an error per id would answer
-    // "does this account exist" for anybody who cared to ask.
+    // Silence, because an error per id would answer "does this account exist"
+    // for anybody who cared to ask.
     expect(w.members.get(memberKey(cmp.id, STRANGER))).toBeUndefined();
     const invited = w.pushes.flatMap((p) => p.ids);
     expect(invited).not.toContain(STRANGER);
@@ -1058,13 +1009,10 @@ describe('TrackerComparisonsService', () => {
       userIds: [FRIEND],
     } as never);
     expect(after.members).toHaveLength(2);
-    // The re-invite must not knock an accepted member back to pending.
     expect(after.members.find((m) => m.user.id === FRIEND)?.status).toBe(
       'accepted',
     );
   });
-
-  // ── Notifications ─────────────────────────────────────────────────────────
 
   it('tells the invitee under the comparisons category, and the inviter when they join', async () => {
     const w = build({
@@ -1076,11 +1024,10 @@ describe('TrackerComparisonsService', () => {
     expect(w.pushes).toHaveLength(1);
     expect(w.pushes[0].ids).toEqual([FRIEND]);
     expect(w.pushes[0].category).toBe('comparisons');
-    // The kind is what a tap routes on, and it is not the category: both
-    // routers send `comparison` + `entityId` to `/social/compare/<id>`, while
-    // `planTogether` — which these two pushes used to say — lands on `/social`.
-    // Pin both halves of the pair, or the id can go on travelling under a kind
-    // nothing routes to the comparison.
+    // The kind is what a tap routes on, and it is not the category: both routers
+    // send `comparison` + `entityId` to `/social/compare/<id>`, while
+    // `planTogether` lands on `/social`. Both halves of the pair are pinned, or
+    // the id travels under a kind nothing routes to the comparison.
     expect(w.pushes[0].payload.data.kind).toBe('comparison');
     expect(w.pushes[0].payload.data.entityId).toBe(cmp.id);
 
@@ -1094,9 +1041,8 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('refuses to start a comparison with somebody you blocked, even if the friendship survived', async () => {
-    // Blocking severs the friendship, so this is normally unreachable — but
-    // `ModerationService.block` swallows a failed sever, and a surviving edge
-    // must not become a door back in.
+    // `ModerationService.block` swallows a failed sever, so a surviving edge must
+    // not become a door back in.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} } },
@@ -1120,9 +1066,9 @@ describe('TrackerComparisonsService', () => {
       friendReq({ scope: 'circle', audienceId: 'c-1' }) as never,
     );
     await settle();
-    // Suppressing the push was never enough on its own: without this the
-    // invitation ROW lands, and a pending arrangement about the blocker's daily
-    // numbers turns up in the blocked person's list.
+    // Suppressing the push alone would still land the invitation ROW, leaving a
+    // pending arrangement about the blocker's daily numbers in the blocked
+    // person's list.
     expect(w.members.get(memberKey(cmp.id, FRIEND))).toBeUndefined();
     expect(w.members.get(memberKey(cmp.id, THIRD))?.status).toBe('pending');
     expect(w.pushes.flatMap((p) => p.ids)).toEqual([THIRD]);
@@ -1148,8 +1094,6 @@ describe('TrackerComparisonsService', () => {
     expect(w.members.get(memberKey(cmp.id, THIRD))).toBeUndefined();
   });
 
-  // ── The chart ─────────────────────────────────────────────────────────────
-
   it('reads typical as the median of POSITIVE days, and never lets a zero count as one', async () => {
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -1157,7 +1101,7 @@ describe('TrackerComparisonsService', () => {
         [OWNER]: {
           't-owner': {
             '2026-08-01': 12,
-            // A stored zero is an UN-LOGGED day. Left in, it halves the median
+            // A stored zero is an UN-LOGGED day: left in, it halves the median
             // and brands somebody who simply did not record anything.
             '2026-08-02': 0,
             '2026-08-03': 14,
@@ -1208,12 +1152,11 @@ describe('TrackerComparisonsService', () => {
     expect(quiet?.counts).toEqual({});
     expect(quiet?.typical).toBe(0);
     expect(quiet?.total).toBe(0);
-    // Absence is absence: it is never a verdict about a person.
+    // Absence is never a verdict about a person.
     expect(quiet?.aboveAxis).toBe(false);
   });
 
   it('fits the axis to what most people logged and clamps the one enormous series', async () => {
-    // Four people logging twelve and one logging twenty — the case of record.
     const days = [
       '2026-08-01',
       '2026-08-02',
@@ -1245,9 +1188,8 @@ describe('TrackerComparisonsService', () => {
       '2026-08-31',
       0,
     );
-    // Nobody has set a goal — theirs or the group's — so there is nothing to be
-    // a fraction OF and the chart is drawn in the raw numbers, exactly as it
-    // always was. Pinned, because every assertion below is in glasses.
+    // Nobody has set a goal, theirs or the group's, so there is nothing to be a
+    // fraction OF. Pinned, because every assertion below is in glasses.
     expect(chart.band.axis).toBe('value');
     expect(chart.series.every((s) => s.goal === undefined)).toBe(true);
     // The axis stays where the data lives rather than stretching to the twenty.
@@ -1258,12 +1200,11 @@ describe('TrackerComparisonsService', () => {
 
     const big = chart.series.find((s) => s.userId === OWNER);
     expect(big?.aboveAxis).toBe(true);
-    // Everybody else's ordinary day is still drawn to scale, and unlabelled.
     for (const u of crowd) {
       expect(chart.series.find((s) => s.userId === u)?.aboveAxis).toBe(false);
     }
-    // Every off-axis point belongs to the one off-axis series, and carries the
-    // real number so the renderer never has to re-derive it.
+    // Every off-axis point carries the real number, so the renderer never has to
+    // re-derive it.
     expect(new Set(chart.outlierPoints.map((p) => p.userId))).toEqual(
       new Set([OWNER]),
     );
@@ -1272,13 +1213,12 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('never lets the axis end below the goal the group agreed on', async () => {
-    // A VALUE-mode property, and it has to be pinned there deliberately now:
-    // a shared target that reaches every participant gives every one of them a
-    // goal, which is fraction mode, where there is no shared number left for an
-    // axis to clear. The one participant here counts in litres against a
-    // comparison stated in cups, so the shared 8 is not honestly applicable to
-    // them (`memberCriterion` rule 3) — they have no goal, the chart stays in
-    // raw values, and the group's number is still the floor under the axis.
+    // A VALUE-mode property, and it has to be set up deliberately: a shared
+    // target that reaches every participant gives every one of them a goal, which
+    // is fraction mode, where no shared number is left for an axis to clear. The
+    // one participant here counts in litres against a comparison stated in cups,
+    // so the shared 8 is not honestly theirs (`memberCriterion` rule 3) and the
+    // chart stays in raw values with the group's number under the axis.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': { '2026-08-01': 2 } } },
@@ -1352,23 +1292,17 @@ describe('TrackerComparisonsService', () => {
     expect(chart.series.find((s) => s.userId === FRIEND)?.counts).toEqual({});
   });
 
-  // ── Each person's own criterion, and the axis it decides ──────────────────
-  //
-  // A comparison used to impose one unit and one goal on everybody, so "12
-  // cups" and "3 litres" could not both be true. Each member's criterion is
-  // resolved from their OWN bound tracker now, and when every member the chart
-  // can draw has one, the whole thing is drawn in fractions of each person's
-  // own day — so finishing your day sits at the same height as finishing mine,
-  // whatever either of us measures it in. Nobody is left out of the picture for
-  // not having set a goal: one member without one takes the chart back to raw
-  // numbers rather than dropping them from it.
-
+  // Each member's criterion is resolved from their OWN bound tracker, and when
+  // every drawable member has one the chart is drawn in fractions of each
+  // person's own day, so finishing your day sits at the same height as finishing
+  // mine. One member without a goal takes the chart back to raw numbers rather
+  // than being dropped from it.
   it('resolves each member their own unit and goal, in their own terms', async () => {
-    // `memberCriterion`'s four rules, seen from the wire, in one comparison:
-    // your own target wins, the shared one fills in behind it, a tracker that
-    // names a DIFFERENT unit gets no fallback (a 12 that meant cups must never
-    // print as "of 12 litres"), and a target of zero is a real thing to have
-    // set that still cannot be a denominator.
+    // `memberCriterion`'s four rules from the wire, in one comparison: your own
+    // target wins, the shared one fills in behind it, a tracker naming a DIFFERENT
+    // unit gets no fallback (a 12 that meant cups must never print as "of 12
+    // litres"), and a target of zero is a real thing to have set that still cannot
+    // be a denominator.
     const crowd = ['u-own', 'u-shared', 'u-clash', 'u-zero'];
     const w = build({
       circles: { 'c-1': [OWNER, ...crowd] },
@@ -1410,8 +1344,7 @@ describe('TrackerComparisonsService', () => {
       chart.series.map((s) => [s.userId, [s.unit, s.goal]]),
     );
     expect(criterion).toEqual({
-      // Rule 2 — their own target decides alone, and the shared 10 is not
-      // consulted at all.
+      // Rule 2 — their own target decides alone; the shared 10 is not consulted.
       'u-own': ['cups', 12],
       // Rule 3 — the shared default, where it can honestly be applied.
       'u-shared': ['cups', 10],
@@ -1421,8 +1354,8 @@ describe('TrackerComparisonsService', () => {
       'u-zero': ['cups', undefined],
       [OWNER]: ['cups', 10],
     });
-    // Two of them have no goal, so nobody is drawn in fractions — and neither
-    // of the two is dropped for it.
+    // Two of them have no goal, so nobody is drawn in fractions — and neither is
+    // dropped for it.
     expect(chart.band.axis).toBe('value');
     expect(chart.series.map((s) => s.userId).sort()).toEqual(
       [OWNER, ...crowd].sort(),
@@ -1430,9 +1363,9 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('draws two people who finished their own day at the same height, in different units', async () => {
-    // The whole point of the second axis. Twelve cups and eight litres are not
-    // convertible and nothing here converts them: each person's days are
-    // divided by their OWN goal, so a finished day is 1.0 for both of them.
+    // Twelve cups and eight litres are not convertible and nothing here converts
+    // them: each person's days are divided by their OWN goal, so a finished day
+    // is 1.0 for both.
     const days = ['2026-08-01', '2026-08-02', '2026-08-03'];
     const at = (v: number) => Object.fromEntries(days.map((d) => [d, v]));
     const w = build({
@@ -1457,13 +1390,12 @@ describe('TrackerComparisonsService', () => {
       0,
     );
     expect(chart.band.axis).toBe('fraction');
-    // A finished day, whatever it is measured in.
     expect(chart.band.center).toBe(1);
     expect(chart.band.high).toBe(1);
-    // The goal line is on the chart with room above it — 1.0 of 1.25.
+    // The goal line is on the chart with room above it: 1.0 of 1.25.
     expect(chart.band.axisMax).toBe(1.25);
     expect(chart.band.hasOutliers).toBe(false);
-    // And every number a person reads is still raw and still in their own unit.
+    // Every number a person READS is still raw and still in their own unit.
     const mine = chart.series.find((s) => s.userId === OWNER);
     const theirs = chart.series.find((s) => s.userId === FRIEND);
     expect([mine?.unit, mine?.goal, mine?.typical]).toEqual(['cups', 12, 12]);
@@ -1498,20 +1430,18 @@ describe('TrackerComparisonsService', () => {
       0,
     );
     expect(chart.band.axis).toBe('value');
-    // The band is in glasses, not in fractions of anybody's day: the median of
-    // [12, 12, 4, 4] is 8, which is a number nobody would recognise on a
-    // normalised axis.
+    // In glasses, not fractions: the median of [12, 12, 4, 4] is 8, a number
+    // nobody would recognise on a normalised axis.
     expect(chart.band.center).toBe(8);
-    // Both of them are in the picture, and the one with a goal keeps it.
     expect(chart.series.find((s) => s.userId === OWNER)?.goal).toBe(12);
     expect(chart.series.find((s) => s.userId === FRIEND)?.goal).toBeUndefined();
     expect(chart.series).toHaveLength(2);
   });
 
   it('lets a goal-less member hold the chart in values even having logged nothing at all', async () => {
-    // The reason the gate asks about the TRACKER and not about the days: a
-    // member who has logged nothing yet may log tomorrow, and an axis that
-    // could not accommodate them would have to change the moment they did.
+    // Why the gate asks about the TRACKER and not about the days: somebody who
+    // has logged nothing yet may log tomorrow, and an axis that could not
+    // accommodate them would have to change the moment they did.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -1538,9 +1468,9 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('does not let a member whose tracker is gone hold the chart in values', async () => {
-    // They have an empty series forever, so deciding the whole group's axis on
-    // a record that no longer exists would be deciding it on nothing. They stay
-    // in the picture all the same — losing a tracker is not leaving.
+    // Their series is empty forever, so holding the group's axis on a record that
+    // no longer exists would be deciding it on nothing. They stay in the picture:
+    // losing a tracker is not leaving.
     const days = ['2026-08-01', '2026-08-02'];
     const at = (v: number) => Object.fromEntries(days.map((d) => [d, v]));
     const w = build({
@@ -1555,7 +1485,7 @@ describe('TrackerComparisonsService', () => {
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
 
     const window = ['2026-08-01', '2026-08-07'] as const;
-    // While their goal-less tracker is live it holds the whole chart in values…
+    // While their goal-less tracker is live it holds the whole chart in values.
     expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
       'value',
     );
@@ -1568,18 +1498,15 @@ describe('TrackerComparisonsService', () => {
     expect(gone).toBeDefined();
     expect(gone?.counts).toEqual({});
     expect(gone?.goal).toBeUndefined();
-    // Nothing to place on the axis, and nothing said about them for it.
     expect(gone?.aboveAxis).toBe(false);
     expect(chart.outlierPoints.map((p) => p.userId)).not.toContain(FRIEND);
   });
 
   it('keeps a chart with nobody contributing to it in raw values', async () => {
-    // The other half of the gate, and the reason it asks whether anybody is
-    // drawn at all: one person logging with everybody else keeping them honest
-    // is a whole arrangement, and it becomes a chart of watchers alone the
-    // moment that person's circle membership lapses. There is no cloud, no
-    // criterion and nobody to anchor a fraction to, so the honest answer is the
-    // axis this feature always had — and a drawable one, never zero-height.
+    // One person logging with everybody else keeping them honest becomes a chart
+    // of watchers alone the moment that person's circle membership lapses. With
+    // no cloud, no criterion and nobody to anchor a fraction to, the honest answer
+    // is the raw axis — and a drawable one, never zero-height.
     const w = build({
       circles: { 'c-1': [OWNER, WATCHER] },
       trackers: { [OWNER]: { 't-owner': { '2026-08-01': 3 } } },
@@ -1611,14 +1538,11 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('stamps values, not fractions, when every bound tracker has been deleted', async () => {
-    // Everybody is a member, nobody is drawable, and the gate's "does this
-    // person hold the chart in values" question has nobody left to ask. The
-    // stamp is the whole point of this test — without asserting it the case
-    // passes under either answer, and this one is a truth claim: no goal was
-    // resolved for anybody and nothing was divided by anything, so calling the
-    // result fractions of each contributor's own day would describe a
-    // computation that did not happen and put a 1.0 finished-day line on the
-    // chart referring to nobody.
+    // Everybody is a member, nobody is drawable, and the gate has nobody left to
+    // ask. The stamp is a truth claim: no goal was resolved and nothing was
+    // divided by anything, so calling the result fractions would describe a
+    // computation that did not happen and put a 1.0 finished-day line on the chart
+    // referring to nobody.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -1643,11 +1567,9 @@ describe('TrackerComparisonsService', () => {
       0,
     );
     expect(chart.band.axis).toBe('value');
-    // Nobody's goal survived the deletions, which is why the stamp above is the
-    // honest one: there is nothing here to be a fraction of.
+    // Nobody's goal survived the deletions, so there is nothing to be a fraction
+    // of.
     expect(chart.series.every((s) => s.goal === undefined)).toBe(true);
-    // Still both of them, still in the comparison — losing a tracker is not
-    // leaving one.
     expect(chart.series.map((s) => s.userId).sort()).toEqual(
       [OWNER, FRIEND].sort(),
     );
@@ -1658,18 +1580,12 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('fails a broken tracker read toward the axis that claims less', async () => {
-    // A read that THREW is a fact about a database, not about whether this
-    // person has a goal — their tracker may be sitting there with one on it.
-    //
-    // The axis moves either way, and this test walks the movement rather than
-    // denying it: fractions, a broken read, values, and back. What is under
-    // test is the DIRECTION. Resolving no criterion can only fall back to the
-    // mode that claims nothing. The rejected policy — call the failure a
-    // deletion — goes the other way in exactly this fixture: it takes the
-    // member out of the vote, holds the chart in fractions, and prints their
-    // row as "of 10 cups" from the shared pair, against somebody whose real
-    // goal is 8 litres. That is the lie in the product's own voice that
-    // `memberCriterion` refuses, arrived at by a different door.
+    // A read that THREW is a fact about a database, not about whether this person
+    // has a goal — their tracker may be sitting there with one on it. What is
+    // under test is the DIRECTION: resolving no criterion falls back to the mode
+    // that claims nothing. Treating the failure as a deletion instead goes the
+    // other way in exactly this fixture, printing their row as "of 10 cups" from
+    // the shared pair against somebody whose real goal is 8 litres.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -1681,11 +1597,9 @@ describe('TrackerComparisonsService', () => {
         [`${FRIEND}~t-friend`]: { unit: 'litres', target: 8 },
       },
     });
-    // The comparison carries a shared pair, which is what makes the two
-    // failures distinguishable at all: a member the server BELIEVES has no
-    // tracker takes that pair as their criterion, so an implementation that
-    // resolves one for an unreachable tracker would hand them a goal of 10 and
-    // put the chart straight back into fractions on somebody's guess.
+    // The shared pair is what makes the two failures distinguishable: a member
+    // the server BELIEVES has no tracker takes it as their criterion, so resolving
+    // one for an UNREACHABLE tracker hands them a goal of 10 on a guess.
     const cmp = await w.svc.create(
       OWNER,
       friendReq({ unit: 'cups', target: 10 }) as never,
@@ -1701,25 +1615,23 @@ describe('TrackerComparisonsService', () => {
 
     const during = await w.svc.series(OWNER, cmp.id, ...window, 0);
     expect(during.band.axis).toBe('value');
-    // They are still in the picture, with nothing to show and — this is the
-    // part that matters — no criterion invented on their behalf.
+    // Still in the picture, with nothing to show and no criterion invented on
+    // their behalf.
     const theirs = during.series.find((s) => s.userId === FRIEND);
     expect(theirs?.counts).toEqual({});
     expect(theirs?.goal).toBeUndefined();
     expect(theirs?.unit).toBeUndefined();
     expect(theirs?.aboveAxis).toBe(false);
 
-    // And it is transient: the next read puts the chart back exactly as it was.
+    // And it is transient: the next read puts the chart back as it was.
     w.healRead(FRIEND, 't-friend');
     expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
       'fraction',
     );
 
-    // The contrast that makes the distinction load-bearing. The same member,
-    // the same empty series, deleted rather than unreachable: now the server
-    // KNOWS they have nothing of their own, so the shared pair is honestly
-    // theirs and they are out of the vote entirely — opposite answer, opposite
-    // axis, from a series that looks identical.
+    // The same member and the same empty series, deleted rather than unreachable:
+    // the server now KNOWS they have nothing of their own, so the shared pair is
+    // honestly theirs — opposite axis, from a series that looks identical.
     w.trackers.delete(`${FRIEND}~t-friend`);
     const after = await w.svc.series(OWNER, cmp.id, ...window, 0);
     expect(after.band.axis).toBe('fraction');
@@ -1729,11 +1641,9 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('normalises each member by their own goal before deciding what is off-scale', async () => {
-    // The case of record, in mixed units: four people finishing a twelve-cup
-    // day, and one logging five litres against a three-litre goal. On a raw
-    // axis the 5 would be the smallest number in the room; against their own
-    // day it is the one that stands apart, which is the whole reason the
-    // fraction axis exists.
+    // Mixed units: four people finishing a twelve-cup day and one logging five
+    // litres against a three-litre goal. On a raw axis the 5 is the smallest
+    // number in the room; against their own day it is the one that stands apart.
     const days = [
       '2026-08-01',
       '2026-08-02',
@@ -1772,8 +1682,8 @@ describe('TrackerComparisonsService', () => {
       0,
     );
     expect(chart.band.axis).toBe('fraction');
-    // The axis stays where most people's days are — a finished one — rather
-    // than stretching to cover the 1.67.
+    // The axis stays where most people's days are — a finished one — rather than
+    // stretching to cover the 1.67.
     expect(chart.band.center).toBe(1);
     expect(chart.band.high).toBe(1);
     expect(chart.band.axisMax).toBe(1.25);
@@ -1783,25 +1693,22 @@ describe('TrackerComparisonsService', () => {
     for (const u of crowd) {
       expect(chart.series.find((s) => s.userId === u)?.aboveAxis).toBe(false);
     }
-    // Every off-axis point belongs to the one off-axis series, and carries the
-    // RAW number in that member's own unit — five litres, never 1.67 and never
-    // a percentage.
+    // Every off-axis point carries the RAW number in that member's own unit:
+    // five litres, never 1.67 and never a percentage.
     expect(new Set(chart.outlierPoints.map((p) => p.userId))).toEqual(
       new Set([OWNER]),
     );
     expect(chart.outlierPoints).toHaveLength(days.length);
     expect(chart.outlierPoints.every((p) => p.value === 5)).toBe(true);
-    // And the counts on the wire are the days as logged, in both modes.
     expect(chart.series.find((s) => s.userId === OWNER)?.counts).toEqual(at(5));
   });
 
   it('decides aboveAxis by dividing the typical it shipped, never by a second median', async () => {
     // `median(raw)/goal` and `median(raw/goal)` agree only up to floating-point
-    // rounding, so a verdict landing within an ULP of `axisMax` could flip
-    // between them. The authoritative one is the wire `typical` over the wire
-    // `goal` — which makes the payload self-consistent, and that is the part a
-    // reader can check: whatever a client re-derives from what it received must
-    // reproduce the flag the server sent.
+    // rounding, so a verdict within an ULP of `axisMax` could flip between them.
+    // The authoritative one is the wire `typical` over the wire `goal`, which is
+    // what makes the payload self-consistent: whatever a client re-derives from
+    // what it received reproduces the flag the server sent.
     const w = build({
       circles: { 'c-1': [OWNER, FRIEND, THIRD] },
       trackers: {
@@ -1836,8 +1743,8 @@ describe('TrackerComparisonsService', () => {
         s.typical / (s.goal as number) > chart.band.axisMax,
       );
     }
-    // The one whose ordinary day is many times their own goal is the one drawn
-    // clamped; the two whose days sit near theirs are not.
+    // The one whose ordinary day is many times their own goal is drawn clamped;
+    // the two whose days sit near theirs are not.
     expect(chart.series.find((s) => s.userId === OWNER)?.aboveAxis).toBe(true);
     expect(chart.series.find((s) => s.userId === FRIEND)?.aboveAxis).toBe(
       false,
@@ -1846,11 +1753,10 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('gives two viewers different axes when a block hides the goal-less member from one of them', async () => {
-    // The band was always per-viewer because the participant set is; the axis
-    // is per-viewer for exactly the same reason, and this is the case where the
-    // two viewers disagree about the SHAPE of the chart rather than about one
-    // line in it. A cache key that omits the viewer is now a wrong axis as well
-    // as a leak.
+    // The axis is per-viewer for the same reason the band is — the participant
+    // set is — and here two viewers disagree about the SHAPE of the chart rather
+    // than about one line in it. A cache key omitting the viewer is a wrong axis
+    // as well as a leak.
     const w = build({
       circles: { 'c-1': [OWNER, FRIEND, THIRD] },
       trackers: {
@@ -1878,22 +1784,21 @@ describe('TrackerComparisonsService', () => {
 
     w.block(OWNER, THIRD);
 
-    // The member without a goal is no longer in this viewer's picture, so they
-    // no longer hold this viewer's axis…
+    // The member without a goal is out of this viewer's picture, so they no
+    // longer hold this viewer's axis.
     expect((await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis).toBe(
       'fraction',
     );
-    // …and the viewer who can still see all three gets the other axis, from the
-    // same comparison over the same window. Both are correct.
+    // The viewer who can still see all three gets the other axis, from the same
+    // comparison over the same window. Both are correct.
     expect((await w.svc.series(FRIEND, cmp.id, ...window, 0)).band.axis).toBe(
       'value',
     );
   });
 
   it('never changes the axis because somebody logged a day', async () => {
-    // The property that keeps a chart from lurching under people. The gate is a
-    // question about goals and bindings, so a log — the one thing that happens
-    // every day — can move a line and never the shape of the chart.
+    // The gate is a question about goals and bindings, so a log — the one thing
+    // that happens every day — moves a line and never the shape of the chart.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -1910,26 +1815,24 @@ describe('TrackerComparisonsService', () => {
       (await w.svc.series(OWNER, cmp.id, ...window, 0)).band.axis;
 
     expect(await axisNow()).toBe('value');
-    // Days in every direction: a huge one, a tiny one, a first one for somebody
-    // who had none.
+    // Days in every direction: huge, tiny, and a first one for somebody with
+    // none.
     w.log(FRIEND, 't-friend', '2026-08-02', 400);
     w.log(OWNER, 't-owner', '2026-08-02', 1);
     expect(await axisNow()).toBe('value');
 
-    // The control, so the assertion above is not passing for want of anything
-    // ever changing: setting a goal of their own — from the ordinary tracker
-    // form, which has no comparison anywhere in it — is what moves it.
+    // The control: without it the assertion above passes for want of anything
+    // ever changing.
     w.retarget(FRIEND, 't-friend', { target: 5 });
     expect(await axisNow()).toBe('fraction');
 
-    // …and it does not move back on a log either.
     w.log(FRIEND, 't-friend', '2026-08-03', 900);
     expect(await axisNow()).toBe('fraction');
   });
 
   it('goes back to values when somebody without a goal joins, and forward again when they leave', async () => {
-    // The other half of the same property: membership is one of the three
-    // things that CAN move the axis, and it moves in both directions.
+    // Membership is one of the three things that CAN move the axis, and it moves
+    // in both directions.
     const w = build({
       friends: [
         [OWNER, FRIEND, 'accepted'],
@@ -1978,13 +1881,10 @@ describe('TrackerComparisonsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  // ── Watchers: sharing without a trade ─────────────────────────────────────
-  //
-  // A watcher accepted an invitation to SEE, contributes no series, and can
-  // later become a participant by binding a tracker. Every assertion below is
-  // about one of the two consent questions: nobody is watched who did not
-  // offer, and nobody watches who did not accept.
-
+  // A watcher accepted an invitation to SEE, contributes no series, and can later
+  // become a participant by binding a tracker. Every assertion below is one of
+  // the two consent questions: nobody is watched who did not offer, and nobody
+  // watches who did not accept.
   it('writes the invited kind onto the pending row, so the invitation says what it is offering', async () => {
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -1994,12 +1894,10 @@ describe('TrackerComparisonsService', () => {
       OWNER,
       friendReq({ inviteAs: 'watcher' }) as never,
     );
-    // On the STORED row, before anybody has answered — which is what lets a
-    // form know whether to ask for a tracker rather than find out by being
-    // refused.
+    // On the STORED row, before anybody has answered, which is what lets a form
+    // know whether to ask for a tracker rather than find out by being refused.
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.kind).toBe('watcher');
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.status).toBe('pending');
-    // And on the wire the invitee reads.
     const seen = await w.svc.get(FRIEND, cmp.id);
     expect(seen.members.find((m) => m.user.id === FRIEND)?.kind).toBe(
       'watcher',
@@ -2025,9 +1923,9 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('keeps the creator a participant even when everybody else is invited to watch', async () => {
-    // This is what stops a comparison existing with nobody having agreed to be
-    // seen — and it is exactly the accountability arrangement: one person
-    // logging, everybody else keeping them honest.
+    // Otherwise a comparison could exist with nobody having agreed to be seen.
+    // It is also the accountability arrangement: one person logging, everybody
+    // else keeping them honest.
     const w = build({
       circles: { 'c-1': [OWNER, FRIEND, THIRD] },
       trackers: { [OWNER]: { 't-owner': { '2026-08-01': 3 } } },
@@ -2066,8 +1964,6 @@ describe('TrackerComparisonsService', () => {
     expect(w.members.get(memberKey(cmp.id, WATCHER))?.kind).toBe('watcher');
   });
 
-  // The four ways an accept can pair with what was offered.
-
   it('lets somebody invited to participate join by sending a tracker', async () => {
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -2082,9 +1978,8 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('refuses an empty accept from somebody invited to participate, and changes nothing', async () => {
-    // The rule the whole feature leans on: an absent field never quietly
-    // converts anybody into a watcher. The arrangement the inviter offered does
-    // not change because a body was empty.
+    // An absent field never quietly converts anybody into a watcher: the
+    // arrangement the inviter offered does not change because a body was empty.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
@@ -2113,16 +2008,14 @@ describe('TrackerComparisonsService', () => {
     expect(row?.status).toBe('accepted');
     expect(row?.kind).toBe('watcher');
     expect(row?.tracker).toBeUndefined();
-    // And accepting is the whole of their consent: the chart opens to them.
     await expect(
       w.svc.series(FRIEND, cmp.id, '2026-08-01', '2026-08-07', 0),
     ).resolves.toBeDefined();
   });
 
   it('turns somebody invited to watch into a participant when they send a tracker', async () => {
-    // The upgrade, and it is theirs to make: no promotion step, no owner
-    // approval, and no moment in between where a bound tracker and a watching
-    // kind are both true.
+    // The upgrade is theirs to make: no promotion step, no owner approval, and no
+    // moment in between where a bound tracker and a watching kind are both true.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
@@ -2139,11 +2032,10 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('leaves a watcher invitation offering the watcher door after a bind is turned down', async () => {
-    // The whole point of recording the kind on the PENDING row: it says what
-    // was offered until the person answers it. Binding is not an answer — it
-    // never touches `status` — so letting it write `kind: 'participant'` would
-    // close the door they were actually offered without them agreeing to be
-    // seen, by a step they took before deciding anything.
+    // The kind on a PENDING row says what was offered until the person answers.
+    // Binding never touches `status`, so letting it write `kind: 'participant'`
+    // would close the door they were offered — and make them seen — through a
+    // step they took before deciding anything.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -2164,8 +2056,7 @@ describe('TrackerComparisonsService', () => {
     expect(row?.status).toBe('pending');
     expect(row?.tracker).toBeUndefined();
 
-    // …and the door that was offered still opens, which is the property the
-    // refusal exists to keep.
+    // The door that was offered still opens, which is what the refusal keeps.
     await w.svc.accept(FRIEND, cmp.id, {} as never);
     const answered = w.members.get(memberKey(cmp.id, FRIEND));
     expect(answered?.kind).toBe('watcher');
@@ -2173,11 +2064,9 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('turns down a bind on an invitation to participate too, and names the step that settles it', async () => {
-    // One rule for every unanswered invitation, not one per kind. Binding
-    // cannot accept anybody, so a pending bind that "worked" left this person
-    // exactly where it found them — invited, invisible to the chart, and
-    // believing otherwise. The refusal points at the door that does the whole
-    // thing in one act.
+    // One rule for every unanswered invitation, not one per kind. Binding cannot
+    // accept anybody, so a pending bind that "worked" would leave this person
+    // invited, invisible to the chart, and believing otherwise.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
@@ -2192,8 +2081,7 @@ describe('TrackerComparisonsService', () => {
     );
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.tracker).toBeUndefined();
 
-    // And that door does take the tracker, so the refusal is directions rather
-    // than a wall.
+    // That door does take the tracker, so the refusal is directions, not a wall.
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
     const answered = w.members.get(memberKey(cmp.id, FRIEND));
     expect(answered?.status).toBe('accepted');
@@ -2201,7 +2089,6 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('lets a watcher who already accepted become a participant later', async () => {
-    // The same upgrade taken slowly: watch first, contribute when ready.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -2231,8 +2118,6 @@ describe('TrackerComparisonsService', () => {
     ).toEqual([OWNER, FRIEND].sort());
   });
 
-  // ── No downgrade: the one direction that does not move ────────────────────
-
   it('refuses to let a participant stop contributing while carrying on reading', async () => {
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -2242,12 +2127,12 @@ describe('TrackerComparisonsService', () => {
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
 
     // The only two doors that touch a member's own kind, both closed in this
-    // direction. An empty accept is refused…
+    // direction.
     await expect(
       w.svc.accept(FRIEND, cmp.id, {} as never),
     ).rejects.toBeInstanceOf(BadRequestException);
-    // …and there is no bind body that spells "unbind", so nothing gets through
-    // by omitting the tracker there either.
+    // No bind body spells "unbind", so omitting the tracker gets nothing through
+    // there either.
     await expect(
       w.svc.bind(FRIEND, cmp.id, {} as never),
     ).rejects.toBeInstanceOf(BadRequestException);
@@ -2258,8 +2143,8 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('offers the way out rather than a shrug when a participant asks to stop', async () => {
-    // Warm and true: leaving is the honest exit, and it is available. The
-    // refusal must not read as "that is not allowed" with no door named.
+    // Leaving is the honest exit and it is available; the refusal must not read
+    // as "that is not allowed" with no door named.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} }, [FRIEND]: { 't-friend': {} } },
@@ -2273,9 +2158,8 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('keeps a participant whose tracker was deleted a participant, with an empty series', async () => {
-    // Absence is absence. Losing a tracker is not a downgrade, and the row must
-    // not drift toward one — they are still contributing to this comparison,
-    // and their line comes back the moment they bind again.
+    // Losing a tracker is not a downgrade: they are still contributing to this
+    // comparison, and their line comes back the moment they bind again.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -2301,10 +2185,9 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('lets a watcher who taps accept twice settle, writing nothing the second time', async () => {
-    // Asserted on the SIDE EFFECTS, not just on the resulting kind. Returning
-    // early is the whole of what the guard does, and a version that fell
-    // through would leave the same kind behind while re-writing the row and
-    // buzzing somebody — so resulting state alone cannot tell the two apart.
+    // Asserted on the SIDE EFFECTS: a version that fell through instead of
+    // returning early would leave the same kind behind while re-writing the row
+    // and buzzing somebody, so resulting state alone cannot tell the two apart.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} } },
@@ -2316,8 +2199,8 @@ describe('TrackerComparisonsService', () => {
     await w.svc.accept(FRIEND, cmp.id, {} as never);
     await settle();
 
-    // Age the row to a sentinel, so a restamp is unmistakable rather than a
-    // race against the millisecond the test happens to run in.
+    // Aged to a sentinel, so a restamp is unmistakable rather than a race against
+    // the millisecond the test happens to run in.
     const row = w.members.get(memberKey(cmp.id, FRIEND));
     (row as { joinedAt: string }).joinedAt = JOINED_LONG_AGO;
     w.pushes.length = 0;
@@ -2329,16 +2212,14 @@ describe('TrackerComparisonsService', () => {
     await settle();
 
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.kind).toBe('watcher');
-    // `joinedAt` is load-bearing well past display order: `stewardOf` hands the
-    // comparison to the earliest-joined live member, so a redundant tap that
-    // re-stamped it would quietly move somebody down the succession for having
-    // answered twice.
+    // `joinedAt` is load-bearing past display order: `stewardOf` hands the
+    // comparison to the earliest-joined live member, so a re-stamp would move
+    // somebody down the succession for having answered twice.
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.joinedAt).toBe(
       JOINED_LONG_AGO,
     );
-    // And nothing happened, so nobody is told anything: no push to the steward
-    // about a person they already know joined, and no live nudge about a chart
-    // that did not move.
+    // Nothing happened, so nobody is told anything: no push to the steward about
+    // a person they already know joined, and no nudge about an unmoved chart.
     expect(w.pushes).toEqual([]);
     expect(w.emitted).toEqual([]);
   });
@@ -2363,27 +2244,23 @@ describe('TrackerComparisonsService', () => {
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-other' } as never);
     await settle();
 
-    // The swap lands…
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.tracker).toBe('t-other');
-    // …as a rebind. They joined once, and the row still says when.
+    // A rebind: they joined once, and the row still says when.
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.joinedAt).toBe(
       JOINED_LONG_AGO,
     );
     // Swapping which tracker feeds a comparison is a live chart update, which
-    // does go out…
+    // does go out —
     expect(w.emitted.flatMap((e) => e.ids)).toContain(OWNER);
-    // …and never a buzz. "They joined" a second time would be an uninvited
+    // — and never a buzz: "they joined" a second time would be an uninvited
     // notification about a thing that did not happen.
     expect(w.pushes).toEqual([]);
   });
 
-  // ── The numbers are participants only ─────────────────────────────────────
-
   it('leaves a watcher out of the series, the band and the outliers entirely', async () => {
-    // Proved by DIFFERENCE rather than by inspection: the same two participants
-    // with and without a watcher alongside them must produce identical numbers,
-    // down to the band edges and the axis top. A watcher who moved any of those
-    // would be contributing to a chart they are only reading.
+    // Proved by DIFFERENCE: the same two participants with and without a watcher
+    // alongside them must produce identical numbers, down to the band edges and
+    // the axis top.
     const seed = {
       friends: [
         [OWNER, FRIEND, 'accepted'],
@@ -2413,17 +2290,14 @@ describe('TrackerComparisonsService', () => {
     await without.svc.accept(FRIEND, b.id, { trackerId: 't-friend' } as never);
     const plain = await without.svc.series(OWNER, b.id, ...window, 0);
 
-    // Compared by member rather than by position. Series order is joinedAt then
-    // user id, and the two worlds reach the same state through a different
-    // number of writes — so when two of them land inside one millisecond the
-    // tie breaks on the id and the rows come back in the other order. That is
-    // the documented tiebreak doing its job, not the watcher doing anything;
-    // what is under test is the numbers.
+    // By member rather than by position: series order is joinedAt then user id,
+    // and the two worlds reach the same state through a different number of
+    // writes, so two rows landing inside one millisecond tie on the id and come
+    // back in the other order.
     expect(byUser(charted.series)).toEqual(byUser(plain.series));
     expect(charted.band).toEqual(plain.band);
     expect(charted.outlierPoints).toEqual(plain.outlierPoints);
-    // …and the watcher is in the comparison all the same. They are in the
-    // members and nowhere in the numbers, which is the whole arrangement.
+    // In the members and nowhere in the numbers, which is the arrangement.
     expect(charted.comparison.members.map((m) => m.user.id).sort()).toEqual(
       [OWNER, FRIEND, WATCHER].sort(),
     );
@@ -2431,12 +2305,11 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('keeps a watching row out of the series even if it somehow carries a tracker', async () => {
-    // Defence in depth, and deliberately not reachable through any door the
-    // service offers: `bind` and `acceptWithTracker` each write the tracker and
-    // the kind in one statement, so no live path can produce this row. It is
-    // pinned because the series filter is the LAST thing standing between a
-    // stored inconsistency — a future write path, a restore, a hand-edited row
-    // — and somebody's days going in front of people who never asked for them.
+    // Not reachable through any door the service offers — `bind` and
+    // `acceptWithTracker` each write the tracker and the kind in one statement —
+    // but pinned because the series filter is the LAST thing between a stored
+    // inconsistency and somebody's days going in front of people who never asked
+    // for them.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -2466,17 +2339,10 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('keeps an unanswered invitation out of the series even though it carries a tracker', async () => {
-    // The accepted filter, on its own. Every other test in the row passes here
-    // by construction — the kind is `participant`, the tracker is bound and
-    // readable, the friendship is live and nobody is blocked — so the only
-    // thing that can leave this member out is the status, and it must.
-    //
-    // Nothing writes this row any more — the guard on `bind` closed the route
-    // that could, so this is defence in depth rather than a live case. Whether
-    // one is STORED anywhere is a question about production data that this file
-    // cannot answer, and the filter does not rest on the answer: it is the last
-    // thing standing between a stored inconsistency and somebody's days going
-    // in front of people who never asked for them.
+    // The accepted filter, isolated: every neighbouring clause passes by
+    // construction, so only the status can leave this member out. No write in
+    // this service produces such a row — the guard on `bind` closed that route —
+    // so it goes straight into the store.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -2504,21 +2370,12 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('keeps an ACCEPTED participant with no tracker out of the series, with every neighbouring clause satisfied', async () => {
-    // The binding clause on its own. Each of its neighbours already has a test —
-    // `isComparisonParticipant(m.kind)` the watcher cases, `m.status` the
-    // invitation case, `ctx.visible.has(m.user)` the block cases — but every one
-    // of those leaves its member out through the clause it names, so none of
-    // them notices `m.tracker` being deleted from the filter. Here every other
-    // clause is arranged to PASS: accepted, participant, visible to this viewer,
-    // and the viewer accepted. The pointer is the only thing left that can
-    // exclude the row.
-    //
-    // Accepted-with-no-tracker is not reachable through this service — `bind`
-    // and `acceptWithTracker` each write the tracker and the kind in one
-    // statement, and accepting without one is the WATCHER door — so the row goes
-    // straight into the store, exactly as the two cases above it do, and for the
-    // same reason: the filter is the last thing standing between a stored
-    // inconsistency and a member being drawn as a flat line they never logged.
+    // The binding clause on its own. Every neighbouring clause has its own test,
+    // and each of those leaves its member out through the clause it names, so
+    // none notices `m.tracker` being deleted from the filter. Here they are all
+    // arranged to PASS, leaving the pointer as the only thing that can exclude
+    // the row — and the filter is the last thing between a stored inconsistency
+    // and a member drawn as a flat line they never logged.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -2530,8 +2387,8 @@ describe('TrackerComparisonsService', () => {
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
     const row = w.members.get(memberKey(cmp.id, FRIEND));
     delete (row as { tracker?: string }).tracker;
-    // Asserted, not assumed: a test that passed because one of THESE excluded
-    // the row would be pinning a clause it does not name.
+    // Asserted, not assumed: a test that passed because one of THESE excluded the
+    // row would be pinning a clause it does not name.
     expect(row?.status).toBe('accepted');
     expect(row?.kind).toBe('participant');
 
@@ -2542,8 +2399,8 @@ describe('TrackerComparisonsService', () => {
       '2026-08-07',
       0,
     );
-    // The members list filters on the visible set alone, so FRIEND appearing
-    // here is the proof that `ctx.visible.has(m.user)` is not what dropped them.
+    // The members list filters on the visible set alone, so FRIEND appearing here
+    // proves `ctx.visible.has(m.user)` is not what dropped them.
     expect(chart.comparison.members.map((m) => m.user.id).sort()).toEqual(
       [OWNER, FRIEND].sort(),
     );
@@ -2554,12 +2411,10 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('reads a row written before watchers existed as a participant', async () => {
-    // The back-compat case the predicate exists for, and the one no write path
-    // can produce any more: every stored row that predates the `kind` column
-    // belongs to somebody who was contributing, and a reader comparing
-    // `kind === 'participant'` would drop every one of them out of the chart
-    // they have been logging into — with nothing for a type checker to see,
-    // because the column is optional on the row and absent parses fine.
+    // Every stored row that predates the `kind` column belongs to somebody who
+    // was contributing, so a reader comparing `kind === 'participant'` drops every
+    // one of them out of the chart they have been logging into — with nothing for
+    // a type checker to see, because the column is optional and absent parses.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: {
@@ -2569,7 +2424,7 @@ describe('TrackerComparisonsService', () => {
     });
     const cmp = await w.svc.create(OWNER, friendReq() as never);
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
-    // Age the rows back to before the column existed.
+    // Aged back to before the column existed.
     for (const user of [OWNER, FRIEND]) {
       const row = w.members.get(memberKey(cmp.id, user));
       delete (row as { kind?: unknown }).kind;
@@ -2593,12 +2448,10 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('refuses an empty accept on an invitation that predates watchers', async () => {
-    // The rows most exposed to this change: invitations already outstanding
-    // when it ships. They carry no `kind`, and absent means participant —
-    // somebody asked them to compare. Reading that absence as anything else
-    // would convert every one of them into a watcher the moment they tapped
-    // accept, which is the exact conversion this feature must never make
-    // silently. That it is refused HERE and not by the schema is the point:
+    // Invitations already outstanding when the column shipped carry no `kind`,
+    // and absent means participant — somebody asked them to compare. Reading that
+    // absence as anything else converts every one of them into a watcher the
+    // moment they tap accept. It is refused HERE and not by the schema because
     // shape cannot see what a person was invited as.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -2613,16 +2466,14 @@ describe('TrackerComparisonsService', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.status).toBe('pending');
 
-    // And the door that always was theirs still opens onto the right kind.
     await w.svc.accept(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
     expect(w.members.get(memberKey(cmp.id, FRIEND))?.kind).toBe('participant');
   });
 
   it('shows everybody their real kind, unlike trackerId and role', async () => {
-    // `kind` is expressly NOT confined to the viewer's own row. Anyone whose
-    // days are in this chart is owed the knowledge of who receives them — a
-    // watcher the participants cannot pick out is the shape this feature exists
-    // to avoid.
+    // `kind` is expressly NOT confined to the viewer's own row: anyone whose days
+    // are in this chart is owed the knowledge of who receives them, and a watcher
+    // the participants cannot pick out is what this feature exists to avoid.
     const w = build({
       friends: [
         [OWNER, FRIEND, 'accepted'],
@@ -2657,13 +2508,10 @@ describe('TrackerComparisonsService', () => {
     }
   });
 
-  // ── A watcher can look after it ───────────────────────────────────────────
-
   it('lets stewardship fall to a watcher when nobody contributing is left', async () => {
     // Stewardship is who may rename and delete; kind is who is in the numbers.
-    // Skipping watchers here would leave a comparison whose only live members
-    // are watchers with no steward at all — unrenameable, undeletable, and
-    // exactly the orphan stewardship exists to prevent.
+    // Skipping watchers would leave a comparison whose only live members are
+    // watchers with no steward at all — the orphan stewardship exists to prevent.
     const w = build({
       circles: { 'c-1': [OWNER, WATCHER] },
       trackers: { [OWNER]: { 't-owner': {} } },
@@ -2678,9 +2526,9 @@ describe('TrackerComparisonsService', () => {
     );
     await w.svc.accept(WATCHER, cmp.id, {} as never);
 
-    // While the creator is still here, the watcher is an ordinary member and
-    // the server would refuse them — so the assertion below is stewardship
-    // moving, not a flag that was always set.
+    // While the creator is here the watcher is an ordinary member the server
+    // would refuse, so the assertion below is stewardship MOVING rather than a
+    // flag that was always set.
     expect(
       (await w.svc.get(WATCHER, cmp.id)).members.find(
         (m) => m.user.id === WATCHER,
@@ -2705,10 +2553,7 @@ describe('TrackerComparisonsService', () => {
     expect(w.comparisons.get(cmp.id)).toBeUndefined();
   });
 
-  // ── What the pushes say ───────────────────────────────────────────────────
-
   it('does not ask somebody invited to watch to pick a tracker', async () => {
-    // The invitation has one job: describe truthfully what is being asked for.
     // Telling a watcher to pick a tracker invents a task they do not have.
     const w = build({
       friends: [[OWNER, FRIEND, 'accepted']],
@@ -2720,7 +2565,7 @@ describe('TrackerComparisonsService', () => {
     expect(w.pushes[0].ids).toEqual([FRIEND]);
     expect(w.pushes[0].payload.body).not.toMatch(/tracker/i);
 
-    // Control: the same invitation at the other kind does say it.
+    // The control: the same invitation at the other kind does say it.
     const p = build({
       friends: [[OWNER, FRIEND, 'accepted']],
       trackers: { [OWNER]: { 't-owner': {} } },
@@ -2746,15 +2591,13 @@ describe('TrackerComparisonsService', () => {
     expect(w.pushes[0].ids).toEqual([OWNER]);
     expect(w.pushes[0].payload.body).toBe('They are following along now.');
 
-    // The same person, upgrading later, is the case where days DO start
-    // arriving — and nothing tells the steward that until they do.
+    // Upgrading later is the case where days DO start arriving, and nothing tells
+    // the steward until they do.
     w.pushes.length = 0;
     await w.svc.bind(FRIEND, cmp.id, { trackerId: 't-friend' } as never);
     await settle();
     expect(w.pushes).toEqual([]);
   });
-
-  // ── Live updates on the membership events ─────────────────────────────────
 
   it('tells the other side when somebody joins, and never the actor', async () => {
     const w = build({
@@ -2770,12 +2613,10 @@ describe('TrackerComparisonsService', () => {
   });
 
   it('nudges a watcher when a participant logs — they cannot refresh it themselves', async () => {
-    // The audience least able to make the chart move on their own: a watcher
-    // logs nothing, so every update they will ever see is somebody else's. The
-    // fan-out that carries it lives on the log write path and is exercised in
-    // full in comparison-fanout.spec.ts; this pins the membership half of it —
-    // a watcher's row survives the accepted/live/visible filters that decide
-    // who hears anything at all.
+    // A watcher logs nothing, so every update they will ever see is somebody
+    // else's. `comparison-fanout.spec.ts` exercises the fan-out itself; this pins
+    // the membership half — a watcher's row survives the accepted/live/visible
+    // filters that decide who hears anything at all.
     const w = build({
       friends: [
         [OWNER, FRIEND, 'accepted'],
@@ -2811,7 +2652,6 @@ describe('TrackerComparisonsService', () => {
     w.emitted.length = 0;
 
     await w.svc.leave(FRIEND, cmp.id);
-    // Their own list has to drop it, and they are no longer in the rows.
     expect(new Set(w.emitted.flatMap((e) => e.ids))).toEqual(
       new Set([OWNER, THIRD, FRIEND]),
     );

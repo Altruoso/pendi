@@ -11,19 +11,18 @@ import type {
 import { KlipyProvider, type AdProfile } from './providers/klipy.provider';
 
 /**
- * Server-proxied GIF/sticker/clip/meme picker over Klipy. The provider holds the
- * server-only key; this service owns per-user identity (a stable `customer_id` +
- * advertising id derived from the userId, so personalization/recents/ad
- * frequency-capping persist without exposing the raw internal id) and shapes the
- * typed responses the client consumes. Availability is reported IN the response,
- * never via a separate capability call (matches places/media). Per AI.md "AI is
- * a feature, never a gate": this is an accelerator — with no key the picker
- * simply reports `available:false` and the UI degrades to a teach panel.
+ * The server-proxied gif/sticker/meme picker. This service owns the per-user
+ * identity handed upstream — stable and derived, so recents and ad
+ * frequency-capping persist without the raw internal id ever leaving Pendi.
+ *
+ * Availability is reported IN each response rather than through a capability
+ * call, so a deployment with no key degrades to a teach panel instead of
+ * erroring.
  */
 @Injectable()
 export class ClipsService {
-  /** Klipy injects 2 ads per page at fixed slots regardless of size, so a modest
-   *  page keeps the brief's "≈2 ads per 4–6 items" density while paging fast. */
+  /** Upstream injects 2 ads per page at fixed slots whatever the size, so the
+   *  page size IS the ad density. */
   private static readonly PER_PAGE = 12;
 
   private readonly logger = new Logger(ClipsService.name);
@@ -34,11 +33,9 @@ export class ClipsService {
     private readonly klipy: KlipyProvider,
     config: ConfigService,
   ) {
-    // `??` only falls back on null/undefined, but the prod compose forwards these
-    // optional vars as `${VAR:-}` — an EMPTY STRING when unset — so trim + `||` so
-    // an empty value still picks up the default. (An empty KLIPY_MEDIA_HOSTS
-    // otherwise emptied the allowlist, so every Klipy attachment url was rejected
-    // on send with a 400 "Unrecognized media url".)
+    // trim + `||`, never `??`: prod compose forwards these optional vars as
+    // `${VAR:-}`, an empty string, which `??` would not replace. An empty
+    // KLIPY_MEDIA_HOSTS empties the allowlist and rejects every attachment url.
     const salt = config.get<string>('KLIPY_CUSTOMER_SALT')?.trim();
     this.salt = salt || 'pendi-klipy';
     if (this.klipy.available && !salt) {
@@ -78,8 +75,8 @@ export class ClipsService {
       ad: { ...ad, ifa: ad.ifa ?? this.advertisingId(userId) },
     });
     if (!raw) {
-      // Transient upstream failure — stay available so the UI shows "try again"
-      // rather than the missing-key teach panel.
+      // Still `available`: a transient upstream failure must show "try again",
+      // not the missing-key teach panel.
       return { entries: [], page, hasNext: false, available: true, aliveKinds };
     }
     return {
@@ -124,15 +121,13 @@ export class ClipsService {
   }
 
   /**
-   * Whether a `source:"klipy"` media URL points at an allowed Klipy CDN host.
-   * Used by the messages layer so a client can't smuggle an arbitrary URL in
-   * under the Klipy source. Defaults to `static.klipy.com`; override with
-   * KLIPY_MEDIA_HOSTS (comma-separated).
+   * The messages layer's guard against a client smuggling an arbitrary URL in
+   * under the provider's source tag.
    */
   isAllowedMediaUrl(url: string): boolean {
     try {
       const u = new URL(url);
-      // https only — a cleartext CDN url is MITM-substitutable on render.
+      // https only: a cleartext CDN url is MITM-substitutable on render.
       if (u.protocol !== 'https:') return false;
       const host = u.hostname.toLowerCase();
       return this.mediaHosts.some((h) => host === h || host.endsWith(`.${h}`));
@@ -141,7 +136,8 @@ export class ClipsService {
     }
   }
 
-  // ── Per-user identity (stable, opaque, never the raw internal id) ───────────
+  // The two ids below are salted hashes precisely so the raw internal id never
+  // reaches the provider, and so neither can be precomputed from a userId.
 
   private customerId(userId: string): string {
     return this.uuidFrom(`${userId}:${this.salt}:customer`);
@@ -151,7 +147,6 @@ export class ClipsService {
     return this.uuidFrom(`${userId}:${this.salt}:ifa`);
   }
 
-  /** Deterministic UUID-shaped id from a seed (stable across requests). */
   private uuidFrom(seed: string): string {
     const h = createHash('sha256').update(seed).digest('hex');
     return [

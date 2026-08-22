@@ -4,11 +4,9 @@ import {
 } from '@pendi/billing';
 
 /**
- * Receipt-submission specs (#100/#99): there is no client RC SDK — the Tauri
- * plugin talks StoreKit/Play directly — so `submitReceipt` is the ONE place
- * RevenueCat learns a purchase exists. It must post the receipt verbatim,
- * separate "bad receipt" (4xx → client's 400, never retried) from "RC is down"
- * (5xx → transient, reconcile still runs), and stay a no-op when unconfigured.
+ * Receipt submission (#100/#99): there is no client RC SDK — the Tauri plugin
+ * talks StoreKit/Play directly — so `submitReceipt` is the ONE place RevenueCat
+ * learns a purchase exists.
  */
 function makeProvider(
   apiKey?: string,
@@ -98,8 +96,8 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
     const err = await makeProvider('sk_test', { appstore: 'appl_pub' })
       .submitReceipt('u7', { fetchToken: 'play-token', platform: 'android' })
       .catch((e: unknown) => e);
-    // Ops misconfig, not a bad receipt: plain Error (client keeps retrying),
-    // never RcReceiptRejectedError (which would 400 and drop the purchase).
+    // Ops misconfig, not a bad receipt: RcReceiptRejectedError would 400 and
+    // drop the purchase.
     expect(err).toBeInstanceOf(Error);
     expect(err).not.toBeInstanceOf(RcReceiptRejectedError);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -135,11 +133,9 @@ describe('RevenueCatBillingProvider.submitReceipt', () => {
 });
 
 /**
- * Subscriber-state fidelity (reconcile-via-GET): the pull path must derive the
- * SAME lifecycle statuses the webhook path produces — trialing / grace /
- * canceled / refunded — instead of flattening everything to active/expired
- * (which erased graceUntil, mislabeled trials as paid, and could resurrect a
- * store refund through the reconcile override).
+ * Reconcile-via-GET: the pull path must derive the SAME lifecycle statuses the
+ * webhook path produces — trialing / grace / canceled / refunded — rather than
+ * flattening everything to active/expired.
  */
 describe('RevenueCatBillingProvider.getRemoteState', () => {
   const FUTURE = new Date(Date.now() + 5 * 86_400_000).toISOString();
@@ -209,9 +205,8 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
   });
 
   it('keeps the trial signal on a CANCELED-during-trial state (one-window verdict input)', async () => {
-    // Auto-renew turned off mid-trial: status is canceled, but the period is
-    // still an uncharged trial — trialEndsAt must survive so writeFromEvent
-    // can run the one-trial-window verdict on the rewrite.
+    // Canceled, but still an UNCHARGED trial, so trialEndsAt must survive for
+    // the one-trial-window verdict.
     const evt = await getState(
       subscriberBody({
         period_type: 'trial',
@@ -228,9 +223,9 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
   });
 
   it('maps a lapsed expiry WITH auto_resume_date to paused (Play pause in effect)', async () => {
-    // A Play pause takes effect at period end: during the pause the sub reads
-    // lapsed + auto_resume_date. Flattening it to expired would blind every
-    // single-biller gate while the pause quietly resumes billing later.
+    // A Play pause takes effect at period end, so during it the sub reads lapsed
+    // + auto_resume_date. Flattening that to expired blinds every single-biller
+    // gate while billing quietly resumes later.
     const evt = await getState(
       subscriberBody(
         { auto_resume_date: FUTURE, expires_date: PAST },
@@ -280,8 +275,8 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
 
   it('resolves a Play base-plan sub via product_plan_identifier (suffixed key)', async () => {
     // RC v1 reports the Play base plan SEPARATELY on the entitlement while the
-    // subscriptions map keys Play subs `subscriptionId:basePlanId`. The bare-id
-    // lookup missed the Play sub — losing its trial/sandbox/grace signals.
+    // subscriptions map keys Play subs `subscriptionId:basePlanId`, so a bare-id
+    // lookup misses the sub and its trial/sandbox/grace signals with it.
     const evt = await getState({
       subscriber: {
         entitlements: {
@@ -303,16 +298,15 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
     });
     expect(evt?.status).toBe('trialing');
     expect(evt?.environment).toBe('sandbox');
-    // subId is the RESOLVED key, matching the product_id RC webhooks carry —
-    // a bare id made every later Play webhook look like a NEW subscription.
+    // The RESOLVED key, matching the product_id RC webhooks carry: under a bare
+    // id every later Play webhook looks like a NEW subscription.
     expect(evt?.subId).toBe('app.pendi.ai.monthly:monthly');
   });
 
   it('never reads the OTHER store sub sharing the bare id (cross-store chimera)', async () => {
-    // An iOS product often shares the Play subscription's bare id: the Apple
-    // sub sits at the UN-suffixed key. With the entitlement backed by Play,
-    // the bare-id lookup read the APPLE sub's flags under the Play store label
-    // — a sandboxed Apple trial stamped onto an expired Play entitlement.
+    // An iOS product often shares the Play sub's bare id, sitting at the
+    // UN-suffixed key — so a bare-id lookup reads the APPLE sub's flags under
+    // the Play store label.
     const evt = await getState({
       subscriber: {
         entitlements: {
@@ -365,7 +359,7 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
 
   it('flags unmappedLiveSub when a LIVE sub exists but the entitlement grants nothing', async () => {
     // Product never attached to the entitlement in the RC dashboard: the store
-    // keeps charging while reconcile derives expired — must never be silent.
+    // keeps charging while reconcile derives expired.
     const noEnt = await getState({
       subscriber: {
         entitlements: {},
@@ -374,7 +368,6 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
     });
     expect(noEnt?.status).toBe('expired');
     expect(noEnt?.unmappedLiveSub).toBe(true);
-    // A genuinely dead subscriber (nothing live) stays clean.
     const dead = await getState({
       subscriber: {
         entitlements: {},
@@ -382,7 +375,6 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
       },
     });
     expect(dead?.unmappedLiveSub).toBeUndefined();
-    // A live sub that DOES back the entitlement stays clean too.
     const healthy = await getState(subscriberBody({ expires_date: FUTURE }));
     expect(healthy?.status).toBe('active');
     expect(healthy?.unmappedLiveSub).toBeUndefined();
@@ -398,7 +390,6 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
     ] = { expires_date: FUTURE };
     const evt = await getState(body);
     expect(evt?.multiStore).toBe(true);
-    // A single live sub (the other one lapsed) reads clean.
     (body.subscriber.subscriptions as Record<string, unknown>)[
       'app.pendi.other'
     ] = { expires_date: PAST };
@@ -409,9 +400,9 @@ describe('RevenueCatBillingProvider.getRemoteState', () => {
 
 /**
  * TRANSFER fan-out: RC moves a store sub between app_user_ids (a restore on a
- * device signed into a different account). It carries user ARRAYS instead of
- * app_user_id, so it must map to one event per affected user — losers expire,
- * gainers activate — instead of being dropped by the single-user guard.
+ * device signed into another account), carrying user ARRAYS instead of
+ * app_user_id — so it maps to one event per affected user rather than being
+ * dropped by the single-user guard.
  */
 describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
   const parse = (event: Record<string, unknown>) =>
@@ -444,8 +435,8 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
     // Date-/subId-free by design: reconcile-via-GET fills the enriched state.
     expect(list[1].subId).toBeUndefined();
     expect(list[1].expiresAt).toBeUndefined();
-    // The GAINER carries freshPurchase (a live sub moved onto the account — it
-    // may lift sticky revocation); the LOSER must not.
+    // Only the GAINER: a live sub moved onto the account may lift sticky
+    // revocation.
     expect(list[1].freshPurchase).toBe(true);
     expect(list[0].freshPurchase).toBeUndefined();
   });
@@ -482,9 +473,8 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
   });
 
   it('normalizes the store to lowercase (webhooks send UPPERCASE, REST lowercase)', () => {
-    // The persisted `store` drives management routing (store manage sheet vs the
-    // emailed link), which matches lowercase; a webhook's UPPERCASE value must
-    // be canonicalized here at the adapter edge, not leak through.
+    // The persisted `store` drives management routing and matches lowercase, so
+    // a webhook's UPPERCASE value is canonicalized at the adapter edge.
     const evt = makeProvider('sk_test').parseWebhook({
       event: {
         type: 'INITIAL_PURCHASE',
@@ -495,7 +485,6 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
       },
     }) as Record<string, unknown>;
     expect(evt.store).toBe('play_store');
-    // TRANSFER fan-out normalizes it too.
     const moved = makeProvider('sk_test').parseWebhook({
       event: {
         type: 'TRANSFER',
@@ -556,16 +545,15 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
       },
     }) as Record<string, unknown>;
     expect(evt.status).toBe('canceled');
-    // The uncharged-trial signal survives the canceled status, so the server's
-    // one-trial-window verdict still runs on the rewrite.
+    // The uncharged-trial signal survives the canceled status.
     expect(evt.trialEndsAt).toBe(new Date(until).toISOString());
   });
 
   it('maps a CUSTOMER_SUPPORT store refund to an immediate-revoke `refunded`', () => {
-    // RevenueCat sends the reason as `cancel_reason` (NOT `cancellation_reason`),
-    // so a store refund must map to `refunded` (revoke now + flag abuse), never
-    // the graceful `canceled` a plain UNSUBSCRIBE gets. Regression guard for the
-    // silent field-name bug where refunded users kept access to period end.
+    // RevenueCat sends the reason as `cancel_reason`, NOT `cancellation_reason`
+    // — reading the wrong field silently downgrades a store refund to the
+    // graceful `canceled` a plain UNSUBSCRIBE gets, and access runs to period
+    // end.
     const evt = makeProvider('sk_test').parseWebhook({
       event: {
         type: 'CANCELLATION',
@@ -610,10 +598,8 @@ describe('RevenueCatBillingProvider.parseWebhook TRANSFER', () => {
 });
 
 /**
- * Timeline enrichment (#131): the webhook path carries a normalized charge
- * amount (minor units) + currency + a faithful `timelineType`, so the per-user
- * feed can show "Renewal · $9.99" without a second lookup. Amount is
- * observability only — never read for entitlement.
+ * Timeline enrichment (#131). Amount is observability only — never read for
+ * entitlement.
  */
 describe('RevenueCatBillingProvider.parseWebhook timeline enrichment', () => {
   const parse = (event: Record<string, unknown>) =>
@@ -665,9 +651,9 @@ describe('RevenueCatBillingProvider.parseWebhook timeline enrichment', () => {
   });
 
   it('gates amount+currency to charge-bearing rows even when a non-charge event echoes a price', () => {
-    // A CANCELLATION/EXPIRATION can echo the plan price/currency; amount rides a
-    // charge only (matching Dodo), and currency never appears without a figure —
-    // so the timeline row shape is identical across providers.
+    // A CANCELLATION/EXPIRATION can echo the plan price. Amount rides a charge
+    // only and currency never appears without a figure, so the timeline row
+    // shape is identical across providers.
     const evt = parse({
       type: 'CANCELLATION',
       app_user_id: 'u1',

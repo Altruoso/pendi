@@ -30,13 +30,10 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { TrackerService } from './tracker.service';
 
 /**
- * Trackers: a user's named metrics + their series. `manual` trackers store their
- * `data.counts`; `derived` trackers surface an ambient signal computed on read
- * (`GET :id/series`); `external` trackers ingest via `POST :id/ingest`. Reusable
- * groups (`/tracker/groups`) are the WHO/WHAT a derived tracker folds over.
+ * A user's named metrics and their series (docs/TRACKERS.md).
  *
- * NOTE: route ORDER matters — the static/collection routes (`signals`, `refs`,
- * `groups`, `:id/series`) are declared BEFORE `:id` so `:id` never shadows them.
+ * NOTE: route ORDER matters. Every static or multi-segment route is declared
+ * BEFORE `:id`, which would otherwise shadow them.
  */
 @Controller('tracker')
 @UseGuards(AuthGuard)
@@ -58,14 +55,13 @@ export class TrackerController {
     return this.trackers.create(userId, parsed.data);
   }
 
-  /** The offered ambient-signal catalog (for the config picker). */
   @Get('signals')
   signals(): TrackerSignalDef[] {
     return this.trackers.signals();
   }
 
-  /** Record an explicit ambient mark (commitment attended / amenity used) — the one
-   *  sanctioned manual capture, for systems with no other interaction to observe. */
+  /** The one sanctioned manual capture, for systems with no other interaction to
+   *  observe. */
   @Post('mark')
   async mark(
     @Body() body: unknown,
@@ -74,8 +70,6 @@ export class TrackerController {
     const parsed = MarkActivityRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     if (!MARKABLE_SYSTEMS.includes(parsed.data.system)) {
-      // rhythm/media are captured automatically; only commitment/amenity accept a
-      // hand mark (they have no other interaction to observe).
       throw new BadRequestException('System is not manually markable');
     }
     await this.trackers.mark(
@@ -88,8 +82,8 @@ export class TrackerController {
     return { ok: true };
   }
 
-  /** Ad-hoc single-signal series (no saved tracker) — for the reverse mini-views
-   *  embedded back into pursuits/rhythms/chat. `tz` = client `getTimezoneOffset()`. */
+  /** No saved tracker involved. `tz` is the client's `getTimezoneOffset()`, in
+   *  minutes. */
   @Get('signal-series')
   signalSeries(
     @CurrentUserId() userId: string,
@@ -117,7 +111,6 @@ export class TrackerController {
     );
   }
 
-  /** Selectable refs for a system's picker (which show / person / rhythm). */
   @Get('refs')
   refs(
     @CurrentUserId() userId: string,
@@ -128,7 +121,6 @@ export class TrackerController {
     return this.trackers.refs(userId, parsed.data);
   }
 
-  // ── Reusable groups ──
   @Get('groups')
   listGroups(@CurrentUserId() userId: string): Promise<TrackerGroup[]> {
     return this.trackers.listGroups(userId);
@@ -174,8 +166,8 @@ export class TrackerController {
     return { ok: true };
   }
 
-  /** The derived per-day series for a `derived` tracker over [from,to]. `tz` is
-   *  the client's `getTimezoneOffset()` (minutes) for local-day bucketing. */
+  /** Inclusive [from, to]. `tz` is the client's `getTimezoneOffset()` in
+   *  minutes, which decides the local-day buckets. */
   @Get(':id/series')
   series(
     @CurrentUserId() userId: string,
@@ -190,12 +182,9 @@ export class TrackerController {
   }
 
   /**
-   * Move one day by a signed amount — the tap (docs/BOT.md § "Logging a
-   * tracker"). Use this and not `PATCH :id` for anything a person presses:
-   * that one replaces the whole series and loses concurrent taps.
-   *
-   * Declared above `:id` with the other multi-segment routes, per the note at
-   * the top of this file.
+   * Moves ONE day by a signed amount. Use this and never `PATCH :id` for
+   * anything a person presses: that replaces the whole series and loses
+   * concurrent taps. docs/BOT.md § "Logging a tracker".
    */
   @Post(':id/log')
   log(
@@ -238,7 +227,6 @@ export class TrackerController {
     return { ok: true };
   }
 
-  /** External ingestion (the `external` source). Body: { entries, mode }. */
   @Post(':id/ingest')
   ingest(
     @Body() body: unknown,

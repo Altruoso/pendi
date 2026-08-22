@@ -33,9 +33,6 @@ import { AdultGuard } from '../auth/adult.guard';
 import { ProfileRepository } from '../profile/profile.repository';
 import { FeedsService } from './feeds.service';
 
-// Subscribe and folder-naming are shared shapes now (`@pendi/types`), so the
-// form that fills them and the route that accepts them validate against one
-// schema instead of two that happened to agree.
 const PatchSubRequest = z.object({
   folderId: z.string().nullable().optional(),
   order: z.number().int().optional(),
@@ -49,10 +46,8 @@ const MarkReadRequest = z.object({
   guids: z.union([z.array(z.string()).min(1), z.literal('all')]),
 });
 
-/** Server-side reader: subscriptions, folders, items, and read marks follow
- *  the account — the same reader on every device.
- *  18+ only: the reader surfaces unfiltered external content, kept away from
- *  the teen audience. AdultGuard runs after AuthGuard (which sets req.userId). */
+/** 18+ only: the reader surfaces unfiltered external content. `AdultGuard` must
+ *  stay AFTER `AuthGuard`, which is what sets `req.userId`. */
 @Controller('feeds')
 @UseGuards(AuthGuard, AdultGuard)
 export class FeedsController {
@@ -63,14 +58,10 @@ export class FeedsController {
     private readonly folders: ReaderFolderRepository,
   ) {}
 
-  // ── Reader state ─────────────────────────────────────────────────────────
-
   @Get('reader')
   reader(@CurrentUserId() userId: string): Promise<ReaderState> {
     return this.feeds.readerState(userId);
   }
-
-  // ── Subscriptions ────────────────────────────────────────────────────────
 
   @Post('subscriptions')
   async subscribe(
@@ -95,7 +86,6 @@ export class FeedsController {
     await this.subs.remove(userId, feedId);
   }
 
-  /** Move a feed between folders / set its order. */
   @Patch('subscriptions/:feedId')
   @HttpCode(204)
   async patchSubscription(
@@ -108,7 +98,7 @@ export class FeedsController {
     await this.subs.patch(userId, feedId, parsed.data);
   }
 
-  /** Drag-and-drop: the complete ordered membership of one group. */
+  /** Takes the COMPLETE ordered membership of one group, not a delta. */
   @Post('subscriptions/reorder')
   @HttpCode(204)
   async reorderSubscriptions(
@@ -122,8 +112,6 @@ export class FeedsController {
       await this.subs.patch(userId, feedIds[i], { folderId, order: i });
     }
   }
-
-  // ── Folders ──────────────────────────────────────────────────────────────
 
   @Post('folders')
   async createFolder(
@@ -143,7 +131,7 @@ export class FeedsController {
   }
 
   /** Renaming sends the same single field a create does, so it validates
-   *  against the same shape — see {@link CreateReaderFolderRequest}. */
+   *  against the same shape. */
   @Patch('folders/:id')
   @HttpCode(204)
   async renameFolder(
@@ -156,7 +144,7 @@ export class FeedsController {
     await this.folders.patch(userId, id, { name: parsed.data.name });
   }
 
-  /** Delete a folder; its feeds drop back to the top level. */
+  /** Its feeds drop back to the top level rather than going with it. */
   @Delete('folders/:id')
   @HttpCode(204)
   async deleteFolder(
@@ -181,8 +169,6 @@ export class FeedsController {
     }
   }
 
-  // ── Items & read marks ───────────────────────────────────────────────────
-
   @Get('items')
   items(
     @CurrentUserId() userId: string,
@@ -196,7 +182,7 @@ export class FeedsController {
       feedId: feedId || undefined,
       unreadOnly: unread === 'true' || unread === '1',
       limit: Number(limit) || undefined,
-      // Keyset cursor: both parts required, or no cursor (first page).
+      // Both parts or neither: half a keyset cursor is the first page.
       before:
         before && beforeId
           ? { publishedAt: before, guid: beforeId }
@@ -215,15 +201,11 @@ export class FeedsController {
     await this.feeds.markRead(userId, parsed.data.guids);
   }
 
-  /** Pull fresh items for this user's feeds right now. */
   @Post('refresh')
   async refresh(@CurrentUserId() userId: string): Promise<{ added: number }> {
     return { added: await this.feeds.refreshFor(userId) };
   }
 
-  // ── Recommendations ──────────────────────────────────────────────────────
-
-  /** Curated feeds matching the user's interests (goals/hobbies/amenities). */
   @Get('recommendations')
   async recommendations(
     @CurrentUserId() userId: string,

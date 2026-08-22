@@ -5,26 +5,12 @@ import { CardImageSweeper } from './cards.sweeper';
 import { WatchingCardMintPolicy } from './card-mint-policy';
 
 /**
- * Card images: minting a capability URL, and serving the picture behind it.
- *
- * GUARD FOOTGUN, the same one `calendar-feed.module.ts` names: there is no
- * `@Public()` decorator in this API and no global guard, so guards are applied
- * PER CONTROLLER. `CardsPublicController` below is **intentionally unguarded**
- * — an image proxy fetching an embed carries no session and never can — and
- * `CurrentUserId` returns `''` when the guard did not run, so it may never read
- * the current user. It resolves everything from the capability token in the URL
- * and answers 404 to anything that does not resolve, including cards that have
- * expired. `CardsController` is the guarded mint surface and is the only one of
- * the two that may see a session. Do not register a global guard; it would
- * break this route and every other unguarded one.
- *
- * Every repository this module needs — the card rows, and the comparison,
- * friendship, circle-membership and block rows the mint policy re-derives
- * consent from — comes from the @Global `DbModule`, so nothing needs importing
- * here. In particular this module does NOT import `MediaComparisonsModule`: the
- * consent rule it applies lives in `comparison-audience.ts` as free functions
- * taking their dependencies as arguments, which is what lets a third caller
- * reuse it without an edge between the two features.
+ * GUARD FOOTGUN, the same one `calendar-feed.module.ts` names. Guards here are
+ * per CONTROLLER, and `CardsPublicController` is **intentionally unguarded** — an
+ * image proxy fetching an embed carries no session and never can, so it may
+ * never read `CurrentUserId` (which returns `''` when no guard ran) and resolves
+ * everything from the capability token instead. **Do not register a global
+ * guard**: it would break this route and every other unguarded one.
  */
 @Module({
   controllers: [CardsPublicController, CardsController],
@@ -32,10 +18,7 @@ import { WatchingCardMintPolicy } from './card-mint-policy';
     CardsService,
     CardImageSweeper,
     WatchingCardMintPolicy,
-    // The card registry as a provider rather than a bare import — see
-    // {@link CARD_REGISTRY}. It is what lets a test reach a kind the package
-    // has not shipped, which today includes the one kind whose authorization
-    // rule most needs proving.
+    // A provider, not a bare import, so a test can reach an unshipped kind.
     { provide: CARD_REGISTRY, useFactory: cardRegistry },
   ],
   exports: [CardsService],

@@ -6,15 +6,15 @@ import {
 } from './ics-fetch';
 
 /**
- * The reject paths below are the bulk of this file, and they all throw before
- * a socket is opened — which is exactly how a bug that broke every SUCCESSFUL
- * fetch hid behind a green suite. These pin the accept path's contract.
+ * The reject paths below all throw before a socket is opened, which is exactly
+ * how a bug that broke every SUCCESSFUL fetch once hid behind a green suite.
+ * These pin the accept path's contract.
  */
 describe('pinnedLookup', () => {
   it('answers with an array when Happy Eyeballs asks for all addresses', () => {
     // Node >= 20 defaults autoSelectFamily on and calls lookup with all:true.
-    // Returning the scalar form here fails the connect with
-    // ERR_INVALID_IP_ADDRESS, so every subscription URL silently stops working.
+    // The scalar form fails the connect with ERR_INVALID_IP_ADDRESS, so every
+    // subscription URL silently stops working.
     const cb = jest.fn();
     pinnedLookup({ address: '151.101.156.144', family: 4 })(
       'www.example.com',
@@ -37,8 +37,8 @@ describe('pinnedLookup', () => {
   });
 
   it('ignores the vetted hostname entirely — the address is what pins us', () => {
-    // The whole point: whatever the name resolves to at connect time is never
-    // consulted, so a rebind between check and dial cannot redirect us.
+    // Whatever the name resolves to at connect time is never consulted, so a
+    // rebind between the check and the dial cannot redirect the fetch.
     const cb = jest.fn();
     pinnedLookup({ address: '93.184.216.34', family: 4 })(
       'rebound.attacker.test',

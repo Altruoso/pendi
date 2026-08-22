@@ -7,8 +7,8 @@ import { PlansService } from './plans.service';
 /** JS getDay() (0=Sun) → iCalendar BYDAY code. */
 const ICAL_WEEKDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const;
 
-/** One cell of the availability matrix — its resolution, and so the finest
- *  gap "when is this person free?" is allowed to answer with. */
+/** One cell of the availability matrix — the finest gap "when is this person
+ *  free?" may answer with. */
 const MATRIX_GAP_MIN = 15;
 /** A slot you could actually offer someone (the "offer free time" seeds). */
 const OFFER_GAP_MIN = 45;
@@ -55,16 +55,11 @@ const popcount = (m: number): number => {
 };
 
 /**
- * Every MAXIMAL mutually-free member group (size ≥ 2) and the span they're all
- * free, across the members' free-interval lists. For a group `S`, its span is
- * the intersection of its members' free time (≥ `minMin`); a smaller group's
- * window is dropped when a strictly larger group is free for a superset span, so
- * only the largest group free in each region survives (no `{A,B}` row hidden
- * when `{A,B,C}` only overlaps briefly, and no redundant `{A,B}` when `{A,B,C}`
- * is free the whole time). Each result carries the member ids — the group view's
- * avatars + the "at least N free" slider read it directly. Enumeration is
- * bounded: full subsets for ≤ 8 members, else only near-complete groups
- * (everyone / all-but-one / all-but-two).
+ * Every MAXIMAL mutually-free member group (size ≥ 2) and the span they are all
+ * free. A smaller group's window is dropped when a strictly larger group is free
+ * for a superset span, so `{A,B}` survives only where `{A,B,C}` does not cover
+ * it. Enumeration is bounded: full subsets for ≤ 8 members, else only
+ * near-complete groups (everyone / all-but-one / all-but-two).
  */
 export function freeGroupWindows(
   lists: { uid: string; ivs: [number, number][] }[],
@@ -103,7 +98,6 @@ export function freeGroupWindows(
     }
   }
 
-  // Keep only windows not fully covered by a strictly larger group's window.
   return found
     .filter(
       (w) =>
@@ -141,11 +135,10 @@ export function subtractIntervals(
 }
 
 /**
- * The one place "when is this person free?" is answered — shared by the 1:1
- * friend flow and the circle flow so they never diverge. Free = calendar gaps
- * inside the waking window, INTERSECTED with the user's open-hours windows for
- * that weekday. No windows defined → fully open (every waking gap), so existing
- * users who never set hours behave exactly as before.
+ * The one place "when is this person free?" is answered, shared by the 1:1 and
+ * circle flows so they cannot diverge. Free = calendar gaps inside the waking
+ * window, INTERSECTED with the user's open-hours windows for that weekday; no
+ * windows defined means fully open.
  */
 @Injectable()
 export class AvailabilityService {
@@ -156,13 +149,10 @@ export class AvailabilityService {
   ) {}
 
   /**
-   * Raw calendar gaps (minutes, waking frame) for a date — ignores windows.
-   * `minGapMin` is the smallest gap that counts as free. It matters more than
-   * it looks: a planned day is DENSE (blocks with 20–40 minute seams between
-   * them), so a coarse floor silently answers "free: nowhere" for a perfectly
-   * ordinary day. The availability matrix draws 15-minute cells, so it asks for
-   * the same resolution; the "offer a slot" flow asks for something you could
-   * actually meet in.
+   * Raw calendar gaps (minutes, waking frame) for a date — windows ignored.
+   * `minGapMin` matters more than it looks: a planned day is DENSE, with 20–40
+   * minute seams between blocks, so a coarse floor silently answers "free:
+   * nowhere" for a perfectly ordinary day.
    */
   private async freeGaps(
     userId: string,
@@ -209,13 +199,10 @@ export class AvailabilityService {
 
   /**
    * When is this user free for `date`, from a given circle's vantage point?
-   *  - weekly global windows are standing open hours (restrict, when any exist);
-   *  - once global windows ADD availability on their date;
-   *  - a window committed to `forCircleId` ADDS for that circle;
-   *  - windows committed to OTHER circles are subtracted (reserved away).
-   * `forCircleId` undefined = the 1:1/friend vantage (no circle adds; every
-   * committed window is reserved away). `null` profile → null. No windows at
-   * all → fully open (every waking gap), unchanged for users who never set any.
+   * Weekly global windows restrict the baseline, one-time globals and windows
+   * committed to `forCircleId` add to it, and windows committed to OTHER circles
+   * are subtracted. `forCircleId` undefined is the 1:1 vantage: nothing adds, and
+   * every committed window is reserved away. No windows at all is fully open.
    */
   async windowedFreeIntervals(
     userId: string,
@@ -226,7 +213,7 @@ export class AvailabilityService {
     if (!result) return null;
     const { gaps, wake } = result;
     const wins = await this.windows.getFor(userId);
-    if (!wins.length) return gaps; // fully open — backward compatible
+    if (!wins.length) return gaps; // fully open
 
     const unfold = (m: number) => (m < wake ? m + 1440 : m);
     const weekday = ICAL_WEEKDAY[new Date(`${date}T00:00:00`).getDay()];
@@ -255,20 +242,17 @@ export class AvailabilityService {
       active.filter((w) => w.circleId && w.circleId !== forCircleId),
     );
 
-    // Weekly globals restrict the baseline (only when some weekly global exists).
     const hasWeeklyGlobal = wins.some(
       (w) => !w.circleId && kindOf(w) === 'weekly',
     );
     const base = hasWeeklyGlobal
       ? intersectIntervals(gaps, globalWeekly, MATRIX_GAP_MIN)
       : gaps;
-    // One-time globals + this circle's commitments add to the baseline.
     const open = unionIntervals([
       ...base,
       ...intersectIntervals(gaps, globalOnce, 1),
       ...intersectIntervals(gaps, committedHere, 1),
     ]);
-    // Commitments to other circles are reserved away.
     return committedElse.length ? subtractIntervals(open, committedElse) : open;
   }
 }

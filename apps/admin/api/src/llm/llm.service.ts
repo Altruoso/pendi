@@ -11,11 +11,8 @@ const RECORD_ID = 'llm_config:routes';
 // Used only until the pendi API has published its capabilities snapshot.
 const FALLBACK_FEATURES = ['amenity-enrich', 'game-classify', 'chat'];
 const FALLBACK_PROVIDERS = ['anthropic', 'sarvam', 'openrouter'];
-// Hard per-feature provider constraints, honored even before the API publishes
-// status (the published `featureProviders` supersedes this once it lands). Only
-// features that can't accept every provider need an entry — chat's agent loop
-// speaks the Anthropic Messages API, which OpenRouter's compat endpoint and
-// Anthropic serve (Sarvam can't).
+// Only a feature that cannot accept EVERY provider needs an entry; the
+// published `featureProviders` supersedes this once it lands.
 const FALLBACK_FEATURE_PROVIDERS: Record<string, string[]> = {
   chat: ['openrouter', 'anthropic'],
 };
@@ -47,28 +44,24 @@ export interface LlmMetrics {
   days: number;
 }
 
-/** Selectable features + providers, globally and scoped per feature. */
 export interface LlmCapabilities {
   features: string[];
   providers: string[];
-  /** Providers selectable per feature (chat is Anthropic-only). Falls back to
-   *  all providers for any feature without an explicit entry. */
+  /** A feature with no entry accepts every provider in `providers`. */
   featureProviders: Record<string, string[]>;
 }
 
 export interface LlmOverview extends LlmCapabilities {
   status: LlmHubStatus | null;
   overrides: Record<string, LlmRouteOverride>;
-  /** Admin-set global default route (null = env defaults). */
+  /** null = fall through to the env defaults. */
   defaultRoute: LlmRouteOverride | null;
   metrics: LlmMetrics;
 }
 
 /**
- * Reads the model hub's capabilities + per-day metrics from the shared DB and
- * writes the admin's per-feature routing overrides (audit-logged, like the rest
- * of the console). The pendi API publishes status + metrics; this never calls
- * it directly.
+ * Everything here goes through the shared DB: the pendi API PUBLISHES status and
+ * metrics, and this never calls it directly.
  */
 @Injectable()
 export class LlmService {
@@ -77,9 +70,7 @@ export class LlmService {
     private readonly audit: AuditService,
   ) {}
 
-  /** Selectable features + providers (globally, and scoped per feature) from a
-   *  published snapshot, or the static fallback before the pendi API has booted
-   *  once. The hard per-feature constraints apply in both cases. */
+  /** The static fallback stands in before the pendi API has booted once. */
   private capsFrom(status: LlmHubStatus | null): LlmCapabilities {
     return {
       features: status?.features ?? FALLBACK_FEATURES,
@@ -139,8 +130,8 @@ export class LlmService {
       totals.outTokens += r.outTokens;
       byDay.set(r.day, (byDay.get(r.day) ?? 0) + r.calls);
 
-      // One summary row per (feature, provider, model) — a feature that
-      // switched models shows a distinct line per model, not a merged one.
+      // Per (feature, provider, model), so a feature that switched models shows
+      // a line each rather than one merged average.
       const key = `${r.feature}:${r.provider}:${r.model}`;
       const agg = byKey.get(key) ?? {
         feature: r.feature,
@@ -199,8 +190,7 @@ export class LlmService {
     };
   }
 
-  /** Replace the per-feature overrides + global default route (validated by
-   *  the controller). */
+  /** REPLACES both; the controller has already validated them. */
   async setRoutes(
     features: Record<string, LlmRouteOverride>,
     admin: AdminContext,

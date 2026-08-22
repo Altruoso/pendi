@@ -2,17 +2,11 @@ import { BadRequestException } from '@nestjs/common';
 import { LedgerService } from './ledger.service';
 
 /**
- * The ledger (issue #180). Two things matter here beyond plain CRUD, and both
- * are promises the product makes elsewhere:
- *
- * - **Provenance is stamped, never accepted.** `RecordProgressRequest` omits
- *   `source`; docs/GOALS.md promises auto-detected
- *   progress is offered and only recorded on confirmation, and `source` is what
- *   makes that auditable. A payload that could set it turns the audit into a
- *   fiction — so a payload carrying one must not reach the row.
- * - **Rows carry `user` and the flat `subjectId` mirror.** Without the first
- *   they survive account deletion; without the second every per-subject read
- *   scans the user's whole history on the one table that has no cap.
+ * The ledger (#180). Beyond plain CRUD: **provenance is STAMPED, never
+ * accepted** — a payload that could set `source` turns the audit docs/GOALS.md
+ * promises into a fiction — and rows carry `user` plus the flat `subjectId`
+ * mirror, without which they survive account deletion and every per-subject read
+ * scans the user's whole history.
  */
 describe('LedgerService', () => {
   const USER = 'u1';
@@ -57,15 +51,15 @@ describe('LedgerService', () => {
   it('erases the deltas when the subject ITSELF is deleted', async () => {
     const { svc, progress } = build();
     await svc.removeForSubject(USER, 'pu1');
-    // Deleting is an explicit erase, and shelving is the lossless alternative
-    // that cascades nothing (docs/WELLBEING_EVIDENCE.md §4.5).
+    // Deleting is an explicit erase; shelving is the lossless alternative that
+    // cascades nothing (docs/WELLBEING_EVIDENCE.md §4.5).
     expect(progress.removeBySubject).toHaveBeenCalledWith(USER, 'pu1');
   });
 
   it('stamps progress as the user’s when the mirroring call sites say so', async () => {
     const { svc, progressRows } = build();
-    // Even handed a forged `source`, the default wins — the DTO drops it and
-    // the parameter is the only channel.
+    // A forged `source` in the body loses: the DTO drops it, and the PARAMETER
+    // is the only channel.
     await svc.recordProgress(USER, {
       subject: SUBJECT,
       delta: 30,
@@ -73,7 +67,6 @@ describe('LedgerService', () => {
       source: 'llm',
     } as never);
     expect(progressRows[0].source).toBe('user');
-    // The mirroring call sites are the only place a non-user source comes from.
     await svc.recordProgress(
       USER,
       { subject: SUBJECT, delta: 1, unit: 'episodes' } as never,

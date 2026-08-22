@@ -23,26 +23,13 @@ import {
   minutesOfPlanTime,
 } from './plan-block-notifications.service';
 
-/**
- * The queue for "this block is about to start" nudges.
- *
- * The fake repository below is STATEFUL on purpose: `markSent` really flips the
- * row, `deferMany` really parks it, `reconcileDay` really reconciles. A
- * stateless fake (one that records the call and returns) makes every one of
- * these tests pass while production re-sends the same push every five minutes,
- * because the whole question being asked is "did the row actually leave
- * pending?".
- */
-
 const UTC = 'UTC';
 const DATE = '2026-07-20';
-/** 13:00 UTC on the test day. */
 const NOW = Date.parse(`${DATE}T13:00:00Z`);
 
-// Paths that default `now` (dayChanged → materializeUserDay) must see the
-// test day's frozen clock, not the machine's — with the real Date.now the
-// whole suite silently rots the moment the wall clock passes the fixture
-// blocks' start times. Explicit-`now` calls are unaffected.
+// Paths that default `now` must see the test day's frozen clock: with the real
+// Date.now the suite silently rots once the wall clock passes the fixture
+// blocks' start times.
 beforeAll(() => jest.spyOn(Date, 'now').mockReturnValue(NOW));
 afterAll(() => jest.restoreAllMocks());
 
@@ -54,8 +41,8 @@ const profile = (over: Partial<OnboardingProfile> = {}): OnboardingProfile =>
     ...over,
   }) as unknown as OnboardingProfile;
 
-/** A plan block. `start`/`end` are WALL CLOCK stamped with a `Z` — exactly what
- *  the engine's `isoAt` emits, and the trap this feature had to survive. */
+/** `start`/`end` are WALL CLOCK stamped with a `Z`, exactly what the engine's
+ *  `isoAt` emits. */
 const block = (over: Partial<PlanBlock> = {}): PlanBlock =>
   ({
     id: `${DATE}-b1`,
@@ -87,13 +74,8 @@ const plan = (blocks: PlanBlock[], over: Partial<GeneratedDayPlan> = {}) =>
 
 const zoneOf = (p: OnboardingProfile) => resolveZone(p);
 
-// ── Wall-clock → instant ─────────────────────────────────────────────────────
-
 describe('minutesOfPlanTime', () => {
   it('reads the LITERAL wall clock, never a parsed instant', () => {
-    // The `Z` on an engine block time is a lie of convenience: 14:00 means
-    // 14:00 wherever the user is. Parsing it as UTC would fire a Los Angeles
-    // user's afternoon block at breakfast.
     expect(minutesOfPlanTime(`${DATE}T14:00:00Z`)).toBe(14 * 60);
     expect(minutesOfPlanTime(`${DATE}T07:45:00Z`)).toBe(7 * 60 + 45);
   });
@@ -147,12 +129,9 @@ describe('instantOfLocal', () => {
   });
 
   /**
-   * A wall clock inside a spring-forward gap does not exist. Naive iteration
-   * oscillates there and was measured returning an instant EARLIER than asked
-   * (01:45 for a requested 02:15 in Lord Howe, 02:45 in Chatham). For a nudge
-   * that is the one unacceptable failure: arriving before the time you were
-   * told is how you wake someone at 01:45. Late by the gap is fine; early is
-   * not.
+   * A wall clock inside a spring-forward gap does not exist, and naive
+   * iteration oscillates there, returning an instant EARLIER than asked. Late
+   * by the gap is fine; early is how you wake someone at 01:45.
    */
   describe('DST gaps', () => {
     const asked = (date: string, min: number) =>
@@ -170,8 +149,8 @@ describe('instantOfLocal', () => {
       const at = instantOfLocal({ kind: 'iana', id }, date, min);
       expect(at).not.toBeNull();
       const drift = readsAs(id, at as number) - asked(date, min);
-      expect(drift).toBeGreaterThanOrEqual(0); // never early
-      expect(drift).toBeLessThanOrEqual(60 * 60_000); // at most a gap late
+      expect(drift).toBeGreaterThanOrEqual(0);
+      expect(drift).toBeLessThanOrEqual(60 * 60_000);
     });
 
     it.each([
@@ -204,21 +183,16 @@ describe('leadMinOf', () => {
 
 describe('formatBlockTime', () => {
   it('formats the stored WALL CLOCK, never the instant', () => {
-    // The row's `startAt` is a real instant; formatting that would print a UTC
-    // hour and tell a Tokyo user their 14:00 block starts at 05:00.
     expect(formatBlockTime({ startLocal: '14:00' })).toBe('2:00 PM');
     expect(formatBlockTime({ startLocal: '09:05' })).toBe('9:05 AM');
   });
 });
-
-// ── Materialization ──────────────────────────────────────────────────────────
 
 describe('desiredNotices', () => {
   const p = profile();
   const z = zoneOf(p);
 
   it('owes nothing for a block that was never flagged', () => {
-    // The whole point of the design: a plan full of blocks is silent by default.
     const out = desiredNotices(
       plan([block(), block({ uid: 'b2' })]),
       z,
@@ -246,7 +220,6 @@ describe('desiredNotices', () => {
       startLocal: '14:00',
       leadMin: 10,
     });
-    // 14:00 minus a 10-minute lead.
     expect(out[0].notifyAt).toBe(`${DATE}T13:50:00.000Z`);
     expect(out[0].startAt).toBe(`${DATE}T14:00:00.000Z`);
   });
@@ -282,7 +255,6 @@ describe('desiredNotices', () => {
   });
 
   it('skips a block that has already started', () => {
-    // There is nothing to be early for.
     const out = desiredNotices(
       plan([block({ notifyAtStart: true, start: `${DATE}T09:00:00Z` })]),
       z,
@@ -294,7 +266,6 @@ describe('desiredNotices', () => {
   });
 
   it('clamps to now when the lead has passed but the block has not', () => {
-    // Flagging something twenty minutes out must still nudge, not silently miss.
     const now = Date.parse(`${DATE}T13:55:00Z`);
     const out = desiredNotices(
       plan([block({ notifyAtStart: true })]),
@@ -307,12 +278,8 @@ describe('desiredNotices', () => {
   });
 
   it('nudges a flagged pre-dawn block, because the flag IS the consent', () => {
-    // Reaching this queue takes three deliberate acts: the category on, this
-    // block\u2019s own switch on, and a lead chosen. Silencing a flagged 05:00
-    // departure would overrule a decision made three separate times \u2014 and the
-    // old band filter did it with no toast, no log, and nothing in the editor
-    // or the details sheet. The warning now lives at the point of consent; the
-    // queue itself obeys.
+    // The flag is the consent: the category on, this block\u2019s own switch on, and
+    // a lead chosen. Silencing a 05:00 departure would overrule all three.
     const out = desiredNotices(
       plan([block({ notifyAtStart: true, start: `${DATE}T05:00:00Z` })]),
       z,
@@ -327,8 +294,7 @@ describe('desiredNotices', () => {
 
   it('nudges the FIRST block of the day, which the band filter could not', () => {
     // notifyAt is by construction EARLIER than startAt, so a 07:00 block under
-    // a 07:00 wake computed a 06:50 nudge that fell outside the band and could
-    // never fire \u2014 precisely the block someone would want flagged.
+    // a 07:00 wake wants a nudge before the day\u2019s first waking minute.
     const out = desiredNotices(
       plan([block({ notifyAtStart: true, start: `${DATE}T07:00:00Z` })]),
       z,
@@ -367,14 +333,11 @@ describe('desiredNotices', () => {
   });
 });
 
-// ── A stateful fake queue ────────────────────────────────────────────────────
-
 const keyOf = (k: PlanBlockNoticeKey) => `${k.user}|${k.date}|${k.uid}`;
 
 /**
- * A fake `PlanBlockNoticeRepository` that actually HOLDS STATE. `markSent`
- * mutates the row, `deferMany` parks it, `reconcileDay` adds/updates/removes.
- * Anything less would let a re-sending queue pass its own tests.
+ * A fake `PlanBlockNoticeRepository` that actually HOLDS STATE — anything less
+ * lets a queue whose rows never leave `pending` pass its own tests.
  */
 function makeQueue(seed: PlanBlockNoticeRow[] = [], runs: string[] = []) {
   const rows = new Map(seed.map((r) => [keyOf(r), { ...r }]));
@@ -410,7 +373,7 @@ function makeQueue(seed: PlanBlockNoticeRow[] = [], runs: string[] = []) {
             added += 1;
             continue;
           }
-          if (have.status === 'sent') continue; // never re-arm
+          if (have.status === 'sent') continue;
           if (
             have.notifyAt === want.notifyAt &&
             have.startAt === want.startAt &&
@@ -500,7 +463,7 @@ interface HarnessOpts {
   optedIn?: boolean;
   delivered?: number;
   tick?: 'acquired' | 'held' | 'unavailable';
-  /** getPrefs (the DELIVERY-path read) throws — a transient DB blip. */
+  /** The DELIVERY-path `getPrefs` read throws — a transient DB blip. */
   prefsThrow?: boolean;
   deviceZones?: Map<string, string>;
 }
@@ -554,8 +517,8 @@ function harness(opts: HarnessOpts = {}) {
       },
     ),
   };
-  // A cache that behaves like the real one under an outage: reads miss, writes
-  // no-op. Nothing load-bearing may depend on it.
+  // Behaves like the real cache under an outage: reads miss, writes no-op —
+  // nothing load-bearing may depend on it.
   const cache = {
     tryAcquireLock: jest.fn(async () => opts.tick ?? 'acquired'),
     setNx: jest.fn(async () => true),
@@ -596,8 +559,6 @@ const row = (over: Partial<PlanBlockNoticeRow> = {}): PlanBlockNoticeRow => ({
   ...over,
 });
 
-// ── The sweep: materialization ───────────────────────────────────────────────
-
 describe('sweep: materialization', () => {
   it('turns a flagged block into a queued nudge, once per local day', async () => {
     const { svc, notices, plans } = harness({
@@ -607,15 +568,12 @@ describe('sweep: materialization', () => {
     expect(pending(notices)).toHaveLength(1);
     expect(pending(notices)[0]).toMatchObject({ uid: 'b1', leadMin: 10 });
 
-    // A second sweep the same day must NOT regenerate the plan.
     await svc.sweep(NOW + 60_000);
     expect(plans.generateForDate).toHaveBeenCalledTimes(1);
     expect(pending(notices)).toHaveLength(1);
   });
 
   it('never generates a plan for a user who has the category off', async () => {
-    // The opt-IN is checked before any work, so the pass costs nothing for the
-    // overwhelming majority who never asked for this.
     const { svc, notices, plans } = harness({
       optedIn: false,
       plans: { [DATE]: plan([block({ notifyAtStart: true })]) },
@@ -626,7 +584,7 @@ describe('sweep: materialization', () => {
   });
 
   it('waits for the user’s local morning before materializing', async () => {
-    // 03:00 UTC is before a 07:00 wake, so the day is not read yet.
+    // 03:00 UTC is before the 07:00 wake.
     const { svc, plans } = harness({
       plans: { [DATE]: plan([block({ notifyAtStart: true })]) },
     });
@@ -645,8 +603,8 @@ describe('sweep: materialization', () => {
   });
 
   it('generates the day WITHOUT the AI refinement', async () => {
-    // Deterministic and keyless: that is what makes re-materialization a safe
-    // reconcile rather than a re-roll of the day.
+    // Deterministic and keyless, so re-materializing is a reconcile rather than
+    // a re-roll of the day.
     const { svc, plans } = harness({
       plans: { [DATE]: plan([block({ notifyAtStart: true })]) },
     });
@@ -667,8 +625,6 @@ describe('sweep: materialization', () => {
     expect(pending(notices).map((r) => r.user)).toEqual(['u1']);
   });
 });
-
-// ── The sweep: reconciliation ────────────────────────────────────────────────
 
 describe('reconciliation when the plan changes', () => {
   it('moves a pending nudge when its block moves', async () => {
@@ -721,7 +677,6 @@ describe('reconciliation when the plan changes', () => {
   });
 
   it('never re-arms a nudge that was already sent', async () => {
-    // We told them. Moving the block afterwards must not nudge a second time.
     const { svc, notices } = harness({
       seed: [row({ status: 'sent', sentAt: `${DATE}T13:50:00Z` })],
       runs: [`u1|${DATE}`],
@@ -737,8 +692,8 @@ describe('reconciliation when the plan changes', () => {
   });
 
   it('is a no-op for a day that was never materialized', async () => {
-    // Materializing early would burn the once-per-day marker before the
-    // morning read of the edited plan.
+    // Materializing here would burn the once-per-day marker before the morning
+    // read of the edited plan.
     const { svc, plans } = harness({
       plans: { [DATE]: plan([block({ notifyAtStart: true })]) },
     });
@@ -746,8 +701,6 @@ describe('reconciliation when the plan changes', () => {
     expect(plans.generateForDate).not.toHaveBeenCalled();
   });
 });
-
-// ── The sweep: delivery ──────────────────────────────────────────────────────
 
 describe('sweep: delivery', () => {
   it('sends a due nudge and flips the row to sent', async () => {
@@ -763,8 +716,6 @@ describe('sweep: delivery', () => {
   });
 
   it('never sends the same nudge twice', async () => {
-    // The composite-id bug the reference queue hit looked exactly like this:
-    // the row never left `pending`, so every sweep re-sent it forever.
     const { svc, notifies } = harness({ seed: [row()], runs: [`u1|${DATE}`] });
     await svc.sweep(Date.parse(`${DATE}T13:52:00Z`));
     await svc.sweep(Date.parse(`${DATE}T13:57:00Z`));
@@ -799,7 +750,6 @@ describe('sweep: delivery', () => {
     const { title, body } = notifies[0].payload;
     expect(title).toBe('Deep work at 2:00 PM');
     expect(body).toBe('Whenever you are ready.');
-    // No urgency, no guilt, no countdown, no streak.
     for (const banned of [
       'late',
       "don't",
@@ -836,7 +786,7 @@ describe('sweep: delivery', () => {
 
   it('keeps a nudge pending and backs it off when nobody was reachable', async () => {
     // notifyUser resolves even when no device took it, so the OUTCOME is the
-    // only honest signal. Marking sent here would silently swallow the nudge.
+    // only honest signal; marking sent here would swallow the nudge.
     const { svc, notices } = harness({
       seed: [row()],
       runs: [`u1|${DATE}`],
@@ -855,10 +805,8 @@ describe('sweep: delivery', () => {
       seed: [row({ attempts: 1, nextAttemptAt: `${DATE}T13:55:00Z` })],
       runs: [`u1|${DATE}`],
     });
-    // Still parked.
     await svc.sweep(Date.parse(`${DATE}T13:52:00Z`));
     expect(notifies).toHaveLength(0);
-    // Parking expired, block still ahead.
     await svc.sweep(Date.parse(`${DATE}T13:56:00Z`));
     expect(notifies).toHaveLength(1);
     expect(sent(notices)).toHaveLength(1);
@@ -876,10 +824,8 @@ describe('sweep: delivery', () => {
   });
 
   it('PARKS rather than deletes when the prefs read fails', async () => {
-    // The blocker this replaced: `catch(() => null)` collapsed "the category
-    // is off" and "the database blipped" into the same IRREVERSIBLE delete. A
-    // two-second hiccup at 13:50 destroyed the 14:00 nudge with no retry and
-    // no log, while every other failure in this file is a retry.
+    // "The category is off" and "the database blipped" must not collapse into
+    // the same irreversible delete.
     const { svc, notices, notifies } = harness({
       seed: [row()],
       runs: [`u1|${DATE}`],
@@ -887,7 +833,6 @@ describe('sweep: delivery', () => {
     });
     await svc.sweep(Date.parse(`${DATE}T13:52:00Z`));
     expect(notifies).toHaveLength(0);
-    // Still owed, not destroyed.
     expect(pending(notices)).toHaveLength(1);
     expect(notices.rows.size).toBe(1);
   });
@@ -900,7 +845,6 @@ describe('sweep: delivery', () => {
     });
     await svc.sweep(Date.parse(`${DATE}T13:51:00Z`));
     expect(notifies).toHaveLength(0);
-    // The blip passes.
     notifications.getPrefs.mockImplementation(async () => ({
       planBlocks: true,
     }));
@@ -910,10 +854,8 @@ describe('sweep: delivery', () => {
   });
 
   it('sweeps ANYWAY when the tick lock is unavailable', async () => {
-    // Fail OPEN on infra errors: `setNx` cannot tell "another replica has it"
-    // from "Valkey is down", so the old form meant that during a cache outage
-    // NO replica swept and every row silently aged past its block. A cache
-    // outage must not be able to switch the feature off.
+    // Fail OPEN: `setNx` cannot tell "another replica has it" from "Valkey is
+    // down", and a cache outage must not switch the feature off.
     const { svc, notices, notifies } = harness({
       seed: [row()],
       runs: [`u1|${DATE}`],
@@ -925,10 +867,8 @@ describe('sweep: delivery', () => {
   });
 
   it('backs each row off by its OWN attempts, never the batch maximum', async () => {
-    // User A's long-dead token (attempts 4 → a 60-minute park) must not be
-    // applied to user B's first failure, whose block starts in ten minutes:
-    // B's row would sit parked past its own start, be deleted, and be logged
-    // as "expired before delivery" — a line that means the sweep did not run.
+    // A batch maximum would park B's first failure behind A's dead token, past
+    // B's own 14:00 start.
     const { svc, notices } = harness({
       seed: [row({ user: 'A', attempts: 4 }), row({ user: 'B', attempts: 0 })],
       runs: [`A|${DATE}`, `B|${DATE}`],
@@ -975,10 +915,8 @@ describe('groupByBackoff', () => {
 
 describe('reconciliation is hooked at the SERVICE, not the controller', () => {
   it('registers itself as a plan-change listener on init', () => {
-    // Hooking the controller silently missed every non-HTTP mutation: the chat
-    // tools, hangouts, and the social paths all call PlansService directly. A
-    // user telling Pendi "cancel the dentist" kept the nudge and was woken for
-    // a cancelled appointment the next morning.
+    // The chat tools, hangouts and the social paths all call PlansService
+    // directly, so a controller hook never sees them.
     const notices = makeQueue();
     const registered: unknown[] = [];
     const planChanges = { register: (h: unknown) => registered.push(h) };
@@ -997,7 +935,7 @@ describe('reconciliation is hooked at the SERVICE, not the controller', () => {
 
   it('scheduleChanged re-reconciles every materialized upcoming day', async () => {
     // The standing schedule is where a recurring block's notifyAtStart lives,
-    // and a schedule recreate wipes upcoming per-day edits outright.
+    // and a recreate wipes upcoming per-day edits outright.
     const { svc, notices } = harness({
       seed: [row({ date: DATE }), row({ date: '2026-07-21', uid: 'b1' })],
       runs: [`u1|${DATE}`, `u1|2026-07-21`],
@@ -1007,7 +945,6 @@ describe('reconciliation is hooked at the SERVICE, not the controller', () => {
       },
     });
     await svc.scheduleChanged('u1');
-    // Both days rebuilt from a schedule that no longer flags anything.
     expect(notices.rows.size).toBe(0);
   });
 
@@ -1020,28 +957,22 @@ describe('reconciliation is hooked at the SERVICE, not the controller', () => {
   });
 });
 
-// ── End to end ───────────────────────────────────────────────────────────────
-
 describe('a flagged block, from morning to nudge', () => {
   it('materializes at wake, waits, then nudges exactly once', async () => {
     const { svc, notices, notifies } = harness({
       plans: { [DATE]: plan([block({ notifyAtStart: true })]) },
     });
 
-    // 07:05 — first sweep after wake. The day is read and the nudge queued.
     await svc.sweep(Date.parse(`${DATE}T07:05:00Z`));
     expect(pending(notices)).toHaveLength(1);
     expect(notifies).toHaveLength(0);
 
-    // Midday — still nothing owed.
     await svc.sweep(Date.parse(`${DATE}T12:00:00Z`));
     expect(notifies).toHaveLength(0);
 
-    // 13:50 — the moment arrives.
     await svc.sweep(Date.parse(`${DATE}T13:50:00Z`));
     expect(notifies).toHaveLength(1);
 
-    // And never again.
     await svc.sweep(Date.parse(`${DATE}T13:55:00Z`));
     expect(notifies).toHaveLength(1);
     expect(sent(notices)).toHaveLength(1);

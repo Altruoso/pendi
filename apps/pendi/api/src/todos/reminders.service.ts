@@ -7,16 +7,11 @@ import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
 import { NotificationsService } from '../notifications/notifications.service';
 
 /**
- * Delivers due reminders every minute: marks them `sent` (which lights up the
- * in-app bell), pushes to the user's devices, and optionally emails them via
- * the configured mail transport. Delivery is at-least-once-ish and deliberately
- * boring.
+ * Delivers due reminders to the bell, the devices and optionally email.
  *
- * Dedupe is the `pending` → `sent` transition, which is durable. The in-process
- * `running` flag only stops one replica lapping itself, so a short Valkey
- * `setNx` per reminder guards the window between two replicas reading the same
- * due row and writing its status (the billing cron's pattern, and cheap: one
- * key, 5-minute TTL, in-memory fallback when Valkey is absent).
+ * Dedupe is the durable `pending` → `sent` transition. The in-process `running`
+ * flag only stops one replica lapping ITSELF, so the `setNx` below is what
+ * guards the window between two replicas reading the same due row.
  */
 @Injectable()
 export class RemindersService {
@@ -38,8 +33,9 @@ export class RemindersService {
     try {
       const due = await this.reminders.dueAcrossUsers(new Date().toISOString());
       for (const { userId, reminder } of due) {
-        // Cross-replica lock for THIS reminder; the `sent` status is the
-        // durable dedupe. Losing the race means another replica has it.
+        // Losing the race means another replica has this one. Failing to reach
+        // the cache at all means proceeding: the `sent` write is still the
+        // durable dedupe, so at worst a reminder is delivered twice.
         const won = await this.cache
           .setNx(`reminder:deliver:${userId}:${reminder.id}`, '1', 300)
           .catch(() => true);
@@ -71,9 +67,9 @@ export class RemindersService {
   }
 
   /**
-   * The reminder itself is the notification. The body is the user's own
-   * sentence at the instant they picked, so there is nothing to dress up and
-   * nothing to editorialize: no urgency, no count of what they have not done.
+   * The body is the user's own sentence, at the instant they picked. Nothing to
+   * dress up and nothing to editorialize: no urgency, no count of what they
+   * have not done.
    */
   private async push(
     userId: string,

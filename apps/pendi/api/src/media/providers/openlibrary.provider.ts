@@ -2,8 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { MediaSearchResult } from '@pendi/types';
 import { OpenLibraryClient } from '@pendi/media-providers';
 
-/** Open Library — books & long-form fiction metadata + covers. Keyless. Thin
- *  `@Injectable` shim over the shared `@pendi/media-providers` client. */
+/** An `@Injectable` shim over the `@pendi/media-providers` client. */
 @Injectable()
 export class OpenLibraryProvider {
   readonly id = 'openlibrary';

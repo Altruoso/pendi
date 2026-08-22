@@ -3,14 +3,8 @@ import { createHash } from 'node:crypto';
 import { IntegrationsService } from './integrations.service';
 
 /**
- * `.esm.spec.ts` rather than `.spec.ts`: this pulls in `better-auth/crypto`
- * (through the service) and `better-auth/node` (through the auth module's
- * types), both ESM, and only the `esm` jest project transforms those.
- *
- * What is pinned here is the set of promises the link flow makes to a person:
- * the code is only ever stored as a hash, an expired code is refused AND spent,
- * the displaced owner is told, revoking takes the sessions with it, and the
- * lookup answers for nobody the caller isn't already friends with.
+ * `.esm.spec.ts` rather than `.spec.ts`: this pulls in `better-auth/crypto` and
+ * `better-auth/node`, both ESM, and only the `esm` jest project transforms those.
  */
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -130,8 +124,8 @@ describe('starting a link', () => {
     };
     const code = new URL(out.approveUrl).searchParams.get('approve');
     expect(code).toBeTruthy();
-    // The round trip: what was stored is the hash OF the code that was handed
-    // out — so a database dump contains nothing pasteable.
+    // What was stored is the hash OF the code handed out, so a database dump
+    // contains nothing pasteable.
     expect(stored.codeHash).toBe(sha256(code as string));
     expect(stored.codeHash).not.toBe(code);
     expect(
@@ -216,8 +210,8 @@ describe('approving', () => {
     await expect(w.svc.approve('u1', { code: 'CODE' })).rejects.toThrow(
       NotFoundException,
     );
-    // Single-use means the ATTEMPT spends it: leaving a burnt code in the
-    // table looking valid is the failure this pins.
+    // Single-use means the ATTEMPT spends it: a burnt code must not be left in
+    // the table looking valid.
     expect(w.links.consumeRequest).toHaveBeenCalledWith(sha256('CODE'));
     expect(w.links.upsertLink).not.toHaveBeenCalled();
   });
@@ -246,8 +240,8 @@ describe('approving', () => {
 
   it('revokes the displaced owner’s live sessions, not just their link', async () => {
     // The bot caches by platform identity and is never handed a user id, so a
-    // token minted moments ago would keep writing the NEW owner's commands into
-    // the OLD owner's account for the rest of its fifteen minutes.
+    // token minted moments ago would write the NEW owner's commands into the OLD
+    // owner's account for the rest of its fifteen minutes.
     const w = build({
       request: pending(future()),
       displacedUserId: 'u9',
@@ -275,11 +269,8 @@ describe('approving', () => {
 
 /**
  * Consent to be SPOKEN TO, collected at the one moment the person is looking at
- * the connection they are making.
- *
- * Every account linked before nudges existed was linked so the person could ask
- * the bot things, so the switch is opt-in and the approval page is where it
- * belongs — the alternative is a settings screen they have no reason to visit.
+ * the connection they are making. Opt-in, because every account linked before
+ * nudges existed was linked so the person could ask the bot things.
  */
 describe('approving with the chat-nudge switch', () => {
   it('leaves the channel alone when the box was not ticked', async () => {
@@ -290,8 +281,8 @@ describe('approving with the chat-nudge switch', () => {
 
   it('treats an explicit false as the same request as an absent one', async () => {
     // `chatNudges` is ONE account-wide switch and this page is about one link,
-    // so a "no" here means "don't switch it on for me" — never "silence the
-    // channel I already enabled somewhere else". Settings owns turning it off.
+    // so "no" means "don't switch it on for me", never "silence the channel I
+    // enabled somewhere else". Settings owns turning it off.
     const w = build({
       request: pending(future()),
       storedPrefs: { chatNudges: true },
@@ -310,9 +301,8 @@ describe('approving with the chat-nudge switch', () => {
   });
 
   it('MERGES, so a category the person muted stays muted', async () => {
-    // The stored blob is content-replaced downstream: writing `{chatNudges:
-    // true}` alone would un-mute every category they had ever silenced, which
-    // is the loudest possible regression to ship from a consent checkbox.
+    // The stored blob is content-replaced downstream, so writing `{chatNudges:
+    // true}` alone would un-mute every category they had ever silenced.
     const w = build({
       request: pending(future()),
       storedPrefs: { messages: false },
@@ -321,15 +311,14 @@ describe('approving with the chat-nudge switch', () => {
     const saved = w.setPrefs.mock.calls[0]?.[1] as Record<string, boolean>;
     expect(saved.chatNudges).toBe(true);
     expect(saved.messages).toBe(false);
-    // And the pre-split back-compat rule still applies on this path, exactly as
-    // it does through `NotificationsService.setPrefs`.
+    // The pre-split back-compat rule applies here exactly as it does through
+    // `NotificationsService.setPrefs`.
     expect(saved.circleMessages).toBe(false);
   });
 
   it('still links the account when the prefs write fails', async () => {
-    // The link is already written and this is a preference; a failed switch
-    // costs a toggle they can set in Settings, never the connection they came
-    // here to make.
+    // The link is already written, so a failed switch costs a toggle they can
+    // set in Settings, never the connection they came here to make.
     const w = build({ request: pending(future()) });
     w.setPrefs.mockRejectedValueOnce(new Error('surreal is down'));
     await expect(

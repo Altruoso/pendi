@@ -34,18 +34,17 @@ import { StorageService } from '../storage/storage.service';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { BETTER_AUTH, type AuthInstance } from '../auth/better-auth';
 
-/** What `POST /profile/sync` pulled from the provider (null = not provided). */
+/** null = the provider gave nothing, not "cleared". */
 interface SyncedProfile {
   name: string | null;
   avatar: string | null;
 }
 
 const ALLOWED_AVATAR_MIME: readonly string[] = AVATAR_MIME;
-/** Avatars are low-sensitivity and shown widely, so give their presigned GET a
- *  long-ish life — long enough that a day-long session never sees a dead URL. */
+/** Long enough that a day-long session never sees a dead URL; avatars are
+ *  low-sensitivity and shown widely. */
 const AVATAR_GET_TTL = 24 * 60 * 60; // 24h
 
-/** Server-stored onboarding profiles for the signed-in account. */
 @Controller('profile')
 @UseGuards(AuthGuard)
 export class ProfileController {
@@ -73,11 +72,9 @@ export class ProfileController {
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
 
     const existing = await this.profiles.get(userId);
-    // A NEW profile must carry consent (Privacy/Terms acceptance) — this is the
-    // server-side backstop to the onboarding gate, so no path can create an
-    // account-with-profile that skipped the legal step. Pre-existing profiles are
-    // grandfathered; an update that omits consent keeps the recorded one rather
-    // than dropping it (e.g. a Settings edit).
+    // The server-side backstop to the onboarding gate: no path may create a
+    // profile that skipped the legal step. Pre-existing profiles are
+    // grandfathered, and an update that omits consent keeps the recorded one.
     if (!existing && !parsed.data.consent) {
       throw new BadRequestException({
         message: 'Please accept the Privacy Policy and Terms to continue.',
@@ -90,8 +87,7 @@ export class ProfileController {
         : parsed.data;
     const profile = await this.profiles.save(userId, toSave);
 
-    // Append a fresh base schedule version effective from today (append-only —
-    // past schedules stay immutable). docs/SCHEDULING.md.
+    // Append-only, so past schedules stay immutable. docs/SCHEDULING.md.
     const version: ScheduleVersion = {
       id: randomUUID(),
       priority: 0,
@@ -106,9 +102,9 @@ export class ProfileController {
   }
 
   /**
-   * Save per-cycle time quotas (Goals tab). Deliberately a focused PATCH —
-   * quotas are consumed at expansion time, so unlike the full profile upsert
-   * this never appends a schedule version (no churn from a slider tweak).
+   * A focused PATCH deliberately: quotas are consumed at expansion time, so
+   * unlike the full upsert this appends no schedule version and a slider tweak
+   * causes no churn.
    */
   @Patch('quotas')
   async saveQuotas(
@@ -123,9 +119,8 @@ export class ProfileController {
   }
 
   /**
-   * Step 1 of an avatar upload: validate the type/size and hand back a presigned
-   * PUT URL the client uploads the bytes to directly (no backend byte-proxy).
-   * The key is staged on the avatar row until {@link finalizeAvatar} promotes it.
+   * Step 1 of two: the client PUTs the bytes straight to storage, so the key is
+   * staged on the avatar row until {@link finalizeAvatar} promotes it.
    */
   @Post('avatar/presign')
   async presignAvatar(
@@ -158,9 +153,8 @@ export class ProfileController {
   }
 
   /**
-   * Step 2: confirm the bytes landed. HEAD the object (size-checked), promote it
-   * to the live avatar, drop the previously-stored object, and return a fresh
-   * presigned GET URL for immediate display.
+   * Step 2: the size is re-checked against the OBJECT, because the presign only
+   * ever saw a claimed size.
    */
   @Post('avatar/finalize')
   async finalizeAvatar(
@@ -187,11 +181,7 @@ export class ProfileController {
     return { kind: 's3', url: got.url, expiresAt: got.expiresAt };
   }
 
-  /**
-   * The account avatar as a directly-usable `<img src>`: a presigned S3 GET URL
-   * (`kind: "s3"`) for an uploaded image, or a provider CDN URL (`kind: "url"`)
-   * for one synced from a connected account. 404 when none is set.
-   */
+  /** A directly-usable `<img src>` either way. 404 when none is set. */
   @Get('avatar')
   @Header('Cache-Control', 'private, no-cache')
   async getAvatar(@CurrentUserId() userId: string): Promise<AvatarUrlResponse> {
@@ -202,19 +192,16 @@ export class ProfileController {
       const got = await this.storage.presignGet(avatar.key, AVATAR_GET_TTL);
       return { kind: 's3', url: got.url, expiresAt: got.expiresAt };
     }
-    // Legacy/embedded inline bytes — never expected on the server, but hand back
-    // a data URL so any stale row still renders.
+    // Inline bytes are never expected on the server, but a stale row still
+    // renders as a data URL.
     const b64 = Buffer.from(avatar.bytes).toString('base64');
     return { kind: 'url', url: `data:${avatar.mime};base64,${b64}` };
   }
 
   /**
-   * Pull the display name + avatar from a connected OAuth account into the Pendi
-   * profile. Name is stored verbatim (only if the provider gives one and a
-   * profile already exists); the avatar becomes the provider's URL (replacing any
-   * uploaded one). Email is never touched. Used by the "Sync profile" button and
-   * — to seed defaults — right after an OAuth sign-up. `provider` is optional;
-   * with one connected account we just use it.
+   * Pull the display name and avatar from a connected OAuth account. **Email is
+   * never touched.** `provider` is optional — with one connected account it is
+   * the only candidate.
    */
   @Post('sync')
   async syncFromProvider(
@@ -246,8 +233,8 @@ export class ProfileController {
     const providerName = info?.user?.name?.trim();
     const providerImage = info?.user?.image?.trim();
 
-    // Name → profile, only when the provider supplies one and a profile exists
-    // (a fresh OAuth sign-up has none yet — onboarding seeds the name instead).
+    // Only when a profile exists: a fresh OAuth sign-up has none yet, and
+    // onboarding seeds the name instead.
     if (providerName) {
       const profile = await this.profiles.get(userId);
       if (profile) {
@@ -255,7 +242,6 @@ export class ProfileController {
         result.name = providerName;
       }
     }
-    // Avatar → the provider URL, replacing any previously-uploaded image.
     if (providerImage) {
       const prevKey = await this.avatars.putUrl(userId, providerImage);
       if (prevKey)
@@ -265,7 +251,6 @@ export class ProfileController {
     return result;
   }
 
-  /** Remove the account avatar (and its S3 object, if any). */
   @Delete('avatar')
   @HttpCode(204)
   async deleteAvatar(@CurrentUserId() userId: string): Promise<void> {

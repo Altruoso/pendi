@@ -8,30 +8,21 @@ import {
 import { CalendarFeedService } from './calendar-feed.service';
 
 /**
- * Outbound calendar interop: publishing the user's plan as a subscribable ICS
- * feed, authenticated by the per-user `calendar_feed` token rather than a bearer
- * (an external calendar client can't send one). Two feeds, two tokens:
- * `/calendar/feed/:token.ics` is the full private calendar, `/calendar/public/:token.ics`
- * is the free/busy one, off by default and independently revocable.
+ * Publishing the user's plan as a subscribable ICS feed, authenticated by a
+ * per-user token because an external calendar client cannot send a bearer. Two
+ * feeds, two independently revocable tokens: the full private calendar, and the
+ * free/busy one that is off by default.
  *
- * GUARD FOOTGUN: there is no `@Public()` decorator in this API; guards are
- * applied PER CONTROLLER. TWO of the three controllers registered below are
- * intentionally unguarded — `CalendarFeedPublicController` (private feed) and
- * `CalendarPublicFeedController` (busy feed) — and `CurrentUserId` returns `''`
- * when the guard did not run, so NEITHER may ever read the current user. Both
- * resolve the user from the token via `CalendarFeedRepository` and treat a null
- * result as 404; on the busy feed that null also covers "the owner switched the
- * link off", which must stay indistinguishable from an unknown token. They live
- * in one file so this rule has one place to be read. Do not register a global
- * guard; it would break every other unguarded route.
+ * **GUARD FOOTGUN.** Guards are applied PER CONTROLLER here — there is no
+ * `@Public()` decorator — and TWO of the three below are deliberately unguarded.
+ * `CurrentUserId` returns `''` when the guard did not run, so neither may ever
+ * read the current user: both resolve the owner from the token and 404 on null.
+ * On the busy feed that null also covers "the owner switched the link off",
+ * which must stay indistinguishable from an unknown token. Do not register a
+ * global guard; it would break every other unguarded route in the API.
  *
- * `CalendarFeedController` is the guarded management surface (read the urls,
- * rotate either token, switch the busy link on and off) and is the ONLY one of
- * the three that may see a session.
- *
- * Repositories (`CalendarFeedRepository`, `OverrideRepository`) come from the
- * @Global DbModule, so only `PlansModule` needs importing here — for
- * `PlansService.getSchedule`.
+ * `CalendarFeedController` is the guarded management surface, and the only one
+ * of the three that may see a session.
  */
 @Module({
   imports: [PlansModule],

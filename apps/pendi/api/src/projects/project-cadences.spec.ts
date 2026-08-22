@@ -3,22 +3,15 @@ import { ProjectsService } from './projects.service';
 import type { Project } from '@pendi/types';
 
 /**
- * Project cadences (issue #180) — recurring work that is deliberately NOT a
- * step, because `capacityFill` terminates on remaining effort reaching zero,
- * `chainCompletePct` divides by a total, the CCPM buffer sums per-step safety
- * and CPM float is meaningless without a finish. An unbounded step poisons all
- * four; a standing charge on capacity poisons none of them.
+ * Project cadences (issue #180) — the three properties a schema cannot hold.
  *
- * What is under test is the part a schema cannot hold:
- *
- * - `cadenceWindowOk` must be CALLED. It cannot be a `.refine()` on the entity,
- *   because that makes the `.omit()`/`.partial()` derivations in @pendi/types
- *   throw at module evaluation, taking the API down at import time, invisibly
- *   to `tsc`. So the only thing standing between a backwards window and the
- *   database is this call — on create AND on the merged result of a patch.
- * - Every row carries `user`, passed by hand. A cadence without one survives
- *   `DELETE project_cadence WHERE user = $uid` forever.
- * - Deleting a project takes its cadences with it.
+ * `cadenceWindowOk` has to be CALLED: as a `.refine()` on the entity it would
+ * make the `.omit()`/`.partial()` derivations in `@pendi/types` throw at module
+ * evaluation, taking the API down at import invisibly to `tsc`. So this call, on
+ * create AND on the MERGED result of a patch, is all that stands between a
+ * backwards window and the database. Every row carries `user`, passed by hand,
+ * or it survives `DELETE project_cadence WHERE user = $uid` forever. And
+ * deleting a project takes its cadences with it.
  */
 describe('ProjectsService cadences', () => {
   const OWNER = 'owner-1';
@@ -128,8 +121,8 @@ describe('ProjectsService cadences', () => {
       title: 'Weekly changelog',
       recurrence: VOLUME,
     } as never);
-    // The repository writes exactly what it is handed — nothing stamps
-    // ownership — so the owner has to arrive as an argument.
+    // Nothing stamps ownership on the way down, so it has to arrive as an
+    // argument.
     expect(created[0].userId).toBe(OWNER);
     expect(created[0].projectId).toBe(PID);
   });
@@ -155,11 +148,10 @@ describe('ProjectsService cadences', () => {
       recurrence: VOLUME,
       from: '2026-08-01',
     } as never);
-    // Only `to` is sent; `from` is already stored and still has to be honoured.
+    // Only `to` is sent; the stored `from` still has to be honoured.
     await expect(
       svc.updateCadence(OWNER, PID, cadence.id, { to: '2026-07-01' } as never),
     ).rejects.toBeInstanceOf(BadRequestException);
-    // An honest window still lands.
     const ok = await svc.updateCadence(OWNER, PID, cadence.id, {
       to: '2026-09-01',
     } as never);
@@ -192,10 +184,9 @@ describe('ProjectsService cadences', () => {
   });
 
   it('cascades a deletion over the whole roster, not just the owner', async () => {
-    // Members log their own reality on a shared project, and the mirror records
-    // it under THEIR user id. An owner-only cascade leaves every member's rows
-    // behind with a `subjectId` resolving to nothing — still appearing in their
-    // own ledger read.
+    // A member's log is mirrored under THEIR user id, so an owner-only cascade
+    // strands those rows with a `subjectId` resolving to nothing — and still
+    // showing in that member's own ledger read.
     const { svc, ledger } = build({
       roster: [
         { user: OWNER, role: 'owner' },

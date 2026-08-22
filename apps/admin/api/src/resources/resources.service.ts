@@ -32,13 +32,13 @@ export interface ListQuery {
   sort?: string;
   dir?: string;
   userId?: string;
-  /** Optional exact-match filter on a single column (e.g. circle, feedId). */
+  /** Exact-match filter on a single column. */
   filterField?: string;
   filterValue?: string;
 }
 
-/** Generic, registry-driven CRUD over any registered table. Every list is
- *  server-paginated; every mutation is gated by the resource's caps and
+/** Registry-driven CRUD over any registered table: every list is
+ *  server-paginated, and every mutation is gated by the resource's caps and
  *  recorded in the audit log. */
 @Injectable()
 export class ResourcesService {
@@ -74,10 +74,9 @@ export class ResourcesService {
       vars.q = query.q!.toLowerCase();
     }
 
-    // Exact-match column filter (powers the Circles/Feeds child tables). The
-    // field is validated as an identifier and must not be a secret column; the
-    // value is always a bound param. 'true'/'false' bind as booleans so
-    // filters over boolean columns (abuseFlag, read, …) actually match.
+    // The field is validated as an identifier and must not name a secret
+    // column; the value is always a bound param. 'true'/'false' bind as
+    // BOOLEANS, so a filter over a boolean column actually matches.
     if (query.filterField && query.filterValue != null) {
       const f = query.filterField;
       if (isIdent(f) && !r.secret.includes(f)) {
@@ -196,13 +195,12 @@ export class ResourcesService {
     return { ok: true };
   }
 
-  /** The record's display id as a string (plainify already stringified it). */
+  /** `plainify` has already stringified it. */
   private idStr(row: Record<string, unknown> | null | undefined): string {
     const id = row?.id;
     return typeof id === 'string' ? id : '';
   }
 
-  /** Drop client-managed fields; reject anything that isn't a JSON object. */
   private sanitize(body: unknown): Record<string, unknown> {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new BadRequestException('Body must be a JSON object');
@@ -213,7 +211,7 @@ export class ResourcesService {
     return out;
   }
 
-  /** Extract the JSON-safe record key from a freshly-created row's RecordId. */
+  /** The JSON-safe key out of a freshly-created row's `RecordId`. */
   private keyOf(
     row: Record<string, unknown> | undefined,
   ): RecordKey | undefined {

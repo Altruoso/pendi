@@ -6,16 +6,12 @@ import { ProgressController } from './progress.controller';
 import { ProgressRecorderService } from './progress-recorder.service';
 
 /**
- * `POST /ledger/progress` — the recording door (issue #180).
- *
- * Deliberately its OWN module, one layer above the three it uses. Projects and
- * pursuits import `LedgerModule` to mirror their writes; if the recorder lived
- * inside `LedgerModule` it would have to import them back, and the graph would
- * need a pair of `forwardRef`s to describe a cycle that does not have to exist.
- * Here every edge points one way: progress → {ledger, projects, pursuits}.
- *
- * It shares the `/ledger` route prefix with `LedgerController` on purpose — the
- * split is a wiring detail, not an API seam.
+ * `POST /ledger/progress` (issue #180), one layer ABOVE the three modules it
+ * uses, so every edge points one way. Inside `LedgerModule` it would have to
+ * import back the two modules that already import the ledger to mirror their
+ * writes, and the graph would need `forwardRef`s for a cycle that need not
+ * exist. Sharing `LedgerController`'s route prefix is deliberate: the split is
+ * wiring, not an API seam.
  */
 @Module({
   imports: [LedgerModule, ProjectsModule, PursuitsModule],

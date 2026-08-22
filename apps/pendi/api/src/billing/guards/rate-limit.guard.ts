@@ -8,10 +8,9 @@ import type { Request } from 'express';
 import { EntitlementService } from '@pendi/billing';
 
 /**
- * Per-minute burst cap + rolling token-budget enforcement for hosted-AI routes.
- * Runs AFTER `AiEntitledGuard`. Over budget → 429 `AI_QUOTA_EXCEEDED` (a warm
- * "limit reached, resets in N", never an upsell). A cache outage never blocks
- * (the burst counter fails open).
+ * Runs AFTER `AiEntitledGuard`, so somebody who IS entitled hears "limit
+ * reached, resets in N" rather than an upsell. A cache outage fails open: the
+ * burst counter must never block a paying user.
  */
 @Injectable()
 export class AiRateLimitGuard implements CanActivate {

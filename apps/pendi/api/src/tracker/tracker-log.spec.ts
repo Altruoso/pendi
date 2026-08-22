@@ -1,13 +1,9 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { TrackerService } from './tracker.service';
 
-/**
- * The tap: `POST /tracker/:id/log`. Three things are pinned — which day it
- * lands on, how each of the repository's two refusals reaches the caller, and
- * that a logged day reaches the comparison audiences exactly as a form edit
- * does. That last one is the quiet one: a bot log that skipped the fan-out
- * would leave everybody else's chart stale with no error anywhere.
- */
+/** `POST /tracker/:id/log`. The quiet property is the last one: a logged day
+ *  reaches the comparison audiences exactly as a form edit does, and a tap that
+ *  skipped the fan-out leaves every other chart stale with no error anywhere. */
 
 const USER = 'u1';
 const NOW = Date.parse('2026-08-10T22:30:00.000Z');

@@ -4,12 +4,10 @@ import { ClipsService } from './clips.service';
 import { KlipyProvider } from './providers/klipy.provider';
 
 /**
- * Live end-to-end check of the Klipy proxy logic: real ClipsService → KlipyProvider
- * → Klipy → normalization → ClipFeedResponse (the controller is a thin, typechecked
- * HTTP shell over this, and pulls in ESM-only auth that jest can't load, so it's
- * exercised separately). Hits the network, so it only runs when KLIPY_WEB is set
- * (run locally with `KLIPY_WEB=… pnpm --filter @pendi/api exec jest clips.live`);
- * auto-skips in CI, where the key lives in the container env_file, not host env.
+ * End-to-end against the real upstream, so it runs only with `KLIPY_WEB` in the
+ * HOST env — which auto-skips it in CI, where the key lives in the container's
+ * env_file. The controller is exercised separately: it pulls in ESM-only auth
+ * this jest project cannot load.
  */
 const live = process.env.KLIPY_WEB ? describe : describe.skip;
 

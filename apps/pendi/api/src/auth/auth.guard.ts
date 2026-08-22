@@ -16,8 +16,8 @@ interface AuthedRequest extends Request {
   userId?: string;
 }
 
-/** Requires a valid Better Auth session (cookie or bearer token), and that the
- *  account isn't suspended. */
+/** A valid session, by cookie or bearer token, on an account that is not
+ *  suspended. */
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
@@ -31,8 +31,8 @@ export class AuthGuard implements CanActivate {
       headers: fromNodeHeaders(req.headers),
     });
     if (!session?.user) throw new UnauthorizedException();
-    // Suspended accounts are locked out of every domain endpoint. The code lets
-    // the client show a clear "suspended" state and sign the user out.
+    // The code, not just the 403, is what lets the client show a "suspended"
+    // state and sign the user out rather than retrying forever.
     if (await this.users.isBanned(session.user.id)) {
       throw new ForbiddenException({
         code: 'ACCOUNT_SUSPENDED',
@@ -44,7 +44,8 @@ export class AuthGuard implements CanActivate {
   }
 }
 
-/** Injects the authenticated user id (set by AuthGuard). */
+/** `''` when AuthGuard did not run, so an UNGUARDED controller may never read
+ *  this as an identity. */
 export const CurrentUserId = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): string => {
     const req = ctx.switchToHttp().getRequest<AuthedRequest>();

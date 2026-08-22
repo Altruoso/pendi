@@ -1,8 +1,8 @@
 import type { Surreal } from 'surrealdb';
 import { plainify } from '../db/plain';
 
-/** A safe SQL identifier (table or field name). Defense-in-depth on top of the
- *  registry allowlist — nothing user-supplied is ever interpolated raw. */
+/** Defence in depth on top of the registry allowlist: nothing user-supplied is
+ *  ever interpolated raw. */
 const IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 export function isIdent(name: string): boolean {
   return IDENT.test(name);
@@ -40,10 +40,9 @@ export interface RunListArgs {
   /** Pre-validated ORDER BY body (without the keyword), or empty. */
   orderBy?: string;
   /**
-   * Pre-validated `LET` statements (each ending in `;`) prepended before the
-   * page and count statements. Bindings persist across statements within one
-   * query() call, so both the page select and the count see them — used for
-   * "id IN precomputed set" filters without per-row correlated subqueries.
+   * Pre-validated `LET` statements, each ending in `;`. Bindings persist across
+   * statements within one `query()` call, so the page select and the count both
+   * see them — an "id IN precomputed set" filter with no correlated subquery.
    */
   preamble?: string;
   vars?: Record<string, unknown>;
@@ -52,9 +51,8 @@ export interface RunListArgs {
 }
 
 /**
- * Runs a paginated list as a single two-statement query: the page of rows plus
- * a `count() … GROUP ALL` total. One round-trip, server-side pagination — never
- * pulls the whole table to count in memory.
+ * One two-statement query: the page of rows plus a `count() … GROUP ALL` total.
+ * One round trip, and never a whole table pulled in to count it.
  */
 export async function runList<T = Record<string, unknown>>(
   db: Surreal,

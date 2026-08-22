@@ -10,12 +10,9 @@ import type { Request } from 'express';
 import { AI_ENTITLEMENT_REQUIRED, EntitlementService } from '@pendi/billing';
 
 /**
- * Gate a hosted-AI route on the user being AI-entitled. MUST be listed AFTER
- * the controller's `AuthGuard` (which sets `req.userId`). Not entitled → 402
- * with a code the client maps to an upsell CTA (not a raw "unavailable").
- *
- * BYOK / on-device never reach the hosted controllers, so this only ever gates
- * Pendi-hosted AI — local mode is exempt by construction.
+ * MUST be listed AFTER the controller's `AuthGuard`, which is what sets
+ * `req.userId`. A 402 with a code, never a raw "unavailable", so the client can
+ * offer the upsell rather than reporting a fault.
  */
 @Injectable()
 export class AiEntitledGuard implements CanActivate {

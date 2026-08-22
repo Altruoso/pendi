@@ -9,12 +9,10 @@ import {
 } from './llm-provider';
 
 /**
- * Anthropic (Claude) provider. Structured output is requested by embedding the
- * JSON schema in the system prompt and parsing the reply — version-proof across
- * SDK releases and valid on every Claude model, with the caller's Zod check as
- * the real gate. (Claude's native `output_config.format` could replace this
- * later; prompt-embedding keeps the seam dependency-light for now.) Configured
- * from `ANTHROPIC_API_KEY`; dormant + hidden when that's unset.
+ * Structured output is requested by embedding the JSON schema in the system
+ * prompt and parsing the reply — valid on every Claude model whatever the SDK
+ * version, with the caller's Zod check as the real gate. Dormant and hidden
+ * when `ANTHROPIC_API_KEY` is unset.
  */
 @Injectable()
 export class AnthropicProvider implements LlmProvider {
@@ -30,7 +28,7 @@ export class AnthropicProvider implements LlmProvider {
     return this.client !== null;
   }
 
-  /** The native Anthropic client — drives the chat agent loop directly. */
+  /** The native client, for the chat agent loop. */
   agentClient(): Anthropic | null {
     return this.client;
   }

@@ -3,9 +3,8 @@ import type { PublicBillingConfig } from '@pendi/types';
 import { EntitlementService } from '@pendi/billing';
 
 /**
- * Public price slice the checkout UI needs before/around onboarding. No auth —
- * it exposes only the plan price + trial length + enabled flag, nothing
- * sensitive. Region resolution is a future data change (schema is ready).
+ * UNAUTHENTICATED: the checkout UI needs a price before an account exists, and
+ * the plan price, trial length and enabled flag are all this may ever carry.
  */
 @Controller('config')
 export class BillingPublicController {

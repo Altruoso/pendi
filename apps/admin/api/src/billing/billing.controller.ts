@@ -16,15 +16,12 @@ import {
 } from './billing.service';
 
 /**
- * Paywall admin: pricing, per-tier token limits, access codes, and a per-user
- * support view. Mounted at /admin/api/billing. Every route is admin-guarded by
- * the app-wide AdminGuard; every mutation is audit-logged in the service.
+ * Every route is admin-guarded by the app-wide `AdminGuard`, and every mutation
+ * is audit-logged in the service.
  */
 @Controller('billing')
 export class BillingController {
   constructor(private readonly billing: BillingService) {}
-
-  // ── Pricing (config:billing) ───────────────────────────────────────────────
 
   @Get('pricing')
   getPricing(): Promise<BillingConfig> {
@@ -39,13 +36,11 @@ export class BillingController {
     return this.billing.setBilling(body, admin);
   }
 
-  /** Env-seeded product-id defaults the pricing editor shows + resets to. */
+  /** Env-seeded, and what the pricing editor resets TO. */
   @Get('pricing/defaults')
   productDefaults(): { dodo?: string; ios?: string; android?: string } {
     return this.billing.productIdDefaults();
   }
-
-  // ── Limits (config:limits) ──────────────────────────────────────────────────
 
   @Get('limits')
   getLimits(): Promise<LimitsConfig> {
@@ -59,8 +54,6 @@ export class BillingController {
   ): Promise<LimitsConfig> {
     return this.billing.setLimits(body, admin);
   }
-
-  // ── Access codes ────────────────────────────────────────────────────────────
 
   @Get('codes')
   listCodes(): Promise<AccessCode[]> {
@@ -90,8 +83,6 @@ export class BillingController {
   ): Promise<AccessCode> {
     return this.billing.revokeCode(id, admin);
   }
-
-  // ── Subscriber roster + instance-wide metering ──────────────────────────────
 
   @Get('subscriptions')
   listSubscriptions(
@@ -123,17 +114,13 @@ export class BillingController {
     return this.billing.usageOverview(days, top);
   }
 
-  // ── Operator-attention alerts ───────────────────────────────────────────────
-
-  /** Everything needing a human: duplicate billing, store subs still charging
-   *  blocked accounts, stuck deletion cancels, orphaned revocations, config
-   *  health. Derived at read time — see the service for the exact rules. */
+  /** Derived at READ time; the service holds the rules. */
   @Get('alerts')
   billingAlerts(): Promise<BillingAlertsView> {
     return this.billing.billingAlerts();
   }
 
-  /** Acknowledge a persisted (orphaned-revocation) alert. Audit-logged. */
+  /** Only a PERSISTED (orphaned-revocation) alert can be acknowledged. */
   @Post('alerts/:id/ack')
   ackAlert(
     @Param('id') id: string,
@@ -142,15 +129,13 @@ export class BillingController {
     return this.billing.ackAlert(id, admin);
   }
 
-  // ── Per-user support ────────────────────────────────────────────────────────
-
-  /** Read view; `:id` may be a user id OR an email (mutations take ids only). */
+  /** `:id` may be a user id OR an email here; mutations take ids only. */
   @Get('users/:id')
   async userBilling(@Param('id') id: string): Promise<UserBillingView> {
     return this.billing.userBilling(await this.billing.resolveUserId(id));
   }
 
-  /** RevenueCat-style normalized event history for one user (#131). */
+  /** Normalized event history, provider-agnostic (#131). */
   @Get('users/:id/timeline')
   async userTimeline(
     @Param('id') id: string,
@@ -189,9 +174,7 @@ export class BillingController {
     return this.billing.addNote(id, body?.note ?? '', admin);
   }
 
-  // ── Subscription actions (support + abuse prevention) ───────────────────────
-
-  /** Put the user into the no-AI state immediately (billing untouched). */
+  /** The no-AI state immediately, billing UNTOUCHED. */
   @Post('users/:id/disable')
   disableAi(
     @Param('id') id: string,
@@ -200,7 +183,7 @@ export class BillingController {
     return this.billing.disableAi(id, admin);
   }
 
-  /** Cancel the paying subscription at the provider (immediate or period_end). */
+  /** Cancels at the PROVIDER, not just locally. */
   @Post('users/:id/cancel')
   cancelSub(
     @Param('id') id: string,
@@ -212,7 +195,7 @@ export class BillingController {
     return this.billing.cancel(id, mode, admin);
   }
 
-  /** Refund the latest Dodo charge — full, or partial when `amount` (minor units). */
+  /** The latest charge: full, or partial when `amount` is given (minor units). */
   @Post('users/:id/refund')
   refund(
     @Param('id') id: string,
@@ -226,7 +209,8 @@ export class BillingController {
     );
   }
 
-  /** Abuse block: cut off AI + billing + deny re-signup; optionally ban sign-in. */
+  /** Cuts off AI and billing AND denies re-signup; `banAccount` also bars
+   *  sign-in. */
   @Post('users/:id/block')
   block(
     @Param('id') id: string,
@@ -240,7 +224,7 @@ export class BillingController {
     );
   }
 
-  /** Lift an abuse block; optionally also lift the account sign-in ban. */
+  /** `unban` is separate: lifting the block does not lift a sign-in ban. */
   @Post('users/:id/unblock')
   unblock(
     @Param('id') id: string,
@@ -250,8 +234,8 @@ export class BillingController {
     return this.billing.unblock(id, { unban: !!body?.unban }, admin);
   }
 
-  /** Re-pull the live provider state (dodo/rc) and re-run the money-safe reconcile
-   *  to heal a record that drifted from the provider. */
+  /** Re-pulls live provider state and re-runs the money-safe reconcile, to heal
+   *  a record that drifted. */
   @Post('users/:id/resync')
   resync(
     @Param('id') id: string,
@@ -261,9 +245,7 @@ export class BillingController {
     return this.billing.resync(id, body?.provider ?? '', admin);
   }
 
-  /** Wipe this identity's one-trial window so it may start a fresh free trial
-   *  (support goodwill / a mistakenly-opened window). Unlike unblock, which
-   *  only clears the abuse tombstone, this clears the trial history. */
+  /** Clears the TRIAL history, where unblock clears only the abuse tombstone. */
   @Post('users/:id/reset-trial')
   resetTrial(
     @Param('id') id: string,
@@ -272,9 +254,8 @@ export class BillingController {
     return this.billing.resetTrial(id, admin);
   }
 
-  /** Toggle the runtime sandbox allowlist: while allowed, this user's SANDBOX
-   *  store receipts (license testers / TestFlight) grant entitlement in
-   *  production. QA escape hatch — replaces the env-var + redeploy dance. */
+  /** While allowed, this user's SANDBOX store receipts grant entitlement in
+   *  production. A QA escape hatch that needs no redeploy. */
   @Post('users/:id/sandbox')
   setSandboxAllowance(
     @Param('id') id: string,

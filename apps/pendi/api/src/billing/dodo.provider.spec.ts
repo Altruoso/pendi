@@ -4,20 +4,14 @@ import {
 } from '@pendi/billing';
 
 /**
- * Specs for the Dodo provider's FIRST-CLASS event mapping. Dodo is normalized
- * off the webhook TYPE (via the `DODO_EVENT` map) plus the payload's own
- * `payload_type` discriminant — exactly as RevenueCat is driven by its event
- * type — so there is no per-handler status hint to keep in sync.
+ * Dodo is normalized off the webhook TYPE (the `DODO_EVENT` map) plus the
+ * payload's own `payload_type` discriminant. Two properties carry the file:
  *
- * The two properties that matter most:
- *  1. Only a `"Subscription"` snapshot carries the billing dates and writes a
- *     FULL source; a Payment/Refund/Dispute/DunningAttempt payload is a
- *     `partial` status-only assertion that never fabricates period-end (so it
- *     can never delete a live `expiresAt` on MERGE).
- *  2. Timeline class is decided by the TYPE (subscription.active → purchase,
- *     subscription.renewed → renewal), never by `previous_billing_date` (which
- *     Dodo also sets on a new sub's first charge — the rebuy-logged-as-renewal
- *     bug).
+ *  1. Only a `"Subscription"` snapshot carries billing dates and writes a FULL
+ *     source; every other payload is a `partial` status-only assertion, so it
+ *     can never fabricate a period-end and never delete a live one on MERGE.
+ *  2. Timeline class is decided by the TYPE, never by `previous_billing_date`,
+ *     which Dodo also sets on a new sub's FIRST charge.
  */
 function makeProvider(
   over: { subsGet?: jest.Mock; byDodoCustomerId?: jest.Mock } = {},
@@ -33,7 +27,7 @@ function makeProvider(
   return new DodoBillingProvider(config, subs, users);
 }
 
-/** A `"Subscription"` snapshot webhook (carries the billing dates). */
+/** A `"Subscription"` snapshot webhook — the one payload with billing dates. */
 const subEvent = (type: string, data: Record<string, unknown> = {}) =>
   ({
     type,
@@ -80,9 +74,8 @@ describe('DodoBillingProvider — subscription status (read from the snapshot)',
   });
 
   it('keeps the trial signal when a still-running trial is CANCELED (auto-renew off)', async () => {
-    // cancel_at_next_billing_date mid-trial → canceled, but the period is still
-    // an uncharged trial: trialEndsAt must survive so the one-trial-window
-    // verdict runs on the rewrite (cancel-during-trial must not bypass it).
+    // Canceled, but the period is still an UNCHARGED trial, so trialEndsAt must
+    // survive: cancel-during-trial must not bypass the one-trial-window verdict.
     const evt = await makeProvider().buildEvent(
       subEvent('subscription.updated', {
         cancel_at_next_billing_date: true,
@@ -120,10 +113,9 @@ describe('DodoBillingProvider — payload_type discrimination (partial vs snapsh
   });
 
   it('payment.succeeded (Payment payload) is PARTIAL — status only, no fabricated period-end', async () => {
-    // The root-cause fix: a Payment object has no next_billing_date, so mapping
-    // it as a subscription used to write expiresAt=undefined → MERGE DELETED the
-    // stored period-end → the sub granted forever. A partial event never writes
-    // the dates it doesn't carry.
+    // A Payment object has no next_billing_date, so mapping it as a subscription
+    // writes expiresAt=undefined, MERGE deletes the stored period-end, and the
+    // sub grants forever. A partial event never writes dates it does not carry.
     const evt = await makeProvider({
       byDodoCustomerId: jest.fn().mockResolvedValue('u1'),
     }).buildEvent({
@@ -143,7 +135,7 @@ describe('DodoBillingProvider — payload_type discrimination (partial vs snapsh
     expect(evt?.status).toBe('active');
     expect(evt?.expiresAt).toBeUndefined();
     expect(evt?.currentPeriodEnd).toBeUndefined();
-    // still a charge → amount rides for the timeline (row itself is suppressed)
+    // Still a charge, so the amount rides even though the row is suppressed.
     expect(evt?.amount).toBe(1000);
     expect(evt?.timelineSuppress).toBe(true);
   });
@@ -187,7 +179,7 @@ describe('DodoBillingProvider — payload_type discrimination (partial vs snapsh
   });
 
   it('falls back to a snapshot when payload_type is absent but the dates are present', async () => {
-    // Older payloads / a reconcile-retrieved subscription omit payload_type.
+    // Older payloads and a reconcile-retrieved subscription omit payload_type.
     const evt = await makeProvider().buildEvent({
       type: 'subscription.renewed',
       timestamp: '2026-01-01T00:00:00.000Z',
@@ -207,8 +199,7 @@ describe('DodoBillingProvider — payload_type discrimination (partial vs snapsh
 describe('DodoBillingProvider — timeline classification (type-driven)', () => {
   it('classifies subscription.active as PURCHASE even when previous_billing_date is set (rebuy)', async () => {
     // Dodo populates previous_billing_date on a new sub's first charge too, so
-    // the TYPE — not that field — decides purchase-vs-renewal (RC's
-    // INITIAL_PURCHASE vs RENEWAL).
+    // the TYPE and not that field decides purchase-vs-renewal.
     const evt = await makeProvider().buildEvent(
       subEvent('subscription.active', {
         previous_billing_date: '2026-01-01T00:00:00.000Z',
@@ -239,8 +230,8 @@ describe('DodoBillingProvider — timeline classification (type-driven)', () => 
     );
     expect(upd?.status).toBe('active');
     expect(upd?.timelineSuppress).toBe(true);
-    // A subscription.updated that SCHEDULES a cancel is a real transition — not
-    // suppressed; its class defers to the capture heuristic (status → cancel).
+    // A subscription.updated that SCHEDULES a cancel is a real transition, so it
+    // is not suppressed.
     const cancel = await makeProvider().buildEvent(
       subEvent('subscription.updated', { cancel_at_next_billing_date: true }),
     );
@@ -298,7 +289,7 @@ describe('DodoBillingProvider — resolution, ids, and guards', () => {
         customer: { customer_id: 'cus_1' },
       },
     } as never);
-    // payment_id outranks refund_id; no subscription_id on a refund payload.
+    // payment_id outranks refund_id; a refund payload carries no subscription_id.
     expect(refundEvt?.eventId).toBe(`dodo:refund.succeeded:pay_1:${ts}`);
     expect(refundEvt?.status).toBe('refunded');
     const disputeEvt = await p.buildEvent({

@@ -10,11 +10,10 @@ import {
 } from '@pendi/data';
 
 /**
- * The authority on availability visibility. My free/busy is visible to someone
- * only if I've granted it: to EVERYONE I'm connected to, to a CIRCLE (its
- * members), or to a specific PERSON — each forever or until an expiry. Grants
- * are the single source of truth; the per-circle / per-friend "share" toggles
- * write circle / person grants.
+ * The authority on availability visibility. Free/busy is visible only where its
+ * owner GRANTED it — to everyone they are connected to, to a circle, or to one
+ * person, each forever or until an expiry. Grants are the single source of
+ * truth, and the per-circle and per-friend "share" toggles write one.
  */
 @Injectable()
 export class AvailabilityVisibilityService {
@@ -29,16 +28,12 @@ export class AvailabilityVisibilityService {
     return !g.expiresAt || Date.parse(g.expiresAt) > Date.now();
   }
 
-  /**
-   * Live grants. Read-only — expired grants are filtered here and physically
-   * dropped only by the explicit mutations (add/remove), so the read path never
-   * writes (avoids a read-modify-write race with a concurrent mutation).
-   */
+  /** Expired grants are filtered here and physically dropped only by the
+   *  mutations, so this path never writes and cannot race one. */
   async activeGrants(userId: string): Promise<StoredGrant[]> {
     return (await this.grants.getFor(userId)).filter((g) => this.isLive(g));
   }
 
-  /** Does `viewer` get to see `owner`'s free/busy right now? */
   async canSee(
     ownerId: string,
     viewerId: string,
@@ -61,7 +56,6 @@ export class AvailabilityVisibilityService {
     return circleGrants.some((cid) => viewerCircles.has(cid));
   }
 
-  /** Do I share my free/busy with this circle (a circle grant, or everyone)? */
   async sharesWithCircle(userId: string, circleId: string): Promise<boolean> {
     const grants = await this.activeGrants(userId);
     return grants.some(
@@ -71,10 +65,11 @@ export class AvailabilityVisibilityService {
     );
   }
 
-  /** My grants, enriched for display (dead person/circle refs dropped). */
+  /** Enriched for display, with grants pointing at a deleted person or circle
+   *  dropped rather than rendered blank. */
   async getGrants(userId: string): Promise<AvailabilityGrant[]> {
     const grants = await this.activeGrants(userId);
-    // Batch the circle lookups (persons are few — resolved individually).
+    // Circles are batched; persons are few enough to resolve one at a time.
     const circleIds = [
       ...new Set(
         grants
@@ -144,7 +139,7 @@ export class AvailabilityVisibilityService {
     const all = (await this.grants.getFor(userId)).filter((g) =>
       this.isLive(g),
     );
-    // One grant per (scope, target) — re-granting just updates the expiry.
+    // One grant per (scope, target), so re-granting only moves the expiry.
     const next = all.filter(
       (g) => !(g.scope === scope && (g.target ?? '') === (targetId ?? '')),
     );
@@ -168,7 +163,6 @@ export class AvailabilityVisibilityService {
     return this.getGrants(userId);
   }
 
-  /** Toggle a person grant (the per-friend "share my free time" switch). */
   async setPersonGrant(
     userId: string,
     personId: string,
@@ -189,7 +183,6 @@ export class AvailabilityVisibilityService {
     );
   }
 
-  /** Toggle a circle grant (the per-circle "share with this circle" switch). */
   async setCircleGrant(
     userId: string,
     circleId: string,

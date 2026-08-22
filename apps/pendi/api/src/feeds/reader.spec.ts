@@ -9,16 +9,10 @@ import {
 } from '@pendi/reader';
 
 /**
- * Unit coverage for the shared reader (`@pendi/reader`) — the previously
- * untested item mapper + subscribe/state/items/read-mark orchestration that
- * BOTH the hosted API and on-device local mode delegate to. Fast + hermetic:
- * fake in-memory Map ports and a stubbed `fetchAndParse` (no network), so this
- * pins the exact behavior the server used to inline.
+ * `@pendi/reader`, which both the hosted API and on-device local mode delegate
+ * to. Map-backed ports and a stubbed `fetchAndParse`, so no network.
  */
 
-// ── Fake in-memory ports ────────────────────────────────────────────────────
-
-/** A stubbed feed transport returning a fixed FetchedFeed per URL. */
 function stubFetch(
   fetched: Record<string, FetchedFeed>,
 ): ReaderPorts['fetchAndParse'] {
@@ -29,7 +23,7 @@ function stubFetch(
   };
 }
 
-/** Build a full set of Map-backed ports; expose the stores for assertions. */
+/** The stores come back too, for assertions. */
 function makePorts(fetchAndParse: ReaderPorts['fetchAndParse']) {
   const feeds = new Map<string, Feed>(); // by feed id
   const feedByUrl = new Map<string, string>(); // url → id
@@ -76,7 +70,7 @@ function makePorts(fetchAndParse: ReaderPorts['fetchAndParse']) {
         let rows = [...itemStore.values()].filter((r) =>
           set.has(String(r.feedId)),
         );
-        // Total order: publishedAt DESC, guid DESC (matches the repo's SQL).
+        // publishedAt DESC, guid DESC — a total order, matching the real SQL.
         rows.sort((a, b) => {
           const pa = String(a.publishedAt ?? '');
           const pb = String(b.publishedAt ?? '');
@@ -131,7 +125,6 @@ function makePorts(fetchAndParse: ReaderPorts['fetchAndParse']) {
   return { ports, stores: { feeds, itemStore, subs, folders, reads } };
 }
 
-/** A minimal FeedItem for stubbed fetches (fills the required fields). */
 function item(overrides: Partial<FeedItem> & { guid: string }): FeedItem {
   return {
     feedId: 'https://ex.com/feed',
@@ -142,8 +135,6 @@ function item(overrides: Partial<FeedItem> & { guid: string }): FeedItem {
     ...overrides,
   };
 }
-
-// ── Orchestration ───────────────────────────────────────────────────────────
 
 describe('createReader', () => {
   const USER = 'user-1';
@@ -168,7 +159,7 @@ describe('createReader', () => {
 
     const items = await reader.itemsFor(USER);
     expect(items.map((i) => i.guid)).toEqual(['a', 'b']); // newest first
-    // Ingest stamped the real feed id onto the rows (not the URL placeholder).
+    // The real feed id, not the URL placeholder the raw items carried.
     expect(items[0].feedId).toBe(sub.feed.id);
     expect(items[0].feedTitle).toBe('Example');
   });
@@ -191,7 +182,6 @@ describe('createReader', () => {
       }),
     );
     const reader = createReader(ports);
-    // Two share order 5 (tie broken by title); one is order 1 (comes first).
     const zebra = await reader.subscribeByUrl(USER, urls.zebra);
     const alpha = await reader.subscribeByUrl(USER, urls.alpha);
     const mango = await reader.subscribeByUrl(USER, urls.mango);
@@ -221,11 +211,9 @@ describe('createReader', () => {
     const reader = createReader(ports);
     await reader.subscribeByUrl(USER, URL);
 
-    // limit
     const top2 = await reader.itemsFor(USER, { limit: 2 });
     expect(top2.map((i) => i.guid)).toEqual(['i1', 'i2']);
 
-    // read flags + unreadOnly
     await reader.markRead(USER, ['i1', 'i3']);
     const all = await reader.itemsFor(USER);
     expect(all.find((i) => i.guid === 'i1')?.read).toBe(true);
@@ -233,7 +221,7 @@ describe('createReader', () => {
     const unread = await reader.itemsFor(USER, { unreadOnly: true });
     expect(unread.map((i) => i.guid)).toEqual(['i2', 'i4']);
 
-    // keyset cursor: everything strictly older than i2
+    // Strictly older than i2, cursor included.
     const older = await reader.itemsFor(USER, {
       before: { publishedAt: '2026-01-04T00:00:00.000Z', guid: 'i2' },
     });
@@ -257,8 +245,6 @@ describe('createReader', () => {
     expect(await reader.itemsFor(USER, { unreadOnly: true })).toEqual([]);
   });
 });
-
-// ── Mapper ──────────────────────────────────────────────────────────────────
 
 describe('mapRawItems', () => {
   const identity = (h: string) => h;

@@ -1,7 +1,5 @@
-// The controller decorates with AuthGuard, whose import chain reaches
-// better-auth's ESM-only build. These tests call controller methods directly,
-// so auth never runs — stub the boundary rather than teach jest to transform
-// the dependency.
+// AuthGuard's import chain reaches better-auth's ESM-only build, and these
+// tests call controller methods directly, so auth never runs anyway.
 jest.mock('../auth/auth.guard', () => ({
   AuthGuard: class {
     canActivate() {
@@ -17,20 +15,10 @@ import type { Todo } from '@pendi/types';
 import { TodosController } from './todos.controller';
 
 /**
- * Checking a to-do off must produce the SAME ROW whichever door you walk
- * through.
- *
- * There are three, and only one of them used to stamp `completedAt`: the HTTP
- * form (`TodosController.updateTodo`), the chat tool `update_todo`, and the
- * on-device `updateTodo`, which is `repo.patch(LOCAL_USER, id, patch)` with
- * nothing in between. So "Pendi, I did that one" completed a to-do with no
- * completion time, and it sorted last in "Done lately" — both this controller's
- * own sort and the plate's read fall back to `completedAt ?? ''` — which puts
- * the thing you just finished at the bottom of the list of things you finished.
- *
- * These tests drive all three doors against the same fake SurrealDB and compare
- * the stored rows, rather than driving one door twice. The clock is frozen
- * because "the same row" is only a checkable claim when "now" is one value.
+ * Checking a to-do off must produce the SAME ROW through all three doors — the
+ * HTTP form, the chat tool, the on-device call — so each drives the same fake
+ * SurrealDB and the stored rows are compared to each other. The clock is frozen
+ * because "the same row" is only checkable when "now" is one value.
  */
 
 const NOW = '2026-08-09T12:00:00.000Z';
@@ -45,18 +33,12 @@ const OPEN_TODO = {
 };
 
 /**
- * Enough SurrealQL to be honest about the writes this file cares about: a
- * MERGE that cannot remove a key, the set-once `??` stamp, the explicit `NONE`
- * unset — and, the part that is not decoration, the fact that **SurrealDB
- * commits each statement of an unwrapped multi-statement query SEPARATELY**.
- * So this fake refuses an unwrapped batch that writes more than once, and
- * applies a wrapped one to a COPY that only replaces the row at COMMIT. That
- * is what lets `failAfterWrites` kill a write halfway and have the test check
- * what survived, instead of a comment claiming nothing would be lost. The
- * model is `AvailabilityMarksRepository`'s own test fake.
- *
- * Shared by every door — a fake tuned to one of them would prove nothing about
- * the other two.
+ * Enough SurrealQL to be honest about these writes: a MERGE that cannot remove
+ * a key, the set-once `??` stamp, the explicit `NONE` unset — and the fact that
+ * **SurrealDB commits each statement of an unwrapped multi-statement query
+ * SEPARATELY**, which is why an unwrapped batch of two writes is refused here
+ * and why `failAfterWrites` can kill one halfway and leave something to assert
+ * on. Modelled on `AvailabilityMarksRepository`'s own test fake.
  */
 function fakeDb(
   initial: Record<string, unknown> = OPEN_TODO,
@@ -81,9 +63,8 @@ function fakeDb(
           sql,
       );
     }
-    // A wrapped batch works on a copy that replaces the row only once COMMIT is
-    // reached. An unwrapped one writes straight through, statement by
-    // statement — which is exactly the difference being tested.
+    // A wrapped batch works on a copy that replaces the row only at COMMIT; an
+    // unwrapped one writes straight through. That difference is the subject.
     let work: Record<string, unknown> = wrapped ? { ...stored } : stored;
     let out: unknown[] = [];
     for (const stmt of stmts) {
@@ -108,7 +89,6 @@ function fakeDb(
   };
   return {
     handle: { getDb: () => ({ query }) } as never,
-    /** The row as it now sits in the table. */
     read: () => ({ ...stored }),
   };
 }
@@ -174,18 +154,13 @@ describe('completing a to-do — every door writes the same row', () => {
     const device = await viaDevice(done);
 
     expect(form.stored.completedAt).toBe(NOW);
-    // The two doors that never stamped anything. If either regresses, this is
-    // the line that says so.
     expect(chat.stored.completedAt).toBe(NOW);
     expect(device.stored.completedAt).toBe(NOW);
-    // Not "both stamped something" — the same row, field for field.
     expect(chat.stored).toEqual(form.stored);
     expect(device.stored).toEqual(form.stored);
   });
 
   it('hands the stamp back on the response, not only on the next fetch', async () => {
-    // The plate re-renders from what the PATCH returned; a stamp that only
-    // appears on reload is a row that sorts wrong until something refetches.
     const form = await viaForm({ status: 'done' });
     const device = await viaDevice({ status: 'done' });
     expect(form.returned.completedAt).toBe(NOW);
@@ -193,8 +168,8 @@ describe('completing a to-do — every door writes the same row', () => {
   });
 
   it('clears the stamp through every door when a to-do is re-opened', async () => {
-    // A completion time on an OPEN to-do is its own wrong row, and the form
-    // could not remove one: `completedAt: undefined` never leaves a MERGE.
+    // `completedAt: undefined` never leaves a MERGE, so clearing it takes the
+    // explicit `NONE` unset rather than an absent key.
     const wasDone = { ...OPEN_TODO, status: 'done', completedAt: NOW };
     const reopen = { status: 'open' };
     const form = await viaForm(reopen, wasDone);
@@ -206,15 +181,12 @@ describe('completing a to-do — every door writes the same row', () => {
     expect(device.stored).not.toHaveProperty('completedAt');
     expect(chat.stored).toEqual(form.stored);
     expect(device.stored).toEqual(form.stored);
-    // And the response says so too, rather than echoing a value the row no
-    // longer holds.
     expect(form.returned.completedAt).toBeUndefined();
   });
 
   it('keeps the original instant when an already-done to-do is completed again', async () => {
-    // Re-asserting done is a restatement, not a second finishing: a retry, an
-    // offline replay, or a second Confirm on the same chat card must not walk
-    // the item back to the top of "Done lately".
+    // A retry, an offline replay and a second Confirm on the same chat card are
+    // all restatements, and must not walk the item back up "Done lately".
     const alreadyDone = { ...OPEN_TODO, status: 'done', completedAt: NOW };
     jest.setSystemTime(new Date(LATER));
     const form = await viaForm({ status: 'done' }, alreadyDone);
@@ -227,8 +199,7 @@ describe('completing a to-do — every door writes the same row', () => {
   });
 
   it('re-completing after a re-open takes the NEW instant', async () => {
-    // Set-once is per completion, not per row: the user genuinely finished it
-    // again, and the first instant was cleared when they re-opened it.
+    // Set-once is per completion, not per row.
     const db = fakeDb();
     const repo = new TodoRepository(db.handle);
     await repo.patch('u1', 't1', { status: 'done' });
@@ -239,13 +210,11 @@ describe('completing a to-do — every door writes the same row', () => {
   });
 
   it('leaves the row untouched when the write is interrupted mid-way', async () => {
-    // The status and its stamp are one fact about the row, so they are one
-    // transaction. Two round trips would commit `status: 'open'` and then die
-    // before the unset, leaving an OPEN to-do carrying a completion instant —
-    // and set-once could never heal that, because `??` fills a MISSING value
-    // and never corrects a wrong one. That state would outlive every later
-    // completion. This door is the one the reviewer's regression is about: the
-    // controller's old single MERGE was atomic, and it has to stay that way.
+    // The status and its stamp are one fact, so they are one transaction. Two
+    // round trips could commit `status: 'open'` and die before the unset,
+    // leaving an OPEN to-do carrying a completion instant that outlives every
+    // later completion — `??` fills a MISSING value, it never corrects a wrong
+    // one.
     const wasDone = { ...OPEN_TODO, status: 'done', completedAt: NOW };
     const db = fakeDb(wasDone, { failAfterWrites: 1 });
     const repo = new TodoRepository(db.handle);
@@ -259,7 +228,6 @@ describe('completing a to-do — every door writes the same row', () => {
     await expect(
       ctrl.updateTodo('t1', { status: 'open' }, 'u1'),
     ).rejects.toThrow();
-    // Not "open with a stale stamp", and not "done with none". Untouched.
     expect(db.read()).toEqual(wasDone);
   });
 
@@ -274,9 +242,8 @@ describe('completing a to-do — every door writes the same row', () => {
 });
 
 /**
- * The rows the old chat door already left behind: `status: 'done'` with no
- * `completedAt`. Nothing migrates them — this states what the readers do with
- * them, and what the first write that touches them does.
+ * Rows that are `status: 'done'` with no `completedAt`. Nothing migrates them,
+ * so this pins what the readers do with one and what the next write does to it.
  */
 describe('to-dos completed before the stamp existed', () => {
   const stamped = (id: string, at: string): Todo => ({
@@ -294,9 +261,8 @@ describe('to-dos completed before the stamp existed', () => {
   };
 
   it('sorts an unstamped done to-do last, and parses fine', async () => {
-    // `completedAt` is optional on `Todo`, so nothing throws; the sort's
-    // `?? ''` simply ranks it below every stamped row. That is the visible
-    // symptom this fix stops CREATING — it does not rewrite the past.
+    // `completedAt` is optional on `Todo`, so nothing throws and the sort's
+    // `?? ''` ranks the row below every stamped one.
     const repo = {
       listByUser: async () => [
         unstamped,
@@ -316,9 +282,8 @@ describe('to-dos completed before the stamp existed', () => {
   });
 
   it('heals one the next time anything writes it done', async () => {
-    // `completedAt = (completedAt ?? $now)` fills a blank as readily as it
-    // preserves a value, so a legacy row stops being blank the moment someone
-    // re-checks it — no migration, no backfill inventing a time.
+    // `completedAt ?? $now` fills a blank as readily as it preserves a value,
+    // so no migration is needed and no backfill invents a time.
     jest.useFakeTimers();
     jest.setSystemTime(new Date(NOW));
     try {

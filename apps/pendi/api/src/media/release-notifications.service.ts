@@ -25,20 +25,16 @@ import {
 } from './media.repository';
 
 /** How far back the ENQUEUE pass looks for releases whose `releaseAt` just
- *  passed. This window only has to be wide enough to notice a release once
- *  (a missed tick, a restart); it is NOT load-bearing for delivery, because a
- *  noticed release becomes a durable queue row that waits as long as it needs
- *  to. That separation is the point: the earlier design re-discovered releases
- *  every sweep, so an overnight quiet-hours hold could outlive the window and
- *  drop a release silently. */
+ *  passed. Wide enough to notice a release once across a missed tick or a
+ *  restart, and no wider: delivery does not depend on it, because a noticed
+ *  release becomes a durable queue row that waits as long as it needs to. */
 const LOOKBACK_MS = 12 * 60 * 60 * 1000;
 
-/** Cross-replica per-sweep tick lock TTL. Released in a `finally`, so this is
- *  only the crash backstop, not the normal path. */
+/** Cross-replica per-sweep tick lock TTL — released in a `finally`, so this is
+ *  only the crash backstop. */
 const TICK_TTL_SEC = 55 * 60;
 const TICK_KEY = 'media:release:sweep:tick';
 
-/** How many pending notices one sweep will look at. */
 const PENDING_PAGE = 5000;
 
 /** Parking horizon for a healthy wait (wrong time of day) — back on the
@@ -51,41 +47,25 @@ const RETRY_BACKOFF_BASE_MS = 60 * 60 * 1000;
 const RETRY_BACKOFF_MAX_MS = 12 * 60 * 60 * 1000;
 
 /**
- * New-release notifications for media the user explicitly tracks. Opt-IN (the
- * `mediaReleases` pref defaults false and is invited in context from the
- * Playlist), delivered as an availability roll-up: AT MOST ONE calm push per
- * user per LOCAL DAY, anchored to the first sweep after their local wake time.
- * Never per-episode spam, never any "you're behind" framing.
+ * New-release notifications for media the user explicitly tracks — opt-IN, and
+ * delivered as an availability roll-up: at most one calm push per user per
+ * waking period, never per-episode (docs/NOTIFICATIONS.md § "A category is a
+ * thing a person can silence on its own").
  *
- * The sweep is two passes over a DURABLE QUEUE (`release_notice`), not a
- * re-scan:
- *
- *  1. ENQUEUE — releases whose `releaseAt` fell inside the lookback are matched
- *     to the users tracking them (one batched, index-usable reverse lookup) and
- *     written as `pending` rows on a natural composite id
- *     (user + provider + externalId + stable release key), so re-noticing the
- *     same release is a no-op. Skips: completed titles, episodes already
- *     watched, releases that predate the user's tracking (no onboarding
- *     backfill blast), imprecise provider placeholder dates, and users who have
- *     the category switched off.
- *  2. DELIVER — pending rows are grouped per user and sent when that user's
- *     local clock says it is a decent hour, at most one roll-up per local day.
- *     Rows flip to `sent` ONLY on a real delivery (`delivered > 0`); a hold, a
- *     device-less account, or a total transport failure leaves them pending for
- *     a later sweep. A daily prune keeps undeliverable news from piling up.
- *
- * State lives in SurrealDB, never the cache: CacheService returns null on any
- * Valkey error, drops failed writes, and degrades to a per-process Map when
- * VALKEY_URL is unset — cache-held markers would mean duplicate pushes from
- * every replica and a full re-broadcast after any blip. Valkey is used for the
- * cross-replica TICK LOCK only, exactly as the billing reminders do.
+ * Two passes over the durable `release_notice` queue rather than a re-scan:
+ * ENQUEUE owes a noticed release to its trackers, DELIVER sends what is owed
+ * at a decent local hour. That state lives in SurrealDB and never in the cache
+ * — CacheService returns null on any Valkey error, drops failed writes, and
+ * degrades to a per-process Map when VALKEY_URL is unset, so a cache-held
+ * marker would mean duplicate pushes from every replica and a full
+ * re-broadcast after any blip. Valkey carries the tick lock only.
  */
 @Injectable()
 export class ReleaseNotificationsService {
   private readonly log = new Logger(ReleaseNotificationsService.name);
-  /** In-process re-entrancy guard (mirrors ReleaseSyncService): a sweep that
-   *  overruns the hour must not be joined by the next cron tick in THIS
-   *  process, which would let both read the queue before either writes. */
+  /** In-process re-entrancy guard: a sweep that overruns the hour must not be
+   *  joined by the next tick in THIS process, which would let both read the
+   *  queue before either writes. */
   private running = false;
 
   constructor(
@@ -108,7 +88,6 @@ export class ReleaseNotificationsService {
     try {
       await this.enqueue(now);
       await this.deliver(now);
-      // Pruning throws away news nobody could be told. Never silently.
       const dropped = await this.notices.prune().catch(() => 0);
       if (dropped) {
         this.log.warn(
@@ -133,8 +112,6 @@ export class ReleaseNotificationsService {
       this.log.warn(`Release sweep query failed: ${(err as Error).message}`);
       return;
     }
-    // Providers date year-only entries as Dec 31 placeholders; announcing one as
-    // a release would be plainly wrong.
     releases = releases.filter((r) => !isImpreciseReleaseDate(r.label));
     if (!releases.length) return;
 
@@ -162,8 +139,8 @@ export class ReleaseNotificationsService {
       const key = `${release.provider}:${release.externalId}`;
       const epNo = releasedEpisodeNumber(release.label);
       for (const t of trackers.get(key) ?? []) {
-        if (t.completedAt) continue; // they've finished this title
-        if (epNo != null && t.watchedEpisodes.includes(epNo)) continue; // already seen
+        if (t.completedAt) continue;
+        if (epNo != null && t.watchedEpisodes.includes(epNo)) continue;
         // Tracking a title is forward-looking consent. Anything that aired
         // before they added it is a back catalogue they chose knowingly, so
         // bulk-tracking during onboarding never fires a backfill push.
@@ -209,7 +186,6 @@ export class ReleaseNotificationsService {
     }
     if (!pending.length) return;
     if (pending.length >= PENDING_PAGE) {
-      // The page is full, so somebody behind it is not being read at all.
       this.log.warn(
         `Release queue page saturated (${PENDING_PAGE}); some notices deferred to a later sweep.`,
       );
@@ -233,9 +209,6 @@ export class ReleaseNotificationsService {
         .catch(() => new Map<string, string>()),
     ]);
 
-    // Rows that could not go out this sweep get parked rather than left at the
-    // head of the ordering: `soon` for healthy waits (wrong time of day),
-    // backoff for genuinely stuck ones (no device, no resolvable zone).
     const parkSoon: ReleaseNoticeRow[] = [];
     const parkStuck: ReleaseNoticeRow[] = [];
     const drop: ReleaseNoticeRow[] = [];
@@ -244,7 +217,6 @@ export class ReleaseNotificationsService {
 
     for (const userId of userIds) {
       const rows = perUser.get(userId) as ReleaseNoticeRow[];
-      // One profile read per user per sweep (never per release).
       const profile = await this.profiles.get(userId).catch(() => null);
       const zone = resolveZone(profile, deviceZones.get(userId));
       const clock = localClock(zone, now);
@@ -298,8 +270,7 @@ export class ReleaseNotificationsService {
 
       // notifyUser resolves even when nobody was reachable, so the OUTCOME is
       // the only honest signal. Mark told only when a transport actually took
-      // it; otherwise back the rows off so a device-less account cannot squat at
-      // the head of the work-list forever.
+      // it, so a device-less account cannot squat at the head of the work-list.
       if (!outcome || outcome.delivered === 0) {
         parkStuck.push(...rows);
         continue;
@@ -336,10 +307,8 @@ export class ReleaseNotificationsService {
 
     if (sent) this.log.log(`Release sweep: notified ${sent} user(s).`);
     if (zonelessUsers) {
-      // These will be pruned as stale in a week if no device ever reports a
-      // zone, so it must be visible rather than a silent loss. Devices
-      // registered before the timezone field shipped carry none until their
-      // next app launch, which re-registers.
+      // These get pruned as stale in a week if no device ever reports a zone,
+      // so the hold has to be visible rather than a silent loss.
       this.log.warn(
         `Release sweep: ${zonelessUsers} user(s) held with no resolvable timezone.`,
       );
@@ -359,11 +328,8 @@ interface TrackerLike {
  *  notice) — the copy builders work off either. */
 type ReleaseLike = { title: string; label: string };
 
-// ── Time resolution ─────────────────────────────────────────────────────────
-
-// Lives in `notifications/local-time.ts` so every scheduled sender answers
-// "is it the middle of their night?" identically. Re-exported here because this
-// module was its original home and its spec still addresses it by this path.
+// Re-exported from their home in `notifications/local-time.ts`, shared by every
+// scheduled sender: the spec still addresses them by this path.
 export {
   bandOf,
   clockToMinutes,
@@ -387,8 +353,6 @@ function backoffFrom(now: number, rows: ReleaseNoticeRow[]): string {
   return new Date(now + delay).toISOString();
 }
 
-// ── Release identity + copy (unit-tested directly) ───────────────────────────
-
 /** The `(from, to]` window for the enqueue pass at `now`. */
 export function sweepWindow(
   now: number,
@@ -401,12 +365,10 @@ export function sweepWindow(
 }
 
 /**
- * The episode number a label names. Handles both provider dialects: absolute
+ * The episode number a label names, in both provider dialects: absolute
  * ("Ep 5", "Chapter 112") and the season/episode form TMDB and TVmaze emit
- * ("S1E5" → 5). The season form assumes `watchedEpisodes` numbers episodes the
- * way the user's list does; matching on the episode component is what makes the
- * already-watched skip work at all for the primary TV providers, where it was
- * previously inert.
+ * ("S1E5" → 5). Reading the episode component assumes `watchedEpisodes` numbers
+ * episodes the way the user's list does.
  */
 export function releasedEpisodeNumber(label: string): number | null {
   const t = label.trim();
@@ -417,11 +379,11 @@ export function releasedEpisodeNumber(label: string): number | null {
 }
 
 /**
- * A STABLE identity for one release event, used as the queue's dedupe key.
- * Never the human label: IGDB bakes a mutable date string into it
- * ("Release (Dec 4, 2026)"), so a refined date would read as a brand new
- * release and re-notify for the same game. Episodes key on their number;
- * everything else keys on the single "it's out" event per title.
+ * A STABLE identity for one release event — the queue's dedupe key. Never the
+ * human label: IGDB bakes a mutable date string into it ("Release (Dec 4,
+ * 2026)"), so a refined date would read as a brand new release and re-notify
+ * for the same game. Episodes key on their number; everything else on the
+ * single "it's out" event per title.
  */
 export function releaseKeyOf(r: ReleaseLike): string {
   const t = r.label.trim();
@@ -456,11 +418,9 @@ function describeRelease(r: ReleaseLike): string {
 }
 
 /**
- * Build the ONE roll-up push covering everything owed to a user. Warm,
- * availability-framed, kind-neutral (a movie and a game are not "shows"), and
- * with no temporal claim — the queue can carry a release past midnight, so
- * "today" would sometimes be a lie. Counts distinct TITLES, so a double-episode
- * drop stays singular and grammatical.
+ * The ONE roll-up push covering everything owed to a user. No temporal claim —
+ * the queue can carry a release past midnight, so "today" would sometimes be a
+ * lie — and it counts distinct TITLES, so a double-episode drop stays singular.
  */
 export function buildReleasePush(items: ReleaseLike[]): {
   title: string;

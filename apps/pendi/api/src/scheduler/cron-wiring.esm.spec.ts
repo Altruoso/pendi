@@ -25,27 +25,13 @@ import { TodosModule } from '../todos/todos.module';
 import { assertEveryCronRegistered, declaredCrons } from './cron-registration';
 
 /**
- * That every `@Cron` this API declares actually becomes a job.
+ * That every declared job actually mounts. The failure it catches is two
+ * decorators taking the same `name:`, which silently costs a sweep — `main.ts`
+ * refuses to serve on that, but a boot is a late place to find out.
  *
- * `cron-registration.spec.ts` next door proves the check itself on fixtures it
- * builds. What no unit test sees is the app's OWN decorators meeting one
- * scheduler: two of them taking the same `name:` costs one sweep, silently, at
- * boot. `main.ts` refuses to serve when that happens, but a boot is a late
- * place to find out — and a late place that a container restarts into — so the
- * same assertion runs here.
- *
- * This is NOT the graph a deployment assembles. `AppModule` imports every
- * module in the app, with a real `AuthModule` and a real `DbService` that each
- * dial SurrealDB before a cron is mounted, and a `ConfigModule` reading the
- * environment. So this builds only the modules the cron-bearing classes need,
- * stubs `BETTER_AUTH`, replaces `DbService`, ignores the env file, gives
- * `EventsModule` no broker and fakes timers. None of those five substitutions
- * touches a `@Cron` — the decorators under test are read off the real provider
- * classes — but the module SET is a subset, which is exactly why the assertion
- * below is anchored to the source tree rather than to the list.
- *
- * It is an `.esm.spec.ts` because several of these modules carry controllers
- * whose guard imports better-auth.
+ * **NOT the graph a deployment assembles.** The module SET here is a subset,
+ * which is exactly why the assertion is anchored to the SOURCE TREE and not to
+ * the list below.
  */
 @Global()
 @Module({
@@ -54,21 +40,9 @@ import { assertEveryCronRegistered, declaredCrons } from './cron-registration';
 })
 class StubAuthModule {}
 
-/**
- * Every module that provides a class declaring at least one `@Cron`. Written by
- * hand, and mostly not trusted: a module missing from here contributes no job
- * to the boot below while its decorators still count in the source scan, so the
- * count comes up short and the assertion turns red.
- *
- * "Mostly", because the count is a total and two faults can cancel. Dropping a
- * module here (−1 mounted) while some class is provided by a second module (+1
- * mounted) lands back on the same total and passes, with one site missing and
- * another listed twice. Each fault alone is caught; only the coincidence is
- * not, and the cost is narrower coverage HERE — production boots `AppModule`,
- * not this list, so it still mounts every job. Re-adding a per-site assertion
- * is what would close that, and that gap is the whole of what it would buy:
- * anti-vacuity is already covered by the scan's own `toBeGreaterThan(0)`.
- */
+/** Hand-written, and it does not need to be trusted: a module missing here
+ *  mounts no job while its decorators still count in the scan. The one hole is
+ *  that a TOTAL lets two faults cancel. */
 const CRON_MODULES = [
   BillingModule,
   CalendarSourcesModule,
@@ -83,28 +57,14 @@ const CRON_MODULES = [
   TodosModule,
 ];
 
-/** `apps/pendi/api/src` — everything this API compiles into `dist`. */
 const SRC_ROOT = join(__dirname, '..');
 
-/**
- * The only `@Cron` in the tree that is not a job: `cron-registration.ts`
- * decorates a probe method to read back the metadata key the decorator writes
- * under. Its class is never provided to a module, so nothing mounts it.
- */
+/** The one decorator in the tree that is not a job — a probe reading back the
+ *  metadata key. Its class is provided to no module, so nothing mounts it. */
 const PROBE_FILE = join('scheduler', 'cron-registration.ts');
 
-/**
- * How many `@Cron` decorators the source contains, counted from the files
- * themselves. This is the half of the comparison that a running app cannot
- * supply: `declaredCrons` can only see decorators on classes some module
- * actually provided, so on its own it would agree with itself about a `@Cron`
- * written in a module nobody imported here.
- *
- * A decorator this counts and the boot does not mount fails this spec, which is
- * the point — whether it went missing because a module is absent from
- * `CRON_MODULES`, because no module provides the class at all, or because it
- * sits on a request-scoped provider the library declines to mount.
- */
+/** The half a running app cannot supply: `declaredCrons` only sees decorators
+ *  on classes some module provided, so alone it would agree with itself. */
 function cronsDeclaredInSource(): number {
   let found = 0;
   for (const entry of readdirSync(SRC_ROOT, { recursive: true })) {
@@ -119,9 +79,8 @@ function cronsDeclaredInSource(): number {
 
 describe('the API’s own cron declarations, assembled', () => {
   beforeEach(() => {
-    // `CalendarPollerService` and `ReleaseSyncService` each arm an 8s catch-up
-    // timer in `onApplicationBootstrap`, and mounting a cron arms one too. Fake
-    // timers keep all of them off the real event loop, so the suite exits.
+    // Bootstrap catch-up timers and every mounted cron arm real timers; without
+    // fake ones the suite never exits.
     jest.useFakeTimers();
   });
   afterEach(() => {
@@ -130,15 +89,15 @@ describe('the API’s own cron declarations, assembled', () => {
 
   it('mounts one job per @Cron written in the tree, losing none', async () => {
     const inSource = cronsDeclaredInSource();
-    // A scan that walked the wrong directory would find nothing and agree with
-    // an app that mounted nothing.
+    // A scan that walked the wrong directory finds nothing, and agrees with an
+    // app that mounted nothing.
     expect(inSource).toBeGreaterThan(0);
 
     const moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }),
         ScheduleModule.forRoot(),
-        // `url: null` — the publishers no-op rather than dialling a broker.
+        // `url: null` makes the publishers no-op rather than dial a broker.
         EventsModule.forRoot({ url: null }),
         StubAuthModule,
         CacheModule,

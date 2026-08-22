@@ -14,12 +14,13 @@ const DAY_MS = 86_400_000;
 const DAY_SEC = 86_400;
 
 /**
- * Pre-charge trial reminders. Legally-required, so email-first (never
- * suppressible — the `billing` category isn't a `NotificationPrefs` key), with
- * a secondary push/inbox. Scans ONLY Dodo card-on-file trials (stores own their
- * own trial cadence). Buckets are absolute-UTC (a user's timezone may be
- * absent), and a Valkey `setNx` lock guards against a double-send when multiple
- * API replicas tick the cron at once — the durable dedupe is `remindersSent`.
+ * Pre-charge trial reminders. Legally required, hence email-first and never
+ * suppressible — `billing` is deliberately not a `NotificationPrefs` key.
+ *
+ * Card-on-file trials only; a store owns its own trial cadence. Buckets are
+ * absolute-UTC because a person's timezone may be absent. The `setNx` lock only
+ * spares a double-send across replicas ticking at once; the DURABLE dedupe is
+ * `remindersSent`.
  */
 @Injectable()
 export class SubscriptionRemindersService {
@@ -36,13 +37,8 @@ export class SubscriptionRemindersService {
     @Inject(MAIL_SENDER) private readonly mail: MailSender,
   ) {}
 
-  /**
-   * Payment-failed dunning nudge. Once per grace window, tell a card-declined
-   * Dodo subscriber to update their card before access pauses. Deduped by a
-   * Valkey key scoped to `graceUntil` (a NEW dunning window mints a new key, so
-   * a genuinely new failure re-nudges while a re-tick does not); the TTL covers
-   * the max grace window so it can't fire twice for the same window.
-   */
+  /** Once per grace window, deduped by a key scoped to `graceUntil`: a genuinely
+   *  new failure mints a new key and re-nudges, while a re-tick does not. */
   @Cron(CronExpression.EVERY_HOUR)
   async dunningNudge(): Promise<void> {
     const nowIso = new Date().toISOString();
@@ -50,13 +46,12 @@ export class SubscriptionRemindersService {
     for (const rec of grace) {
       const until = rec.sources?.dodo?.graceUntil;
       if (!rec.id || !until) continue;
-      // Durable per-window dedupe — written ONLY after a successful send (below),
-      // so a mail/portal hiccup on the first tick can't silence a card-declined
-      // subscriber for the whole grace window. (The earlier bug claimed this
-      // 15-day key BEFORE the send, and `{sent:false}` / failures consumed it.)
+      // Written ONLY after a successful send, so a mail or portal hiccup on the
+      // first tick cannot silence a card-declined subscriber for the whole
+      // grace window.
       const sentKey = `billing:dunning:sent:${rec.id}:${until}`;
       if (await this.cache.get(sentKey)) continue;
-      // Short cross-replica tick lock so two replicas don't both send this hour.
+      // Short cross-replica tick lock, so two replicas do not both send.
       const won = await this.cache.setNx(
         `billing:dunning:tick:${rec.id}:${until}`,
         '1',
@@ -65,8 +60,7 @@ export class SubscriptionRemindersService {
       if (!won) continue;
       try {
         const { sent } = await this.management.sendDunningNudge(rec.id, until);
-        // Mark durably done only when the nudge actually went out; otherwise leave
-        // no marker so the next hourly tick retries this window.
+        // No marker unless the nudge went out, so the next tick retries.
         if (sent) await this.cache.set(sentKey, '1', 15 * DAY_SEC);
       } catch (e) {
         this.log.warn(`Dunning nudge for ${rec.id} failed: ${String(e)}`);
@@ -86,7 +80,7 @@ export class SubscriptionRemindersService {
       if (daysLeft < 0 || daysLeft > 3) continue;
       const bucket = `d${daysLeft}` as Bucket;
       if ((rec.remindersSent ?? []).includes(bucket)) continue;
-      // Cross-replica lock for THIS tick; `remindersSent` is the durable dedupe.
+      // This tick only; `remindersSent` is the durable dedupe.
       const won = await this.cache.setNx(
         `billing:reminder:${rec.id}:${bucket}`,
         '1',
@@ -126,7 +120,7 @@ export class SubscriptionRemindersService {
         ? 'Your Pendi trial ends today'
         : `Your Pendi trial ends in ${daysLeft} day${plural}`;
 
-    // PRIMARY: email (a pre-charge notice is legally required).
+    // PRIMARY, because a pre-charge notice is legally required.
     await this.mail.send({
       to: user.email,
       subject,
@@ -137,7 +131,7 @@ export class SubscriptionRemindersService {
       text: `${lede}\n\nManage or cancel anytime in Pendi settings.`,
     });
 
-    // SECONDARY: push + inbox. Category 'billing' is never suppressible.
+    // SECONDARY. The `billing` category is never suppressible.
     await this.notifications
       .notifyUser(
         userId,

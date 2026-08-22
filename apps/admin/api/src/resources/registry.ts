@@ -1,6 +1,5 @@
 import { assertIdent } from '../common/query';
 
-/** How a cell should be formatted/linked by the web client. */
 export type ColumnType =
   | 'text'
   | 'number'
@@ -16,18 +15,16 @@ export interface ColumnDef {
   key: string;
   label: string;
   type?: ColumnType;
-  /** For `type:'ref'` — the table the id in this column points at. The web
-   *  turns the cell into a link (dedicated route or /data/<ref>?open=). */
+  /** For `type:'ref'` — the table the id in this column points at. */
   ref?: string;
-  /** false ⇒ the web must not offer sort on this column (the API would
-   *  silently ignore it). Defaults to sortable. */
+  /** Sortable unless set false, which the web must honour: the API silently
+   *  ignores a sort on a column it cannot order by. */
   sortable?: boolean;
 }
 
 /**
- * How rows are scoped to a single user (for the ?userId filter and the
- * Users-360 page). Mirrors the data layer's own ownership predicates so the
- * admin never invents a different notion of "this user's rows".
+ * Mirrors the data layer's own ownership predicates, so the admin never invents
+ * a different notion of "this user's rows" than the app enforces.
  */
 export type Owner =
   | { kind: 'user'; fields: string[] } // (f = $uid OR f = type::record('user', $uid)) OR …
@@ -47,25 +44,22 @@ export interface AdminResource {
   label: string;
   group: string;
   owner: Owner;
-  /** String columns matched by ?q= (case-insensitive substring). */
+  /** Matched by ?q= as a case-insensitive substring. */
   searchFields: string[];
-  /** Display columns for the list table (web picks formatting from these). */
   columns: ColumnDef[];
-  /** Large fields excluded from list payloads; returned only on detail GET. */
+  /** Dropped from list payloads; returned on a detail GET only. */
   heavy: string[];
-  /** Sensitive fields NEVER returned (credentials/tokens). */
+  /** Credentials and tokens. NEVER returned, on any route. */
   secret: string[];
   defaultSort: { field: string; dir: 'asc' | 'desc' };
   caps: ResourceCaps;
-  /** User-scoped rows that must SURVIVE an account purge (deletion-surviving
-   *  by design: trial ledger, cancel tombstones, deleted-user markers). They
-   *  still count in the user-360 view; the purge just skips them. */
+  /** User-scoped rows an account purge must SKIP. They still count in the
+   *  user-360 view. */
   excludeFromPurge?: boolean;
 }
 
-// ── The registry ─────────────────────────────────────────────────────────────
-// One descriptor per table. Field names mirror @pendi/data's repositories
-// exactly. Heavy/secret columns keep list payloads small and never leak creds.
+// One descriptor per table; field names mirror @pendi/data's repositories
+// exactly.
 
 const U = (field = 'user'): Owner => ({ kind: 'user', fields: [field] });
 const dt = (key: string, label: string): ColumnDef => ({
@@ -80,7 +74,6 @@ const user = (key = 'user', label = 'User'): ColumnDef => ({
 });
 
 export const ADMIN_RESOURCES: AdminResource[] = [
-  // ── Identity (Better Auth) ────────────────────────────────────────────────
   {
     table: 'user',
     label: 'Users',
@@ -157,8 +150,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
   {
-    // Tombstones for hard-deleted accounts whose circle messages survive.
-    // Swept automatically once those messages are gone — never purge by hand.
+    // Swept automatically once the surviving circle messages are gone — never
+    // purge one by hand.
     table: 'deleted_user',
     label: 'Deleted users',
     group: 'Identity',
@@ -172,7 +165,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
 
-  // ── Profile & Planning ────────────────────────────────────────────────────
   {
     table: 'profile',
     label: 'Profiles',
@@ -269,7 +261,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
-    // Rows carry NO user field — the record id is `<userId>_<date>`.
     table: 'day_copy',
     label: 'Cached day plans',
     group: 'Profile & Planning',
@@ -286,8 +277,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     label: 'Journal entries',
     group: 'Profile & Planning',
     owner: U(),
-    // Deliberately unsearchable + content NEVER returned: a private diary.
-    // Admin sees only that entries exist (metadata), and may delete on request.
+    // A private diary: unsearchable, content never returned. An admin sees
+    // only that entries exist, and may delete one on request.
     searchFields: [],
     columns: [
       user(),
@@ -315,7 +306,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
 
-  // ── Goals & Media ─────────────────────────────────────────────────────────
   {
     table: 'pursuit',
     label: 'Pursuits',
@@ -372,7 +362,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: true, update: true, delete: true },
   },
 
-  // ── Projects ──────────────────────────────────────────────────────────────
   {
     table: 'project',
     label: 'Projects',
@@ -411,7 +400,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
-    // Membership edge — composite natural id [projectId, userId].
     table: 'project_member',
     label: 'Project members',
     group: 'Projects',
@@ -430,7 +418,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
 
-  // ── Todos & Focus ─────────────────────────────────────────────────────────
   {
     table: 'todo',
     label: 'Todos',
@@ -523,7 +510,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
 
-  // ── Social & Circles ──────────────────────────────────────────────────────
   {
     table: 'friendship',
     label: 'Friendships',
@@ -657,7 +643,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
-    // 24h-ephemeral photo/video posts — the moderation surface for stories.
     table: 'story',
     label: 'Stories',
     group: 'Social & Circles',
@@ -677,7 +662,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
   {
-    // View receipts — composite natural id [storyId, viewerId].
     table: 'story_view',
     label: 'Story views',
     group: 'Social & Circles',
@@ -694,7 +678,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
 
-  // ── Chat ──────────────────────────────────────────────────────────────────
   {
     table: 'chat_message',
     label: 'Chat messages',
@@ -713,7 +696,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
   {
-    // Human↔human DM & circle messages — moderators read & remove reported text.
     table: 'message',
     label: 'Messages (DM/circle)',
     group: 'Chat',
@@ -732,8 +714,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
   {
-    // Custom emoji / stickers / gifs / media / trees. `scope:'global'` rows are
-    // the instance-wide catalog (they simply don't match a ?userId filter).
+    // `scope:'global'` rows are the instance-wide catalog, so they match no
+    // ?userId filter.
     table: 'library_item',
     label: 'Library items',
     group: 'Chat',
@@ -766,7 +748,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
-    // One reaction per [message, user, value] (composite natural id).
     table: 'message_reaction',
     label: 'Reactions',
     group: 'Chat',
@@ -785,7 +766,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
   {
-    // Read cursors — composite natural id [userId, conversationId].
     table: 'conversation_read',
     label: 'Read cursors',
     group: 'Chat',
@@ -802,9 +782,7 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
 
-  // ── Moderation ────────────────────────────────────────────────────────────
   {
-    // The report queue. Filter by status; set status/resolutionNote to action.
     table: 'content_report',
     label: 'Reports',
     group: 'Moderation',
@@ -822,7 +800,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     heavy: ['note', 'resolutionNote'],
     secret: [],
     defaultSort: { field: 'createdAt', dir: 'desc' },
-    // update → set status (open/reviewing/resolved/dismissed) + resolutionNote.
     caps: { create: false, update: true, delete: true },
   },
   {
@@ -842,7 +819,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
 
-  // ── Feeds & Reader ────────────────────────────────────────────────────────
   {
     table: 'feed',
     label: 'Feeds',
@@ -928,7 +904,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: true },
   },
 
-  // ── Notifications & Push ──────────────────────────────────────────────────
   {
     table: 'notification',
     label: 'Notifications',
@@ -960,8 +935,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
-    // When someone sleeps. Registered so the belt-and-braces purge sweep can
-    // SEE it: an unregistered table is one the sweep cannot catch.
+    // Registered so the purge sweep can SEE it — an unregistered table is one
+    // the sweep cannot catch.
     table: 'notification_quiet_hours',
     label: 'Quiet hours',
     group: 'Notifications',
@@ -974,7 +949,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: true, delete: true },
   },
   {
-    // Registered push targets — the "why isn't push arriving" debugging view.
     table: 'device_token',
     label: 'Push devices',
     group: 'Notifications',
@@ -989,13 +963,14 @@ export const ADMIN_RESOURCES: AdminResource[] = [
       dt('createdAt', 'Registered'),
     ],
     heavy: [],
-    // Push credentials — never expose (a token lets you push to the device).
+    // A token lets its holder push to the device.
     secret: ['token', 'p256dh', 'auth'],
     defaultSort: { field: 'lastSeenAt', dir: 'desc' },
     caps: { create: false, update: false, delete: true },
   },
 
-  // ── Billing (read-only browsing; mutations go through EntitlementService) ──
+  // Billing is read-only browsing here; every mutation goes through
+  // EntitlementService.
   {
     table: 'subscription',
     label: 'Subscriptions',
@@ -1014,7 +989,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
   {
-    // Per-user token metering — composite id [userId, day].
     table: 'ai_usage',
     label: 'AI usage',
     group: 'Billing',
@@ -1032,8 +1006,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
   {
-    // Webhook two-phase idempotency log. The _key IS the provider eventId.
-    // No delete: removing a committed event would re-open webhook replay.
+    // The two-phase idempotency log; `_key` IS the provider event id. No
+    // delete, ever: removing a committed event re-opens webhook replay.
     table: 'billing_event',
     label: 'Webhook events',
     group: 'Billing',
@@ -1051,8 +1025,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
   {
-    // "One trial per identity, ever" — keyed by lowercased email. Deletion-
-    // surviving BY DESIGN: the purge must never erase it.
+    // "One trial per identity, ever", keyed by lowercased email. The purge
+    // must never erase it.
     table: 'trial_ledger',
     label: 'Trial ledger',
     group: 'Billing',
@@ -1072,8 +1046,7 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
   {
-    // Deletion deny-list + cancel-retry work queue. Deletion-surviving BY
-    // DESIGN — purging it would let a deleted user's sub resurrect.
+    // Purging this would let a deleted user's subscription resurrect.
     table: 'billing_cancel_tombstone',
     label: 'Cancel tombstones',
     group: 'Billing',
@@ -1094,8 +1067,7 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
   {
-    // Operator-attention alerts (orphaned revocations). Keyed by the provider
-    // eventId; acked via the billing alerts endpoint, never edited here.
+    // Acked through the billing alerts endpoint, never edited here.
     table: 'billing_alert',
     label: 'Billing alerts',
     group: 'Billing',
@@ -1115,10 +1087,8 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
   {
-    // Append-only per-user event history (#131) — the normalized story behind
-    // the per-user Timeline feed. Provider-agnostic: keyed by the `provider`
-    // value + `store` axis, never a brand column. Deletion-surviving BY DESIGN
-    // (money history must outlive the account); read-only here.
+    // Append-only (#131). Survives a purge by design: money history outlives
+    // the account.
     table: 'billing_timeline',
     label: 'Billing timeline',
     group: 'Billing',
@@ -1143,7 +1113,6 @@ export const ADMIN_RESOURCES: AdminResource[] = [
     caps: { create: false, update: false, delete: false },
   },
 
-  // ── Health ────────────────────────────────────────────────────────────────
   {
     table: 'health_snapshot',
     label: 'Health snapshots',
@@ -1171,25 +1140,20 @@ export const ADMIN_RESOURCES: AdminResource[] = [
   },
 ];
 
-// ── Lookups & query builders ─────────────────────────────────────────────────
-
 const BY_TABLE = new Map(ADMIN_RESOURCES.map((r) => [r.table, r]));
 
 export function getResource(table: string): AdminResource | undefined {
   return BY_TABLE.get(table);
 }
 
-/** Returns the resource or throws — callers should 404 on undefined first. */
+/** Throws rather than returning undefined; callers 404 on `getResource` first. */
 export function requireResource(table: string): AdminResource {
   const r = BY_TABLE.get(table);
   if (!r) throw new Error(`Unknown resource: ${table}`);
   return r;
 }
 
-/**
- * The per-user WHERE fragment (binds `$uid`), or null if the table is global.
- * Mirrors the data layer's ownership predicates exactly.
- */
+/** Binds `$uid`. Null for a global table. */
 export function ownerWhere(owner: Owner): string | null {
   switch (owner.kind) {
     case 'user':
@@ -1210,8 +1174,7 @@ export function ownerWhere(owner: Owner): string | null {
   }
 }
 
-/** Build the SELECT projection: all fields minus secret (and heavy for lists),
- *  plus the JSON-safe `_key` (meta::id(id)) used for get/update/delete. */
+/** `_key` is the JSON-safe id that get/update/delete address rows by. */
 export function buildSelect(resource: AdminResource, detail: boolean): string {
   const omit = detail
     ? resource.secret
@@ -1222,7 +1185,8 @@ export function buildSelect(resource: AdminResource, detail: boolean): string {
   return `*, meta::id(id) AS _key${omitClause}`;
 }
 
-/** Build a validated ORDER BY body. Falls back to the resource default. */
+/** Falls back to the resource default for anything unvalidated — an unknown
+ *  field, a bad direction, or a secret column. */
 export function sortClause(
   resource: AdminResource,
   field?: string,
@@ -1238,7 +1202,8 @@ export function sortClause(
   return `${f} ${d.toUpperCase()}`;
 }
 
-/** Build the search WHERE body (binds `$q` lowercased), or null. */
+/** Binds `$q`, which the caller must lowercase. Null when there is nothing to
+ *  search. */
 export function searchClause(
   resource: AdminResource,
   q?: string,
@@ -1249,8 +1214,7 @@ export function searchClause(
     .join(' OR ')})`;
 }
 
-// ── Metadata projection (what the web fetches from GET /meta) ─────────────────
-
+/** What the web fetches from GET /meta. */
 export interface ResourceMeta {
   table: string;
   label: string;

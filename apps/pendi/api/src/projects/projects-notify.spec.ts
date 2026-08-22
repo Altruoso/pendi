@@ -1,8 +1,7 @@
 import { ProjectsService } from './projects.service';
 import type { Project, ProjectStep } from '@pendi/types';
 
-/** What a captured `notifyUsers` call looks like, so assertions on the data
- *  bag stay typed rather than sinking to `never`. */
+/** Keeps assertions on the data bag typed rather than sinking to `never`. */
 type PushCall = {
   ids: string[];
   payload: {
@@ -13,9 +12,9 @@ type PushCall = {
   category: string;
 };
 /**
- * Project notices. The debt this replaces was real: these rode the `messages`
- * category with the `message` kind and no `projectId`, so muting DMs silently
- * killed project hand-offs and a tap dead-ended on the app shell.
+ * Project notices must carry their OWN category and a `projectId`. Riding the
+ * `messages` category means muting DMs silently kills project hand-offs, and a
+ * notice with no id dead-ends a tap on the app shell.
  */
 describe('ProjectsService project notices', () => {
   const OWNER = 'owner-1';
@@ -113,7 +112,7 @@ describe('ProjectsService project notices', () => {
     expect(calls[0].ids).toEqual([MEMBER]);
     expect(calls[0].category).toBe('projects');
     expect(calls[0].payload.data.kind).toBe('project');
-    // Without this the tap had nowhere to land.
+    // Without this the tap has nowhere to land.
     expect(calls[0].payload.data.projectId).toBe(PID);
     expect(calls[0].payload.data.collapseKey).toBe(`project-${PID}`);
   });
@@ -143,9 +142,8 @@ describe('ProjectsService project notices', () => {
   });
 
   it('records who did the handing, so the answer can reach them', async () => {
-    // Assignment is collaborative: without this the proposer is unknowable and
-    // every answer defaults to the owner.
-    // MEMBER hands the step to the OWNER: the proposer is MEMBER, not the owner.
+    // Assignment is collaborative, so without a recorded proposer every answer
+    // defaults to the owner. Here MEMBER hands the step to the OWNER.
     const { svc, steps } = build();
     await svc.assignStep(MEMBER, PID, 'step-1', { assignee: OWNER } as never);
     expect(steps.patch.mock.calls[0][2]).toMatchObject({ assignedBy: MEMBER });

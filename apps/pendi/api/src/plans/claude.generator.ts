@@ -13,10 +13,9 @@ import type {
 import { healthContextFor } from '@pendi/engine';
 
 /**
- * Claude refines the deterministically-expanded day: it rewrites the
- * recommendation copy + greeting in Pendi's warm voice over the same blocks and
- * energy curve. On any failure it falls back to the engine's own copy — the
- * schedule + science never change.
+ * COPY ONLY, over the day the engine already expanded: the blocks, the energy
+ * curve and the science never change, and any failure falls back to the
+ * engine's own wording.
  */
 export class ClaudeGenerator implements PlanGenerator {
   readonly kind = 'claude';
@@ -47,8 +46,8 @@ export class ClaudeGenerator implements PlanGenerator {
         'copy may note warmly how close the ending is — celebrate distance covered, never ' +
         'scold distance left. If `quota` shows tight you-time, the tone is pressure-relief, ' +
         'not optimization. Return ONLY JSON.';
-      // Pursuit/quota context joins the payload only when the day actually
-      // touches it — keeps the Haiku payload lean on ordinary days.
+      // Joins the payload only when the day actually touches it, so an ordinary
+      // day sends nothing extra.
       const pursuitDay =
         (extras?.pursuits?.length ?? 0) > 0 &&
         (base.blocks.some((b) => b.uid.startsWith('pursuit-')) ||
@@ -82,8 +81,7 @@ export class ClaudeGenerator implements PlanGenerator {
           },
         ],
       });
-      // Report usage so the caller meters this paid rewrite against the user's
-      // rolling budget (previously the refine path spent tokens uncounted).
+      // The caller meters this paid rewrite against the user's rolling budget.
       onUsage?.({
         inputTokens: msg.usage?.input_tokens ?? 0,
         outputTokens: msg.usage?.output_tokens ?? 0,

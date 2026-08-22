@@ -16,10 +16,8 @@ import {
 } from '@pendi/data';
 import { DbService } from './db.service';
 
-// The admin app mostly queries the DB directly, but app-config + model-hub +
-// billing writes reuse shared @pendi/data repositories so the main API
-// reads/writes the exact same shape. DbService implements the package's
-// DbHandle (has getDb()).
+// The admin app mostly queries the DB directly; these go through the shared
+// `@pendi/data` repositories so the main API reads and writes the same shape.
 const sharedRepos = [
   ConfigRepository,
   LlmHubRepository,
@@ -29,18 +27,12 @@ const sharedRepos = [
   AiUsageRepository,
   TrialLedgerRepository,
   BillingTombstoneRepository,
-  // Operator-attention billing alerts (orphaned revocations) — the admin
-  // alerts view reads + acks them.
   BillingAlertRepository,
-  // Needed by the shared EntitlementService (@pendi/billing) wired in
-  // BillingModule for the admin subscription actions (disable/cancel/refund/…).
+  // These two are here for the shared EntitlementService rather than for any
+  // admin query of their own.
   BillingEventRepository,
-  // Append-only per-user billing timeline (#131) — the shared EntitlementService
-  // writes it, and the admin billing view reads it for the per-user event feed.
   BillingTimelineRepository,
   UserRepository,
-  // Per-provider webhook heartbeat — the admin billing view reads it to show
-  // "last webhook received" + a silence warning.
   WebhookHealthRepository,
 ] as const;
 const repoProviders: Provider[] = sharedRepos.map((Repo) => ({

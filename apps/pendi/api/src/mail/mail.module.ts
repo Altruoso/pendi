@@ -4,10 +4,8 @@ import { MAIL_SENDER, type MailSender } from './mail.interface';
 import { SmtpMailSender } from './smtp.sender';
 import { ResendMailSender } from './resend.sender';
 
-/**
- * Selects the mail transport from `MAIL_TRANSPORT` (`smtp` | `resend`).
- * Default is SMTP → Mailpit for dev. Resend is the (stub) real-API adapter.
- */
+/** Selects the transport from `MAIL_TRANSPORT`; SMTP by default, which is
+ *  Mailpit in dev. */
 @Global()
 @Module({
   providers: [

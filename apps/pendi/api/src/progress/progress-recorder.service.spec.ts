@@ -2,17 +2,12 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ProgressRecorderService } from './progress-recorder.service';
 
 /**
- * `POST /ledger/progress` must MOVE something the person can see.
+ * About WHO WRITES, not about the row that comes back.
  *
- * A row that only lands in `progress_event` leaves goal distance, quotas, the
- * finish push, the pace line and the day plan untouched — and because the
- * ledger's rule is "read one store, never sum both", every existing pursuit
- * surface reads `pursuit.log` and would not see it at all. Someone records
- * forty minutes and Pendi reports zero, which is a silent failure of the one
- * mechanism docs/WELLBEING_EVIDENCE.md §4.8 calls the strongest experimental
- * finding in the review (d⁺ = 0.40, 138 randomised experiments).
- *
- * So these tests are about WHO WRITES, not about the row that comes back.
+ * A row landing only in `progress_event` moves no goal distance, no quota, no
+ * pace line: the ledger's rule is "read one store, never sum both", and every
+ * pursuit surface reads `pursuit.log`. Somebody records forty minutes and Pendi
+ * reports zero.
  */
 describe('ProgressRecorderService', () => {
   const USER = 'u1';
@@ -20,8 +15,8 @@ describe('ProgressRecorderService', () => {
   function build(over: { pursuitUnit?: string } = {}) {
     const appended: Record<string, unknown>[] = [];
     const ledger = {
-      // Stands in for the direct append — the path that must NOT be taken for a
-      // subject whose log someone else owns.
+      // The direct append: the path that must NOT be taken for a subject whose
+      // log somebody else owns.
       recordProgress: jest.fn(
         async (_u: string, req: Record<string, unknown>) => {
           const row = { id: `e${appended.length + 1}`, ...req, source: 'user' };
@@ -98,8 +93,8 @@ describe('ProgressRecorderService', () => {
       { delta: 30 },
       'user',
     );
-    // And exactly once — the owning service's mirror wrote the ledger row, so a
-    // direct append here would double-count the same thirty minutes.
+    // The owning service's mirror already wrote the ledger row, so a direct
+    // append here would double-count the same thirty minutes.
     expect(ledger.recordProgress).not.toHaveBeenCalled();
     expect(out.id).toBe('mirrored-1');
   });
@@ -122,8 +117,8 @@ describe('ProgressRecorderService', () => {
   });
 
   it('refuses a unit the pursuit does not count in, rather than converting', async () => {
-    // `minPerUnit` is optional, so a conversion is not always possible — and a
-    // silent one lands 30 "minutes" as 30 episodes.
+    // `minPerUnit` is optional, so conversion is not always possible, and a
+    // silent one lands 30 minutes as 30 episodes.
     const { svc, pursuitsSvc } = build({ pursuitUnit: 'episodes' });
     await expect(
       svc.record(USER, {
@@ -137,8 +132,8 @@ describe('ProgressRecorderService', () => {
 
   it('appends directly for the two subjects that have no owning log', async () => {
     const { svc, ledger } = build();
-    // A project-level note: project minutes have never moved `remainingMin` —
-    // only steps carry effort — so the ledger is the record, not a duplicate.
+    // Only STEPS carry effort, so project minutes move no `remainingMin` and the
+    // ledger is the record rather than a duplicate of one.
     await svc.record(USER, {
       subject: { kind: 'project', id: 'p1' },
       delta: 15,

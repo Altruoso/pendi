@@ -1,22 +1,13 @@
 import { TrackerService } from './tracker.service';
 
 /**
- * "Absent leaves the goal, null removes it, a number replaces it" has to be
- * true at the SERVICE, not only in the type.
+ * "Absent leaves the goal, null removes it, a number replaces it", asserted at
+ * the SERVICE against what actually reaches the repository.
  *
- * `update()` destructures the request and spreads the rest into a MERGE patch.
- * That spread is where the rule is either honoured or quietly lost: a service
- * that filtered nulls out for tidiness, or that gated the patch on a
- * truthiness check, would turn every clear back into a no-op — and the type
- * would still compile, the repository test would still pass, and nobody would
- * find out until a group kept being shown a goal its owner had deleted.
- *
- * The three branches are asserted against what actually reaches the
- * repository, plus the fan-out, because clearing a goal is the LOUDEST of the
- * three for everybody else: the member stops being measured against their own
- * number, the comparison's shared default takes over wherever the units allow
- * it, and where it cannot the whole chart drops back to value mode — fraction
- * mode is all-or-nothing, so it is never one row that changes.
+ * A service that filtered nulls out for tidiness, or gated the patch on
+ * truthiness, turns every clear into a no-op — and the type still compiles, the
+ * repository test still passes, and nobody finds out until a group keeps being
+ * shown a goal its owner deleted.
  */
 
 const USER = 'u1';
@@ -48,7 +39,6 @@ function build() {
   return { svc, trackers, trackerChanged };
 }
 
-/** The meta object handed to `TrackerRepository.patch`. */
 const patched = (trackers: { patch: jest.Mock }) =>
   trackers.patch.mock.calls[0]?.[2] as Record<string, unknown> | undefined;
 
@@ -68,9 +58,9 @@ describe('TrackerService.update — clearing a daily goal', () => {
   });
 
   it('patches on a null alone, so a clear is never mistaken for an empty edit', async () => {
-    // `Object.keys(meta).length` is the gate. A truthiness gate here would
-    // drop `{ target: null }` on the floor and return the tracker unchanged,
-    // which looks exactly like a successful save.
+    // `Object.keys(meta).length` is the gate. A truthiness gate drops
+    // `{ target: null }` on the floor and returns the tracker unchanged, which
+    // looks exactly like a successful save.
     const w = build();
     await w.svc.update(USER, 't1', { target: null });
     expect(w.trackers.patch).toHaveBeenCalledTimes(1);

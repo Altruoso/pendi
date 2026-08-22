@@ -2,15 +2,9 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { FocusService } from './focus.service';
 
 /**
- * The live timer's state machine, against the REAL `deriveFocusNow` — the point
- * being that the service is judged on what it writes given what the row means
- * right now, not on a derivation this file re-implements.
- *
- * The invariants under test are the ones a person would notice breaking: a
- * second device cannot silently throw away a running timer, a stale writer is
- * told rather than applied, a double stop cannot file two sessions, a
- * four-minute stopwatch is not recorded as a pomodoro, and a forgotten timer is
- * offered back rather than deleted out from under its owner.
+ * The live timer's state machine, against the REAL `deriveFocusNow`: the service
+ * is judged on what it writes given what the row means right now, never on a
+ * derivation this file re-implements.
  */
 
 const NOW = Date.parse('2026-08-10T10:00:00.000Z');
@@ -96,10 +90,9 @@ describe('reading the live timer', () => {
   });
 
   it('hands back a STALE row rather than sweeping it', async () => {
-    // Untouched for well over twelve hours: `deriveFocusNow` calls this stale,
-    // and the answer is to offer to tidy up — not to delete a session the
-    // person may have meant to finish. Pendi does not repair what it does not
-    // own.
+    // Untouched for well over twelve hours, so `deriveFocusNow` calls it stale.
+    // The answer is to offer to tidy up, never to delete a session the person
+    // may have meant to finish: Pendi does not repair what it does not own.
     const forgotten = running({
       phaseEndsAt: '2026-08-08T10:00:00.000Z',
       updatedAt: '2026-08-08T09:50:00.000Z',
@@ -177,17 +170,16 @@ describe('pausing and resuming', () => {
       pausedFrom: 'work',
       completedIntervals: 2,
     });
-    // Ten minutes left at NOW, taken from the derivation and not the row.
+    // Taken from the derivation, not from the row.
     expect(patch.pausedRemainingSec).toBe(600);
-    // Absence IS the meaning of paused — a null here becomes NONE in the write.
+    // Absence IS the meaning of paused; this null becomes NONE in the write.
     expect(patch.phaseEndsAt).toBeNull();
     expect(w.state.casUpdate.mock.calls[0]?.[1]).toBe(4);
   });
 
   it('pauses at the phase a forgotten timer is REALLY in', async () => {
-    // Ended its work phase 6 minutes ago with a 5-minute break: the derivation
-    // says it is one minute into the next work interval, with the break's
-    // interval earned.
+    // Its work phase ended 6 minutes ago and the break is 5, so the derivation
+    // puts it one minute into the next work interval with the break earned.
     const w = build({
       row: running({
         phaseEndsAt: '2026-08-10T09:54:00.000Z',
@@ -289,8 +281,8 @@ describe('stopping', () => {
   });
 
   it('records NOTHING for a finish with no completed interval', async () => {
-    // A stopwatch stopped at four minutes is not a pomodoro; inventing one
-    // would inflate every stat that reads these rows.
+    // A stopwatch stopped at four minutes is not a pomodoro, and inventing one
+    // inflates every stat that reads these rows.
     const w = build({
       row: running({
         completedIntervals: 0,
@@ -312,8 +304,8 @@ describe('stopping', () => {
   });
 
   it('turns the second of a double stop into a 409, not a second row', async () => {
-    // The repository answers null when the version no longer exists — which is
-    // exactly what a retried request holds. One stop, one session.
+    // The repository answers null when the version no longer exists, which is
+    // exactly what a retried request holds.
     const w = build({ stopResult: null });
     await expect(
       w.svc.stop('u1', { version: 4, outcome: 'finish' }),
