@@ -5,8 +5,6 @@ import { z } from "zod";
 import { ClockTime, TaskAppeal, Weekday } from "./core.js";
 import { ExamSlot, ExamSlotInput } from "./pursuits.js";
 
-// ── Todos, reminders, focus sessions, exam plans ─────────────────────────────
-
 /**
  * Task priority P0–P3 — 0 is the MOST important. An urgency *multiplier*: the
  * lower the number, the higher the weight (P0 ×4 … P3 ×1), so a P0 outranks the
@@ -324,8 +322,6 @@ export const SuggestExamRequest = z.object({
   label: z.string().min(1).max(80),
 });
 export type SuggestExamRequest = z.infer<typeof SuggestExamRequest>;
-
-// ── Journal (per-day rich entry) ─────────────────────────────────────────────
 
 /** A per-user, per-day journal entry. `content` is the editor's Markdown:
  *  emoji/stickers ride inline as `:code:` / `::code::`, embedded images/videos

@@ -1,29 +1,10 @@
 /**
- * Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md). Pure
- * like the rest of the engine: data in, decisions out; no I/O, no clocks, no
- * models. Constants live in catalog.ts (`PROJECT_TUNING`) and trace to
- * docs/research/EXTRACTED_PARAMETERS.md ("Projects — scheduling, estimation
- * & health").
+ * Projects — multi-step, deadline-driven tracking. The model and every argument
+ * behind it are docs/PROJECTS.md; the constants are `PROJECT_TUNING`
+ * (catalog.ts), traced to docs/research/EXTRACTED_PARAMETERS.md.
  *
- * Five ideas carry this module:
- *  - effort is PERT three-point (Malcolm 1959), honestly synthesized when the
- *    user gives one number — skewed upward, with the padding pooled into ONE
- *    visible buffer (CCPM; Geekie & Steyn 2008), never per-step slack;
- *  - criticality is CPM float over the project's own capacity calendar
- *    (Kelley & Walker 1959); negative float is a first-class "recover or
- *    renegotiate" state, never silent compression (GAO-16-89G);
- *  - the health signal is a fever chart recomputed statelessly on every read
- *    (Herroelen & Leus 2002) — a comfort cue with honest levers, never an
- *    alarm; no target date means no pressure by design;
- *  - the projected finish is a RANGE (seeded Monte Carlo, mulberry32 over an
- *    FNV-1a hash — same inputs, same percentiles), because the deterministic
- *    date is an optimistic floor at path merges (MacCrimmon & Ryavec 1962);
- *  - the day MIRRORS the ideal timeline: every session the fill (or the group
- *    allocation) plans for a date lands on that day's plan, so accepted work
- *    reserves its time — blocked or future — and any change reflows every
- *    member's days on the next read; group division is a deterministic
- *    multi-skill list scheduler (Kolisch & Hartmann 1999) — zero model calls
- *    anywhere.
+ * Pure like the rest of the engine: data in, decisions out; no I/O, no clocks,
+ * no models — group division included.
  */
 import type {
   Commitment,
@@ -83,47 +64,23 @@ export interface ProjectCapacityCtx {
    *  can actually hold) instead of the generic default. Omit and every project
    *  behaves exactly as an unpaired one — the pairing is additive. */
   commitments?: Commitment[];
-  /**
-   * The weekly capacity forecast (capacity.ts) — what the person's days
-   * actually hold, derived from the recurring skeleton rather than from a day
-   * plan (which is what would make this circular).
-   *
-   * Supplying it is what makes `dailyBudgetMin` an ANSWER rather than a
-   * constant: `ctxFromCapacity` reads a typical day off it. Omit and every
-   * computation falls back to `PROJECT_TUNING.defaultDailyBudgetMin` exactly
-   * as before, so the forecast is additive at every call site.
-   */
+  /** The weekly capacity forecast (capacity.ts), derived from the recurring
+   *  skeleton rather than from a day plan — which is what would make it
+   *  circular. Supplying it is what makes `dailyBudgetMin` an ANSWER rather
+   *  than `PROJECT_TUNING.defaultDailyBudgetMin`. */
   capacity?: WeeklyCapacity;
-  /**
-   * The person, when the caller has them but no forecast.
-   *
-   * The convergence lever. A frame carrying neither `capacity` nor `profile`
-   * has nothing to reason from and falls back to the 60-minute constant — and
-   * the day plan, which always has the profile, does not. Two surfaces then
-   * answer the SAME question about the SAME project differently, which is
-   * worse than either answer alone: the project timeline and the day plan
-   * assert (`placeProjectBlocks` says so in as many words) that they read one
-   * capacity calendar.
-   *
-   * So: give a ctx a profile and it derives the same forecast the day plan
-   * uses. Better still, build it with {@link projectCapacityCtx}, which takes
-   * the profile and cannot be constructed wrong.
-   */
+  /** The person, when the caller has them but no forecast. **A frame carrying
+   *  neither this nor `capacity` falls back to the 60-minute constant, and the
+   *  day plan — which always has the profile — does not**, so the two then
+   *  answer the same question about the same project differently. Prefer
+   *  {@link projectCapacityCtx}, which cannot be built wrong. */
   profile?: OnboardingProfile;
 }
 
-/**
- * Resolve a caller-supplied frame before anything reads it.
- *
- * Every public entry point funnels through here, so a hand-built
- * `{ refDate, commitments }` — which is what every call site outside the day
- * plan looked like before the forecast existed — converges on the day plan's
- * answer as soon as it carries a profile, instead of silently diverging.
- *
- * Done ONCE per public call rather than inside `budgetFor`, which runs per
- * project per read: deriving a forecast is a bounded weekly placement pass,
- * cheap once and wasteful five times.
- */
+/** Resolve a caller-supplied frame before anything reads it. Every public entry
+ *  point funnels through here, and it runs ONCE per public call rather than
+ *  inside `budgetFor` (which runs per project per read) because deriving a
+ *  forecast is a bounded weekly placement pass. */
 function resolvedCtx(ctx: ProjectCapacityCtx): ProjectCapacityCtx {
   if (ctx.capacity || !ctx.profile) return ctx;
   return ctxFromCapacity(
@@ -135,15 +92,9 @@ function resolvedCtx(ctx: ProjectCapacityCtx): ProjectCapacityCtx {
   );
 }
 
-/**
- * The blessed way to build a frame: from the person.
- *
- * Exists so no caller has to know that `dailyBudgetMin` wants a median day, or
- * remember to pass a forecast. Hand-rolling `{ refDate }` is still legal and
- * still additive — it just answers with the default budget, which is a
- * DIFFERENT answer from the one the day plan gives, and that is the whole
- * reason this function is here.
- */
+/** The blessed way to build a frame: from the person. Hand-rolling
+ *  `{ refDate }` is still legal, but it answers with the default budget — a
+ *  DIFFERENT answer from the day plan's. */
 export function projectCapacityCtx(
   profile: OnboardingProfile,
   refDate: string,
@@ -158,19 +109,13 @@ export function projectCapacityCtx(
 }
 
 /**
- * The reference frame, populated from a capacity forecast.
+ * The reference frame, populated from a capacity forecast — the one place
+ * `ProjectCapacityCtx.dailyBudgetMin` is filled in.
  *
- * The one place `ProjectCapacityCtx.dailyBudgetMin` is filled in: a slot the
- * architecture reserved for a global answer and no caller ever populated, so
- * the fill decided minutes-per-day from a 60-minute constant while a rich
- * budget vocabulary sat unread beside it.
- *
- * `workingDays` is deliberately LEFT ALONE. The tempting derivation — "the
+ * **`workingDays` is deliberately LEFT ALONE.** The tempting derivation — "the
  * weekdays with free time" — is wrong for exactly the projects that need this
- * most: a `during`-paired project works best on the days that have no free
- * time at all, because it spends the commitment's minutes, not the day's. Free
- * time is not a working-day test, and inventing one here would quietly stop
- * scheduling the work that belongs inside a job.
+ * most: a `during`-paired project works best on the days with no free time at
+ * all, because it spends the commitment's minutes, not the day's.
  */
 function ctxFromCapacity(
   refDate: string,
@@ -200,23 +145,14 @@ function ctxFromCapacity(
   };
 }
 
-// ── Commitment pairing (a project that belongs to work / school / a class) ───
-
 /**
- * Default timing for a pairing the user hasn't decided explicitly.
- *
- * A commitment you SIT INSIDE for hours can host the work it generates: the
- * report written at the job belongs to the job's hours. A commitment that IS
- * the activity cannot — you do not write the lab report during the lecture, or
- * take a call inside a dentist appointment — so its work sits around it.
+ * Default timing for a pairing the user hasn't decided explicitly — **a
+ * default, never a verdict:** the editor shows it and the user's pick wins.
  *
  * Membership lives in `HOSTS_ITS_OWN_WORK` (catalog.ts) rather than a branch
- * here, so a new CommitmentType is a decision someone makes rather than one it
- * inherits by accident. `other` is deliberately NOT a member: it is the
- * catch-all, so it is the type whose span we know least about, and `around` is
- * the option that assumes less about hours the user never described.
- *
- * A default, never a verdict: the editor shows it and the user's pick wins.
+ * here, so a new `CommitmentType` is a decision somebody makes rather than one
+ * it inherits by accident. `other` is deliberately NOT a member: it is the
+ * catch-all, so it is the type whose span we know least about.
  */
 export function defaultPairTiming(type: Commitment["type"]): ProjectPairTiming {
   return HOSTS_ITS_OWN_WORK.has(type) ? "during" : "around";
@@ -270,21 +206,15 @@ function hostsNoWork(project: Project, ctx: ProjectCapacityCtx): boolean {
 }
 
 /**
- * The honest note for THAT state — and unlike `noOverlapNote`, it belongs to
- * the PROJECT'S OWN VIEW and nowhere else.
+ * The honest note for THAT state — and unlike `noOverlapNote`, **it belongs to
+ * the PROJECT'S OWN VIEW and nowhere else.** `headspaceMin: 0` is a
+ * DECLARATION, not a misconfiguration, so repeating it in the day plan every
+ * morning is a standing nudge to undo a deliberate choice — the re-engagement
+ * pattern docs/WELLBEING_EVIDENCE.md §4.5 forbids.
  *
- * The distinction is the whole point. A pairing whose days never overlap is a
- * misconfiguration: the person did not mean it, so telling them daily is help.
- * `headspaceMin: 0` is a DECLARATION — "there is no room inside this shift" —
- * and its own answer is correct. Repeating it in the day plan every morning
- * would be a standing nudge to undo a deliberate choice, which is exactly the
- * re-engagement pattern docs/WELLBEING_EVIDENCE.md §4.5 forbids. Stated once,
- * where someone has gone to look at the project.
- *
- * Names both sides, offers the exits, and never scolds. It deliberately avoids
- * the `during`/`around` words: those are enum values, and copy that only makes
- * sense if the editor happens to use the same two labels is copy that will
- * quietly stop making sense.
+ * The copy avoids the `during`/`around` words on purpose: those are enum
+ * values, and copy that only reads correctly while the editor happens to use
+ * the same two labels will quietly stop reading correctly.
  */
 function noHeadspaceNote(project: Project, commitmentLabel: string): string {
   return `${commitmentLabel} is set as having no room inside it for other work, so ${project.title} isn't given any time there. Setting aside some focus time within ${commitmentLabel}, or planning this one around those hours instead, both open it up.`;
@@ -316,8 +246,6 @@ function commitmentSpanMin(c: Commitment): number {
   const e = parseClock(c.end ?? "17:00");
   return (e <= s ? e + 1440 : e) - s;
 }
-
-// ── Identity ─────────────────────────────────────────────────────────────────
 
 /** uid of a project step's placed session block (shared by engine, API,
  *  local mode, UI — the `project-` prefix is what keep-rows key off). */
@@ -353,8 +281,6 @@ export function projectRefOfUid(
   }
   return null;
 }
-
-// ── Effort: PERT three-point, honestly synthesized (docs/PROJECTS.md) ────────
 
 /** The resolved (O, M, P) triple, synthesizing the missing legs upward-skewed
  *  (O = 0.85·M, P = 1.5·M — 1.75·M for an optimistic time sense). Normalized
@@ -404,8 +330,6 @@ export function projectRemainingMin(
 ): number {
   return steps.reduce((n, s) => n + stepRemainingMin(s, optimistic), 0);
 }
-
-// ── Dependencies: DAG hygiene + deterministic topological order ─────────────
 
 /** Would setting `dependsOn` on `stepId` close a dependency loop? (Cycles are
  *  rejected at the door — the engine tolerates them, the form prevents them.) */
@@ -522,8 +446,6 @@ export function stepBlocked(
   });
 }
 
-// ── Progress logging (one shared pure mutation — server and local agree) ────
-
 /**
  * Apply one log/done event to a step. `deltaMin` accumulates (corrections are
  * negative deltas; logged minutes never drop below 0); `done: true` completes
@@ -552,8 +474,6 @@ export function applyStepLog(
   }
   return { ...step, loggedMin, status, completedAt };
 }
-
-// ── Working-day calendar (the project's own capacity frame) ──────────────────
 
 type WorkingSet = ReadonlySet<Weekday> | null;
 
@@ -692,8 +612,6 @@ function nthWorkingDate(refDate: string, n: number, days: WorkingSet): string {
   return date;
 }
 
-// ── Cross-project reconciliation (the truth, never a score) ─────────────────
-
 /**
  * The three honest levers a shortfall leaves (docs/PROJECTS.md — the same
  * three the "running past its date" note already offers). Carried as DATA so
@@ -747,17 +665,11 @@ const goalPoolKey = (
   if (!slug) return undefined;
   const open = day.insideGoal[slug];
   if (open == null) return undefined;
-  // The same threshold the PLACER uses, not merely "a key exists". A goal with
-  // fewer free minutes than one session needs cannot host the work, so the
-  // placer falls through to free time — and a forecast that bucketed the
-  // demand here anyway would report the project as wholly squeezed on the very
-  // days its session is scheduled without trouble.
-  //
-  // Close, not identical: this compares SUMMED open minutes where the placer
-  // needs a contiguous run, so a goal chopped up by other blocks can pass here
-  // and still fail there, sending the work to free time the forecast charged
-  // to the goal. It errs toward crediting the goal, which is the direction
-  // that under-reports contention rather than inventing it.
+  // The same threshold the PLACER uses, not merely "a key exists" — close, but
+  // not identical: this compares SUMMED open minutes where the placer needs a
+  // contiguous run, so a goal chopped up by other blocks passes here and fails
+  // there. It errs toward crediting the goal, which under-reports contention
+  // rather than inventing it.
   return open >= Math.min(PROJECT_TUNING.sessionMinMin, wantedMin)
     ? slug
     : undefined;
@@ -778,18 +690,11 @@ export interface DayDemand {
   pool: CapacityPool;
   capacityMin: number;
   wantedMin: number;
-  /**
-   * What this day can actually give, once earlier-dated projects have taken
-   * theirs.
-   *
-   * **A forecast for DISPLAY, never a placement instruction.** Nothing in the
-   * engine reads it back, and nothing should: acting on it would be Pendi
-   * emitting a concrete when/where plan across a whole portfolio, which is the
-   * paradigm that produced LOWER commitment than doing nothing
-   * (docs/WELLBEING_EVIDENCE.md §4.3 — Dalton & Spiller 2012, threshold three).
-   * A person may re-plan six projects deliberately; a surface may not do it
-   * for them from this number.
-   */
+  /** What this day can actually give, once earlier-dated projects have taken
+   *  theirs. **A forecast for DISPLAY, never a placement instruction** — acting
+   *  on it would be Pendi emitting a concrete when/where plan across a whole
+   *  portfolio (docs/WELLBEING_EVIDENCE.md §4.3). Nothing in the engine reads it
+   *  back, and nothing should. */
   grantedMin: number;
   /** `wanted − granted`. Zero means this day's promises are honest. */
   shortfallMin: number;
@@ -797,47 +702,32 @@ export interface DayDemand {
 }
 
 /**
- * What the week was promised versus what it holds.
+ * What the week was promised versus what it holds — **truth, not a score**
+ * (docs/WELLBEING_EVIDENCE.md §4.4).
  *
- * **Truth, not a score** (docs/WELLBEING_EVIDENCE.md §4.4). Showing which
- * projects want the same Tuesday is required — concealing it removes the
- * ability to resolve the conflict while leaving the conflict intact. Turning
- * it into a standing scoreboard is forbidden. So this is returned as data with
- * the levers attached, for a surface to show ONCE at the point of commitment;
- * it is deliberately not a note the day plan repeats every morning, and it is
- * deliberately not a ranking.
- *
- * It also does not re-plan anything. Three projects declared at 90 minutes a
- * day are the person's declaration; quietly scaling them down would be Pendi
- * deciding on their behalf and silently moving every projected finish (§0.0 —
- * the evidence binds our initiative, not their reach). The shortfall is
- * reported; the choice among the three levers stays theirs.
+ * **It re-plans nothing.** Three projects declared at 90 minutes a day are the
+ * person's declaration; scaling them down would silently move every projected
+ * finish. The shortfall is reported and the levers ride along; the choice among
+ * them stays theirs.
  */
 export interface ProjectContention {
   /**
    * Every (weekday, pool) any project wants minutes from, weekday order then
-   * pool key — deterministic, and empty when nothing is demanded. This is the
-   * required half of §4.4: which projects want the same Tuesday.
+   * pool key — deterministic, and empty when nothing is demanded.
    *
    * **Display contract, binding on every consumer: show this ONCE, at the
    * moment of commitment. Never a standing surface, never a ranking.** A
-   * persistent roll-up someone lives beside manufactures the perceived goal
-   * conflict the meta-analysis measures (r = .30, strongest in adults) without
-   * adding anything they can act on.
+   * persistent roll-up manufactures the perceived goal conflict §4.4 measures
+   * without adding anything anyone can act on.
    */
   days: DayDemand[];
   /** Minutes per week promised beyond what exists. 0 = the week is honest. */
   shortfallMin: number;
-  /**
-   * Project ids that lost minutes somewhere, **in id order**.
-   *
-   * Sorted by id and not by magnitude on purpose. This is the one field shaped
-   * like something a surface can render as a list with no further work, and a
-   * portfolio-wide list ordered "worst first" is a ranking — the forbidden
-   * half of §4.4 — however honestly it was derived. Determinism needs nothing
-   * more than id order; the magnitude is in `days[].shares`, where reading it
-   * means reading which day it was lost on, which is the actionable fact.
-   */
+  /** Project ids that lost minutes somewhere, **in id order and never by
+   *  magnitude**: this is the one field a surface can render as a list with no
+   *  further work, and "worst first" is the ranking §4.4 forbids however
+   *  honestly it was derived. The magnitude lives in `days[].shares`, where
+   *  reading it means reading which day it was lost on. */
   squeezed: string[];
   levers: readonly ProjectLever[];
 }
@@ -955,8 +845,6 @@ export function reconcileProjectBudgets(
   };
 }
 
-// ── Capacity fill: which minutes land on which days ─────────────────────────
-
 interface FillStep {
   step: ProjectStep;
   remainingMin: number;
@@ -1026,22 +914,13 @@ function capacityFill(
     }
     if (sum > 0) pinnedAhead.set(s.id, sum);
   }
-  // An EMPTY working set means no date will ever be a working day, so the walk
-  // below could never terminate: `worked` would stay 0 while `date` marched
-  // forward until it left the representable range and threw, taking the whole
-  // day plan with it. Before the commitment pairing this was unreachable (the
-  // set was either non-empty or null); intersecting the project's own days with
-  // its commitment's can genuinely empty it. Nothing schedules, and the caller
-  // surfaces WHY as an honest note rather than a project that quietly never
-  // moves. `null` still means "every day", which is not the same thing.
-  //
-  // A NON-POSITIVE BUDGET is the second way that walk never ends, and it
-  // arrives through a different door: a commitment declaring
-  // `headspaceMin: 0` ("this container hosts no work"). Every day would be a
-  // working day, every day would allocate nothing, `total` would never
-  // decrease, and the loop would burn all 10,000 iterations to reach the same
-  // answer. Same treatment: nothing schedules, `projectedFinish` stays
-  // honestly undefined, and the caller says WHY.
+  // Two ways the walk below never terminates, both guarded here. An EMPTY
+  // working set (`null` still means "every day" — not the same thing) means no
+  // date is ever a working day, so `date` marches forward until it leaves the
+  // representable range and throws, taking the day plan with it. A NON-POSITIVE
+  // budget — a commitment declaring `headspaceMin: 0` — allocates nothing on
+  // every working day, so `total` never decreases. Either way nothing schedules,
+  // `projectedFinish` stays honestly undefined, and the caller says WHY.
   const neverWorks = (days != null && days.size === 0) || budget <= 0;
   while (!neverWorks && total > 0 && worked < FILL_MAX_WORKING_DAYS) {
     if (isWorkingDay(date, days)) {
@@ -1101,8 +980,6 @@ function capacityFill(
 
   return { ordered, byId, fill, projectedFinish, totalRemainingMin, cycle };
 }
-
-// ── CPM float over the capacity calendar (Kelley & Walker 1959) ─────────────
 
 /** Precedence-only forward/backward passes in working-day units (durations
  *  te / dailyBudget). Returns total float per remaining step. */
@@ -1176,8 +1053,6 @@ function cpmFloats(
   return tf;
 }
 
-// ── Pooled buffer + fever health (CCPM; Geekie & Steyn 2008) ─────────────────
-
 /** PB = clamp(√(Σ SM²) + 0.15·CC, 0.25·CC, 0.50·CC), minutes. */
 function bufferMin(remaining: ProjectStep[], optimistic?: boolean): number {
   const cc = remaining.reduce((n, s) => n + stepEffortMin(s, optimistic), 0);
@@ -1195,8 +1070,6 @@ function bufferMin(remaining: ProjectStep[], optimistic?: boolean): number {
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 const round3 = (n: number): number => Math.round(n * 1000) / 1000;
-
-// ── Seeded Monte Carlo (mulberry32 over FNV-1a — pure, platform-stable) ─────
 
 /** FNV-1a 32-bit over a string. */
 function fnv1a(str: string): number {
@@ -1271,8 +1144,6 @@ function monteCarloFinish(
     p85: nthWorkingDate(ctx.refDate, dayCounts[Math.floor(0.85 * n)], days),
   };
 }
-
-// ── The computed schedule (never stored — recomputed like a day plan) ────────
 
 interface ScheduleCore {
   fill: FillResult;
@@ -1504,8 +1375,6 @@ export function computeProjectListItem(
   };
 }
 
-// ── Which project gets today's session (WSJF + EDD; Smith 1956) ─────────────
-
 interface DayCandidate {
   project: Project;
   step: ProjectStep;
@@ -1691,8 +1560,6 @@ export function pickTodayProject(
   return { project, step, waiting, blockers };
 }
 
-// ── Placing the day's sessions (the ideal timeline, mirrored onto the day) ──
-
 const durOf = (b: PlanBlock): number => {
   const s = minutesOfISO(b.start);
   const e = minutesOfISO(b.end);
@@ -1828,19 +1695,16 @@ export function placeProjectBlocks(
      *  ordinary free window. */
     inside?: Commitment;
     /**
-     * The uid of a block on TODAY's plan this session prefers to sit inside —
-     * the block for the recurring goal the project named
-     * (`Project.linkedGoalLabel`).
+     * The uid of a block on TODAY's plan this session prefers to sit inside.
      *
-     * A PREFERENCE, not a window. `inside` above is a constraint: a `during`
-     * session that does not fit its commitment is dropped, because there is
-     * nowhere else it belongs. This one falls through to the ordinary free
-     * sweep whenever the goal has no block today or its block has no room, so
-     * naming a goal can only ever move work somewhere better — never lose it.
+     * **A PREFERENCE, not a constraint** — unlike `inside` above, which drops a
+     * `during` session that does not fit. This one falls through to the
+     * ordinary free sweep, so naming a goal can only move work somewhere
+     * better, never lose it.
      *
      * The UID and not the span: the waking frame (`unfold`) is not built until
-     * the sweep, and a span measured in the wrong frame would place work in a
-     * plausible but wrong place rather than fail loudly.
+     * the sweep, and a span measured in the wrong frame places work somewhere
+     * plausible and wrong rather than failing loudly.
      */
     insideBlockUid?: string;
   }
@@ -1855,14 +1719,10 @@ export function placeProjectBlocks(
       if (ta !== tb) return ta < tb ? -1 : 1;
       return a.id < b.id ? -1 : 1;
     });
-  // Pairings resolve against the profile's own commitments, so the day and the
-  // project timeline read the SAME capacity calendar (a paired project only
-  // has sessions on days its commitment runs).
-  // …and against the weekly capacity forecast, so the per-day budget is what
-  // the week actually holds rather than a 60-minute constant. The caller
-  // passes its own when it already has one (`expandSchedule` forecasts from
-  // the RESOLVED schedule, which is the truer skeleton and free — it holds
-  // those blocks already); otherwise we derive it from the profile.
+  // Pairings and budgets both resolve against the profile, so the day and the
+  // project timeline read the SAME capacity calendar. The caller passes its own
+  // forecast when it has one — `expandSchedule` forecasts from the RESOLVED
+  // schedule, which is the truer skeleton and free.
   const capacity = opts.capacity ?? weeklyCapacity(profile);
   const capacityCtx: ProjectCapacityCtx = ctxFromCapacity(
     refDate,
@@ -1870,17 +1730,9 @@ export function placeProjectBlocks(
     profile.commitments,
     profile,
   );
-  // The honest cross-project answer, computed once. It does not gate anything
-  // and it does not re-plan: three projects declared at 90 minutes a day are
-  // the person's declaration, and quietly scaling them would move every
-  // projected finish without asking. The day still places what fits; this says
-  // what the week was promised beyond it, for a surface to raise once.
-  //
-  // Eager, though nothing consumes it yet (`GeneratedDayPlan` has no field for
-  // it, so `expandSchedule` drops it — tracked in #180). It is a 7-day sweep
-  // over the project list on a forecast already in hand, ~20 µs beside a day
-  // plan that costs milliseconds. A lazy getter would buy nothing measurable
-  // and would make the result type stateful, which is worse than the waste.
+  // Computed eagerly though nothing consumes it yet — `GeneratedDayPlan` has no
+  // field for it, so `expandSchedule` drops it (#180). It gates nothing and
+  // re-plans nothing; the day still places what fits.
   contention = reconcileProjectBudgets(projects, capacityCtx);
   for (const p of candidates) {
     const steps = stepsByProject[p.id] ?? [];
@@ -2271,26 +2123,16 @@ export function placeProjectBlocks(
           : `A steady session on ${pl.project.title}. ${pl.step.title} is this day's piece, and steady beats heroic every time.`;
 
     /**
-     * A child never draws FINER than the thing it sits in.
+     * **A child never draws FINER than the thing it sits in.** A leisure block
+     * is `window` precision on purpose (WELLBEING_EVIDENCE §4.2), and nesting a
+     * `slot` session inside it puts a crisp clocked box at the window's own
+     * start minute — handing back the exact number the treatment exists to
+     * withhold. The session keeps its own register for every other purpose and
+     * inherits only its container's precision.
      *
-     * A leisure block is `window` precision on purpose: the timeline dissolves
-     * its edges and swaps the clock for "evening, about 45m", because a start
-     * time alone is enough to make leisure feel like work and measurably
-     * reduce enjoyment of it (WELLBEING_EVIDENCE §4.2). Nesting a `slot`
-     * session inside it puts a crisp, clocked box at the window's own start
-     * minute — which hands the window back the exact number the whole
-     * treatment exists to withhold, and does it to the person's art hour.
-     *
-     * Choosing to do project work inside a leisure block is the person's own
-     * call and §0.0 says a capability they reached for needs no defence. How
-     * it is DRAWN is not their call, it is ours, and that is precisely what
-     * the vetoes constrain. So the session keeps its own register for every
-     * other purpose and inherits only its container's precision.
-     *
-     * Deliberately keyed on the parent's precision rather than on "is this
-     * goal-hosted": a `during` session inside a leisure-tagged commitment (a
-     * standing volunteer shift, a band practice) has the identical shape and
-     * would otherwise need the identical fix later.
+     * Keyed on the parent's PRECISION rather than on "is this goal-hosted": a
+     * `during` session inside a leisure-tagged commitment has the identical
+     * shape.
      */
     const parentBlock = parentUid
       ? [...blocks, ...placed].find((b) => b.uid === parentUid)
@@ -2401,8 +2243,6 @@ export function placeProjectBlocks(
   }
   return { blocks: placed, notes, contention };
 }
-
-// ── Group division (deterministic MSPSP list scheduling — hosted layer) ─────
 
 /** A member's position on their own capacity calendar: `day` is the offset
  *  from refDate, `used` the minutes already spent of that day's budget. */
@@ -2738,8 +2578,6 @@ export function computeProjectAllocation(
     notes,
   };
 }
-
-// ── Prompt context (mirrors pursuit-context.ts — derived numbers only) ──────
 
 /** The compact, prompt-ready view of one project — what the AI layer sees.
  *  Derived numbers only, stable for a given day. */

@@ -71,7 +71,6 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
   const socialTarget = socialTargetFor(profile);
   const obligatedCeiling = obligatedCeilingFor(profile);
 
-  // ── Segments (the strict 24h split) ──────────────────────────────────────
   const plannedSleep = balance.sleepMin;
   const sleep = input.measuredSleepMin ?? plannedSleep;
   const obligated = balance.obligatedMin;
@@ -109,7 +108,6 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
     { label: "Breaks & easing", minutes: upkeep, color: "var(--kind-break)" },
   ];
 
-  // ── Ideal (the dashed ring) — targets wrapped around real obligations ─────
   const idealObligated = Math.min(balance.obligatedMin, obligatedCeiling);
   const idealUpkeep = QUOTA_TUNING.maintenanceMin;
   const idealYouTime = Math.max(
@@ -137,7 +135,6 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
     },
   ];
 
-  // ── Lenses (character shares of the same 24h) ─────────────────────────────
   const leis = quota?.leisure?.plannedMin ?? balance.leisureMin ?? 0;
   const mind = balance.focusMin ?? 0;
   const move = input.measuredMovementMin ?? balance.movementMin ?? 0;
@@ -162,7 +159,6 @@ export function cycleDonutModel(input: CycleDonutInput): CycleDonutModel {
     },
   ];
 
-  // ── Needs bars (value vs a user-widened band, or a ceiling) ───────────────
   const youBand = {
     min: Math.min(QUOTA_TUNING.youTimeFloorMin, youTimeTarget),
     max: Math.max(QUOTA_TUNING.youTimeCeilMin, youTimeTarget),

@@ -4,7 +4,6 @@
 import { z } from "zod";
 import { ClockTime } from "./core.js";
 
-// ── Device health (compact derived snapshot — never raw samples) ─────────────
 //
 // The native client reads HealthKit / Health Connect locally and reduces it
 // to this summary (docs/ENERGY_MODEL.md "Sleep, recovery & device signals").

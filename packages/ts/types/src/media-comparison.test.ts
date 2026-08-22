@@ -41,8 +41,6 @@ import {
  *     on an entity that already has rows in production.
  */
 
-// ── 1. The consent vocabulary is SHARED, not cloned ──────────────────────────
-
 describe("the consent enums are the tracker comparison's own", () => {
   /**
    * Referential identity, deliberately, rather than comparing option lists. Two
@@ -102,8 +100,6 @@ describe("absent kind means participant, here too", () => {
   });
 });
 
-// ── 2. No refinement reached an entity schema ────────────────────────────────
-
 /**
  * The failure this guards is invisible to `tsc` and fatal at boot: a
  * `.refine()` on any of these makes `.omit()`/`.partial()` throw while the
@@ -147,8 +143,6 @@ describe("every new schema survives .omit() and .partial()", () => {
   });
 });
 
-// ── 3. The title's identity ──────────────────────────────────────────────────
-
 describe("the subject is derived, never restated", () => {
   /**
    * A create request carrying BOTH the row id and the identity has two sources
@@ -191,8 +185,6 @@ describe("the subject is derived, never restated", () => {
   });
 });
 
-// ── The two binding doors ────────────────────────────────────────────────────
-
 describe("binding and accepting", () => {
   it("requires a mediaId to bind — there is deliberately no way to spell unbind", () => {
     expect(BindMediaComparisonRequest.safeParse({}).success).toBe(false);
@@ -216,8 +208,6 @@ describe("binding and accepting", () => {
     );
   });
 });
-
-// ── The progress shape ───────────────────────────────────────────────────────
 
 describe("MediaComparisonMemberProgress — a position, not a series", () => {
   const bound = { userId: "u1", watched: 0 };
@@ -365,8 +355,6 @@ describe("MediaComparisonMemberProgress — a position, not a series", () => {
     ]);
   });
 });
-
-// ── 4. Discovery, and the opt-in it rests on ─────────────────────────────────
 
 describe("MediaCompanion — the step before any comparison exists", () => {
   /**

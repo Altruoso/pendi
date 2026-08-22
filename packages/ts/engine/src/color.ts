@@ -36,7 +36,6 @@ export type TokenLookup = (name: string) => string | undefined;
 
 const clamp01 = (n: number): number => (n < 0 ? 0 : n > 1 ? 1 : n);
 
-// ── OKLab ⇄ sRGB ────────────────────────────────────────────────────────────
 // Björn Ottosson's matrices. sRGB transfer function, not the linear-light
 // approximation: the difference is visible at the lightnesses Pendi's themes
 // actually use (0.24 for Dusk's background, 0.97 for Contrast's paper).
@@ -150,8 +149,6 @@ export function oklabDistance(a: Rgba, b: Rgba): number {
   const y = rgbaToOklab(b);
   return Math.hypot(x.L - y.L, x.a - y.a, x.b - y.b);
 }
-
-// ── Parsing ─────────────────────────────────────────────────────────────────
 
 /** Split on top-level commas — `oklch(…)` and nested `color-mix(…)` survive. */
 function splitTop(input: string, separator = ","): string[] {

@@ -107,13 +107,10 @@ import { placeProjectBlocks } from "./projects.js";
 import { capacityFromSkeleton } from "./capacity.js";
 import { freshnessFromSessions } from "./retention.js";
 
-// Calendar helpers live in time.ts (shared with pursuits.ts); re-exported
-// here so existing `from "./schedule.js"` import sites keep working.
 export { occursOn, weekdayOf } from "./time.js";
 
-// The conflict pass is part of the scheduling surface and reaches `@pendi/engine`
-// through this module's barrel entry. The dependency only runs one way —
-// conflicts.ts must never import this file back, or the cycle is real.
+// The dependency runs one way only: **conflicts.ts must never import this file
+// back**, or the cycle is real.
 export * from "./conflicts.js";
 
 const ORDER: Weekday[] = WEEKDAY_ORDER;
@@ -138,14 +135,12 @@ const cap = (s: string): string =>
  *  weekday-evening piano and a weekend-morning piano are sittings 1 and 2);
  *  `sessDur` overrides the length for a shorter-varied burst. */
 /**
- * The one thing a break gets warned about. Caffeine within ~6 h of bed still
- * measurably cost sleep in a controlled trial — even for people who reported
- * sleeping fine (Drake et al. 2013, J Clin Sleep Med), which is exactly why
- * it is worth saying out loud rather than leaving to be noticed.
+ * The one thing a break gets warned about: caffeine within ~6 h of bed
+ * measurably costs sleep even for people who report sleeping fine (Drake et al.
+ * 2013, J Clin Sleep Med).
  *
  * Said once, for the latest dose only, and phrased as information rather than
- * instruction: it is the user's coffee, and a planner that nags about it stops
- * being a companion (PRODUCT.md). Nothing is moved or removed.
+ * instruction — it is the user's coffee. **Nothing is moved or removed.**
  */
 function caffeineNotes(
   blocks: PlanBlock[],
@@ -291,14 +286,6 @@ export function buildBaseSchedule(
       "Ease in with some light movement — it wakes the brain and lifts the whole morning.",
   });
   markBusy(ORDER, gentleS, gentleS + 30);
-
-  // ── Breaks ───────────────────────────────────────────────────────────────
-  // (see `caffeineNotes` below for the one thing a break can be warned about)
-  // Meals used to be three hardcoded blocks; they are now three seeded entries
-  // in a list anyone can add to, and the research that justified their timing
-  // is attached to the MEAL kind rather than to the words "breakfast" and
-  // "dinner". A coffee at 11 is placed and protected the same way — the engine
-  // only asks what kind of break it is, never what it's called.
 
   // Nominal midday, computed from the midday MEAL even when that meal is
   // skipped: the commitment split and the post-lunch-dip penalty anchor to it,
@@ -592,8 +579,8 @@ export function buildBaseSchedule(
                 ? 1 - Math.abs(en - 0.35)
                 : 1 - Math.abs(en - 0.5);
         const inWindow = mid >= wb0 && mid <= wb1 ? 1 : 0;
-        // Within a chosen window, prefer its center (replaces the old
-        // earliest-wins tiebreak that crammed goals into the early morning).
+        // Within a chosen window, prefer its center — an earliest-wins tiebreak
+        // crams every goal into the early morning.
         const centerCloseness =
           win === "anytime" || wb1 <= wb0
             ? 0
@@ -669,23 +656,13 @@ export function buildBaseSchedule(
       return best;
     };
 
-    // Cover the DECLARED cadence, not just one clock time: the user's cadence
-    // is canonical, so when no single time fits every wanted day (a 9-5 plus
-    // an evening practice leaves weekends on a different rhythm), the same
-    // practice lands at different times on the remaining days — up to a few
-    // sittings, consistency over sameness (Lally 2010: automaticity grows
-    // with repetition frequency — skipped days are lost repetitions; Cepeda
-    // 2006: distributed practice beats massed for retention/skill).
-    // With loadShape "shorter-varied" a day that can't fit the full length
-    // gets a shorter burst instead of a silent skip (never below
-    // minBlockShortMin, and only on the dial — session length is user-set).
-    // Window FIRST, coverage within it: a slot inside the goal's window (the
-    // user's explicit pick, else the category default) always beats an
-    // out-of-window slot, even one covering more days at a single clock time —
-    // the sitting loop below recovers coverage at other times, and honest
-    // shortfall beats daily gaming at 8:40 in the morning. The full-day scan
-    // is the fallback when the window has no room at all, and the whole rule
-    // for the last sitting (coverage backstop).
+    // Cover the DECLARED cadence, not just one clock time: the user's cadence is
+    // canonical, so the same practice may land at different times across the
+    // week — consistency over sameness (Lally 2010; Cepeda 2006).
+    // Window FIRST, coverage within it: an in-window slot beats an out-of-window
+    // one even where the latter covers more days, because the sitting loop
+    // recovers coverage at other times and honest shortfall beats daily gaming
+    // at 8:40 in the morning.
     const findSlotPreferWindow = (
       days: Weekday[],
       d: number,
@@ -790,21 +767,11 @@ function toPlanBlock(
   recurring: boolean,
 ): PlanBlock {
   const startMin = parseClock(rb.startLocal);
-  // 1440, not 1439. The old ceiling quietly shaved a minute off anything running
-  // to midnight — including imported events, which `externalEventAnchors` has
-  // already clamped to end at exactly 00:00, so a 23:00–24:00 meeting came out
-  // as 23:00–23:59. Pendi does not shrink what it does not own, and a minute is
-  // still a minute. `isoAt` folds 1440 to "00:00"; every consumer either unfolds
-  // into the waking frame (`unfold(minutesOfISO(end))` → 1440) or wraps
-  // (`durationMin`), so it reads as midnight rather than as the day's start.
-  // ...EXCEPT when that would land back on the start. `isoAt` folds 1440 to
-  // "00:00", so a block starting at 00:00 and running the whole day renders
-  // start === end, and `durationMin` reads that wrap as ZERO. A full-day import
-  // (the common ICS spelling of an all-day event as DATE-TIME, so `allDay` is
-  // false) would then contribute nothing to the balance, be skipped by the
-  // conflict pass, yield an empty busy interval — and the placer would treat a
-  // completely booked day as free. One minute short of midnight is the honest
-  // reading there; every other case keeps the true 1440.
+  // 1440, not 1439: Pendi does not shrink what it does not own, and `isoAt`
+  // folds 1440 to "00:00" which every consumer either unfolds or wraps.
+  // **Except when that lands back on the start** — a block from 00:00 running
+  // the whole day would render start === end, `durationMin` would read the wrap
+  // as ZERO, and the placer would treat a completely booked day as free.
   const rawEnd = Math.min(startMin + rb.durationMin, 1440);
   const endMin = rawEnd % 1440 === startMin ? 1439 : rawEnd;
   return {
@@ -832,11 +799,9 @@ function toPlanBlock(
     ...(rb.notifyAtStart && rb.notifyLeadMin != null
       ? { notifyLeadMin: rb.notifyLeadMin }
       : {}),
-    // Provenance. This function builds its result from a hand-enumerated field
-    // list rather than a spread, so anything not named here is dropped — and
-    // `origin` is optional at every hop, which means `tsc` would never have said
-    // a word about it. Absent on a Pendi-owned block, which is almost all of
-    // them, so it stays conditional rather than becoming an empty object.
+    // Every field is hand-enumerated rather than spread, so anything not named
+    // here is dropped — and `origin` is optional at every hop, so `tsc` would
+    // never say a word about it.
     ...(rb.origin ? { origin: rb.origin } : {}),
   };
 }
@@ -917,14 +882,10 @@ export function wakeOverrideOf(overrides: DayOverride[]): string | undefined {
   return o?.patch?.startLocal ?? undefined;
 }
 
-// ── SHA-256, in plain TypeScript ────────────────────────────────────────────
-//
-// The engine runs unchanged on the server AND on-device inside a webview, so it
-// cannot reach for `node:crypto`; `crypto.subtle` is the other candidate and it
-// is async, which every caller here is not. FIPS 180-4 is 60 lines, so it lives
-// here rather than pulling a dependency into a package whose whole point is that
-// it has none. Used for one thing only — the imported-event uid — and never for
-// anything security-bearing.
+// SHA-256 (FIPS 180-4) in plain TypeScript, for the imported-event uid and
+// nothing security-bearing. The engine runs unchanged on the server AND
+// on-device inside a webview, so `node:crypto` is unreachable and
+// `crypto.subtle` is async where every caller here is not.
 
 /** Round constants: the first 32 bits of the fractional parts of the cube roots
  *  of the first 64 primes (FIPS 180-4 §4.2.2). */
@@ -1078,24 +1039,19 @@ export const isExternalEventUid = (uid: string): boolean =>
  * first 20 hex characters of `sha256(foreignUid)`.
  *
  * **Keyed on the FOREIGN uid alone, deliberately not on the source.** RFC 5545
- * §3.8.4.7 makes `UID` globally unique for the event it identifies, so the same
- * real meeting carries the same `UID` on every calendar it reaches. Keying on
- * `(sourceId, uid)` therefore turned one standup into two blocks stacked on top
- * of each other the moment somebody connected both their work and their personal
- * calendar. The source says which mailbox an invite landed in; it does not say
- * which meeting it is. Which source(s) a block came from is not lost — it moves
- * to `origin.sources`, where it belongs, and one block can name several.
+ * §3.8.4.7 makes `UID` globally unique, so the same meeting carries the same one
+ * on every calendar it reaches, and keying on `(sourceId, uid)` stacks one
+ * standup into two blocks for anyone with both a work and a personal calendar
+ * connected. Which sources delivered it lives in `origin.sources`.
  *
- * **Hashed rather than sanitized.** This string rides through DOM keys, URLs and
- * override lookups, so it has to stay inside `[A-Za-z0-9._-]`. The old
- * `replace(/[^A-Za-z0-9._-]+/g, "_")` bought that with a function that is not
- * injective: two foreign uids differing only in stripped characters produced one
- * uid, and the de-dupe then dropped whichever arrived second without a word to
- * anyone. A hash is charset-safe by construction, and 80 bits is many orders of
- * magnitude past where a day's worth of events could collide.
+ * **Hashed rather than sanitized**, because this string rides through DOM keys,
+ * URLs and override lookups and must stay inside `[A-Za-z0-9._-]`: a
+ * character-stripping regex is not injective, so two foreign uids differing only
+ * in stripped characters would collapse into one and the de-dupe would silently
+ * drop the second.
  *
- * `sourceId` is accepted and IGNORED, so every existing call site keeps
- * compiling and keeps meaning the same thing.
+ * `sourceId` is accepted and IGNORED, so existing call sites keep meaning the
+ * same thing.
  */
 export const externalEventUid = (e: {
   uid: string;
@@ -1103,19 +1059,13 @@ export const externalEventUid = (e: {
 }): string => `${EXTERNAL_EVENT_UID_PREFIX}${sha256Hex(e.uid).slice(0, 20)}`;
 
 /**
- * The uid this occurrence WOULD have had under the pre-hash `(sourceId, uid)`
- * scheme.
+ * MIGRATION SHIM: the uid this occurrence would have had under the pre-hash
+ * `(sourceId, uid)` scheme. A user's persisted `exclude` rows still reference
+ * it, so without matching them somebody who dismissed a meeting yesterday
+ * watches it come back today.
  *
- * MIGRATION SHIM, and the only reason it exists: a user's persisted `exclude`
- * rows (and the `modify` rows the API coerces an external `add` into) reference
- * the OLD string. Switching the scheme without matching it would orphan every
- * one of them, and somebody who dismissed a meeting yesterday would watch it
- * come back today — the precise flavour of silent breakage that teaches people
- * their planner does not remember what they told it.
- *
- * Safe to delete a release after the hashed scheme ships, once no live override
- * row can still be carrying an old uid. Delete this function and its use in
- * {@link externalEventAnchors} together.
+ * TODO: safe to delete once no live override row can still carry an old uid —
+ * this function and its use in {@link externalEventAnchors} go together.
  */
 export const externalEventLegacyUid = (e: {
   sourceId: string;
@@ -1187,45 +1137,6 @@ export interface ExternalEventAnchors {
   notes: string[];
 }
 
-/**
- * Imported calendar occurrences → **in-memory, never-persisted** `add` overrides
- * for one day, so the planner treats the user's real calendar as that day's
- * fixed anchors and schedules AROUND it.
- *
- * WHY OVERRIDES AND NOT SOMETHING ELSE — both alternatives are wrong:
- *
- *  - **Not `profile.commitments`.** The profile controller rebuilds the base
- *    schedule from scratch on every save, so anything not derivable from
- *    `buildBaseSchedule`'s inputs evaporates on the next Life-tab autosave. And
- *    a `Commitment` is a weekly days+start+end shape — it cannot express "this
- *    one Tuesday at 14:00".
- *  - **Not PERSISTED `DayOverride` rows.** Persisted overrides are part of the
- *    user's own plan and therefore flow into the outbound `.ics` feed, which
- *    would echo every imported event straight back out of Pendi. Keeping these
- *    purely in-memory means the feed physically cannot see them, with the uid
- *    prefix as a second line of defence.
- *
- * The blocks land FIXED because they arrive as `add`s and are therefore
- * `recurring: false`, which satisfies `isFixedBlock` (resolve-day.ts) on its
- * own. Mobile anchors (wind-down, meals, gentle start) and goal blocks then
- * yield to them, which is exactly the commitment behaviour. They are
- * deliberately NOT stamped `kind: "work"`: that adds nothing to fixedness and
- * would count an imported personal calendar as obligated work in the balance.
- *
- * ALL-DAY EVENTS ARE DELIBERATELY SKIPPED. "Vacation", "Bob's birthday" and
- * "Sprint 14" carry no time commitment; injecting one as a 24-hour fixed block
- * would erase the entire day's plan. They remain readable as `ExternalEvent`s;
- * they just do not reserve time.
- *
- * ONE MEETING IS ONE ANCHOR, whatever it arrived on. Occurrences sharing a
- * foreign UID are one real event (RFC 5545 §3.8.4.7) and are MERGED into a
- * single override whose `origin.sources` names every calendar that delivered it
- * — see {@link externalEventUid}. The earliest-starting occurrence supplies the
- * block's time and title; a second copy contributes its source and nothing else,
- * because two calendars that disagree about a meeting's time are still one
- * meeting, and picking a winner is the only honest option that does not invent a
- * span neither calendar sent.
- */
 /** Every kind a "same event" answer can be recorded against. */
 const CONFLICT_KINDS = ["suspected_duplicate", "double_booked"] as const;
 
@@ -1330,6 +1241,26 @@ function foldMergedPairs(
   );
 }
 
+/**
+ * Imported calendar occurrences → **in-memory, never-persisted** `add` overrides
+ * for one day, so the planner schedules AROUND the user's real calendar.
+ *
+ * **They must never be persisted.** A persisted `DayOverride` is part of the
+ * user's own plan and flows into the outbound `.ics` feed, which would echo
+ * every imported event straight back out of Pendi; the uid prefix is only the
+ * second line of defence. (`profile.commitments` is the other wrong home — the
+ * profile controller rebuilds the base schedule on every save, and a
+ * `Commitment` cannot express "this one Tuesday at 14:00" anyway.)
+ *
+ * **ALL-DAY EVENTS ARE DELIBERATELY SKIPPED.** "Vacation", "Sprint 14" carry no
+ * time commitment, and a 24-hour fixed block would erase the day's plan.
+ *
+ * **ONE MEETING IS ONE ANCHOR**, whatever it arrived on — occurrences sharing a
+ * foreign UID merge into a single override whose `origin.sources` names every
+ * calendar that delivered it. The earliest-starting occurrence supplies the time
+ * and title; two calendars disagreeing about a meeting's time are still one
+ * meeting, and picking a winner beats inventing a span neither sent.
+ */
 export function externalEventAnchors(
   events: ExternalEvent[],
   opts: ExternalEventOverrideOptions = {},
@@ -1359,17 +1290,11 @@ export function externalEventAnchors(
   let dropped = 0;
   for (const [uid, members] of folded) {
     if (excluded.has(uid)) continue;
-    // MIGRATION SHIM (see {@link externalEventLegacyUid}). A dismissal saved
-    // before the uid scheme changed points at `extcal-<sourceId>-<foreignUid>`,
-    // so match that form too.
-    //
-    // EVERY contributing source has to be dismissed, not just one. In the
-    // single-source case — which is essentially all of them — that is exactly
-    // "honour the dismissal". In the two-source case the old scheme showed two
-    // separate blocks, and hiding one of a visible pair is most often the user
-    // hand-deduplicating; treating that as "hide the meeting" would make the
-    // merge silently delete a real commitment, which is a far worse failure
-    // than a dismissed event needing one more dismissal.
+    // MIGRATION SHIM (see {@link externalEventLegacyUid}): a dismissal saved
+    // under the legacy `extcal-<sourceId>-<foreignUid>` uid still counts.
+    // EVERY contributing source must be dismissed, not just one — hiding one of
+    // a visible pair is most often hand-deduplication, and reading it as "hide
+    // the meeting" would silently delete a real commitment.
     if (
       members.length > 0 &&
       members.every((m) => excluded.has(externalEventLegacyUid(m)))
@@ -1399,9 +1324,6 @@ export function externalEventAnchors(
     // members[0] would show one calendar's time for a meeting the other puts
     // elsewhere — Pendi moving an imported event, which it must never do.
     const startMin = Math.min(...members.map((m) => minutesOfISO(m.start)));
-    // An event may run past midnight (or, malformed, across days). It only owns
-    // time on THIS day, so clamp the tail at the day boundary rather than
-    // letting `durationMin`'s single wrap invent a plausible-looking length.
     const endMin = Math.max(
       ...members.map((m) =>
         // An event may run past midnight (or, malformed, across days). It only
@@ -1444,10 +1366,8 @@ export function externalEventAnchors(
     });
   }
 
-  // The ceiling used to bite in silence: the loop broke and the rest of the
-  // day's calendar simply was not there, with nothing on the plan to say so. A
-  // person looking at a timeline missing their afternoon deserves to know it is
-  // a ceiling and not an empty calendar.
+  // A person looking at a timeline missing their afternoon is owed the
+  // difference between a ceiling and an empty calendar.
   if (dropped > 0) {
     notes.push(
       `Your calendars have ${eligible} events today — Pendi is planning around the first ${max}; ${dropped} later ${dropped === 1 ? "one isn't" : "ones aren't"} on this timeline.`,
@@ -1479,32 +1399,18 @@ function computeBalance(
 
   /**
    * Minutes each block contributes, counting every minute of the day exactly
-   * ONCE and attributing it to the INNERMOST block covering it.
+   * ONCE and attributing it to the INNERMOST block covering it — so a project
+   * session sitting inside a commitment does not add its hour to both. The
+   * CHILD's own register decides what those minutes are: a passion project
+   * retagged `leisure` inside a leisure block gives them back to leisure. The
+   * container is never asked what its guest was doing.
    *
-   * Every share below used to sum raw durations, which double-counts anything
-   * nested. A project session paired `during` a commitment sits inside the
-   * commitment's own block, so a 435-minute workday with a 60-minute session
-   * in it reported 495 obligated minutes — an hour the person never worked.
-   * A session hosted in a leisure goal's block was worse than inflated: its
-   * minutes counted as obligated AND the host still counted its full span as
-   * leisure, so doing project work in your art hour raised Obligations without
-   * lowering Leisure at all. The donut described more day than the day has.
-   *
-   * Innermost-wins is the rule that fixes both, and it leaves the CHILD's own
-   * register to decide what its minutes are: a passion project retagged
-   * `leisure` inside a leisure block gives those minutes straight back to
-   * leisure, while obligated work takes them out of it. The container is not
-   * asked what its guest was doing.
-   *
-   * Containment is by TIME rather than by `parentUid`, because the declared
-   * parent is a hint the placer cannot always supply — a commitment split
-   * around lunch leaves a session with no single segment enclosing it — and an
-   * uncounted nesting is exactly the bug this exists to remove.
+   * Containment is by TIME, not by `parentUid`, which the placer cannot always
+   * supply — a commitment split around lunch leaves a session with no single
+   * segment enclosing it.
    */
-  // `durationMin` rather than `end - start`: a block that runs to midnight ends
-  // at "00:00", and read literally that is a span ending before it began, i.e. a
-  // block contributing zero minutes to the day it fills. The single wrap is the
-  // rule the rest of the engine already uses for exactly this case.
+  // `durationMin` rather than `end - start`: a block running to midnight ends at
+  // "00:00", which read literally is a span ending before it began.
   const spans = blocks.map((b) => {
     const s = minutesOfISO(b.start);
     return [s, s + durationMin(b.start, b.end)] as const;
@@ -2029,28 +1935,18 @@ function applyDetectedWorkouts(
  * behaves identically on the server and on-device (exam plans are server-only;
  * pursuits reach the engine everywhere).
  *
- * Why ROTATE the sitting windows while the slot is unconfirmed (docs/research):
- * you cannot match practice to an unknown test time, so practice cycles through
- * every candidate window across the week and month. Encoding variability and
- * the variability-of-practice / contextual-interference findings (Godden &
- * Baddeley 1975; Battig 1966; Shea & Morgan 1979; meta-analysis Sci. Rep. 2024)
- * show varied practice can depress immediate acquisition yet improve retention
- * and TRANSFER — here, transfer to whichever window turns out to be the real
- * one, with the mind trained to be sharp at each. Once the slot is CONFIRMED,
- * practice locks to it (the synchrony effect / time-of-day-specific
- * consolidation: perform at the hour you trained).
+ * While the exam slot is UNCONFIRMED practice rotates through every candidate
+ * window; once CONFIRMED it locks to that one (Godden & Baddeley 1975; Battig
+ * 1966; Shea & Morgan 1979 — varied practice improves transfer, and the
+ * synchrony effect says perform at the hour you trained).
  *
- * FREE TIME comes first. Each training day, practice lands in a real
- * consolidated free slot, preferring the candidate window that actually has
- * one — plasticity (rotating windows for variety) is the tiebreaker AMONG
- * free-enough windows, never an excuse to drop a session onto a busy hour. A
- * window the exam's OWN coaching covers is skipped (you're in class). A window
- * blocked by WORK is not silently buried: if another window is free, practice
- * trains there and a note names the work-blocked one (swap if you'd rather);
- * only when NO window has consolidated free time does practice overlap the
- * preferred window and surface the genuine either/or for the user to resolve.
- * Training DAYS are the user's explicit choice (`ex.days`) when set; otherwise
- * an even spread by cadence — Pendi never silently decides which days are off.
+ * **FREE TIME comes first**, and the rotation is only the tiebreaker among
+ * free-enough windows — never an excuse to drop a session onto a busy hour. A
+ * window the exam's OWN coaching covers is skipped. A window blocked by WORK is
+ * never silently buried: practice trains in a free one and a note names the
+ * blocked window, and only when NO window has consolidated free time does it
+ * overlap and surface the either/or. Training DAYS are the user's explicit
+ * `ex.days` when set, else an even spread by cadence.
  */
 function placeExamPractice(
   blocks: PlanBlock[],
@@ -2694,37 +2590,19 @@ export function expandSchedule(
     distinctPairs: opts.distinctPairs,
   });
 
-  // NOTE ON `PlanBlock.precision` — the engine does not write it HERE, and
-  // writes it in exactly one other place.
-  //
-  // The exception, added deliberately: `placeProjectBlocks` stamps `window` on
-  // a session it nests INSIDE a window-precision container, because a child
-  // drawn finer than the thing it sits in hands that container back the crisp
-  // clock the whole treatment exists to withhold (§4.2). Containment is a
-  // property of the PLAN — which block sits in which — so only the placer
-  // knows it; the renderer would have to re-derive containment in two separate
-  // components to do the same job. It is narrow (only an inherited `window`,
-  // never a `slot`) and it never contradicts a person's own value, because it
-  // reads `precision ?? precisionForBlock(...)` on the parent and only ever
-  // makes a child rougher.
-  //
-  // Scheduling granularity (docs/WELLBEING_EVIDENCE.md §4.2: leisure gets a
-  // window, work keeps its slot) is real and load-bearing, but the field is
-  // reserved: its contract in @pendi/types says "an explicit value is THE
-  // PERSON overriding that derivation". Stamping every block here would make
-  // "carries a precision" mean "the engine guessed", and no surface could ever
-  // tell an override apart from a derivation again — the one distinction the
-  // field exists to hold.
-  //
-  // Every block already carries the `natures` the rule reads, so deriving at
-  // READ costs nothing and keeps the override meaningful:
-  // `block.precision ?? precisionFor(block.natures)`, using the shared
-  // `precisionFor` exported from @pendi/types so the engine and the renderer
-  // cannot drift. Breaks carry no natures and are the one activity §4.2 names
-  // outright; per that helper's docstring, callers handle them explicitly
-  // rather than smuggling an activity inference into the register rule.
-  // Observed workouts replace the expected kernel of any planned movement
-  // block they already cover (≥50% overlap) — no double-counted boost; naps
+  // NOTE ON `PlanBlock.precision` — **the engine must not stamp it here.** Its
+  // contract in @pendi/types is that an explicit value is THE PERSON overriding
+  // the derivation, so stamping every block would make "carries a precision"
+  // mean "the engine guessed" and no surface could tell the two apart again.
+  // Derive at READ instead: `block.precision ?? precisionFor(block.natures)`,
+  // from the shared @pendi/types helper so engine and renderer cannot drift.
+  // The one sanctioned exception is `placeProjectBlocks`, which inherits a
+  // container's `window` onto a session nested inside it — containment is a
+  // property of the PLAN, so only the placer knows it, and it only ever makes a
+  // child rougher.
+
+  // Observed workouts replace the expected kernel of any planned movement block
+  // they already cover (≥50% overlap) — no double-counted boost; naps
   // contribute their own recovery kernels.
   const suppressed = suppressedBlockIds(blocks, opts.health, date);
   const effectiveBlocks = suppressed.size

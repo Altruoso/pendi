@@ -117,8 +117,6 @@ export const StopFocusResponse = z.object({
 });
 export type StopFocusResponse = z.infer<typeof StopFocusResponse>;
 
-// ── Derivation: the row plus a clock, and nothing else ───────────────────────
-
 /** What a live row means at one instant — see {@link deriveFocusNow}. */
 export interface DerivedFocus {
   phase: FocusPhase;

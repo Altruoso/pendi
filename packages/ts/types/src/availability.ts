@@ -9,7 +9,6 @@ import { ClockTime, Weekday } from "./core.js";
 import { CreateProjectStepInline } from "./projects.js";
 import { PublicUser } from "./social.js";
 
-// ── Clock windows: the one merge rule, shared by the server and the graph ────
 // `ClockTime` is zero-padded 24-hour "HH:MM", so LEXICOGRAPHIC order is
 // chronological order and every comparison below is a plain string compare —
 // no parsing, no Date, no timezone.

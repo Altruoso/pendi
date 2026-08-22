@@ -3,7 +3,6 @@
 
 import { z } from "zod";
 
-// ── Billing & entitlement ────────────────────────────────────────────────────
 // The paywall gates ONLY Pendi-hosted AI. BYOK + on-device (local) are exempt.
 // One `subscription:<userId>` record is the single source of truth; every AI
 // gate reads only it. Providers (Dodo, RevenueCat, comp-codes, future Stripe)

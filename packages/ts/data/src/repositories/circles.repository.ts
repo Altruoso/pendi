@@ -1,7 +1,5 @@
 import { BaseRepository } from "../base.repository";
 
-// ── Stored row shapes ────────────────────────────────────────────────────────
-
 /** A circle (shared group) — normal surreal record id. */
 export interface CircleRow {
   id: string;
@@ -64,8 +62,6 @@ export interface HangoutRow {
   createdAt: string;
 }
 
-// ── Circles ──────────────────────────────────────────────────────────────────
-
 export class CircleRepository extends BaseRepository {
   protected tableName = "circle";
 
@@ -118,8 +114,6 @@ export class CircleRepository extends BaseRepository {
     });
   }
 }
-
-// ── Memberships (composite id [circleId, userId]) ────────────────────────────
 
 export class CircleMembershipRepository extends BaseRepository {
   protected tableName = "circle_member";
@@ -195,8 +189,6 @@ export class CircleMembershipRepository extends BaseRepository {
     });
   }
 }
-
-// ── Invites ──────────────────────────────────────────────────────────────────
 
 export class InviteRepository extends BaseRepository {
   protected tableName = "invite";
@@ -316,8 +308,6 @@ export class InviteRepository extends BaseRepository {
   }
 }
 
-// ── Availability windows (one record per user, keyed by user id) ─────────────
-
 export interface StoredAvailabilityWindow {
   id: string;
   /** "weekly" (default for legacy rows) or "once". */
@@ -364,8 +354,6 @@ export class AvailabilityWindowRepository extends BaseRepository {
   }
 }
 
-// ── Availability visibility grants (one record per user) ─────────────────────
-
 export interface StoredGrant {
   id: string;
   scope: "everyone" | "circle" | "person";
@@ -402,8 +390,6 @@ export class AvailabilityGrantRepository extends BaseRepository {
     });
   }
 }
-
-// ── Hangouts ─────────────────────────────────────────────────────────────────
 
 export class HangoutRepository extends BaseRepository {
   protected tableName = "hangout";

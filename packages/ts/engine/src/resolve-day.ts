@@ -199,7 +199,6 @@ export function resolveDayConflicts(
     });
   };
 
-  // ── 1. Wind-down yields to late fixed blocks ───────────────────────────────
   let effectiveSleepMin = sleep;
   const wdIdx = mobiles.findIndex((m) => m.block.uid === "wind-down");
   if (wdIdx >= 0) {
@@ -234,7 +233,6 @@ export function resolveDayConflicts(
     }
   }
 
-  // ── 2. Meals + gentle start shift within their band ───────────────────────
   // Meals use the soft collision rule (hard obligations + anchors only);
   // the gentle start still avoids everything — easing in during a user-
   // placed event is meaningless.
@@ -273,7 +271,6 @@ export function resolveDayConflicts(
     }
   }
 
-  // ── 3. Displaced goals find the nearest free slot or sit the day out ──────
   const goals = mobiles
     .filter((m) => !isAnchor(m.block.uid))
     .sort((a, b) => a.s - b.s);

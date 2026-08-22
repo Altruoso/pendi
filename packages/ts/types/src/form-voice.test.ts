@@ -77,8 +77,6 @@ function declaredBound(
   return raw === undefined ? undefined : Number(raw);
 }
 
-// ── Where the rules live ─────────────────────────────────────────────────────
-
 const chars = (n: number) => "x".repeat(n);
 const steps = (n: number) =>
   Array.from({ length: n }, () => ({ title: "s", done: false }));

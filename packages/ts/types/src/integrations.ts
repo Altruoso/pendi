@@ -4,30 +4,23 @@
 
 import { z } from "zod";
 
-/**
- * Which chat platform an integration speaks to.
- *
- * This models the chat-platform AXIS, never one vendor: adding Slack, Telegram
- * or Matrix is a NEW VALUE here plus one adapter, and never a schema change
- * (the provider-agnostic rule in AI.md). Every row, DTO, index and route below
- * keys off this enum, so nothing outside an adapter ever names a brand.
- */
+/** Which chat platform an integration speaks to — the AXIS, never one vendor.
+ *  Every row, DTO, index and route below keys off this enum, so adding Slack or
+ *  Matrix is a new VALUE plus one adapter and never a schema change. */
 export const ChatPlatformKind = z.enum(["discord"]);
 export type ChatPlatformKind = z.infer<typeof ChatPlatformKind>;
 
 /**
  * One approved connection between a platform account and a Pendi account.
  *
- * The identity pair (`platform`, `platformUserId`) is UNIQUE across the
- * deployment: one platform account speaks for exactly one Pendi account, so a
- * bot can resolve "who is this person" without asking. Approving the same
- * platform account onto a second Pendi account MOVES the link rather than
- * duplicating it — the displaced account simply stops being reachable from that
- * platform (`IntegrationLinkRepository.upsertLink` reports who was displaced).
+ * **The identity pair (`platform`, `platformUserId`) is UNIQUE across the
+ * deployment:** one platform account speaks for exactly one Pendi account, so
+ * approving the same platform account onto a second one MOVES the link rather
+ * than duplicating it, and the displaced account stops being reachable from that
+ * platform.
  *
- * Like `Todo` (todos.ts) and the rest of the user-owned wire shapes, this
- * carries NO `user` field: ownership is the server's business, and the stored
- * row adds it.
+ * Carries NO `user` field, like every user-owned wire shape here: ownership is
+ * the server's business and the stored row adds it.
  */
 export const IntegrationLink = z.object({
   id: z.string(),
@@ -52,7 +45,6 @@ export const IntegrationLink = z.object({
 });
 export type IntegrationLink = z.infer<typeof IntegrationLink>;
 
-// ── The approval handshake ───────────────────────────────────────────────────
 // A bot holding the service secret starts a link; the PERSON approves it in
 // their own browser, signed in as themselves. The bot never sees a credential,
 // and an unapproved code is worth nothing.
@@ -81,19 +73,17 @@ export type StartIntegrationLinkResponse = z.infer<
 >;
 
 /**
- * What the approval page shows BEFORE anybody clicks approve.
+ * What the approval page shows BEFORE anybody clicks approve: which platform,
+ * and the label the bot sent.
  *
- * A person cannot consent to something they cannot see, so the page reads the
- * pending code first and names what is asking: which platform, and the display
- * label the bot sent. That is the whole payload — **no account data, no hint of
- * whose code it is, nothing about the Pendi side of the link** — because at the
- * moment of this read the code has been through nothing but a URL, and a URL
- * gets forwarded, logged and shoulder-surfed.
+ * **That is the whole payload — no account data, no hint of whose code it is,
+ * nothing about the Pendi side of the link** — because at this read the code has
+ * been through nothing but a URL, and URLs get forwarded, logged and
+ * shoulder-surfed.
  *
- * An expired or already-consumed code is a plain 404. The page's answer to that
- * is to ask the person for a fresh link from the bot, never to explain what the
- * code used to be — a 404 that distinguishes "expired" from "never existed"
- * turns the endpoint into an oracle for guessing codes.
+ * An expired or already-consumed code is a plain 404. **Never distinguish
+ * "expired" from "never existed"**, which turns the endpoint into an oracle for
+ * guessing codes.
  */
 export const IntegrationLinkRequestInfo = z.object({
   platform: ChatPlatformKind,
@@ -123,15 +113,11 @@ export const ApproveIntegrationLinkRequest = z.object({
    * already enabled from somewhere else". Absent and `false` are therefore the
    * same request, and the API only ever writes `true`.
    *
-   * **This field is inert without two surfaces in `@pendi/app-core`, and
-   * neither is optional.** The approval page has to put the question on the
-   * consent card and send the answer, or the channel can never be switched on
-   * at all; the Settings notification screen has to render `chatNudges` as its
-   * own row, or somebody who says yes here has no way to ever say no — which
-   * would make this an on-only switch on a channel that speaks first, the one
-   * shape docs/BOT.md § Nudges refuses. The switch is named, global and
-   * revocable THERE; the API is only the door that records the yes. Read this
-   * as a contract with those surfaces, not as a description of this package.
+   * **This field is inert without two surfaces in `@pendi/app-core`, and it is
+   * a contract with them:** the approval page must ask the question and send the
+   * answer, and the Settings notification screen must render `chatNudges` as its
+   * own row — without the second, saying yes here can never be undone, which is
+   * an on-only switch on a channel that speaks first.
    */
   chatNudges: z.boolean().optional(),
 });
@@ -162,8 +148,6 @@ export type IntegrationLinkStatusResponse = z.infer<
   typeof IntegrationLinkStatusResponse
 >;
 
-// ── Minting a session ────────────────────────────────────────────────────────
-
 /** Bot → server (service-authed): "give me a short-lived session for this
  *  platform account". Refused unless the identity resolves to a live link. */
 export const MintIntegrationSessionRequest = z.object({
@@ -193,17 +177,13 @@ export type MintIntegrationSessionResponse = z.infer<
  * Who a platform id belongs to — "the person I just tagged, is that someone I
  * can plan with?".
  *
- * **User-authed, never a service route.** It is called with the INVOKER's own
- * minted session — a linked person acting as themselves, exactly as they would
- * in the app — and answered only when the target has linked that platform
- * account AND has an accepted friendship with the caller. Anything else is a
- * miss that says nothing about whether the account exists.
+ * **User-authed, never a service route**, and answered only when the target has
+ * linked that platform account AND has an accepted friendship with the caller.
+ * Anything else is a miss that says nothing about whether the account exists.
  *
- * Both gates carry weight, because of what the route really does: it maps a
- * third-party handle to a person's real name. Behind the service secret, with no
- * friendship gate, that is a people-search primitive — paste ids, collect names.
- * Behind a session and an existing friendship, it is the app telling you the
- * name of somebody you already know. See docs/BOT.md § "Resolving somebody a
+ * Both gates carry weight because of what the route does: it maps a third-party
+ * handle to a person's real name. Behind the service secret with no friendship
+ * gate, that is a people-search primitive. docs/BOT.md §"Resolving somebody a
  * person tagged".
  */
 export const IntegrationLookupResponse = z.object({

@@ -11,7 +11,6 @@ import {
 } from "./core.js";
 import { RecoveryAffordance } from "./time-slices.js";
 
-// ── Pursuits (finite, project-based leisure — the Goals tab) ─────────────────
 //
 // A Pursuit is a thing with a finish line: finish a game/show/book, hit a
 // milestone, do a one-off. Distinct from recurring profile Goals (practices —
@@ -146,8 +145,6 @@ export type PursuitLogEntry = z.infer<typeof PursuitLogEntry>;
 
 export const PursuitStatus = z.enum(["active", "done", "shelved"]);
 export type PursuitStatus = z.infer<typeof PursuitStatus>;
-
-// ── One ledger for "a piece of pending work moved" ───────────────────────────
 
 /** What a progress delta is counted in. The pursuit units plus `minutes`,
  *  which is how project work has always been logged. */

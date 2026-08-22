@@ -3,8 +3,6 @@
 
 import { z } from "zod";
 
-// ── Calendar interop ────────────────────────────────────────────────────────
-
 /**
  * Where an external calendar's events come from, named for the TRANSPORT and
  * never a vendor: `ics_file` is a one-shot upload, `ics_url` a pollable

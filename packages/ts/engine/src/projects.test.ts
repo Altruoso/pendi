@@ -41,8 +41,6 @@ import {
 } from "./index.js";
 import { FULFILLMENT_TUNING } from "./catalog.js";
 
-// ── Fixtures ────────────────────────────────────────────────────────────────
-
 const workCommitment: Commitment = {
   id: "c-work",
   type: "work",
@@ -109,8 +107,6 @@ const block = (uid: string, title: string, start = "19:00", end = "19:45") =>
   });
 
 const NO_EM_DASH = (s: string) => expect(s).not.toMatch(/—/);
-
-// ── Effort synthesis (PERT + upward-skewed single-estimate defaults) ────────
 
 describe("computeProjectAllocation — member-parallel windows", () => {
   const member = (id: string): ProjectMember =>
@@ -519,8 +515,6 @@ describe("stepEffortMin / stepSafetyMin", () => {
   });
 });
 
-// ── Dependency hygiene ──────────────────────────────────────────────────────
-
 describe("wouldCreateCycle / sortSteps / stepBlocked", () => {
   it("detects a loop before it is written", () => {
     const steps = [step("a"), step("b", { dependsOn: ["a"] })];
@@ -570,8 +564,6 @@ describe("wouldCreateCycle / sortSteps / stepBlocked", () => {
   });
 });
 
-// ── Progress logging (pure step transform) ──────────────────────────────────
-
 describe("applyStepLog", () => {
   const AT = "2026-06-08T20:00:00Z";
 
@@ -613,8 +605,6 @@ describe("applyStepLog", () => {
     expect(s.loggedMin).toBe(75);
   });
 });
-
-// ── Capacity fill ───────────────────────────────────────────────────────────
 
 describe("computeProjectSchedule — capacity fill", () => {
   it("fills serially: budget respected, a finished step hands the day's leftover on", () => {
@@ -695,8 +685,6 @@ describe("computeProjectSchedule — capacity fill", () => {
   });
 });
 
-// ── CPM float ───────────────────────────────────────────────────────────────
-
 describe("computeProjectSchedule — CPM float & criticality", () => {
   it("a too-tight deadline yields negative float, critical steps, and an honest note", () => {
     const sched = computeProjectSchedule(
@@ -744,8 +732,6 @@ describe("computeProjectSchedule — CPM float & criticality", () => {
   });
 });
 
-// ── Pooled buffer ───────────────────────────────────────────────────────────
-
 describe("computeProjectSchedule — buffer clamps", () => {
   it("caps at 0.5·CC on a single-step chain (RSEM oversizes short chains)", () => {
     const sched = computeProjectSchedule(project(), [step("a")], {
@@ -764,8 +750,6 @@ describe("computeProjectSchedule — buffer clamps", () => {
     expect(sched.bufferDays).toBe(6.67);
   });
 });
-
-// ── Fever health ────────────────────────────────────────────────────────────
 
 describe("computeProjectSchedule — fever health", () => {
   // Four default steps at 30 min/day: finish 2026-06-17, PB ≈ 3.28 days.
@@ -835,8 +819,6 @@ describe("computeProjectSchedule — fever health", () => {
   });
 });
 
-// ── Monte Carlo (seeded, deterministic) ─────────────────────────────────────
-
 describe("computeProjectSchedule — Monte Carlo finish range", () => {
   const steps2 = () => [step("a", { order: 0 }), step("b", { order: 1 })];
 
@@ -867,8 +849,6 @@ describe("computeProjectSchedule — Monte Carlo finish range", () => {
   });
 });
 
-// ── List item ───────────────────────────────────────────────────────────────
-
 describe("computeProjectListItem", () => {
   it("summarizes vitals including the next session", () => {
     const item = computeProjectListItem(project(), [step("a")], {
@@ -882,8 +862,6 @@ describe("computeProjectListItem", () => {
     expect(item.nextSession).toEqual({ date: DATE, minutes: 60 });
   });
 });
-
-// ── Today's project (WSJF + EDD + anti-starvation) ──────────────────────────
 
 describe("pickTodayProject", () => {
   const mk = (id: string, over: Partial<Project> = {}): Project =>
@@ -951,8 +929,6 @@ describe("pickTodayProject", () => {
     expect(pickTodayProject([chain], zsteps, DATE)?.step.id).toBe("z1");
   });
 });
-
-// ── Placing the day's sessions (the ideal timeline mirrored onto the day) ───
 
 describe("placeProjectBlocks", () => {
   const curve = baselineEnergy(profile, DATE);
@@ -1027,15 +1003,9 @@ describe("placeProjectBlocks", () => {
     expect(placed[0].start).toBe(`${DATE}T22:20:00Z`);
   });
 
-  /**
-   * The reported complaint, as a test.
-   *
-   * A drawing project used to land in the first free gap of the day — wedged
-   * against the end of a coffee break — while the person's own "Digital art"
-   * hour sat empty in the evening, because placement reads every block as an
-   * opaque busy interval and cannot see that the two are the same activity.
-   * `Project.linkedGoalLabel` is the declared link that makes them relatable.
-   */
+  // Placement reads every block as an opaque busy interval and cannot see that
+  // a drawing project and a "Digital art" hour are the same activity;
+  // `Project.linkedGoalLabel` is the declared link that makes them relatable.
   describe("a project placed inside the goal it says it is a kind of", () => {
     const artBlock = () =>
       block("goal-digital-art", "Digital art", "20:55", "21:40");
@@ -1486,8 +1456,6 @@ describe("placeProjectBlocks", () => {
   });
 });
 
-// ── expandSchedule integration ──────────────────────────────────────────────
-
 describe("expandSchedule — project session in the day plan", () => {
   const examPursuit: Pursuit = {
     id: "exam1",
@@ -1569,8 +1537,6 @@ describe("expandSchedule — project session in the day plan", () => {
     );
   });
 });
-
-// ── Fulfillment rows ────────────────────────────────────────────────────────
 
 describe("composeFulfillment — project keep & reach rows", () => {
   const planWith = (blocks: PlanBlock[]): GeneratedDayPlan =>
@@ -1663,8 +1629,6 @@ describe("composeFulfillment — project keep & reach rows", () => {
     );
   });
 });
-
-// ── Group allocation (deterministic MSPSP) ──────────────────────────────────
 
 describe("computeProjectAllocation", () => {
   const member = (
@@ -1782,8 +1746,6 @@ describe("computeProjectAllocation", () => {
   });
 });
 
-// ── Prompt context ──────────────────────────────────────────────────────────
-
 describe("projectContextFor", () => {
   it("compact entries, nearest deadline first, capped at 8", () => {
     const near = project({ id: "N", title: "Near", targetDate: "2026-06-12" });
@@ -1825,16 +1787,10 @@ describe("projectContextFor", () => {
   });
 });
 
-// ── Commitment pairing: work that belongs to a commitment lands INSIDE it ────
-//
-// A project can be a COMMITMENT project (the report that is part of the job,
-// the coursework that is part of the class) or a personal one. Unpaired, every
-// project's sessions sweep the generic free window, which put work-project time
-// in the evening — the user is already at work 09:00–17:00, and the work
-// belongs there. Pairing keys off the commitment's own id and carries a
-// `timing`: `during` carves sessions out of the commitment's span, `around`
-// keeps it as calendar + context and places in free time (you cannot write the
-// lab report during the lecture).
+// Pairing keys off the commitment's own id and carries a `timing`: `during`
+// carves sessions out of the commitment's span, `around` keeps it as calendar +
+// context and places in free time (you cannot write the lab report during the
+// lecture).
 
 describe("placeProjectBlocks — projects paired to a commitment", () => {
   const curve = baselineEnergy(profile, DATE);
@@ -2076,13 +2032,10 @@ describe("placeProjectBlocks — projects paired to a commitment", () => {
   });
 });
 
-// ── expandSchedule integration: pairing through the REAL day pipeline ────────
-//
 // The unit suite above drives placeProjectBlocks directly. This one runs the
-// whole builder — commitments laid down as base-schedule anchors, meals, wind
-// down, then projects — because that ordering is exactly what used to push a
-// work project's session into the evening: the commitment block was already
-// BUSY by the time projects placed.
+// whole builder, because the ordering — commitments as base-schedule anchors,
+// then meals and wind-down, then projects — is what decides whether the
+// commitment block is already BUSY by the time projects place.
 
 describe("expandSchedule — a project paired to a commitment", () => {
   const busyProfile: OnboardingProfile = {
@@ -2097,8 +2050,8 @@ describe("expandSchedule — a project paired to a commitment", () => {
   it("puts the session inside work hours, where an unpaired one lands after", () => {
     const steps = { P: [step("a")] };
 
-    // Unpaired: the old behavior. The 09:00-17:00 block is busy, so deadline
-    // work is swept to the far side of the working day.
+    // Unpaired, the 09:00-17:00 block is simply busy, so deadline work sweeps
+    // to the far side of the working day.
     const personal = expandSchedule(
       buildBaseSchedule(busyProfile),
       busyProfile,
@@ -2175,12 +2128,9 @@ describe("expandSchedule — a project paired to a commitment", () => {
   });
 });
 
-// ── Pairing hazards found in adversarial review ─────────────────────────────
-//
-// Each of these was a real, reachable failure before the fix. They live
-// together because they share one root: a paired project's calendar and its
-// placement window are derived from a commitment, and "derived" opened three
-// doors that the unpaired path never had.
+// These share one root: a paired project's calendar and its placement window
+// are DERIVED from a commitment, which opens three doors the unpaired path
+// never had.
 
 describe("placeProjectBlocks — pairing edge cases that used to break", () => {
   const curve = baselineEnergy(profile, DATE);
@@ -2213,12 +2163,10 @@ describe("placeProjectBlocks — pairing edge cases that used to break", () => {
     end: string,
   ) => ({ ...block(uid, title, start, end), kind: "work" as const });
 
-  // The project's own working days intersected with the commitment's could
-  // come out EMPTY, which no unpaired project could ever produce. capacityFill
-  // then walked the calendar looking for a working day that would never come:
-  // `worked` stayed 0, the horizon guard never tripped, and the date marched
-  // until it left the representable range and THREW, taking the whole day plan
-  // down with it. One such project used to break the user's entire day.
+  // The project's own working days intersected with the commitment's can come
+  // out EMPTY, which no unpaired project can produce. `capacityFill` then walks
+  // looking for a working day that never comes, and the date marches until it
+  // leaves the representable range and THROWS, taking the whole day plan down.
   it("survives working days that don't overlap the commitment at all", () => {
     const weekendOnly = project({
       commitment: { id: "c-work", timing: "during" },
@@ -2297,8 +2245,8 @@ describe("placeProjectBlocks — pairing edge cases that used to break", () => {
   });
 
   // The mirror of the above: pairing TO the nested commitment. The enclosing
-  // workday block used to saturate the standup's span, so the session was
-  // dropped every single day with "the day was too full".
+  // workday block can saturate the standup's span, which drops the session
+  // every day with "the day was too full".
   it("places work paired to a commitment nested inside a bigger one", () => {
     const standup: Commitment = {
       ...workCommitment,
@@ -2324,8 +2272,8 @@ describe("placeProjectBlocks — pairing edge cases that used to break", () => {
     expect(notes.some((n) => n.includes("too full"))).toBe(false);
   });
 
-  // Moving a `during` session does not change whose minutes it spends. The
-  // ceiling note used to fire purely because the user nudged a block.
+  // Moving a `during` session does not change whose minutes it spends, so the
+  // ceiling note must not fire merely because the user nudged a block.
   it("keeps a DRAGGED during-session single-billed against the ceiling", () => {
     const paired = project({ commitment: { id: "c-work", timing: "during" } });
     const { notes } = placeProjectBlocks(
@@ -2346,7 +2294,6 @@ describe("placeProjectBlocks — pairing edge cases that used to break", () => {
   });
 });
 
-// ── Headspace, containment, and the honest cross-project answer ─────────────
 // The capacity forecast (capacity.ts) is what makes `ProjectCapacityCtx` a
 // real answer instead of a reserved slot. Three consequences are tested here:
 // a `during` budget clamped to declared headspace rather than the whole span,
@@ -2966,8 +2913,6 @@ describe("cross-project reconciliation — truth, never a score", () => {
   });
 });
 
-// ── Round-1 review findings ────────────────────────────────────────────────
-
 describe("two commitments can share a label", () => {
   const curve = baselineEnergy(profile, DATE);
   const SLEEP_MIN = 23 * 60;
@@ -3059,10 +3004,10 @@ describe("two commitments can share a label", () => {
 });
 
 describe("a frame carrying the person converges on the day plan's answer", () => {
-  // The regression this guards: `placeProjectBlocks` forecasts from the
-  // profile, while a hand-built `{ refDate, commitments }` fell back to the
-  // 60-minute constant — so the timeline and the day plan answered the same
-  // question about the same project differently.
+  // `placeProjectBlocks` forecasts from the profile; a hand-built
+  // `{ refDate, commitments }` falls back to the 60-minute constant. Without
+  // this, the timeline and the day plan answer the same question about the same
+  // project differently.
   const tight: Commitment = { ...workCommitment, start: "08:00", end: "21:30" };
   const prof: OnboardingProfile = { ...profile, commitments: [tight] };
   const p = project({ targetDate: "2026-12-31" });

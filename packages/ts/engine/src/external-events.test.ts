@@ -371,7 +371,6 @@ describe("imported events are the day's fixed anchors", () => {
     if (moved) expect(overlaps(spanOf(moved), [s, e])).toBe(false);
   });
 
-  // ── The non-negotiable, extended to cover the conflict pass ───────────────
   //
   // A conflict is DETECTED and REPORTED, never repaired. Every case below sets
   // up a day the pass has something to say about, and then asserts the imported

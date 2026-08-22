@@ -98,8 +98,6 @@ export class LlmHubRepository extends BaseRepository {
     return err instanceof Error && /table .* does not exist/i.test(err.message);
   }
 
-  // ── routing overrides (llm_config:routes) ────────────────────────────────
-
   async getRoutes(): Promise<LlmRoutesConfig | null> {
     try {
       const [rows] = await this.db.query<[Record<string, unknown>[]]>(
@@ -129,8 +127,6 @@ export class LlmHubRepository extends BaseRepository {
     return this.getRoutes();
   }
 
-  // ── capabilities snapshot (llm_config:status) ─────────────────────────────
-
   async getStatus(): Promise<LlmHubStatus | null> {
     try {
       const [rows] = await this.db.query<[Record<string, unknown>[]]>(
@@ -149,8 +145,6 @@ export class LlmHubRepository extends BaseRepository {
       __data: { ...status, updatedAt: new Date().toISOString() },
     });
   }
-
-  // ── usage metrics (llm_metric, one row per feature:provider:day) ───────────
 
   /** Increment a day's bucket — one per (feature, provider, MODEL, day), so
    *  switching a feature's model mid-day starts a fresh row instead of folding

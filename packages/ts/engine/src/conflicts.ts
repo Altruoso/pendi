@@ -218,7 +218,6 @@ export function detectPlanConflicts(
     out.push(conflict);
   };
 
-  // ── suspected_duplicate, FIRST ─────────────────────────────────────────────
   // Before double_booked, because a pair flagged as possibly-one-meeting must
   // not also be flagged as double-booked: they are the same observation, and
   // asking twice about one pair of blocks makes the resolution surface look
@@ -274,7 +273,6 @@ export function detectPlanConflicts(
     }
   }
 
-  // ── double_booked ─────────────────────────────────────────────────────────
   const fixed = spans.filter((sp) => isFixedBlock(sp.block, pinned));
   for (let i = 0; i < fixed.length; i++) {
     for (let j = i + 1; j < fixed.length; j++) {

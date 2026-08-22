@@ -43,8 +43,6 @@ export abstract class BaseRepository<
     return out;
   }
 
-  // ── CREATE ────────────────────────────────────────────────────────────────
-
   async create(data: Partial<T>): Promise<Record<string, unknown>> {
     const [rows] = await this.db.query<[Record<string, unknown>[]]>(
       `CREATE type::table($__tb) CONTENT $__data`,
@@ -59,8 +57,6 @@ export abstract class BaseRepository<
     }
     return p;
   }
-
-  // ── READ ──────────────────────────────────────────────────────────────────
 
   protected buildWhere(filters: Record<string, unknown>): {
     where: string;
@@ -110,8 +106,6 @@ export abstract class BaseRepository<
     });
   }
 
-  // ── UPDATE ────────────────────────────────────────────────────────────────
-
   async merge(
     id: RecordId | string,
     data: Partial<T>,
@@ -133,8 +127,6 @@ export abstract class BaseRepository<
       __data: data,
     });
   }
-
-  // ── DELETE ────────────────────────────────────────────────────────────────
 
   async delete(id: RecordId | string): Promise<void> {
     await this.db.delete(this.toRecordId(id));

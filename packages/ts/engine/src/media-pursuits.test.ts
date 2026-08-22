@@ -17,8 +17,6 @@ import {
   SERIAL_KINDS,
 } from "./media-pursuits.js";
 
-// ── Fixtures ────────────────────────────────────────────────────────────────
-
 const media = (over: Partial<TrackedMedia> = {}): TrackedMedia => ({
   id: "m1",
   kind: "tv",
@@ -43,8 +41,6 @@ const profile = (over: Partial<OnboardingProfile> = {}): OnboardingProfile => ({
   essentials: {},
   ...over,
 });
-
-// ── kindOf / SERIAL_KINDS ─────────────────────────────────────────────────────
 
 describe("kindOf", () => {
   it("maps games to finish-game", () => {
@@ -80,8 +76,6 @@ describe("SERIAL_KINDS", () => {
     }
   });
 });
-
-// ── derivedProgress ───────────────────────────────────────────────────────────
 
 describe("derivedProgress", () => {
   it("credits watched episodes and total for a serial (tv)", () => {
@@ -178,8 +172,6 @@ describe("derivedProgress", () => {
   });
 });
 
-// ── isFiniteMedia ─────────────────────────────────────────────────────────────
-
 describe("isFiniteMedia", () => {
   it("is true with an episode count or HLTB hours", () => {
     expect(isFiniteMedia(media({ kind: "tv", meta: { episodes: 8 } }))).toBe(
@@ -196,8 +188,6 @@ describe("isFiniteMedia", () => {
     expect(isFiniteMedia(media({ kind: "book" }))).toBe(false);
   });
 });
-
-// ── pursuitInputFromMedia ─────────────────────────────────────────────────────
 
 describe("pursuitInputFromMedia", () => {
   it("produces a CreatePursuitRequest shape crediting watch progress", () => {
@@ -225,8 +215,6 @@ describe("pursuitInputFromMedia", () => {
     });
   });
 });
-
-// ── buildSuggestions ──────────────────────────────────────────────────────────
 
 const classify = (
   title: string,

@@ -21,8 +21,6 @@ export const ConnectivityMode = z.enum([
 ]);
 export type ConnectivityMode = z.infer<typeof ConnectivityMode>;
 
-// ── Canonical enums (source of truth; the UI re-exports these types) ──────────
-
 /** Predicted energy band for a block. */
 export const EnergyLevel = z.enum(["low", "medium", "high"]);
 export type EnergyLevel = z.infer<typeof EnergyLevel>;

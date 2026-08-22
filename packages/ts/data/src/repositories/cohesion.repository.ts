@@ -45,8 +45,6 @@ import { BaseRepository } from "../base.repository";
  *  `plain()` strips NULLs at read, so a nulled field parses as absent. */
 type NullablePatch<T> = { [K in keyof T]?: T[K] | null };
 
-// ── Time slices: the declared split of time already committed ────────────────
-
 /**
  * Time slices — the L2 layer between "a nine-hour workday" and "the task at
  * 11am". A slice is net-zero on the calendar by construction: it subdivides
@@ -158,8 +156,6 @@ export class TimeSliceRepository extends BaseRepository {
   }
 }
 
-// ── Project cadences: recurring work that never becomes a step ───────────────
-
 /**
  * Cadences — the standing charge on capacity behind "the weekly changelog".
  * Deliberately not a step: an unbounded step poisons `capacityFill`'s
@@ -248,8 +244,6 @@ export class ProjectCadenceRepository extends BaseRepository {
     );
   }
 }
-
-// ── The ledger: what moved, and what it produced ─────────────────────────────
 
 /**
  * Progress events — the one ledger behind `PursuitLogEntry` and

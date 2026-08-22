@@ -6,8 +6,6 @@ import {
   needsMediaCountHeal,
 } from "./media-heal.js";
 
-// ── Fixtures ────────────────────────────────────────────────────────────────
-
 const media = (over: Partial<TrackedMedia> = {}): TrackedMedia => ({
   id: "m1",
   kind: "tv",

@@ -12,8 +12,6 @@ import {
 } from "./core.js";
 import { GoalCategory } from "./time-slices.js";
 
-// ── Plans, blocks, energy ────────────────────────────────────────────────────
-
 /** Default head start for a block's "about to start" nudge, in minutes — long
  *  enough to walk to the next thing, short enough not to be a countdown. */
 export const DEFAULT_NOTIFY_LEAD_MIN = 10;
@@ -368,7 +366,6 @@ export interface CycleNeedRow {
   srcTitle?: string;
 }
 
-// ── Home dashboards (the customizable widget board) — synced per device ──────
 //
 // The wire shape for a user's dashboards: structurally the @pendi/widgets store
 // state, kept here (the shared package) so the API can validate it and the client

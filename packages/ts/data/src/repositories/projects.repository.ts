@@ -162,8 +162,6 @@ export class ProjectStepRepository extends BaseRepository {
   }
 }
 
-// ── Group-project memberships (composite id [projectId, userId]) ─────────────
-
 /** Membership edge — composite NATURAL id [projectId, userId], like
  *  `circle_member`. The wire `ProjectMember` wraps a resolved `PublicUser`;
  *  this row stores only the user id. */

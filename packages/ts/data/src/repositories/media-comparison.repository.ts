@@ -52,8 +52,6 @@ import { BaseRepository } from "../base.repository";
  * choice of what is being compared.
  */
 
-// ── Stored row shapes ────────────────────────────────────────────────────────
-
 /** The shared title — normal surreal record id. */
 export interface MediaComparisonRow {
   id: string;
@@ -150,8 +148,6 @@ export interface MediaComparisonMemberRow {
    *  row started meaning what it currently means. */
   joinedAt: string;
 }
-
-// ── The comparison itself ────────────────────────────────────────────────────
 
 export class MediaComparisonRepository extends BaseRepository {
   protected tableName = "media_comparison";
@@ -293,8 +289,6 @@ export class MediaComparisonRepository extends BaseRepository {
     });
   }
 }
-
-// ── Membership (composite id [comparisonId, userId]) ─────────────────────────
 
 export class MediaComparisonMemberRepository extends BaseRepository {
   protected tableName = "media_comparison_member";

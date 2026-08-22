@@ -55,8 +55,6 @@ export const Commitment = z.object({
 });
 export type Commitment = z.infer<typeof Commitment>;
 
-// ── Time slices: the declared split of time you already committed ────────────
-
 /** What a slice is carved out of. A container is time the person has ALREADY
  *  declared — the point of a slice is to name what happens inside it, never to
  *  claim new hours. */
@@ -286,7 +284,7 @@ export type DayBreak = z.infer<typeof DayBreak>;
  */
 export const Essentials = z.object({
   breaks: z.array(DayBreak).max(12).optional(),
-  // ── Superseded by `breaks`, kept so old rows survive the read ────────────
+  // Superseded by `breaks`, kept so old rows survive the read.
   // The pre-`breaks` meal anchors. Zod strips unknown keys, so dropping them
   // would destroy a stored profile the first time it was parsed, before
   // anything could migrate it. `essentialsToBreaks` folds them in on read;
@@ -585,8 +583,6 @@ export const OnboardingProfile = z.object({
   onboardingComplete: z.boolean().optional(),
 });
 export type OnboardingProfile = z.infer<typeof OnboardingProfile>;
-
-// ── Suggestions (curated presets + optional AI "more ideas") ─────────────────
 
 export const SuggestKind = z.enum(["goals", "amenities", "feeds"]);
 export type SuggestKind = z.infer<typeof SuggestKind>;

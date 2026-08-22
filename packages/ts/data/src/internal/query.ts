@@ -4,52 +4,23 @@ import type { Surreal } from "surrealdb";
  * Running a statement batch so that its REAL errors are visible, and so a write
  * another writer beat to the record is retried instead of lost.
  *
- * ## Why this exists at all
+ * **Engine/SDK quirk, verified on the pinned pair (surrealdb v3.1.3, SDK
+ * 2.0.3):** `db.query()` rejects with only the FIRST statement's error, which
+ * for a `BEGIN … COMMIT` batch is always the generic "The query was not executed
+ * due to a failed transaction". The retryable wording lands on the COMMIT and
+ * nowhere else, so any code inspecting `e.message` to learn why a transaction
+ * failed is inert however careful its regex. `db.query(…).responses()` is the
+ * only place that truth survives — there is no `query_raw` and no `.responses`
+ * on the error in this SDK version.
  *
- * `db.query()` rejects with only the FIRST statement's error. For a
- * `BEGIN … COMMIT` batch that is always the generic
- * `"The query was not executed due to a failed transaction"` — every later
- * statement, including the COMMIT that actually failed, is invisible. Any code
- * that inspects `e.message` to learn WHY a transaction failed is therefore
- * inert, however carefully its regex is written.
- *
- * The SDK's own escape hatch is `db.query(…).responses()`, which resolves to one
- * entry per statement — `{ success, result?, error? }` — instead of throwing.
- * That is the only place the truth survives.
- *
- * Verified against the pinned engine (surrealdb/surrealdb:v3.1.3) with the
- * pinned SDK (surrealdb 2.0.3). Twelve concurrent taps on ONE tracker row:
- *
- * ```
- * x11  stmt#1 QueryError: The query was not executed due to a failed transaction
- * x11  stmt#2 QueryError: The query was not executed due to a failed transaction
- * x11  stmt#3 QueryError: The query was not executed due to a failed transaction
- * x11  stmt#4 QueryError: Cannot COMMIT: Transaction conflict: Resource busy.
- *                          This transaction can be retried
- * ```
- *
- * The retryable wording is on the COMMIT and nowhere else, and `e.message` shows
- * only the first line. There is no `query_raw` and no `.responses` on the error
- * in this SDK version (the whole prototype chain was walked to check).
- *
- * ## Why retrying is safe
- *
- * A retry fires on ONE condition: a statement came back with the engine's
- * explicit conflict wording. SurrealDB refuses the loser of a race outright, so
- * that answer means the batch committed NOTHING — re-running it is exactly
- * equivalent to running it once. Measured on the same engine: 12 concurrent +1
- * taps landed a count of 3 without this, and 12 of 12 with it (32 of 32 at
- * 32-way).
- *
- * Everything else is passed straight up. A rejected promise — a dropped
- * connection, a timeout, an answer that never arrived — is NOT retried here,
- * and that is deliberate: those are the ambiguous failures, where the batch may
- * well have committed and nobody can tell. `TrackerRepository.logDelta` is the
- * caller that makes this matter. A signed delta carries no idempotency key and
- * no version guard, so re-running one that already applied would log the tap
- * twice, and the person would see a number they did not tap. A conflict is safe
- * to repeat precisely because it is the one failure that says, unambiguously,
- * that nothing happened.
+ * **A retry fires on ONE condition: the engine's explicit conflict wording**,
+ * which means the batch committed NOTHING, so re-running is equivalent to
+ * running once. Everything else passes straight up — a dropped connection or a
+ * timeout is deliberately NOT retried, because those are the AMBIGUOUS failures
+ * where the batch may well have committed and nobody can tell.
+ * `TrackerRepository.logDelta` is what makes that matter: a signed delta carries
+ * no idempotency key, so re-running one that already applied logs the tap twice
+ * and the person sees a number they did not tap.
  */
 
 /** One statement's outcome, as `.responses()` reports it. */
@@ -118,64 +89,33 @@ export async function runQuery(
  * How many ids one `WHERE <column> IN …` may carry before the planner stops
  * using the index.
  *
- * Measured on the pinned engine (surrealdb/surrealdb:v3.1.3): a list of 32 ids
- * or fewer plans as a `UnionIndexScan` — one `IndexScan` per id, through the
- * column's index — and **33 flips the whole statement to a full `TableScan`**.
- * The trigger is the LIST LENGTH, not the table size: walking the length from 1
- * to 256 shows those two shapes and nothing in between, and the same flip
- * happens on a four-row table and on a sixty-thousand-row one.
- *
- * That makes the naive one-statement batch worst exactly where it matters most,
- * because the audiences that get near the limit are the ones that pass it — a
- * story shared with forty friends, a message to a circle of sixty.
- *
- * Measured, not assumed. Against 60 000 availability rows over 2000 users,
- * reading a date window (SurrealDB's own reported time, medians of seven,
- * identical rows returned every time):
- *
- * ```
- *   audience   one statement   chunked
- *         32          7.4 ms    5.8 ms   <- last indexed length
- *         33         26.3 ms    5.9 ms   <- one more id, 3.6x the cost
- *         80         30.1 ms   12.2 ms
- * ```
- *
- * The single-statement cost barely moves with the audience because it is
- * scanning the whole table either way; the chunked cost tracks the audience,
- * which is the thing actually being asked for. Note that chunking 33 ids beats
- * the unchunked 32 — past the cliff, splitting is not a mitigation, it is
+ * **Engine quirk, measured on the pinned engine (surrealdb v3.1.3):** 32 ids or
+ * fewer plan as a `UnionIndexScan` through the column's index, and **33 flips
+ * the whole statement to a full `TableScan`**. The trigger is the LIST LENGTH,
+ * not the table size — the same flip happens on a four-row table and a
+ * sixty-thousand-row one. On 60k rows a 33-id read costs 26.3 ms unchunked
+ * against 5.9 ms chunked; past the cliff, splitting is not a mitigation but
  * simply the faster shape.
  *
- * ## EXPLAIN BEFORE YOU SPLIT — this does not apply to every long `IN` list
- *
- * **Not every batched read in this package chunks, and two deliberately must
- * not.** The cliff exists only where the id column's OWN index was driving the
- * plan. Where the statement's other predicates bind a different index, the id
- * list is a filter the planner applies on top, there is no cliff to fall off,
- * and splitting merely repeats that same seek once per chunk.
- *
- * The reads that chunk — availability marks, both device-token reads, the
- * deleted-account tombstones, open companions, integration links — each plan as
- * a `UnionIndexScan` through the `user` index. `StoryRepository.listActiveByAuthors`
- * (served by `story_active`) and `ReleaseNoticeRepository.lastSentAtForUsers`
- * (served by `release_notice_status`) do not, and chunking them measured **2.5x
- * SLOWER** at an audience of 80. Both are pinned as single-statement by
- * `in-list-chunking.test.ts`, with the numbers on the methods themselves.
- *
- * So: EXPLAIN the statement first. If the plan already ignores the id column's
- * index, splitting is a regression wearing the costume of this fix.
+ * **EXPLAIN BEFORE YOU SPLIT — this does not apply to every long `IN` list.**
+ * The cliff exists only where the id column's OWN index was driving the plan.
+ * Where other predicates bind a different index the id list is a filter applied
+ * on top, and splitting just repeats that seek once per chunk:
+ * `StoryRepository.listActiveByAuthors` and
+ * `ReleaseNoticeRepository.lastSentAtForUsers` measured **2.5x SLOWER** chunked
+ * at an audience of 80, and `in-list-chunking.test.ts` pins both as
+ * single-statement.
  */
 export const MAX_IN_LIST = 32;
 
 /**
- * Split `ids` into index-usable chunks, deduplicated FIRST.
+ * Split `ids` into index-usable chunks, **deduplicated FIRST**.
  *
- * The dedupe is not tidiness. A repeated id would otherwise land in two chunks
- * and be answered twice, which double-counts wherever a caller appends rather
- * than assigns — and, for the readers that resolve one value per user by taking
- * the last row of an ordered result, it puts that user's rows in two separately
- * ordered answers, so "newest wins" stops being true. One id, one chunk, is
- * what lets every caller below merge chunk results without re-sorting per user.
+ * The dedupe is not tidiness: a repeated id would land in two chunks and be
+ * answered twice, double-counting wherever a caller appends rather than assigns,
+ * and putting one user's rows in two separately ordered answers so "newest wins"
+ * stops being true. One id, one chunk, is what lets every caller merge chunk
+ * results without re-sorting per user.
  */
 export function chunkIds(ids: readonly string[]): string[][] {
   const unique = [...new Set(ids)];
@@ -190,10 +130,9 @@ export function chunkIds(ids: readonly string[]): string[][] {
  * Run one `IN`-list read per chunk and concatenate the first statement's rows.
  *
  * `sql` must reference the id list through the parameter named `param`, and
- * `extra` carries every other binding unchanged. The chunks go out concurrently
- * rather than in a loop: the SDK multiplexes them over the one socket it already
- * holds, so this is a pipeline and not a connection storm, while a serial loop
- * would pay a full round trip per chunk.
+ * `extra` carries every other binding unchanged. Chunks go out concurrently: the
+ * SDK multiplexes them over the one socket it already holds, so this is a
+ * pipeline and not a connection storm.
  *
  * **Row ORDER across chunks is not the query's.** Each chunk applies its own
  * `ORDER BY`, and this concatenates the answers in chunk order, so a caller that

@@ -25,8 +25,6 @@ import {
  * proves the merge.
  */
 
-// ── Minute-level ground truth (the tests' own model, not the code's) ─────────
-
 const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const toClock = (m: number) =>
   `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -74,8 +72,6 @@ function shuffle(windows: ClockWindow[], next: () => number): ClockWindow[] {
   }
   return a;
 }
-
-// ── The properties ───────────────────────────────────────────────────────────
 
 const CASES = 2000;
 
@@ -263,8 +259,6 @@ describe("mergeClockWindows: the boundaries, named", () => {
     ).toEqual([{ start: "00:00", end: "23:59" }]);
   });
 });
-
-// ── The shapes ───────────────────────────────────────────────────────────────
 
 describe("the availability-mark schemas", () => {
   it("keeps `id` optional on AvailabilityMark, so computed segments still parse", () => {

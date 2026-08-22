@@ -45,8 +45,6 @@ import { BaseRepository } from "../base.repository";
  * record of who said no serves nobody.
  */
 
-// ── Stored row shapes ────────────────────────────────────────────────────────
-
 /** The shared metric definition — normal surreal record id. */
 export interface TrackerComparisonRow {
   id: string;
@@ -117,8 +115,6 @@ export interface ComparisonMemberRow {
    *  row started meaning what it currently means. */
   joinedAt: string;
 }
-
-// ── The comparison itself ────────────────────────────────────────────────────
 
 export class TrackerComparisonRepository extends BaseRepository {
   protected tableName = "tracker_comparison";
@@ -229,8 +225,6 @@ export class TrackerComparisonRepository extends BaseRepository {
     });
   }
 }
-
-// ── Membership (composite id [comparisonId, userId]) ─────────────────────────
 
 export class ComparisonMemberRepository extends BaseRepository {
   protected tableName = "tracker_comparison_member";

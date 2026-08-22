@@ -20,8 +20,6 @@ import {
   type ExamPreset,
 } from "./exam-planner.js";
 
-// ── Fixtures ────────────────────────────────────────────────────────────────
-
 // Meals skipped so buildBaseSchedule has no anchor blocks getting in the way —
 // the planner never reads them here (it only appends coaching/practice), but a
 // minimal profile keeps `resolveBlocks` deterministic.
@@ -185,8 +183,6 @@ const lastPursuitUpdate = (state: State) =>
 
 const U = "user-1";
 
-// ── create — from a preset ────────────────────────────────────────────────────
-
 describe("createExamPlanner — create from a preset", () => {
   it("creates an obligation milestone pursuit carrying the preset schedule + targetDate", async () => {
     const { ports, state } = makePorts();
@@ -269,8 +265,6 @@ describe("createExamPlanner — create from a preset", () => {
   });
 });
 
-// ── create — custom / explicit fields win ─────────────────────────────────────
-
 describe("createExamPlanner — create custom (explicit fields win)", () => {
   it("builds a custom plan from explicit fields when no preset is given", async () => {
     const { ports, state } = makePorts();
@@ -325,8 +319,6 @@ describe("createExamPlanner — create custom (explicit fields win)", () => {
     expect(plan.config?.cadencePerWeek).toBe(2);
   });
 });
-
-// ── update ────────────────────────────────────────────────────────────────────
 
 describe("createExamPlanner — update", () => {
   it("re-aims the pursuit's exam schedule and persists the new config", async () => {
@@ -616,8 +608,6 @@ describe("createExamPlanner — update, the exam date's three branches", () => {
   });
 });
 
-// ── confirm ───────────────────────────────────────────────────────────────────
-
 describe("createExamPlanner — confirm", () => {
   it("locks the chosen slot onto the pursuit, sets status confirmed, adds the eve reminder", async () => {
     const { ports, state } = makePorts();
@@ -651,8 +641,6 @@ describe("createExamPlanner — confirm", () => {
   });
 });
 
-// ── remove ────────────────────────────────────────────────────────────────────
-
 describe("createExamPlanner — remove", () => {
   it("deletes the plan, removes its pursuit, and clears its exam reminders", async () => {
     const { ports, state } = makePorts();
@@ -680,8 +668,6 @@ describe("createExamPlanner — remove", () => {
     );
   });
 });
-
-// ── error mapping ─────────────────────────────────────────────────────────────
 
 describe("createExamPlanner — error mapping", () => {
   it("throws on an unknown preset id", async () => {

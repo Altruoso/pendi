@@ -9,38 +9,28 @@ import {
 
 const USER_WHERE = `(user = $uid OR user = type::record('user', $uid))`;
 
-/**
- * The one clock this file reads. A stamp written onto a row IS a wall-clock
- * read, so it is taken here rather than accepted from a caller — the same rule
- * `todos.repository.ts` states in full.
- */
+/** The one clock this file reads — taken here rather than accepted from a
+ *  caller, the rule `todos.repository.ts` states in full. */
 const nowIso = () => new Date().toISOString();
 
-/** Wrap a batch so it applies all-or-nothing. SurrealDB commits each statement
- *  of an unwrapped multi-statement query SEPARATELY, so the displace-then-link
- *  write below would otherwise be interruptible exactly between the two — and
- *  the interruption leaves a platform account linked to NOBODY, which no later
- *  write repairs because the link it would have replaced is already gone. The
- *  same idiom guards the other delete-then-insert writes in this package
- *  (`AvailabilityMarksRepository.atomically`, `CalendarRepository`). */
+/** Wrap a batch so it applies all-or-nothing. **SurrealDB commits each statement
+ *  of an unwrapped multi-statement query SEPARATELY**, so the displace-then-link
+ *  write below would otherwise be interruptible between the two, leaving a
+ *  platform account linked to NOBODY — which no later write repairs, because the
+ *  link it would have replaced is already gone. */
 const atomically = (stmts: readonly string[]): string =>
   ["BEGIN TRANSACTION;", ...stmts, "COMMIT TRANSACTION;"].join("\n");
 
-/**
- * A stored link, plus the owner the wire shape deliberately omits.
- *
- * {@link IntegrationLink} has no `user` because it is what the OWNER is shown
- * (the Todo pattern); the identity lookup, which runs before anybody is
- * authenticated, exists precisely to learn who the owner is — so it returns
- * this instead.
- */
+/** A stored link, plus the owner {@link IntegrationLink} omits because it is
+ *  what the OWNER is shown. The identity lookup runs before anybody is
+ *  authenticated and exists to learn who that is, so it returns this instead. */
 export type IntegrationLinkRow = IntegrationLink & { user: string };
 
 /**
  * A pending approval: a platform account that has ASKED to link, and nothing
  * more. It names no Pendi user, because none is decided until somebody approves
- * it in their own browser — which is also why this table is exempt from the
- * user purge (see purge.ts).
+ * it in their own browser — **which is why this table is exempt from the user
+ * purge** (see purge.ts).
  *
  * `codeHash` is a hash of the one-time code, never the code: a stolen database
  * dump must not contain anything that can be pasted into an approval page.
@@ -90,8 +80,8 @@ export class IntegrationLinkRepository extends BaseRepository {
     return parsed.success ? parsed.data : null;
   }
 
-  /** One pending-approval row, or null if it is not one. Shared by the peek and
-   *  the consume so the two doors can never disagree about the shape. */
+  /** Shared by the peek and the consume, so the two doors can never disagree
+   *  about the shape. */
   private toRequestRow(raw: unknown): IntegrationLinkRequestRow | null {
     const row = this.plain(raw);
     if (
@@ -116,21 +106,13 @@ export class IntegrationLinkRepository extends BaseRepository {
 
   /**
    * Read a pending approval WITHOUT spending it — the approval page's peek.
+   * {@link consumeRequest} is the APPROVE step and is single-use, so peeking
+   * through it would burn the code while the page was still drawing and 404 the
+   * button the person then clicked.
    *
-   * The difference from {@link consumeRequest} is the entire reason both exist.
-   * That one is `DELETE … RETURN BEFORE`, single-use by construction, and it is
-   * the APPROVE step. Peeking through it would burn the code while the page was
-   * still drawing, so the button the person then clicked would 404 the very
-   * link they were reading. This one touches nothing.
-   *
-   * Expiry is the CALLER's comparison, exactly as on {@link consumeRequest}:
-   * this returns whatever row the hash names, and the service compares
-   * `expiresAt` and answers 404. Keeping the predicate free of a clock keeps
-   * both doors reading the same rows, so a code cannot look absent to the page
-   * and present to the approve.
-   *
-   * Reading is not approving: this says what is being asked for, and only
-   * {@link consumeRequest} spends it.
+   * **Expiry is the CALLER's comparison**, exactly as on
+   * {@link consumeRequest}: a clock in the predicate would let a code look
+   * absent to the page and present to the approve.
    */
   async findRequestByCodeHash(
     codeHash: string,
@@ -143,17 +125,10 @@ export class IntegrationLinkRepository extends BaseRepository {
     return this.toRequestRow((rows as unknown[])?.[0]);
   }
 
-  /**
-   * Record a pending approval, and sweep whatever has expired while we were
-   * here.
-   *
-   * The sweep is opportunistic rather than a cron because these rows are the
-   * cheapest possible garbage: single-use, ten minutes old at most, and only
-   * ever created by somebody actively asking to link. Piggy-backing it on the
-   * one write that creates them means the table is bounded by "links started in
-   * the last ten minutes" without a scheduler to own, and it costs a scan of a
-   * table that is empty in the steady state.
-   */
+  /** Record a pending approval, and sweep whatever has expired while we were
+   *  here. The sweep rides on the one write that creates these rows rather than
+   *  a cron: it bounds the table with no scheduler to own, and costs a scan of a
+   *  table that is empty in the steady state. */
   async createRequest(req: IntegrationLinkRequestInput): Promise<void> {
     const now = nowIso();
     await runQuery(
@@ -177,17 +152,15 @@ export class IntegrationLinkRepository extends BaseRepository {
   }
 
   /**
-   * Take the pending approval this code names, and take it exactly once.
+   * Take the pending approval this code names, and take it exactly once. ONE
+   * statement, because a SELECT plus a DELETE would let two browsers replaying
+   * the same link both pass the read.
    *
-   * ONE statement, `DELETE … RETURN BEFORE`, because the read and the
-   * invalidation must not be separable: split into a SELECT and a DELETE, two
-   * browsers replaying the same link could both pass the read. Here the second
-   * one gets nothing at all.
-   *
-   * Expiry is NOT checked. A code past its window is still CONSUMED by the
-   * attempt — that is what single-use means — and the caller compares
-   * `expiresAt` and refuses. Filtering expired rows out of the predicate would
-   * leave a burnt code sitting in the table, valid-looking, until the sweep.
+   * **Expiry is NOT checked, and the caller must compare `expiresAt` and
+   * refuse.** A code past its window is still CONSUMED by the attempt — that is
+   * what single-use means — where filtering expired rows out of the predicate
+   * would leave a burnt code sitting in the table, valid-looking, until the
+   * sweep.
    */
   async consumeRequest(
     codeHash: string,
@@ -201,21 +174,16 @@ export class IntegrationLinkRepository extends BaseRepository {
   }
 
   /**
-   * Link a platform account to a Pendi account, displacing whoever held it.
+   * Link a platform account to a Pendi account, displacing whoever held it. The
+   * identity index is UNIQUE, so the write deletes any row for the identity and
+   * creates the new one in ONE transaction.
    *
-   * The identity index is UNIQUE, so this cannot be an INSERT that hopes: the
-   * write deletes any row for the identity and creates the new one in ONE
-   * transaction, which is both how the constraint is satisfied and why a
-   * half-applied move is impossible.
-   *
-   * **Displacement is reported, never silent.** If the platform account was
-   * somebody else's, that person has just lost a door into their account
-   * without touching anything, and the caller owes them a notification. A
-   * repository that swallowed it would make that impossible to write later.
+   * **Displacement is reported, never silent, and the caller owes the displaced
+   * person a notification:** they have just lost a door into their account
+   * without touching anything.
    *
    * Re-approving your OWN link mints a fresh row, so `createdAt` reads "when
-   * this connection was last approved" — which is the honest answer for a
-   * consent record, and the reason it is not carried over.
+   * this connection was last approved" rather than carrying over.
    */
   async upsertLink(
     userId: string,
@@ -264,11 +232,9 @@ export class IntegrationLinkRepository extends BaseRepository {
     };
   }
 
-  /**
-   * Who a platform account belongs to. The first question every bot command
-   * asks, served by the UNIQUE identity index, and the reason it returns the
-   * OWNER-bearing row rather than the wire shape.
-   */
+  /** Who a platform account belongs to — asked before anybody is
+   *  authenticated, which is why it returns the OWNER-bearing row rather than
+   *  the wire shape. */
   async findByIdentity(
     platform: ChatPlatformKind,
     platformUserId: string,
@@ -302,72 +268,28 @@ export class IntegrationLinkRepository extends BaseRepository {
 
   /**
    * The same question as {@link listForUser}, asked about a whole audience at
-   * once.
+   * once — the chat half of a notification broadcast, mirroring
+   * `DeviceTokenRepository.listForUsers`.
    *
-   * It exists for the chat fan-out, which runs inside a notification broadcast.
-   * The callers that make it worth having are the SOCIAL ones — a story to
-   * every friend, a message to a whole circle, an invite — which reach
-   * `notifyUsers` holding the entire recipient list. The scheduled sweeps are
-   * NOT among them, and it matters. The two loop differently — the plan-block
-   * sweep per ROW, one notice per block, and the release sweep per RECIPIENT,
-   * having first rolled a person's releases up into a single notice — but they
-   * end the same way: each calls `notifyUser`, which delegates to
-   * `notifyUsers([one])`, so this only ever sees a one-element array from
-   * either. Sizing this read against them would be sizing it against the wrong
-   * caller. For a real fan-out, `listForUser` in a loop is a
-   * round trip per person to answer "nothing" for almost all of them — the same
-   * reasoning, and the same shape, as `DeviceTokenRepository.listForUsers`, the
-   * device half of that very broadcast.
+   * **Users with no link are ABSENT from the map, not present-and-empty**, the
+   * convention every batched read in this package follows, so a caller reads a
+   * miss as "linked nothing".
    *
-   * **Users with no link are ABSENT from the map, not present-and-empty.** That
-   * is the convention every batched read in this package already follows
-   * (`timezonesForUsers`, `getPrefsForUsers`), and here it is also the common
-   * case by a wide margin, so a caller reads a miss as "linked nothing".
+   * Chunked rather than one query because the planner abandons the index
+   * entirely for a list longer than {@link MAX_IN_LIST} — see that constant.
    *
-   * **Served by `integration_link_user`, and nothing had to be added for it.**
-   * That is the only index on this table whose leading column is `user`; the
-   * other, `integration_link_identity`, leads on `platform`. So there is exactly
-   * one candidate and no tie for the planner to break — which is worth stating,
-   * because on the pinned engine a tie is broken by INDEX NAME and the winner is
-   * the one sorting LAST (the two notes around `time_slice_user_container` and
-   * `project_cadence_user_project` in schema.ts are what that cost to learn). A
-   * table with one `user`-leading index never has to care.
-   *
-   * **But one candidate index is not the same as a used one.** The planner
-   * abandons it entirely for a list longer than {@link MAX_IN_LIST}, so this is
-   * deliberately NOT one query — it is one query per chunk of 32, which is what
-   * keeps the paragraph above true at the audience sizes that reach it. See
-   * that constant for the measurement.
-   *
-   * The `user` predicate is a plain `IN` rather than this file's {@link USER_WHERE},
-   * which also accepts a `user:⟨id⟩` record link. Two reasons, and they agree:
-   * {@link upsertLink}'s CREATE is the only writer of this table's `user`
-   * COLUMN and always stores a plain string, and an `OR` across two
-   * representations is exactly the shape that stops an index being used — which
-   * would turn the one query this method exists to make cheap back into a
-   * full-table scan.
-   *
-   * The column matters, not the table: {@link touchLastUsed} writes rows here
-   * too, and {@link deleteById} and the user purge delete them, but none of the
-   * three sets `user` — so no row can acquire a record-link owner after the one
-   * statement that wrote a string. Widen this claim to "the only writer" and it
-   * becomes false the next time somebody reads it.
+   * The `user` predicate is a plain `IN` rather than this file's
+   * {@link USER_WHERE}, which also accepts a `user:⟨id⟩` record link: an `OR`
+   * across two representations is exactly the shape that stops an index being
+   * used. Safe because {@link upsertLink}'s CREATE is the only writer of this
+   * table's `user` COLUMN and stores a plain string — {@link touchLastUsed},
+   * {@link deleteById} and the purge all touch rows here without setting it.
    */
   async listForUsers(
     userIds: string[],
   ): Promise<Map<string, IntegrationLink[]>> {
-    // `chunkIds` deduplicates BEFORE chunking. A repeated id would otherwise
-    // land in two chunks, be answered twice, and have its links appended twice
-    // — and on this read a duplicated link is a duplicated DM, not a duplicated
-    // row.
     const chunks = chunkIds(userIds);
     if (!chunks.length) return new Map();
-    // Concurrent rather than sequential: the SDK multiplexes these over the one
-    // socket it already holds, so this is a pipeline and not a connection
-    // storm, while a serial loop would pay a full round trip per chunk. Order
-    // is preserved by `Promise.all`, and a user belongs to exactly one chunk
-    // after the dedupe above, so the merge below cannot interleave one person's
-    // links out of `createdAt` order.
     const answers = await Promise.all(
       chunks.map((uids) =>
         runQuery(
@@ -401,16 +323,10 @@ export class IntegrationLinkRepository extends BaseRepository {
     );
   }
 
-  /**
-   * Stamp a link as used, for the audit line in Settings ("last acted for you
-   * 4 minutes ago"). Addressed by record id rather than by predicate because
-   * this runs on EVERY session mint — ids here are minted by
-   * {@link upsertLink}, so the exposed id and the record id are one string.
-   *
-   * Deliberately not user-scoped: the caller has just resolved this link BY
-   * identity and is about to act as its owner. Adding a `user` clause would
-   * only re-assert what the row it was handed already says.
-   */
+  /** Stamp a link as used, for the audit line in Settings. **Deliberately not
+   *  user-scoped**, unlike everything else here: the caller has just resolved
+   *  this link BY identity and is about to act as its owner, so a `user` clause
+   *  would only re-assert what the row it was handed already says. */
   async touchLastUsed(id: string): Promise<void> {
     await runQuery(
       this.db,

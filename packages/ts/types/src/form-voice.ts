@@ -1,73 +1,38 @@
 /**
- * The house voice for a bound in this package — one sentence per RULE, said
- * once, wherever the rule is enforced.
+ * The house voice for a bound in this package — one sentence per RULE, keyed by
+ * the field the rule is on, so deleting the rule silences its sentence.
  *
- * Zod describes its own checks. "Too small: expected number to be >=1", "Too
- * big: expected string to have <=500 characters" — a type, an operator and a
- * bound. That is exactly right in an API log and exactly wrong in front of a
- * person, and it is what somebody who typed `-3` into "Every (days)" or pasted
- * a long bio actually read.
+ * It lives HERE because `@pendi/app-core` depends on `@pendi/widgets`, so a map
+ * both can read has to sit under both, beside the schemas whose bounds it voices.
  *
- * Several surfaces hit this independently and each one declined to hand-write a
- * message onto every bound, correctly: a sentence written at the `.max()` is a
- * sentence per call site, and call sites drift. So the sentences live HERE,
- * beside the rules they belong to, keyed by the field the rule is on — delete
- * the rule and its sentence goes silent, because nothing will ever raise the
- * issue that reaches it.
+ * **INSTALLED rather than imported.** {@link installFormVoice} is called by the
+ * client shells at boot and nobody else: the API parses these same schemas and
+ * wants zod's precision in its logs, not a sentence written for a form field.
  *
- * ── Why this package ────────────────────────────────────────────────────────
+ * **It can only ever replace zod's OWN words** — a global error map is zod's
+ * lowest-priority message source, so a field that already carries a sentence
+ * keeps it. That is what makes installing app-wide safe, and why a surface
+ * needing something more specific (the circle emoji box, whose ceiling counts
+ * UTF-16 units against a box showing one glyph) just says it.
  *
- * `@pendi/app-core` depends on `@pendi/widgets`, so widgets can never import
- * from app-core, and both have forms answering in zod's words. A map both can
- * read has to sit under both, next to the schemas whose bounds it is voicing.
+ * Two entry points read this one map: {@link formVoiceErrorMap} for forms that
+ * parse a wire schema and render `Form.FieldErrors`, and {@link formVoice} for
+ * the surfaces that re-voice issues AFTER a `safeParse` (`form-copy.ts` in
+ * app-core), which need the candidate to tell an empty field from a wrong one
+ * and to remap a union's path onto the flat field that produced it.
  *
- * ── Why it is INSTALLED rather than imported ────────────────────────────────
- *
- * {@link installFormVoice} is called by the client shells at boot and by nobody
- * else. The API parses these same schemas, and what it wants in its logs is
- * zod's precision — the operator and the bound — not a sentence written for a
- * form field. Putting the install in this module's scope would take that away
- * from the server for the sake of the client, so the client asks for it.
- *
- * ── What it can and cannot overwrite ────────────────────────────────────────
- *
- * A global error map is the LOWEST-priority source of a message in zod: an
- * explicit message on the check wins, then a schema-level `error`, then a
- * per-parse map, then this. So installing it can only ever replace zod's own
- * words. A field that already had a sentence keeps it — which is what makes the
- * install safe to do app-wide rather than form by form, and why a surface that
- * needs to say something more specific (the circle emoji box, whose ceiling
- * counts UTF-16 units against a box showing one glyph) simply says it and is
- * never second-guessed from here.
- *
- * ── Two ways in ────────────────────────────────────────────────────────────
- *
- * Both read this one map:
- *
- *  • {@link formVoiceErrorMap}, installed globally, for every form that parses
- *    a wire schema through `zod4Client` and renders `Form.FieldErrors`.
- *  • {@link formVoice}, called directly, for the surfaces that re-voice issues
- *    AFTER a `safeParse` (`form-copy.ts` in app-core). Those need the candidate
- *    to tell an empty field from a wrong one, and to remap a union's path onto
- *    the flat field that produced it — neither of which an error map can do.
- *
- * ── The one rule for writing a sentence here ────────────────────────────────
- *
- * State the bound as a fact about the WORLD, not about the input. "A day only
- * has 24 hours' worth of minutes in it", not "expected number to be <=1440".
- * And never restate a number: a sentence that needs the figure is handed it,
- * read off the issue and therefore off the schema, so a bound that moves takes
- * its sentence with it. Where the figure is unreadable to a person — 175,200
- * minutes — the sentence says the fact instead and a test pins the bound, so a
- * ceiling that moves fails loudly rather than leaving prose that quietly lies.
+ * **Writing a sentence here: state the bound as a fact about the WORLD, and
+ * never restate a number.** "A day only has 24 hours' worth of minutes in it",
+ * not "expected number to be <=1440"; a sentence that wants the figure is handed
+ * it off the issue, so a bound that moves takes its sentence with it. Where the
+ * figure is unreadable to a person — 175,200 minutes — say the fact instead and
+ * let a test pin the bound.
  */
 import { z } from "zod";
 
-/**
- * A refusal, as much of it as a sentence needs. Structural rather than zod's
- * own issue union so this file does not pin a version's type exports, and so
- * both entry points can hand it the same thing.
- */
+/** A refusal, as much of it as a sentence needs. Structural rather than zod's
+ *  own issue union, so this file does not pin a version's type exports and both
+ *  entry points can hand it the same thing. */
 export type FormRefusal = {
   /** Zod's code for the check — `too_big`, `too_small`, … */
   code: string;
@@ -100,17 +65,13 @@ export type FormVoiceMap = Readonly<Record<string, FormSentence>>;
 
 /**
  * How a length ceiling on a free-text field is SAID — in one place, for every
- * form that has one.
+ * form that has one. `thing` is the word the sentence uses for the field.
  *
- * There is deliberately no `maxlength` on the inputs these bound. A hard stop is
- * not feedback: while typing, the character that never appears is an absence —
- * nothing on screen, nothing announced — and on a paste it is silent
- * truncation, the machine keeping the characters that fit and discarding the
- * rest without a word. Accepting the whole paste and saying it is a little long
- * leaves the words intact and lets the PERSON choose which of them matter.
- *
- * `thing` is the word the sentence uses for the field, so it names what is too
- * long rather than making the reader work out which box it came from.
+ * **There is deliberately no `maxlength` on the inputs these bound.** A hard
+ * stop is not feedback: while typing the character that never appears is an
+ * absence, and on a paste it is silent truncation. Accepting the whole paste and
+ * saying it is a little long leaves the words intact and lets the PERSON choose
+ * which of them matter.
  */
 export const tooLong = (thing: string, max: number) =>
   `That ${thing} is a little long — ${max} characters or fewer.`;
@@ -129,7 +90,6 @@ const shortestStretch: FormSentence = (min) =>
   `${min} minutes is the shortest stretch worth setting aside.`;
 
 export const FORM_VOICE: FormVoiceMap = {
-  // ── Free text ─────────────────────────────────────────────────────────────
   // One sentence, one shape, the ceiling read off whichever schema refused.
   "bio:too_big": longer("bit about your life"),
   "description:too_big": longer("description"),
@@ -143,7 +103,6 @@ export const FORM_VOICE: FormVoiceMap = {
   "name:too_big": longer("name"),
   "name:too_small": () => "Give it a name.",
 
-  // ── A cadence's three arms ────────────────────────────────────────────────
   // `minutesPerPeriod` is minutes spent across a period of up to a year, so its
   // ceiling is 365 eight-hour days — a figure nobody reads as one. The sentence
   // says the fact; `form-voice.test.ts` pins the arithmetic.
@@ -158,7 +117,6 @@ export const FORM_VOICE: FormVoiceMap = {
   "everyNDays:too_small": () => "Every day is as often as this comes round.",
   "everyNDays:too_big": () => "Once a year is as rare as this gets.",
 
-  // ── A to-do ───────────────────────────────────────────────────────────────
   "estimatedMin:too_small": shortestStretch,
   "estimatedMin:too_big": () =>
     "Eight hours is as long as one sitting goes — longer than that wants to be more than one to-do.",

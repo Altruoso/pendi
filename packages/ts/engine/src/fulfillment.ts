@@ -213,14 +213,12 @@ export function composeFulfillment(input: FulfillmentInput): FulfillmentRow[] {
   const suppressed = new Set(input.suppressed ?? []);
   const blocks = plan.blocks ?? [];
 
-  // ── keep: surface what the scheduler already placed (never re-place) ───────
   const keep: FulfillmentRow[] = [];
   for (const b of blocks) {
     const row = keepRow(b.uid, b.title);
     if (row && !suppressed.has(row.id)) keep.push(row);
   }
 
-  // ── reach: the next unmet needs the single-slot placers couldn't fit ───────
   const reach: FulfillmentRow[] = [];
 
   // Quota deficits — ONLY `under` you-time / social are actionable. Leisure and

@@ -6,8 +6,6 @@
  */
 import type { ActivityType, CommitmentType } from "@pendi/types";
 
-// ── Activity economy (§3) ────────────────────────────────────────────────────
-
 export interface ActivityMeta {
   /** Baseline energy demand/cost ∈ [0,1] (deep focus high, rest ≈ 0). */
   requirement: number;
@@ -58,30 +56,19 @@ export const OUTCOME_C = 0.18;
 export const BLOCK_KERNEL_DECAY_MIN = 75;
 
 /**
- * Caffeine (docs/ENERGY_MODEL.md §3b). Absorption and elimination are
- * genuinely different timescales, so it gets its own kernel rather than
- * riding the 75-minute activity one: the lift arrives over an hour or so and
- * is still measurably there hours later, which is the entire reason an
- * afternoon coffee is a sleep question.
+ * Caffeine (docs/ENERGY_MODEL.md §3b). Its own kernel rather than the
+ * 75-minute activity one, because absorption and elimination are genuinely
+ * different timescales.
  *
- * The two pharmacokinetic constants come from the VENDORED measurement the
- * repo already keeps — Lin et al. 2022, `docs/research/lin-2022-recover-caffeine.pdf`
- * (Tmax ≈ 1.75 h, t½ ≈ 4.3 h, corroborated by IOM 2001, NBK223808) — rather
- * than from any figure that can't be checked against a file in this tree.
+ * **`riseTauMin` and `halfLifeMin` are not free parameters.** They are solved
+ * together so the Bateman peak lands at the measured Tmax of 105 min (Lin et al.
+ * 2022, `docs/research/lin-2022-recover-caffeine.pdf`; t½ ≈ 4.3 h) — change
+ * either alone and the peak moves off the measurement.
  *
- * - `riseTauMin` — solved so the Bateman peak lands at Lin's Tmax of 105 min,
- *   given the elimination rate below. Not a free parameter: change either one
- *   and the peak moves off the measurement.
- * - `halfLifeMin` — 258 min (4.3 h).
- * - `maxLift` / `halfSatMg` — saturating dose response: the second cup does
- *   much less than the first, so lift = maxLift · (1 − e^(−mg/halfSatMg))
- *   rather than anything linear. ~130 mg (a flat white) lands near +0.12 on
- *   the normalized curve; 400 mg approaches the ceiling. Amplitude is a design
- *   choice calibrated to the workout (+0.05…0.12) and nap (+0.12) kernel
- *   family, labeled as such — the same honesty the focus-window kernel uses.
- * - `sleepGuardMin` — caffeine 6 h before bed still measurably cost sleep in a
- *   controlled trial (Drake et al. 2013, PMC3805807), which is where the day
- *   plan's note and the `caffeine` cutoff marker both come from.
+ * `maxLift`/`halfSatMg` are a saturating dose response, so the second cup does
+ * much less than the first; the amplitude is a design choice calibrated against
+ * the workout and nap kernels. `sleepGuardMin` is Drake et al. 2013
+ * (PMC3805807), and the day plan's note and the `caffeine` cutoff both read it.
  */
 export const CAFFEINE_TUNING = {
   riseTauMin: 43,
@@ -91,17 +78,10 @@ export const CAFFEINE_TUNING = {
   sleepGuardMin: 360,
 };
 
-/**
- * How long before bed a heavy meal is worth having finished. The evening-meal
- * anchor already targets 2–3 h (§6.1b); the marker takes the research's upper,
- * unambiguous end — a 22:00 vs 18:00 dinner measurably worsened nocturnal
- * glucose and fat oxidation (Gu et al. 2020, doi:10.1210/clinem/dgaa354;
- * St-Onge et al. 2017 AHA statement). A light snack after it is not the thing
- * being talked about.
- */
+/** How long before bed a HEAVY meal is worth having finished — the upper,
+ *  unambiguous end of the research (Gu et al. 2020, doi:10.1210/clinem/dgaa354;
+ *  St-Onge et al. 2017). A light snack after it is not this. */
 export const HEAVY_MEAL_GUARD_MIN = 180;
-
-// ── Observed workouts & naps (§2b) ──────────────────────────────────────────
 
 export const WORKOUT_TUNING = {
   /** kcal/min bands → kernel magnitude. */
@@ -148,8 +128,6 @@ export const NAP_TUNING = {
   groggyWindowMin: 30,
 } as const;
 
-// ── Wake dip & wind-down ramp (§2b) ─────────────────────────────────────────
-
 export const DIP_TUNING = {
   depth: 0.35,
   depthMax: 0.55,
@@ -169,8 +147,6 @@ export const RAMP_TUNING = {
   floor: 0.55,
 } as const;
 
-// ── Sleep quality & readiness multipliers (§2b) ──────────────────────────────
-
 export const SLEEP_TUNING = {
   mMin: 0.8,
   mMax: 1.03,
@@ -187,8 +163,6 @@ export const READINESS_TUNING = {
   oneSignal: 0.95,
   bothSignals: 0.92,
 } as const;
-
-// ── Circadian entrainment (§2d) — shift work is rarely fully entrained ──────
 
 export const ENTRAINMENT_TUNING = {
   /**
@@ -222,8 +196,6 @@ export const ENTRAINMENT_TUNING = {
   daySleepZoneEndMin: 12 * 60, // …12:00 counts as day sleep
 } as const;
 
-// ── Pursuits & finish pushes (docs/GOALS.md) ─────────────────────────────────
-
 export const PURSUIT_TUNING = {
   /**
    * Finish-push eligibility: proportional goal distance d_t = remaining/total.
@@ -249,30 +221,24 @@ export const PURSUIT_TUNING = {
   cooldownDays: 3,
   /** Server-side cap on a pursuit's stored log tail. */
   logCap: 100,
-  /**
-   * A game played well past its completion estimate without finishing has
-   * usually become a comfort game — a place to return to, not a road to an
-   * ending (which is lovely, just a different thing: casual leisure, not a
-   * project). 200 h into a ~120 h game crosses this line.
-   */
+  /** Past this multiple of its completion estimate, a game has usually become a
+   *  comfort game — a place to return to, not a road to an ending. Casual
+   *  leisure, not a project, and treated as such. */
   comfortRatio: 1.5,
 } as const;
 
 /** Priority for the temporary ranged finish-push schedule version. */
 export const FINISH_PUSH_PRIORITY = 10;
 
-// ── Projects — multi-step, deadline-driven tracking (docs/PROJECTS.md) ──────
-
 /**
  * Commitment types that HOST the work they generate — the ones you sit inside
- * for a stretch, where the report written at the job belongs to the job's
- * hours. Everything else IS the activity (a lecture, an appointment), so its
- * work has to sit around it, not inside it.
+ * for a stretch. Everything else IS the activity (a lecture, an appointment),
+ * so its work sits around it.
  *
- * A keyed set rather than a hardcoded `type === "work" || …` branch: adding a
- * CommitmentType should be a decision made HERE, once, visibly, instead of
- * silently inheriting whichever side of a conditional it happens to fall on.
- * Drives `defaultPairTiming` (docs/PROJECTS.md); the user's pick always wins.
+ * A keyed set rather than a `type === "work" || …` branch, so **adding a
+ * `CommitmentType` is a decision made HERE, visibly**, rather than one silently
+ * inherited from whichever side of a conditional it lands on. Drives
+ * `defaultPairTiming`; the user's pick always wins.
  */
 export const HOSTS_ITS_OWN_WORK: ReadonlySet<CommitmentType> = new Set([
   "work",
@@ -338,45 +304,27 @@ export const PROJECT_TUNING = {
   >,
 } as const;
 
-// ── Per-cycle time quotas (docs/GOALS.md) ────────────────────────────────────
-
 export const QUOTA_TUNING = {
-  /**
-   * Discretionary "you time" comfort band per wake→sleep cycle (Sharif 2021:
-   * well-being rises to ~2 h, peaks 2–5 h, declines past 5 h only when the
-   * time is spent passively). Under the floor → pressure-relief copy (the
-   * stress mediator); over the ceiling → never a warning, suggestions just
-   * lean active/social/mastery (the productivity mediator).
-   */
+  /** Discretionary "you time" comfort band per wake→sleep cycle (Sharif 2021).
+   *  **Over the ceiling is never a warning** — suggestions just lean
+   *  active/social/mastery. */
   youTimeFloorMin: 120,
   youTimeCeilMin: 300,
   /** Default target: the band's 3.5 h midpoint. */
   youTimeDefaultMin: 210,
-  /**
-   * Social/connection time per cycle — its own category, never folded into
-   * you-time. The default is a pragmatic 1 h (US time-use averages sit
-   * around ~40 min/day of socializing; the connection–health literature
-   * grounds "too little isolates"); evidence here is softer than the sleep
-   * bands, so the user's own number matters more than usual. Floor/ceiling
-   * shape the chart band; a user target outside them widens the band —
-   * their definition is canonical.
-   */
+  /** Social/connection time per cycle — its own category, **never folded into
+   *  you-time**. Evidence here is softer than the sleep bands, so a user target
+   *  outside the floor/ceiling WIDENS the band rather than being clamped: their
+   *  definition is canonical. */
   socialDefaultMin: 60,
   socialFloorMin: 30,
   socialCeilMin: 240,
   /** Sleep shortfall slack before a note appears (soft target, never alarm). */
   sleepWarnSlackMin: 30,
-  /**
-   * The LEISURE LENS band (min/cycle of leisure-CHARACTER time across all
-   * budgets — a leisure-tagged work meetup counts). A lens, never a quota:
-   * leisure is both a need (recovery — Sonnentag 2007; well-being rises to
-   * ~2 h discretionary — Sharif 2021) and a luxury that not every day can
-   * afford (time poverty — Giurge 2020: thin leisure on a loaded day is
-   * circumstance, not failing), and in excess it crowds out health, wealth,
-   * and responsibility (Sharif 2021's decline past ~5 h when passive;
-   * obsessive vs harmonious engagement — Vallerand 2003). States: none /
-   * thin (< floor) / ok / high (> ceiling) — copy stays kind at both ends.
-   */
+  /** The LEISURE LENS band (min/cycle of leisure-CHARACTER time across all
+   *  budgets — a leisure-tagged work meetup counts). **A lens, never a quota:**
+   *  thin leisure on a loaded day is circumstance, not failing, so the copy
+   *  stays kind at both ends (Sonnentag 2007; Sharif 2021; Giurge 2020). */
   leisureFloorMin: 60,
   leisureCeilMin: 300,
   /**
@@ -387,15 +335,9 @@ export const QUOTA_TUNING = {
    */
   movementFloorMin: 20,
   movementCeilMin: 60,
-  /**
-   * Deliberate-practice envelope, PER STREAM (Ericsson 1993): effortful,
-   * targeted training toward one skill sustains roughly 0.5–4 h a day —
-   * per skill, never summed across skills (3 h piano + 2 h drawing are two
-   * healthy streams, not a 5 h breach), and never the workday's focus
-   * (their subjects worked full days besides practicing). Floor marks a
-   * stream barely touched; the ceiling marks where THAT stream's practice
-   * quality measurably decays.
-   */
+  /** Deliberate-practice envelope, **PER STREAM and never summed across them**
+   *  (Ericsson 1993) — 3 h piano plus 2 h drawing are two healthy streams, not
+   *  a 5 h breach — and never the workday's focus. */
   practiceStreamFloorMin: 30,
   practiceStreamCeilMin: 240,
   /**
@@ -406,21 +348,13 @@ export const QUOTA_TUNING = {
   maintenanceMin: 180,
 } as const;
 
-// ── Fulfillment recommender ("Round out your day", docs/GOALS.md) ────────────
-
 /**
- * Priority weights for the keyless fulfillment selector (fulfillment.ts). One
- * value model, two row kinds. A row's value is `base + Σ weighted components`;
- * the list shows KEEP rows (already placed) first, then the highest-value REACH
- * rows up to `maxReach`. Keeping these here (not inline) makes the ranking
- * auditable and tunable — the same discipline as QUOTA/PURSUIT tuning.
+ * Priority weights for the keyless fulfillment selector (fulfillment.ts). A
+ * row's value is `base + Σ weighted components`; KEEP rows (already placed)
+ * come first, then the highest-value REACH rows.
  *
- * KEEP rows are ordered by how committed the engine already is to the block;
- * REACH rows by signal priority (an unmet you-time/social NEED outranks a quiet
- * rhythm) plus the size of the shortfall, so the budget furthest under its
- * target leads (a WSJF/RICE-shaped value-per-need). Cross-cycle fairness
- * (deficit carry-over / aging across days) needs persistent per-user state and
- * is intentionally out of this pure layer.
+ * Cross-cycle fairness (deficit carry-over, aging across days) needs persistent
+ * per-user state and is deliberately out of this pure layer.
  */
 export const FULFILLMENT_TUNING = {
   /** KEEP: a booked finish-push > a project session > a fresh release > a
@@ -448,8 +382,6 @@ export const FULFILLMENT_TUNING = {
   reachProjectBase: 45,
   reachProjectWeight: 14,
 } as const;
-
-// ── Attention style (docs/ATTENTION_STYLE.md) ────────────────────────────────
 
 /**
  * The focus-dial constants — `profile.focusStyle` engine modifiers. Every
@@ -570,8 +502,6 @@ export const FOCUS_TUNING = {
   fwGuardFloor: 0.6,
 } as const;
 
-// ── Spaced practice / retention (retention.ts) ───────────────────────────────
-
 /**
  * The forgetting curve + spacing schedule for skill practice. An FSRS-lite
  * model (Free Spaced Repetition Scheduler, the DSR family): recall probability
@@ -605,8 +535,6 @@ export const RETENTION_TUNING = {
   /** …with the last one this many days before the sitting (never a night-before cram). */
   examLeadDays: 1,
 } as const;
-
-// ── Sleep guidance (§2c) — defends the user's target ────────────────────────
 
 export const GUIDANCE_TUNING = {
   /**

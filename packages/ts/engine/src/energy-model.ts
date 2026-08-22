@@ -231,8 +231,6 @@ export function baselineEnergy(
   );
 }
 
-// ── Activity-effects layer (docs/ENERGY_MODEL §3) ────────────────────────────
-
 const KERNEL_DECAY = BLOCK_KERNEL_DECAY_MIN;
 
 /** A block perturbs energy from its start onward: delta · exp(−Δt/decay). */
@@ -262,8 +260,6 @@ export function applyActivityEffects(
   }
   return out;
 }
-
-// ── Caffeine layer (docs/ENERGY_MODEL.md §3b) ───────────────────────────────
 
 /**
  * Caffeine's lift at `t` minutes after drinking, as a Bateman curve: it has to
@@ -308,7 +304,6 @@ function minutesOfDay(iso: string): number | null {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
-// ── Sleep, recovery & device signals (docs/ENERGY_MODEL.md §2b) ─────────────
 //
 // The wake dip and wind-down ramp are universal chronobiology — they apply
 // for everyone from the profile's wake/sleep. A `HealthSnapshot` (native

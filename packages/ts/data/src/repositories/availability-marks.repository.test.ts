@@ -44,8 +44,6 @@ import { AvailabilityMarksRepository } from "./availability-marks.repository";
  * observable. It is pinned by text precisely because it cannot be attacked.
  */
 
-// ── A tiny model of the availability_mark table ──────────────────────────────
-
 type Rid = string | [string, string];
 type Stored = {
   rid: Rid;
@@ -203,8 +201,6 @@ const MODERN: Stored = {
   end: "16:00",
 };
 
-// ── Reading: both id shapes come back as a token ─────────────────────────────
-
 describe("both live id shapes read back as an opaque token", () => {
   it("projects the record id through meta::id", async () => {
     const { calls, repo } = store([LEGACY, MODERN]);
@@ -270,8 +266,6 @@ describe("both live id shapes read back as an opaque token", () => {
   });
 });
 
-// ── Deleting one window: the round trip, on every live branch ────────────────
-
 describe("removeById round-trips the token it handed out", () => {
   it("pins the predicate the token is matched with", async () => {
     const { calls, repo } = store([MODERN]);
@@ -321,8 +315,6 @@ describe("removeById round-trips the token it handed out", () => {
   });
 });
 
-// ── Clearing a day: still there, still shape-agnostic ────────────────────────
-
 describe("clearing a whole date", () => {
   it("addresses the date by column, so legacy and new rows both go", async () => {
     const { rows, calls, repo } = store([
@@ -343,8 +335,6 @@ describe("clearing a whole date", () => {
     expect(rows).toEqual([other]);
   });
 });
-
-// ── Writing: many windows a day, always merged ───────────────────────────────
 
 describe("saveWindow keeps a date canonical", () => {
   it("adds a second window on a date instead of replacing the first", async () => {
@@ -612,8 +602,6 @@ describe("saveWindow keeps a date canonical", () => {
     }
   });
 });
-
-// ── Someone else's token buys nothing ────────────────────────────────────────
 
 describe("a write addressed with another user's token", () => {
   // The id used to CONTAIN the owner, so "whose window is this?" was answered

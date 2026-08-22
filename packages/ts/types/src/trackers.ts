@@ -3,7 +3,6 @@
 
 import { z } from "zod";
 
-// ── Tracker: a shared metric with a dated numeric series ─────────────────────
 // A tracker is a named thing the user counts per day ("Anime episodes", "Game
 // hours", "Stuck to my plan"). Its dated readings live in ONE `data` blob
 // (`counts[YYYY-MM-DD] = n`, `0`/absent = nothing logged) so the whole series is

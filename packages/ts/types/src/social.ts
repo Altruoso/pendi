@@ -4,8 +4,6 @@
 import { z } from "zod";
 import { ClockTime } from "./core.js";
 
-// ── Social: friends and the free time they share ─────────────────────────────
-
 export const PublicUser = z.object({
   id: z.string(),
   name: z.string(),
@@ -42,7 +40,6 @@ export const MutualFreeWindow = z.object({
 });
 export type MutualFreeWindow = z.infer<typeof MutualFreeWindow>;
 
-// ── Moderation: blocking & reporting ─────────────────────────────────────────
 // Pendi serves a teen audience; per the Play content-rating declarations users
 // can block others and report users/content, and staff moderate via the admin
 // console.

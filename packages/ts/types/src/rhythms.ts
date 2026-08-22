@@ -1,14 +1,10 @@
-// Rhythms — the "pick it back up" tracker — and the disposition that
-// classifies a game as one.
+// Rhythms — the "pick it back up" tracker — and the disposition that classifies
+// a game as one. A record of "last did X on date Y" for things worth coming
+// back to: pursuits track a finish line, goals track a weekly cadence, rhythms
+// track RECENCY. docs/GOALS.md.
 
 import { z } from "zod";
 
-/* ── Rhythms — the "pick it back up" tracker (docs/GOALS.md) ────────────────
- * A first-class, user-form *and* AI-editable record of "last did X on date Y"
- * for things you like to keep coming back to — a chore, a console, a hobby.
- * Pursuits track a finish line; Goals track a weekly cadence; Rhythms track
- * *recency*, so Pendi can gently surface what's gone quiet. Deterministic floor:
- * the staleness ranking (@pendi/engine `rankRhythms`) needs no AI key. */
 export const RhythmCategory = z.enum([
   "chore",
   "hobby",
@@ -70,7 +66,7 @@ export const UpdateRhythmRequest = CreateRhythmRequest.partial().extend({
   /** `null` drops the explicit ideal gap and restores the category default. */
   cadenceDays: CreateRhythmRequest.shape.cadenceDays.nullable(),
   notes: CreateRhythmRequest.shape.notes.nullable(),
-  // ── Defaults stripped, deliberately ──────────────────────────────────────
+  // Defaults stripped, deliberately.
   // `.partial()` makes a key optional; it does NOT stop the `.default()`
   // underneath from firing, so a patch of one field used to come back carrying
   // `category: 'other'`, `tags: []` AND `archived: false` — three decisions

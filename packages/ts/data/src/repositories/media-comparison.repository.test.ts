@@ -81,8 +81,6 @@ const memberRow = {
   joinedAt: "2026-08-01T00:00:00.000Z",
 };
 
-// ── The membership row: what every read must carry ───────────────────────────
-
 describe("every member SELECT lists the same columns", () => {
   /**
    * The regression is a column added to `MediaComparisonMemberRow` and to three
@@ -161,8 +159,6 @@ describe("listByMedia — the read on somebody else's write path", () => {
     expect(sql.indexOf("user =")).toBeLessThan(sql.indexOf("media ="));
   });
 });
-
-// ── Writes that must not be split ────────────────────────────────────────────
 
 describe("binding IS the upgrade, in one statement", () => {
   it("writes media and kind together", async () => {
@@ -252,8 +248,6 @@ describe("leaving removes the row rather than parking it", () => {
     );
   });
 });
-
-// ── The comparison row ───────────────────────────────────────────────────────
 
 const comparisonRow = {
   id: "c1",

@@ -5,8 +5,6 @@ import { z } from "zod";
 import { Weekday } from "./core.js";
 import { PublicUser } from "./social.js";
 
-// ── Group projects (hosted-only layer over Projects) ─────────────────────────
-
 export const ProjectRole = z.enum(["owner", "member"]);
 export type ProjectRole = z.infer<typeof ProjectRole>;
 

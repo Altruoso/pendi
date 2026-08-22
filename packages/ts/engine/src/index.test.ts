@@ -1064,7 +1064,6 @@ describe("event budget (advisory, not a cap)", () => {
   });
 });
 
-// ── Scheduling granularity, from the register ──────────────────────────────
 // docs/WELLBEING_EVIDENCE.md §4.2: a start time ALONE makes leisure feel like
 // work (enjoyment 5.43 vs 5.83), and "we only set the start" is not a
 // mitigation. Precision buys adherence and spends enjoyment.

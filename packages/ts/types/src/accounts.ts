@@ -3,8 +3,6 @@
 
 import { z } from "zod";
 
-// ── Accounts & auth (web is account-required) ─────────────────────────────────
-
 /** A public user account (never includes the password hash). */
 export const User = z.object({
   id: z.string(),
@@ -68,8 +66,6 @@ export const ResetPasswordForm = z.object({
   password: z.string().min(8, "At least 8 characters"),
 });
 export type ResetPasswordForm = z.infer<typeof ResetPasswordForm>;
-
-// ── Onboarding profile ────────────────────────────────────────────────────────
 
 /** Opt-in menstrual-cycle info; modulates predicted energy (docs/ENERGY_MODEL.md §2). */
 export const CycleInfo = z.object({

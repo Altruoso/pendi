@@ -255,7 +255,6 @@ export function parseIcs(
     Math.min(opts.maxEvents ?? DEFAULT_MAX_EVENTS, DEFAULT_MAX_EVENTS * 10),
   );
 
-  // ── Window ────────────────────────────────────────────────────────────────
   // A malformed window is a caller bug, not a calendar bug, so it throws.
   if (!isDateString(opts.from) || !isDateString(opts.to)) {
     throw new Error("parseIcs: from/to must be YYYY-MM-DD");
@@ -285,7 +284,6 @@ export function parseIcs(
   const windowStartMs = Date.parse(`${from}T00:00:00Z`) - 2 * DAY_MS;
   const windowEndMs = Date.parse(`${to}T00:00:00Z`) + 3 * DAY_MS;
 
-  // ── Parse ─────────────────────────────────────────────────────────────────
   // A document we cannot parse at all IS a failed import — the caller surfaces
   // it as the source's sync error. Only per-event damage is skipped silently.
   let root: IcalComponent;
@@ -337,7 +335,6 @@ export function parseIcs(
     else overridesByUid.set(key, [comp]);
   }
 
-  // ── Expand ────────────────────────────────────────────────────────────────
   const out: Omit<ExternalEvent, "id">[] = [];
   const seenUids = new Set<string>();
 

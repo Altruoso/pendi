@@ -4,8 +4,6 @@
 import { z } from "zod";
 import { MediaKind, MediaSearchResult } from "./media-catalog.js";
 
-// ── Chat with Pendi (schedule-adjusting assistant) ───────────────────────────
-
 /** The Life anchor a chat card (and its live-refresh signal) belongs to.
  *  See docs/MESSAGING.md §"Anchors" for how the set grew. */
 export const ChatCardAnchor = z.enum([
