@@ -10,11 +10,10 @@ import type { Surreal } from 'surrealdb';
 import { connectSurreal } from '@pendi/data';
 
 /**
- * The admin console's own SurrealDB connection. It points at the SAME
- * namespace/database as the user-facing API (`pendi`/`pendi`), so a single
- * connection reads/writes every app table AND Better Auth's user/session
- * tables. It deliberately does NOT call `defineCoreSchema` — the main API owns
- * the app schema; the admin only defines its own audit-log table.
+ * The admin console's own connection, pointing at the SAME namespace and
+ * database as the user-facing API. It deliberately does NOT call
+ * `defineCoreSchema`: the main API owns the app schema, and this one defines
+ * only its own audit-log table.
  */
 @Global()
 @Injectable()
@@ -34,7 +33,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
       username: this.config.get<string>('SURREALDB_USER') ?? 'root',
       password: this.config.get<string>('SURREALDB_PASS') ?? 'root',
     });
-    // Append-only audit trail for every admin mutation. Owned by the admin app.
+    // Append-only, and the one table this app owns.
     await this.db.query(`
       DEFINE TABLE IF NOT EXISTS admin_audit SCHEMALESS;
       DEFINE INDEX IF NOT EXISTS admin_audit_at ON admin_audit FIELDS at;

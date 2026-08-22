@@ -15,10 +15,8 @@ import { ApnsSender } from './senders/apns.sender';
 import { WebPushSender } from './senders/web-push.sender';
 
 /**
- * Notification delivery (FCM / APNs / Web Push, and the chat seam). NOT global —
- * feature modules that emit notifications (messages, social, circles, stories)
- * import this so the surface stays explicit and auditable. Repositories come
- * from the global DbModule.
+ * Deliberately NOT global: every feature that emits a notification imports it, so
+ * the surface stays explicit and auditable.
  */
 @Module({
   controllers: [NotificationsController],
@@ -30,12 +28,9 @@ import { WebPushSender } from './senders/web-push.sender';
     WebPushSender,
     BusChatNudgeSink,
     {
-      // Delivery to a person's linked chat accounts (see `chat-nudge.port.ts`).
-      // The no-op stays the honest answer for a deployment with no broker —
-      // where every publish would no-op anyway, so the reads the real sink makes
-      // would be paid for and thrown away. Resolved from ConfigService at DI
-      // time, after `.env` has loaded, exactly as `RealtimeModule` picks its own
-      // sink; nothing else in this module moves either way.
+      // The no-op is the honest answer with no broker: every publish would no-op
+      // anyway, so the real sink's reads would be paid for and thrown away.
+      // Resolved at DI time, after `.env` has loaded.
       provide: CHAT_NUDGE_SINK,
       inject: [ConfigService, BusChatNudgeSink],
       useFactory: (

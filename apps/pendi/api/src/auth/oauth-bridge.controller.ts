@@ -6,17 +6,12 @@ import type { Request, Response } from 'express';
 import { BETTER_AUTH, type AuthInstance } from './better-auth';
 
 /**
- * OAuth → bearer-token bridge.
- *
- * Pendi authenticates with bearer tokens, not cookies, but Better Auth's social
- * OAuth flow finishes with a top-level 302 to `callbackURL` and a session
- * *cookie* set on the API origin — a navigation the SPA's JS can never read a
- * header from. So we point the OAuth `callbackURL` at this endpoint (same API
- * origin → the fresh cookie rides along), read the session-token cookie (whose
- * value IS the bearer token Better Auth's bearer plugin would hand out), and
- * bounce the browser to the app's callback URL with the token in the URL
- * **fragment** (`#token=…`). Fragments aren't sent to / logged by servers, and
- * the client strips it immediately after reading.
+ * OAuth → bearer-token bridge. Pendi authenticates with bearer tokens, but
+ * Better Auth's social flow finishes with a top-level 302 and a session COOKIE
+ * on the API origin — a navigation the SPA's JS can never read a header from.
+ * So `callbackURL` points here, on that same origin, and the token goes back in
+ * the URL **fragment**: fragments are not sent to or logged by servers, and the
+ * client strips it immediately.
  */
 @Controller('oauth')
 export class OAuthBridgeController {
@@ -26,11 +21,9 @@ export class OAuthBridgeController {
   ) {}
 
   /**
-   * The native deep-link target. Defaults when the env var is unset OR empty:
-   * prod compose forwards it as `""` when not configured, and `""` is not
-   * nullish — so a plain `?? default` would leave the native scheme out of the
-   * allowlist, and the bridge would bounce native sign-ins to the web app
-   * instead of deep-linking back into the app. Trim + `||` covers both.
+   * Defaults when the env var is unset OR EMPTY: prod compose forwards it as
+   * `""`, which is not nullish, so a plain `?? default` would drop the native
+   * scheme from the allowlist and bounce native sign-ins to the web app.
    */
   private nativeRedirect(): string {
     return (
@@ -39,21 +32,19 @@ export class OAuthBridgeController {
     );
   }
 
-  /** Web/native callback targets we're willing to bounce a token to. */
+  /** The ONLY targets a token may be bounced to. */
   private allowedRedirects(): Set<string> {
     const webTargets = [
       this.config.get<string>('PUBLIC_URL'),
-      // The admin SPA is a separate origin that signs in through this same
-      // backend, so its callback is a legitimate bounce target too.
+      // A separate origin that signs in through this same backend.
       this.config.get<string>('ADMIN_WEB_URL'),
       ...(this.config.get<string>('CORS_ORIGIN')?.split(',') ?? []),
     ]
       .map((o) => o?.trim())
       .filter((o): o is string => !!o)
       .map((o) => `${o.replace(/\/+$/, '')}/auth/callback`);
-    // Store canonical forms so the lookup (which canonicalizes the incoming
-    // redirect) compares like with like — query strings (the native `?new=1`
-    // deep link) and trailing slashes don't break the match.
+    // Canonical both sides, so a query string (the native `?new=1` deep link) or
+    // a trailing slash cannot break the match.
     const allowed = new Set<string>();
     for (const t of [...webTargets, this.nativeRedirect()]) {
       const c = this.canonical(t);
@@ -62,7 +53,7 @@ export class OAuthBridgeController {
     return allowed;
   }
 
-  /** Strip query + hash so we compare only scheme://host/path. */
+  /** scheme://host/path only. */
   private canonical(raw: string): string | null {
     try {
       const u = new URL(raw);
@@ -84,8 +75,8 @@ export class OAuthBridgeController {
         try {
           return decodeURIComponent(raw);
         } catch {
-          // Malformed percent-encoding → treat as no valid token (the bridge
-          // then redirects with an error instead of 500-ing).
+          // No valid token, so the bridge redirects with an error rather than
+          // 500-ing.
           return null;
         }
       }
@@ -94,10 +85,9 @@ export class OAuthBridgeController {
   }
 
   /**
-   * Which social providers are configured (public — the login/signup pages call
-   * this before auth to decide which buttons to show). Mirrors the id+secret
-   * presence checks in AuthModule, so an unconfigured provider's button never
-   * renders instead of rendering and erroring on click.
+   * Public: the login pages call it before auth. Mirrors AuthModule's presence
+   * checks, so an unconfigured provider's button never renders rather than
+   * rendering and erroring on click.
    */
   @Get('providers')
   providers(): AuthProviders {
@@ -115,8 +105,7 @@ export class OAuthBridgeController {
         'APPLE_KEY_ID',
         'APPLE_PRIVATE_KEY',
       ),
-      // Mirror the same expression AuthModule uses for requireEmailVerification,
-      // so the client can show a verify-your-email nudge only when it applies.
+      // The same expression AuthModule uses for `requireEmailVerification`.
       emailVerificationRequired:
         this.config.get<string>('REQUIRE_EMAIL_VERIFICATION') === 'true' ||
         this.config.get<string>('NODE_ENV') === 'production',
@@ -131,22 +120,22 @@ export class OAuthBridgeController {
     @Res() res: Response,
   ): Promise<void> {
     const allowed = this.allowedRedirects();
-    // Validate the redirect target up front (open-redirect guard). Fall back to
-    // the first allowed web target so even a tampered link lands somewhere safe.
+    // Open-redirect guard: a tampered link falls back to an allowed target
+    // rather than being honoured.
     const fallback = [...allowed].find((r) => r.startsWith('http')) ?? '/';
     const target =
       redirect && allowed.has(this.canonical(redirect) ?? '') ? redirect : null;
     const base = target ?? fallback;
 
-    // Better Auth routes a failed OAuth flow here (via errorCallbackURL) with a
-    // machine-readable `?error=` code; forward it in the fragment so the app can
-    // show a precise message instead of Better Auth's default error page.
+    // Better Auth routes a failed flow here via `errorCallbackURL`; forwarding
+    // its code lets the app say something precise instead of showing Better
+    // Auth's own error page.
     if (error) {
       res.redirect(302, `${base}#error=${encodeURIComponent(error)}`);
       return;
     }
 
-    // Confirm a real session exists for the cookie we're about to hand back.
+    // Confirm a real session exists for the cookie about to be handed back.
     const session = await this.auth.api
       .getSession({ headers: fromNodeHeaders(req.headers) })
       .catch(() => null);

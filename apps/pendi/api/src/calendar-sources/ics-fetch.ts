@@ -5,34 +5,25 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
 /**
- * Fetching a URL the USER typed, from inside our network, is textbook SSRF: the
- * attacker picks the destination and we hold the credentials/positioning. Every
- * defence in this file exists because the naive `fetch(url)` version of it hands
- * an attacker a request forger sitting inside the API's network namespace.
+ * Fetching a URL the USER typed, from inside our network, is textbook SSRF, so
+ * `fetch(url)` is not an option here. Five controls, each closing a bypass of
+ * the one before it:
  *
- * The controls, in order of what they stop:
+ *  1. SCHEME ALLOW-LIST — http/https only (`webcal:` normalizes to https, which
+ *     is all it ever meant).
+ *  2. RESOLVED-ADDRESS DENY-LIST — we resolve the hostname ourselves and refuse
+ *     if ANY answer is private space. Vetting the literal alone is useless:
+ *     `evil.com` resolving to `169.254.169.254` is the cloud-metadata attack.
+ *  3. PINNED CONNECT — dial the exact address just vetted, through a custom
+ *     `lookup`. This is what closes DNS REBINDING, where a name resolves public
+ *     for the check and to 127.0.0.1 microseconds later for the socket.
+ *  4. PER-HOP REVALIDATION — redirects are followed by hand and re-vetted in
+ *     full; a public URL 302-ing to `http://10.0.0.5/` bypasses a one-shot check.
+ *  5. BUDGETS — redirect count, byte ceiling (enforced while streaming), and a
+ *     wall-clock timeout.
  *
- *  1. SCHEME ALLOW-LIST — only http/https survive (`webcal:` is normalized to
- *     https, since that is all it ever meant). `file:`, `data:`, `gopher:` and
- *     friends are rejected outright.
- *  2. RESOLVED-ADDRESS DENY-LIST — we resolve the hostname ourselves and reject
- *     if ANY answer is loopback/private/link-local/CGNAT/multicast/reserved.
- *     Checking the literal alone is useless: `evil.com` resolving to
- *     `169.254.169.254` is the entire cloud-metadata attack.
- *  3. PINNED CONNECT — we then connect to the exact address we validated, via a
- *     custom `lookup`. This is what closes DNS REBINDING: without it, the name
- *     can resolve to a public IP for our check and to 127.0.0.1 microseconds
- *     later for the actual socket. `node:http` is used rather than `fetch`
- *     precisely because it exposes this hook.
- *  4. PER-HOP REVALIDATION — redirects are followed manually and each hop runs
- *     the full check again. A public URL 302-ing to `http://10.0.0.5/` is the
- *     easy bypass of a one-shot check.
- *  5. BUDGETS — redirect count, byte ceiling (enforced while streaming, so we
- *     abort mid-body rather than after buffering gigabytes), and a wall-clock
- *     timeout.
- *
- * Errors are deliberately generic: the upstream body is NEVER echoed back to the
- * client, because that would turn a blocked request into a blind-SSRF oracle.
+ * Errors are generic and the upstream body is NEVER echoed back: doing so turns
+ * a blocked request into a blind-SSRF oracle.
  */
 
 /** Wall-clock ceiling for the whole fetch, redirects included. */
@@ -40,10 +31,9 @@ const TOTAL_TIMEOUT_MS = 15_000;
 /** Idle-socket ceiling for a single hop. */
 const SOCKET_TIMEOUT_MS = 10_000;
 const MAX_REDIRECTS = 5;
-/** Response ceiling. A 5 MB ICS is already an enormous calendar. */
 export const MAX_ICS_BYTES = 5 * 1024 * 1024;
 
-/** Thrown for anything the user can act on; the message is safe to display. */
+/** Its message is user-safe and displayable; no other error here is. */
 export class IcsFetchError extends Error {}
 
 const PRIVATE_HOSTNAMES = new Set([
@@ -53,7 +43,6 @@ const PRIVATE_HOSTNAMES = new Set([
   'ip6-loopback',
 ]);
 
-/** Parse a dotted-quad into its four octets, or null. */
 function v4Octets(ip: string): [number, number, number, number] | null {
   const parts = ip.split('.');
   if (parts.length !== 4) return null;
@@ -101,7 +90,8 @@ function isBlockedV6(raw: string): boolean {
   return false;
 }
 
-/** True when an address belongs to space the API must never be aimed at. */
+/** Space the API must never be aimed at — and an unparseable address is blocked
+ *  rather than guessed at. */
 export function isBlockedAddress(ip: string): boolean {
   const family = isIP(ip);
   if (family === 4) return isBlockedV4(ip);
@@ -110,15 +100,14 @@ export function isBlockedAddress(ip: string): boolean {
 }
 
 /**
- * Normalize a user-supplied calendar URL to something we are willing to fetch.
- * Pure and synchronous, so the create/update endpoints can reject a bad scheme
- * immediately instead of at the next poll.
+ * Control 1, the scheme allow-list. Pure and synchronous so create/update can
+ * refuse a bad scheme at the form rather than at the next poll.
  */
 export function normalizeCalendarUrl(raw: string): string {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) throw new IcsFetchError('Add the calendar’s address first.');
-  // `webcal://` is not a real scheme — it is https with a "subscribe" hint, and
-  // it is what Apple/Google hand users when they click "subscribe".
+  // `webcal://` is not a real scheme — https with a "subscribe" hint — and it is
+  // what Apple and Google hand users who click "subscribe".
   const swapped = /^webcals?:\/\//i.test(trimmed)
     ? trimmed.replace(/^webcals?:\/\//i, 'https://')
     : trimmed;
@@ -134,7 +123,7 @@ export function normalizeCalendarUrl(raw: string): string {
   return url.toString();
 }
 
-/** Resolve + vet a hostname, returning the addresses we are willing to dial. */
+/** Control 2: resolve and vet, returning only addresses we will dial. */
 async function resolvePublicAddresses(
   hostname: string,
 ): Promise<{ address: string; family: number }[]> {
@@ -160,9 +149,8 @@ async function resolvePublicAddresses(
   if (!answers.length) {
     throw new IcsFetchError('We couldn’t find that address.');
   }
-  // ALL answers must be public: a name that returns one public and one private
-  // address is a rebinding setup, and we do not get to choose which the OS picks
-  // — so we refuse rather than gamble.
+  // ALL answers must be public. A name returning one public and one private
+  // address is a rebinding setup, and which one the OS picks is not ours.
   for (const a of answers) {
     if (isBlockedAddress(a.address)) {
       throw new IcsFetchError('That address points to a private network.');
@@ -177,7 +165,6 @@ interface HopResult {
   body?: string;
 }
 
-/** What a `net.connect` lookup hook may be handed back. */
 type LookupCb = (
   err: NodeJS.ErrnoException | null,
   address: string | { address: string; family: number }[],
@@ -185,18 +172,14 @@ type LookupCb = (
 ) => void;
 
 /**
- * The connect-time resolver stub that pins us to an already-vetted address.
+ * Control 3, the connect-time resolver stub.
  *
- * It MUST honour `options.all`. Node >= 20 turns on `autoSelectFamily` (Happy
- * Eyeballs) by default, and that path calls a custom `lookup` with
- * `{ all: true }` and expects an ARRAY of `{address, family}` back. Answering
- * with the `(address, family)` scalar form makes Node reject the connection
- * with `ERR_INVALID_IP_ADDRESS` before a single packet leaves — which silently
- * broke EVERY subscription-URL fetch while the SSRF tests stayed green, because
- * those exercise the reject paths and throw before they ever connect.
- *
- * Exported so a test can pin the contract directly; the socket-level behaviour
- * it guards is otherwise only observable against a real remote host.
+ * It MUST honour `options.all`. Node >= 20 defaults `autoSelectFamily` on, and
+ * that path calls a custom `lookup` with `{ all: true }` and expects an ARRAY
+ * back; answering in the `(address, family)` scalar form makes Node refuse the
+ * connection with `ERR_INVALID_IP_ADDRESS` before a packet leaves — breaking
+ * every real fetch while the SSRF tests stay green, since those throw on the
+ * reject paths and never connect. Exported so a test can pin that directly.
  */
 export function pinnedLookup(pinned: { address: string; family: number }) {
   return (_hostname: string, options: unknown, cb: LookupCb): void => {
@@ -221,12 +204,10 @@ function hop(
   return new Promise<HopResult>((rawResolve, rawReject) => {
     const isHttps = url.protocol === 'https:';
 
-    // `timeout` below is Node's SOCKET timeout: it is an IDLE timer that resets
-    // on every byte. A server that answers 200 and then drips one byte every
-    // few seconds never trips it and never reaches MAX_ICS_BYTES in bounded
-    // time, so the promise would simply never settle — wedging the serial
-    // poller (and its 55-minute lock) for every other user. This timer is the
-    // real wall-clock abort for the whole hop, armed once and cleared on settle.
+    // Node's `timeout` below is an IDLE timer that resets on every byte, so a
+    // server dripping one byte a second never trips it and never reaches
+    // MAX_ICS_BYTES: the promise would never settle, wedging the serial poller
+    // and its 55-minute lock for everybody. This is the wall-clock abort.
     let settled = false;
     let abortTimer: NodeJS.Timeout | undefined;
     const settle = (fn: () => void) => {
@@ -245,7 +226,6 @@ function hop(
         port: url.port || (isHttps ? 443 : 80),
         path: `${url.pathname}${url.search}`,
         method: 'GET',
-        // Never follow a redirect implicitly — every hop is re-vetted above.
         headers: {
           accept: 'text/calendar, text/plain;q=0.9, */*;q=0.5',
           'user-agent': 'Pendi-Calendar-Sync/1.0',
@@ -255,8 +235,7 @@ function hop(
           SOCKET_TIMEOUT_MS,
           Math.max(1, deadline - Date.now()),
         ),
-        // THE rebinding defence: bypass the resolver at connect time and dial
-        // the exact address we already vetted. Without this, the check above is
+        // Without this the resolver runs again at connect time and control 2 is
         // advisory only.
         lookup: pinnedLookup(pinned),
       },
@@ -264,7 +243,7 @@ function hop(
         const status = res.statusCode ?? 0;
         if (status >= 300 && status < 400) {
           const location = res.headers.location;
-          res.resume(); // drain, don't buffer a redirect body
+          res.resume(); // drain rather than buffer a redirect body
           resolve({
             status,
             location: typeof location === 'string' ? location : undefined,
@@ -273,8 +252,8 @@ function hop(
         }
         if (status !== 200) {
           res.resume();
-          // The upstream body is NEVER surfaced — it would make this a
-          // blind-SSRF oracle. Only the status code leaves.
+          // Only the status code leaves; surfacing the body would make this a
+          // blind-SSRF oracle.
           resolve({ status });
           return;
         }
@@ -323,11 +302,7 @@ function hop(
   });
 }
 
-/**
- * Fetch an ICS document from a user-supplied subscription URL, with every
- * control described at the top of this file applied. Returns the raw text;
- * throws `IcsFetchError` with a user-safe message on any refusal.
- */
+/** The raw text, or an `IcsFetchError` carrying a user-safe message. */
 export async function fetchIcsText(rawUrl: string): Promise<string> {
   const deadline = Date.now() + TOTAL_TIMEOUT_MS;
   let current = new URL(normalizeCalendarUrl(rawUrl));
@@ -336,7 +311,7 @@ export async function fetchIcsText(rawUrl: string): Promise<string> {
     if (Date.now() >= deadline) {
       throw new IcsFetchError('The calendar took too long to respond.');
     }
-    // Re-vetted on EVERY hop, not just the first.
+    // Control 4: every hop, not just the first.
     const [pinned] = await resolvePublicAddresses(current.hostname);
     const res = await hop(current, pinned, deadline);
 
@@ -350,7 +325,7 @@ export async function fetchIcsText(rawUrl: string): Promise<string> {
       } catch {
         throw new IcsFetchError('That calendar redirected somewhere invalid.');
       }
-      // A redirect can change the scheme too — re-run the allow-list.
+      // A redirect can change the SCHEME too, so control 1 runs again.
       current = new URL(normalizeCalendarUrl(next.toString()));
       continue;
     }

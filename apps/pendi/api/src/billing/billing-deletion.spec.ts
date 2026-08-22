@@ -1,10 +1,9 @@
 import { BillingDeletionService } from '@pendi/billing';
 
 /**
- * Deletion money-safety: the tombstone/cancel steps are pinned elsewhere; these
- * specs pin the two follow-ups — the conservative one-window trial stamp (a
- * paying deleter can't re-mint a trial) and the store-sub farewell handoff (a
- * live store sub outlives the account, so the caller must warn by email).
+ * The two FOLLOW-UPS, the tombstone and cancel steps being pinned elsewhere: the
+ * conservative one-window trial stamp, so a paying deleter cannot re-mint a
+ * trial, and the farewell handoff for a store sub that outlives the account.
  */
 function makeMocks() {
   return {
@@ -90,8 +89,8 @@ describe('BillingDeletionService.onBeforeDelete', () => {
       sources: { dodo: { status: 'active', subId: 's1', customerId: 'cus_1' } },
     });
     await build(m).onBeforeDelete('u1');
-    // markTrialStarted is set-once at the repo, so a mid-trial deleter's real
-    // stamp survives; a legacy paying account gets an already-spent window.
+    // Set-once at the repo, so a mid-trial deleter's real stamp survives and a
+    // legacy paying account gets an already-spent window.
     expect(m.ledger.markTrialStarted).toHaveBeenCalledWith(
       expect.objectContaining({
         identity: 'user@example.com',

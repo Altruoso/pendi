@@ -29,11 +29,9 @@ import { ComparisonFanoutService } from '../tracker-comparisons/comparison-fanou
 
 /**
  * User-defined trackers (a named metric + its dated series in one `data` blob),
- * now also the surface over AMBIENT signals: a `derived` tracker holds a
- * {@link TrackerSignalSpec} whose per-day series is computed on read by
- * {@link TrackerDeriveService} (nothing stored). Meta edits merge; the series
- * and the signal spec are written WHOLESALE (deletion-safe) — see
- * {@link TrackerRepository}. Legacy `activity` rows are migrated on read.
+ * and the surface over AMBIENT signals: a `derived` tracker's per-day series is
+ * computed on read by {@link TrackerDeriveService}, nothing stored. Meta edits
+ * merge; the series and the signal spec are written WHOLESALE (deletion-safe).
  */
 @Injectable()
 export class TrackerService {
@@ -46,28 +44,20 @@ export class TrackerService {
   ) {}
 
   /**
-   * Every comparison this tracker feeds hears that it moved.
+   * Every comparison this tracker feeds hears that it moved — after a write that
+   * changes what the series SAYS, and equally after one that changes what it
+   * MEANS, since `unit` and `target` resolve this member's completion criterion
+   * (`memberCriterion` in `@pendi/types`) and can swing the whole chart between
+   * its two axes without a number changing.
    *
-   * Called after each write that changes what a member's series SAYS — a logged
-   * day, a re-pointed signal, a deleted tracker — **or what it MEANS.** That
-   * second half is not a nicety: this tracker's `unit` and `target` resolve its
-   * owner's completion criterion in every comparison it is bound to
-   * (`memberCriterion` in @pendi/types), so moving a goal here moves the
-   * denominator everybody else's chart draws this person against, and can take
-   * the whole chart between its two axes without a single number changing. See
-   * {@link Tracker.target}, which states the same widening from the form's side.
-   *
-   * Never awaited: the fan-out is a courtesy to other people's charts, and the
-   * log itself must land whether or not it succeeds. {@link
-   * ComparisonFanoutService.trackerChanged} swallows its own failures for the
-   * same reason.
+   * Never awaited: the write itself must land whether or not the courtesy does.
    */
   private announce(userId: string, trackerId: string): void {
     this.comparisons?.trackerChanged(userId, trackerId);
   }
 
-  /** Record an explicit ambient mark (commitment attended / amenity used) into the
-   *  capture table. Day defaults to today; delta defaults to +1. */
+  /** An explicit ambient mark (commitment attended / amenity used). Day defaults
+   *  to today; delta to +1. */
   async mark(
     userId: string,
     system: string,
@@ -77,10 +67,9 @@ export class TrackerService {
   ): Promise<void> {
     const d = day ?? new Date().toISOString().slice(0, 10);
     await this.counters.record(userId, system, ref, d, delta ?? 1);
-    // A mark names a SYSTEM, not a tracker: it lands in the capture table, and
-    // whichever of this user's derived trackers read that system change with
-    // it. So the fan-out asks which of their trackers those are. Off the write
-    // path entirely — the mark is already saved by the time this runs.
+    // A mark names a SYSTEM, not a tracker, so the fan-out has to ask which of
+    // this user's derived trackers read that system. Off the write path — the
+    // mark is saved by the time this runs.
     void this.announceMarkedSystem(userId, system).catch(() => undefined);
   }
 
@@ -89,9 +78,8 @@ export class TrackerService {
     system: string,
   ): Promise<void> {
     if (!this.comparisons) return;
-    // Ask the cheap question first: almost nobody is in a comparison, and
-    // listing somebody's whole tracker shelf to discover that is a bad trade on
-    // a path that runs every time a mark lands.
+    // The cheap question first: almost nobody is in a comparison, and this path
+    // runs on every mark.
     if (!(await this.comparisons.participates(userId))) return;
     for (const tracker of await this.trackers.listByUser(userId)) {
       const spec = trackerWithSignal(tracker).signal;
@@ -128,37 +116,17 @@ export class TrackerService {
   }
 
   /**
-   * Patch meta (MERGE), and/or REPLACE the signal spec + the series (SET) — each
-   * with the right SurrealDB verb so a switched group/source or a dropped day
-   * really disappears.
+   * Patch meta (MERGE), and/or REPLACE the signal spec and the series (SET).
    *
-   * THREE fields can be CLEARED, and all three read the same: absent leaves the
-   * stored value, an explicit `null` removes it, a value replaces it. `0` is not
-   * the eraser for `target`; it is a goal of zero and is stored as one.
+   * `unit`, `target` and `signal` can all be CLEARED and all read the same way:
+   * absent leaves the stored value, an explicit `null` removes it, a value
+   * replaces it — and `0` is a goal of zero, not an eraser. Hence the
+   * `!== undefined` gates below rather than truthiness ones: dropping a `null`
+   * here turns "stop deriving this, I'll log it myself" into a silent 200.
    *
-   * They do not clear by the same MECHANISM, because they do not travel by the
-   * same verb. `target` and `unit` ride the meta MERGE, where the null travels
-   * straight through, is stored, and is stripped again on read ({@link
-   * TrackerRepository.patch}). `signal` never touches that patch — it is a
-   * nested object, so it goes out as a whole-object SET, and on a SET a clear
-   * can be spelled properly: `signal = NONE` erases the key outright, in the
-   * same single write that stamps `updatedAt` ({@link
-   * TrackerRepository.setSignal}). Hence the `!== undefined` gate below rather
-   * than a truthiness one — `null` is an instruction, and dropping it here would
-   * turn "stop deriving this, I'll log it myself" into a silent no-op that still
-   * returns 200.
-   *
-   * **Clearing `signal` does not touch `source`, and changing `source` does not
-   * touch `signal`.** A patch that mentions one says nothing about the other; a
-   * service that inferred the clear would destroy a spec its caller never
-   * mentioned, breaking the very rule ("an absent key leaves the stored value")
-   * that makes every other field on this request safe to omit. The tracker
-   * editor sends both together because it is the one surface holding both
-   * controls — see {@link UpdateTrackerRequest.signal}.
-   *
-   * All three clears are LOUD, and the announce below treats them as such — a
-   * unit is what {@link sameUnit} matches a comparison member against, so
-   * removing it changes who is measured how, not just what a label reads.
+   * **Clearing `signal` does not touch `source`, and vice versa.** A patch that
+   * mentions one says nothing about the other; inferring the clear would destroy
+   * a spec the caller never mentioned.
    */
   async update(
     userId: string,
@@ -181,27 +149,13 @@ export class TrackerService {
     if (data) {
       current = (await this.trackers.setData(userId, id, data, now)) ?? current;
     }
-    // A new series is the obvious case; a new SIGNAL is the quiet one — a
-    // derived tracker's days are computed from its spec, so re-pointing the
-    // spec rewrites every day of it at once, and REMOVING the spec rewrites
-    // them to nothing: a cleared derived tracker derives an empty series, so
-    // every comparison reading it has just lost the whole member's history at a
-    // stroke. `unit` and `target` are the
-    // quietest of all: they touch no day, and they change what every watching
-    // comparison measures this member against, up to and including which axis
-    // the whole chart is drawn on. A rename or a colour still says nothing
-    // about anybody's days and still stays silent.
-    //
-    // `!== undefined` and not a truthiness check, deliberately: `target: null`
-    // is a CLEAR, and it is the loudest of the three — this member stops being
-    // measured against their own number, and what replaces it is not nothing:
-    // the comparison's shared default takes over wherever the units allow it
-    // (`memberCriterion` rule 3). Where it cannot, the member has no criterion
-    // at all, and fraction mode is ALL-OR-NOTHING, so the whole chart falls
-    // back to value mode for everybody watching rather than that one row
-    // (`ComparisonAxis`). `target: 0` is a real goal — an abstinence goal, and
-    // the one value that refuses the shared default — and announces for the
-    // same reason.
+    // Four fields, not one. A new series is obvious; re-pointing a SIGNAL
+    // rewrites every day of a derived tracker at once, and clearing it rewrites
+    // them to nothing. `unit` and `target` touch no day at all yet decide what
+    // every watching comparison measures this member against — a cleared
+    // `target` can drop the whole chart to value mode for everybody, since
+    // fraction mode is all-or-nothing (`ComparisonAxis`). A rename or a colour
+    // says nothing about anybody's days and stays silent.
     if (
       data ||
       signal !== undefined ||
@@ -215,13 +169,11 @@ export class TrackerService {
 
   async remove(userId: string, id: string): Promise<void> {
     await this.trackers.remove(userId, id);
-    // The series a comparison was reading has just gone. Members stay bound
-    // (their row still says they picked something) and simply have nothing to
-    // show, so the chart has to be refetched to stop drawing what is gone.
+    // Members stay bound and simply have nothing to show, so every chart has to
+    // refetch to stop drawing a series that is gone.
     this.announce(userId, id);
   }
 
-  /** External ingestion (the `external` source). */
   async ingest(
     userId: string,
     id: string,
@@ -247,25 +199,14 @@ export class TrackerService {
   }
 
   /**
-   * Move ONE day by a signed amount — the tap.
+   * Move ONE day by a signed amount — the tap, as opposed to {@link update}'s
+   * wholesale write. The arithmetic happens in one transaction at the data,
+   * because a phone widget, a browser tab and a chat bot can all log the same
+   * second: two taps that both read `3` and both write `4` lose one.
    *
-   * The distinction from {@link update} is the whole reason this exists.
-   * `update` writes the series WHOLESALE, which is right for an edit made in a
-   * form and a lost update for a tap: two taps both read `3`, both write `4`,
-   * and one is simply gone. With a phone widget, a browser tab and a chat bot
-   * all able to log the same second, that race is ordinary rather than
-   * theoretical — so the arithmetic happens where the data is, in one
-   * transaction, and the value that comes back is what the row now holds.
-   *
-   * The day is the caller's LOCAL day: `date` when they named one (a caller
-   * that names a date has already decided which day it means), otherwise today
-   * bucketed by their `tz` offset — the `getTimezoneOffset()` convention the
-   * series endpoints already use, positive WEST of UTC. A tap at 11pm belongs to
-   * the day the person is living in, not the one the server is.
-   *
-   * The comparison fan-out fires exactly as it does for a form edit: a logged
-   * day changes what this person's series SAYS, and everyone charting alongside
-   * them is owed the same redraw whichever door the number came through.
+   * The day is the caller's LOCAL day — `date` when they named one, otherwise
+   * today bucketed by their `tz`, the `getTimezoneOffset()` convention (positive
+   * WEST of UTC). A tap at 11pm belongs to the day the person is living in.
    */
   async log(
     userId: string,
@@ -284,8 +225,8 @@ export class TrackerService {
     return out;
   }
 
-  /** The derived per-day series for a `derived` tracker; `{}` otherwise (manual/
-   *  external read their stored `data.counts` directly). */
+  /** `{}` for a non-derived tracker — manual and external callers read their
+   *  stored `data.counts` directly. */
   async series(
     userId: string,
     id: string,
@@ -299,8 +240,7 @@ export class TrackerService {
     return this.derive.deriveSpec(userId, t.signal, from, to, tzOffsetMin);
   }
 
-  /** Derive an AD-HOC single signal (system + metric + optional ref) into a
-   *  per-day series — no saved tracker. Backs the reverse mini-views. */
+  /** One signal derived AD HOC, with no saved tracker behind it. */
   signalSeries(
     userId: string,
     system: TrackerSystem,
@@ -335,7 +275,6 @@ export class TrackerService {
     return this.derive.resolveRefs(userId, system);
   }
 
-  // ── Reusable groups ──
   listGroups(userId: string): Promise<TrackerGroup[]> {
     return this.groups.listByUser(userId);
   }

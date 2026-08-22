@@ -24,7 +24,7 @@ import { AuthGuard } from './auth.guard';
 import { OAuthBridgeController } from './oauth-bridge.controller';
 import { AccountController } from './account.controller';
 
-/** Holds the Better Auth DB connection so we can close it on shutdown. */
+/** Held as a provider so shutdown can close the connection. */
 const AUTH_DB = Symbol('AUTH_DB');
 
 @Global()
@@ -90,18 +90,18 @@ const AUTH_DB = Symbol('AUTH_DB');
         return createAuth({
           db,
           mail,
-          // The Dodo checkout/portal/webhook plugin (absent → Free-only).
+          // Absent means Free-only.
           extraPlugins: dodoPlugin ? [dodoPlugin] : [],
-          // Money-safety FIRST: tombstone + cancel what we control while the
-          // account and its subscription still exist, THEN erase. Billing never
-          // blocks deletion — `onBeforeDelete` swallows failures and defers them
-          // to the cancel-retry cron (which works off the tombstone's ids).
+          // Money safety FIRST: tombstone and cancel what Pendi controls while
+          // the account and its subscription still exist, THEN erase. Billing
+          // never blocks deletion — `onBeforeDelete` swallows failures and
+          // leaves them to the cancel-retry cron.
           onDeleteUser: async (userId) => {
             const followUp = await billingDeletion.onBeforeDelete(userId);
             await purge.deleteAllUserData(userId);
-            // Farewell AFTER the purge, best-effort: the account is gone but a
-            // live STORE subscription is not — Pendi cannot cancel it, so tell
-            // the (ex-)user or the store keeps charging them invisibly.
+            // A live STORE subscription outlives the account and Pendi cannot
+            // cancel it, so the ex-user has to be told or the store keeps
+            // charging them invisibly.
             const farewell = followUp?.storeSubFarewell;
             if (farewell) {
               const s = farewell.store ?? '';
@@ -139,12 +139,10 @@ const AUTH_DB = Symbol('AUTH_DB');
                 );
             }
           },
-          // Nudge the admin dashboard's Users view when someone signs up.
           onUserCreated: (userId) =>
             events.emitToAdmins({ type: 'user.created', userId }),
-          // Only hand Better Auth a session cache when a REAL Valkey/Redis is
-          // connected — the in-memory fallback would silently drop sessions
-          // across API restarts.
+          // Only when a REAL Valkey/Redis is connected: the in-memory fallback
+          // would silently drop every session across an API restart.
           secondaryStorage:
             cache.kind === 'valkey'
               ? {
@@ -153,10 +151,9 @@ const AUTH_DB = Symbol('AUTH_DB');
                     cache.set(`auth:${key}`, value, ttl),
                   delete: (key) => cache.del(`auth:${key}`),
                   // Atomic read-and-remove. Without it Better Auth consumes
-                  // single-use credentials under an in-PROCESS lock, which two
-                  // API replicas would each hold independently — so the same
-                  // verification claim or one-time token could be redeemed
-                  // twice. See CacheService.getAndDelete.
+                  // single-use credentials under an in-PROCESS lock that two
+                  // replicas each hold independently, so one verification claim
+                  // or one-time token can be redeemed twice.
                   getAndDelete: (key) => cache.getAndDelete(`auth:${key}`),
                 }
               : undefined,
@@ -169,15 +166,14 @@ const AUTH_DB = Symbol('AUTH_DB');
             config.get<string>('PUBLIC_URL') ??
             config.get<string>('CORS_ORIGIN')?.split(',')[0].trim() ??
             'http://localhost:5173',
-          // Origins Better Auth will accept requests from. The admin SPA logs in
-          // through this backend from its own origin, so fold ADMIN_WEB_URL in
-          // (otherwise Better Auth rejects it with "Invalid origin") without
-          // having to pin CORS_ORIGIN in dev, where CORS stays permissive.
+          // ADMIN_WEB_URL is folded in because the admin SPA logs in through
+          // this backend from its own origin, and Better Auth otherwise rejects
+          // it with "Invalid origin".
           trustedOrigins: (() => {
-            // In development, trust any origin — "*" matches any host in Better
-            // Auth's origin/callback check — so the rotating Cloudflare dev-tunnel
-            // hostname and arbitrary LAN/emulator origins are accepted without
-            // re-pinning CORS_ORIGIN each run. Production stays locked to the list.
+            // "*" matches any host in Better Auth's origin check, so the
+            // rotating dev-tunnel hostname and arbitrary LAN/emulator origins
+            // work without re-pinning CORS_ORIGIN each run. Production stays
+            // locked to the list.
             if (config.get<string>('NODE_ENV') !== 'production') return ['*'];
             const origins = config
               .get<string>('CORS_ORIGIN')
@@ -188,17 +184,15 @@ const AUTH_DB = Symbol('AUTH_DB');
               ? [...origins, admin]
               : origins;
           })(),
-          // Require verified emails in production (so devs aren't blocked by
-          // Mailpit locally); REQUIRE_EMAIL_VERIFICATION=true forces it anywhere.
+          // On everywhere but development, where Mailpit would block a dev.
           requireEmailVerification:
             config.get<string>('REQUIRE_EMAIL_VERIFICATION') === 'true' ||
             config.get<string>('NODE_ENV') === 'production',
-          // Opt-in only. Production already rate-limits; this is for a public
-          // non-production deployment, and only behind a proxy setting
-          // x-real-ip (otherwise every client shares one bucket and sign-in
-          // starts 429-ing at Better Auth's default 3-per-10s).
+          // For a public NON-production deployment (production rate-limits
+          // ahead of this), and only behind a proxy setting x-real-ip —
+          // otherwise every client shares one bucket and sign-in 429s at Better
+          // Auth's default 3-per-10s.
           rateLimitEnabled: config.get<string>('AUTH_RATE_LIMIT') === 'true',
-          // Discord OAuth: only enabled when both credentials are set.
           discord: (() => {
             const clientId = config.get<string>('DISCORD_CLIENT_ID');
             const clientSecret = config.get<string>('DISCORD_CLIENT_SECRET');
@@ -206,7 +200,6 @@ const AUTH_DB = Symbol('AUTH_DB');
               ? { clientId, clientSecret }
               : undefined;
           })(),
-          // Google OAuth: only enabled when both credentials are set.
           google: (() => {
             const clientId = config.get<string>('GOOGLE_CLIENT_ID');
             const clientSecret = config.get<string>('GOOGLE_CLIENT_SECRET');
@@ -214,7 +207,6 @@ const AUTH_DB = Symbol('AUTH_DB');
               ? { clientId, clientSecret }
               : undefined;
           })(),
-          // GitHub OAuth: only enabled when both credentials are set.
           github: (() => {
             const clientId = config.get<string>('GITHUB_CLIENT_ID');
             const clientSecret = config.get<string>('GITHUB_CLIENT_SECRET');
@@ -222,8 +214,8 @@ const AUTH_DB = Symbol('AUTH_DB');
               ? { clientId, clientSecret }
               : undefined;
           })(),
-          // Sign in with Apple: needs all four (the client secret is a JWT the
-          // server signs itself from the Team ID + Key ID + .p8 private key).
+          // All four, because the client secret is a JWT this server signs
+          // itself from the Team ID, Key ID and .p8 private key.
           apple: (() => {
             const clientId = config.get<string>('APPLE_CLIENT_ID');
             const teamId = config.get<string>('APPLE_TEAM_ID');
@@ -235,17 +227,16 @@ const AUTH_DB = Symbol('AUTH_DB');
                   teamId,
                   keyId,
                   privateKey,
-                  // The iOS bundle id — the audience native identity tokens
-                  // carry. Overridable, but it only ever ships as io.pendi.app.
+                  // The audience a native identity token carries.
                   appBundleIdentifier:
                     config.get<string>('APPLE_APP_BUNDLE_IDENTIFIER')?.trim() ||
                     'io.pendi.app',
                 }
               : undefined;
           })(),
-          // Trim + `||` (not `??`): prod compose forwards an unset var as `""`,
-          // which is non-nullish — so `??` would pass an empty scheme through
-          // and the native deep-link origin would never be trusted.
+          // trim + `||`, never `??`: prod compose forwards an unset var as the
+          // non-nullish `""`, which would leave the native deep-link origin
+          // untrusted.
           nativeRedirectScheme:
             config.get<string>('OAUTH_NATIVE_REDIRECT')?.trim() ||
             'pendi://auth/callback',

@@ -6,17 +6,15 @@ import request from 'supertest';
 import { ConfigController } from './config.controller';
 
 /**
- * The public `/config/*` seam has two properties that are invisible in the
- * types and easy to lose in a refactor, so they are pinned here rather than
- * asserted in a comment:
+ * Two properties of the public `/config/*` seam that no type can hold.
  *
- *  1. Every route states a cache policy. Nest sends none by default, and an
- *     unlabelled response is one that anything in front of the API — a CDN, a
- *     proxy, a browser heuristic — gets to assign its own freshness to. The
- *     asset epoch is the case that hurts: it exists to reach clients promptly.
- *  2. `enabled` is honoured on `support` and deliberately not on `assets`.
- *     Suppressing a stored epoch would not turn a feature off, it would point
- *     every client back at the address whose stale bytes the bump escaped.
+ * Every route states a cache policy, because Nest sends none by default and an
+ * unlabelled response is one a CDN, a proxy or a browser heuristic assigns its
+ * own freshness to — and the asset epoch exists to reach clients PROMPTLY.
+ *
+ * `enabled` is honoured on `support` and deliberately not on `assets`:
+ * suppressing a stored epoch turns no feature off, it points every client back
+ * at the address whose stale bytes the bump escaped.
  */
 describe('ConfigController', () => {
   let app: INestApplication;
@@ -50,8 +48,8 @@ describe('ConfigController', () => {
     ]) {
       const res = await request(app.getHttpServer()).get(path).expect(200);
       expect(res.headers['cache-control']).toBe(REVALIDATE);
-      // The policy is only cheap because Express still emits a validator to
-      // answer the revalidation with a 304.
+      // The policy is only cheap because Express still emits a validator, so the
+      // revalidation it forces is answered with a 304.
       expect(res.headers.etag).toBeDefined();
     }
   });

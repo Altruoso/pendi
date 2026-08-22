@@ -6,7 +6,7 @@ import type { SarvamProvider } from './sarvam.provider';
 import type { OpenRouterProvider } from './openrouter.provider';
 import type { LlmRequest, LlmResponse } from './llm-provider';
 
-// No DB-backed overrides in these tests — routing falls to the env defaults.
+// No DB-backed overrides here, so routing falls to the env defaults.
 const fakeHub = {
   getRoutes: async () => null,
   setStatus: async () => {},
@@ -26,8 +26,8 @@ function fakeProvider(id: string, configured: boolean, agentCapable = false) {
       calls.push(req);
       return { text: '{}', json: {}, provider: id, model: req.model };
     },
-    // Anthropic + OpenRouter can drive the chat agent loop; the client itself
-    // is irrelevant to routing tests — presence of the method is the signal.
+    // The client itself is irrelevant to routing; the PRESENCE of the method is
+    // what marks a provider able to drive the chat agent loop.
     ...(agentCapable
       ? { agentClient: () => (configured ? ({} as unknown) : null) }
       : {}),
@@ -114,8 +114,8 @@ describe('ModelHubService', () => {
     expect(openrouter.calls[0].model).toBe('google/gemini-2.5-flash-lite');
   });
 
-  // Chat is exposed via route()/agentClient() (it runs the agent loop), not
-  // complete().
+  // Chat runs the agent loop, so it is exposed via route()/agentClient() rather
+  // than complete().
   it('routes chat to OpenRouter (gpt-oss) by default', async () => {
     const { svc } = build(
       {},
@@ -242,8 +242,8 @@ describe('ModelHubService', () => {
       expect.arrayContaining([
         'openai/gpt-oss-120b',
         'google/gemini-2.5-flash-lite',
-        // The `~` is part of the id — an alias that follows the newest V4
-        // Flash. Pinned here so a future reader can't "fix" it as a typo.
+        // The `~` is part of the id — an alias following the newest V4 Flash.
+        // Pinned so a future reader cannot "fix" it as a typo.
         '~deepseek/deepseek-v4-flash-latest',
         'deepseek/deepseek-v4-pro',
       ]),

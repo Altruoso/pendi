@@ -1,20 +1,12 @@
 /**
- * Warm, unambiguous date/time wording for notification copy.
+ * Date and time wording for notification copy.
  *
- * DESIGN.md asks that the user's chosen clock format show in every time on
- * screen, but that preference lives client-side in `pendi_prefs` (localStorage)
- * and never reaches the server, so a push cannot honour it. Two consequences,
- * both deliberate:
- *
- * - The DATE is spelled, never numeric. "01/08" means two different days on
- *   either side of the Atlantic; "Sat 1 Aug" means one.
- * - The TIME is passed through as the local wall clock the user typed when they
- *   made the plan (`startLocal`, already "HH:MM"), which is the least
- *   surprising thing to echo back at them. Tapping through renders it in their
- *   chosen format, where the preference IS available.
- *
- * If the clock preference ever moves server-side (a profile field rather than
- * a browser pref), format the time here and the whole product follows.
+ * DESIGN.md asks that the reader's chosen clock format show in every time on
+ * screen, but that preference lives in `pendi_prefs` (localStorage) and never
+ * reaches the server, so a push cannot honour it. Hence: the DATE is spelled
+ * rather than numeric, because "01/08" means two different days on either side
+ * of the Atlantic; and the TIME is passed through as the wall clock they typed.
+ * Tapping through renders it properly, where the preference IS available.
  */
 const DATE_FMT = new Intl.DateTimeFormat('en-GB', {
   weekday: 'short',
@@ -23,7 +15,7 @@ const DATE_FMT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'UTC',
 });
 
-/** "2026-08-01" → "Sat 1 Aug". Returns the input unchanged if it isn't a date. */
+/** "2026-08-01" → "Sat 1 Aug". Anything that is not a date passes through. */
 export function formatPlanDate(date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
   const parsed = new Date(`${date}T00:00:00Z`);

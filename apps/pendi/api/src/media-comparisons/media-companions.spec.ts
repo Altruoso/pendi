@@ -3,33 +3,21 @@ import { MediaComparisonFanoutService } from './media-comparison-fanout.service'
 import { MediaComparisonsService } from './media-comparisons.service';
 
 /**
- * Finding out you are watching the same thing.
- *
- * **This is the most delicate read in the feature, because a playlist is
- * private and "who else is watching this" is a question about other people's
- * private data.** Four clauses stand between the question and an answer, and
- * they are proved here one at a time — each with the other three satisfied, so
- * a test that goes green is testing the clause it names and nothing else.
+ * Finding out you are watching the same thing — the most delicate read in the
+ * feature, because a playlist is private and "who else is watching this" is a
+ * question about other people's data. Four clauses stand between the question
+ * and an answer, proved here one at a time with the other three satisfied:
  *
  *  1. The candidate set is the viewer's ACCEPTED friendships, and nothing wider.
  *  2. Blocks are excluded both ways, and the read fails CLOSED.
  *  3. Both sides opted in, per title.
  *  4. The viewer tracks the title.
  *
- * Clauses 1 and 2 are the API's, because no repository over `tracked_media` can
- * see a friendship or a block — those decide what goes into `candidateUserIds`.
- * Clauses 3 and 4 belong to `TrackedMediaRepository.openCompanions`, whose
- * SIGNATURE is the gate: it cannot answer without being handed an
- * already-consented candidate set, and it enforces the symmetry in its own
- * query. Its half is tested against real SQL in
- * `packages/ts/data/src/repositories/media-companions.repository.test.ts`; what
- * is proved here is that the service hands it the right set and hides nothing
- * behind it.
- *
- * The fake `openCompanions` below therefore reproduces the repository's own
- * contract — including the symmetry and the fail-closed on the viewer's own row
- * — so clauses 3 and 4 are exercised through the same shape the real one has,
- * rather than through a stub that always says yes.
+ * 1 and 2 are the API's — no repository over `tracked_media` can see a
+ * friendship or a block. 3 and 4 are `TrackedMediaRepository.openCompanions`,
+ * whose SIGNATURE is the gate, proved against real SQL in
+ * `packages/ts/data/src/repositories/media-companions.repository.test.ts`; the
+ * fake below reproduces that contract rather than always saying yes.
  */
 
 const VIEWER = 'u-viewer';
@@ -48,14 +36,12 @@ const memberKey = (comparisonId: string, userId: string) =>
 interface Seed {
   friends?: Array<[string, string, 'accepted' | 'pending']>;
   blocks?: Array<[string, string]>;
-  /** Who has this title on their playlist AND has turned the switch on. Absent
-   *  from this list means either — the two are indistinguishable from outside,
-   *  which is the point of the switch. */
+  /** On the playlist AND switched on. Absent means either, indistinguishable
+   *  from outside, which is the point of the switch. */
   openOn?: string[];
   /** Comparisons that already exist: `[id, members]`, members as
    *  `[userId, status]`. */
   existing?: Array<[string, Array<[string, 'accepted' | 'pending']>]>;
-  /** Make the block read throw. */
   breakBlocks?: boolean;
 }
 
@@ -135,12 +121,8 @@ function build(seed: Seed = {}) {
   };
   const trackedRepo = {
     byId: jest.fn(async () => null),
-    /**
-     * The real method's contract, reproduced: the viewer rides along in the same
-     * lookup, and if THEIR own row does not come back open the answer is empty.
-     * Clause 3's symmetry and clause 4 both fall out of that, exactly as they do
-     * in the query.
-     */
+    /** The real method's contract, reproduced: the viewer rides along in the
+     *  same lookup, and if THEIR own row is not open the answer is empty. */
     openCompanions: jest.fn(
       async (
         _provider: string,
@@ -193,9 +175,8 @@ function build(seed: Seed = {}) {
     userResolver as never,
     users as never,
     blocks as never,
-    // The real fan-out over the same fakes — it is how this service reads
-    // `liveIds`/`visibleIds`, and discovery is nothing but those two rules. No
-    // realtime hub: nothing in this file writes, so nothing here emits.
+    // The REAL fan-out over the same fakes: discovery is nothing but its
+    // `liveIds`/`visibleIds` rules. No realtime hub — nothing here writes.
     new MediaComparisonFanoutService(
       comparisonsRepo as never,
       membersRepo as never,
@@ -208,8 +189,8 @@ function build(seed: Seed = {}) {
   return { svc, trackedRepo, comparisons, members };
 }
 
-/** Everyone in this file is a friend of the viewer unless a test says otherwise,
- *  so a clause under test is never masked by clause 1 failing first. */
+/** Everyone is a friend of the viewer unless a test says otherwise, so a clause
+ *  under test is never masked by clause 1 failing first. */
 const allFriends: Seed['friends'] = [
   [VIEWER, FRIEND, 'accepted'],
   [VIEWER, OTHER_FRIEND, 'accepted'],
@@ -224,16 +205,15 @@ describe('companions — clause 1: the candidate set is accepted friendships, an
   it('never reaches somebody the viewer is not friends with, however open they are', async () => {
     const { svc, trackedRepo } = build({
       friends: allFriends,
-      // The stranger has this title and has opted in. They are still not an
-      // answer, because the question starts from the friend list rather than
-      // from "everyone tracking this" filtered down.
+      // Open on the title, and still not an answer: the question starts from
+      // the friend list, not from "everyone tracking this" filtered down.
       openOn: [VIEWER, FRIEND, STRANGER],
     });
 
     const out = await ask(svc);
     expect(out.companions.map((c) => c.user.id)).toEqual([FRIEND]);
-    // And the stranger was never even offered to the repository — there is no
-    // page size, offset or title that could walk this into strangers.
+    // Never even offered to the repository: no page size, offset or title can
+    // walk this into strangers.
     const candidates = trackedRepo.openCompanions.mock.calls[0][3] as string[];
     expect(candidates).not.toContain(STRANGER);
   });
@@ -292,8 +272,7 @@ describe('companions — clause 2: blocks both ways, failing closed', () => {
     const out = await ask(svc);
     expect(out.companions).toEqual([]);
     expect(trackedRepo.openCompanions).not.toHaveBeenCalled();
-    // The echo still comes back, so a late answer can be matched to the title
-    // that asked for it.
+    // The echo still comes back, so a late answer can be matched to its title.
     expect(out.provider).toBe(TITLE.provider);
     expect(out.externalId).toBe(TITLE.externalId);
   });
@@ -309,9 +288,8 @@ describe('companions — clauses 3 and 4: both sides opted in, per title', () =>
   });
 
   it('tells the viewer about nobody until they have opted in themselves', async () => {
-    // Symmetric because the disclosure is: nobody learns what is on somebody's
-    // playlist without being findable on it themselves. "We are both watching
-    // this" is not a fact either person owns alone.
+    // "We are both watching this" is not a fact either person owns alone, so
+    // nobody learns it without being findable themselves.
     const closed = build({
       friends: allFriends,
       openOn: [FRIEND, OTHER_FRIEND], // …but not the viewer
@@ -328,9 +306,8 @@ describe('companions — clauses 3 and 4: both sides opted in, per title', () =>
   });
 
   it('answers empty for a viewer who does not track the title at all', async () => {
-    // Clause 4 falls out of clause 3: somebody with no row cannot come back
-    // open. It is stated separately because it anchors the question to
-    // something they did.
+    // Clause 4 falls out of clause 3 — no row cannot come back open — but is
+    // stated separately because it anchors the question to something they did.
     const { svc } = build({ friends: allFriends, openOn: [FRIEND] });
     expect((await ask(svc)).companions).toEqual([]);
   });
@@ -352,8 +329,8 @@ describe('companions — clauses 3 and 4: both sides opted in, per title', () =>
 describe('companions — what the answer may and may not carry', () => {
   it('carries no progress, and nothing that could stand in for it', async () => {
     // Where somebody has got to is what a comparison is FOR, and a comparison is
-    // accepted before it is read. A discovery answer that leaked a chapter
-    // number would hand out the whole feature without anybody agreeing to it.
+    // accepted before it is read. Leaking a chapter number here would hand out
+    // the whole feature without anybody agreeing to it.
     const { svc } = build({ friends: allFriends, openOn: [VIEWER, FRIEND] });
     const out = await ask(svc);
 
@@ -394,8 +371,8 @@ describe('companions — what the answer may and may not carry', () => {
           'mcmp1',
           [
             [VIEWER, 'accepted'],
-            // The other side may still be PENDING — that is exactly the case
-            // this field exists to stop being invited again.
+            // A PENDING other side is exactly what this field stops being
+            // invited a second time.
             [FRIEND, 'pending'],
           ],
         ],
@@ -409,8 +386,6 @@ describe('companions — what the answer may and may not carry', () => {
   });
 
   it('offers nothing to open for a comparison the viewer has not answered yet', async () => {
-    // There is nothing to "open" until they have said yes, and the invitation is
-    // answered somewhere else.
     const { svc } = build({
       friends: allFriends,
       openOn: [VIEWER, FRIEND],
@@ -431,9 +406,8 @@ describe('companions — what the answer may and may not carry', () => {
   });
 
   it('does not offer a comparison whose relationship has lapsed', async () => {
-    // Consent is re-derived here like everywhere else. The friend is still open
-    // on the title — the discovery answer stands — but the dormant comparison is
-    // not something to reopen.
+    // The friend is still open on the title, so the discovery answer stands;
+    // the dormant comparison is not something to reopen.
     const { svc } = build({
       friends: [
         [VIEWER, FRIEND, 'accepted'],
@@ -445,8 +419,8 @@ describe('companions — what the answer may and may not carry', () => {
           'mcmp1',
           [
             [VIEWER, 'accepted'],
-            // OTHER_FRIEND owns nothing here; the row belongs to a person whose
-            // friendship with the comparison's owner (VIEWER) is gone.
+            // A row belonging to someone whose friendship with the owner
+            // (VIEWER) is gone.
             [STRANGER, 'accepted'],
           ],
         ],
@@ -472,9 +446,8 @@ describe('companions — what the answer may and may not carry', () => {
         ],
       ],
     });
-    // `(provider, externalId)` is the identity, and neither half identifies
-    // anything alone — so a matching provider with a different entry is a
-    // different title.
+    // `(provider, externalId)` is the identity, so a matching provider with a
+    // different entry is a different title.
     comparisons.set('mcmp1', {
       ...comparisons.get('mcmp1')!,
       externalId: 'a-999',

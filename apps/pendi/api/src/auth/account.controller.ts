@@ -20,9 +20,8 @@ interface DeleteAccountBody {
   confirmation?: unknown;
 }
 
-/** Forward a Better Auth APIError as an HttpException, preserving status + code
- *  so the client can show a precise reason (already set / session not fresh /
- *  session expired / unauthenticated). */
+/** Preserves the status AND the code, so the client can tell "session not
+ *  fresh" from "already set" rather than showing one generic failure. */
 function forwardAuthError(e: unknown, fallback: string): never {
   const err = e as {
     statusCode?: number;
@@ -46,13 +45,10 @@ function forwardAuthError(e: unknown, fallback: string): never {
 }
 
 /**
- * Lets a signed-in user who has no password yet (e.g. they signed up with
- * Discord) set one, so they can also sign in with email + password. Backed by
- * Better Auth's server-only `setPassword`, which links a `credential` account
- * when none exists and refuses (`PASSWORD_ALREADY_SET`) when one already does.
- * It runs through Better Auth's sensitive-session middleware, so a stale
- * session is rejected (`SESSION_NOT_FRESH`) — the client surfaces that as
- * "sign in again". Works on web and native (no email round-trip).
+ * Password and deletion for an account that signed up through OAuth and so has
+ * no password to check. Both routes run under Better Auth's sensitive-session
+ * middleware, so a stale session is refused rather than trusted, and neither
+ * needs an email round-trip.
  */
 @Controller('account')
 export class AccountController {
@@ -78,12 +74,10 @@ export class AccountController {
   }
 
   /**
-   * Delete an OAuth-only (passwordless) account via a typed confirmation phrase
-   * — the stand-in for the password check that accounts with a `credential`
-   * provider use (those go through Better Auth's password path client-side).
-   * Runs under Better Auth's sensitive-session middleware (fresh session
-   * required) and reuses `deleteUser`'s `beforeDelete` hook, so the app-data
-   * purge (PurgeService) runs exactly once; no email round-trip.
+   * The typed phrase stands in for the password check an account with
+   * credentials gets. It reuses `deleteUser`'s `beforeDelete` hook rather than
+   * purging here, so the app-data purge runs exactly once however deletion was
+   * reached.
    */
   @Post('delete')
   @HttpCode(200)
@@ -92,9 +86,9 @@ export class AccountController {
     @Req() req: Request,
   ): Promise<{ status: true }> {
     const headers = fromNodeHeaders(req.headers);
-    // Guard: accounts that HAVE a password must use the password path — never
-    // let the typed phrase bypass it. (delete-account.svelte only calls this for
-    // passwordless users, but enforce it server-side too.)
+    // An account that HAS a password must use the password path: the typed
+    // phrase may never bypass it. The client only calls this route for
+    // passwordless users, which is exactly why the server checks too.
     const accounts = await this.auth.api.listUserAccounts({ headers });
     if (accounts.some((a) => a.providerId === 'credential')) {
       throw new HttpException(

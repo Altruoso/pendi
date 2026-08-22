@@ -2,21 +2,12 @@ import { RhythmNotificationsService } from '../rhythms/rhythm-notifications.serv
 import { CardImageSweeper } from './cards.sweeper';
 
 /**
- * Two hourly `@Cron`s arrived on the same day from two branches that could not
- * see each other: the `card_image` retention sweep and the rhythm-nudge sweep.
- * Each was proven in isolation by its own branch; neither could prove the pair.
+ * Both hourly sweeps swallow their own errors, and each was proven alone. The
+ * risk neither proof can see is one job's failure becoming the other's, so the
+ * pair runs back to back with one throwing from its repository.
  *
- * This file used to also assert that both jobs REGISTER — that a name collision
- * had not silently dropped one at boot. That assertion now lives in
- * `scheduler/cron-registration.ts`, which makes it for every `@Cron` in the app
- * rather than for this pair, and makes it against the running app at boot
- * rather than against a two-provider stand-in. Asserting it here as well would
- * leave two checks each looking like the general one.
- *
- * What remains is the risk that check cannot see: one job's failure becoming
- * the other's. Both sweeps swallow their own errors, so run the pair back to
- * back with one of them throwing from its repository and pin that the other
- * still completes its work.
+ * That both jobs REGISTER is `scheduler/cron-registration.ts`, which asserts it
+ * for every `@Cron` in the app against the running boot.
  */
 describe('the two hourly sweeps, composed', () => {
   const stub = <T>(v: T) => v as never;

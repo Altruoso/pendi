@@ -10,12 +10,9 @@ import { EntitlementService } from '@pendi/billing';
 import { PlansService } from './plans.service';
 
 /**
- * One warm sentence about how a cycle's hours landed — the caption under the
- * balance donut. The numbers and states are the engine's; the AI only finds
- * the human angle, informed by age and the profile bio so the observation
- * fits the person's actual life (a light-obligations day reads differently
- * for a student than for someone retired). Keyless deployments get a short
- * deterministic line instead; answers cache by input hash.
+ * One warm sentence about how a cycle's hours landed. The numbers and states are
+ * the ENGINE's; the AI only finds the human angle, and a keyless deployment gets
+ * {@link ReflectionService.heuristic} instead.
  */
 @Injectable()
 export class ReflectionService {
@@ -42,8 +39,8 @@ export class ReflectionService {
     date: string,
     clientToday?: string,
   ): Promise<BalanceReflectionResponse> {
-    // Tense anchors on the CLIENT's local date when given (containers run
-    // UTC; the user's today is what matters).
+    // Anchored on the CLIENT's local date where given: containers run UTC, and
+    // the user's today is what matters.
     const anchor = clientToday ?? new Date().toISOString().slice(0, 10);
     const tense: 'past' | 'today' | 'future' =
       date < anchor ? 'past' : date > anchor ? 'future' : 'today';
@@ -56,8 +53,7 @@ export class ReflectionService {
     const youTime = day.quota?.youTime.plannedMin ?? 0;
     const social =
       day.quota?.social.plannedMin ?? day.balance.connectionMin ?? 0;
-    // Reality over allotment: where the phone measured the night, the
-    // measured number speaks — the plan is only the fallback.
+    // Reality over allotment: a measured night beats the planned figure.
     const snapshot = await this.healthSnapshots.get(userId).catch(() => null);
     const sleptActual =
       snapshot?.nights.find((n) => n.date === date)?.asleepMin ?? null;
@@ -71,19 +67,17 @@ export class ReflectionService {
         freeDay: day.quota?.obligated?.loaded === false,
         youTimeSolo: h(youTime),
         social: h(social),
-        // User-logged reality (reality over allotment, like measured sleep).
         socialLogged:
           day.actuals?.socialMin != null ? h(day.actuals.socialMin) : null,
         youTimeLogged:
           day.actuals?.youTimeMin != null ? h(day.actuals.youTimeMin) : null,
-        // The leisure lens: restorative-character hours across all budgets.
+        // Restorative-character hours ACROSS all budgets, not a budget itself.
         leisure: day.quota?.leisure
           ? {
               h: h(day.quota.leisure.plannedMin),
               state: day.quota.leisure.state,
             }
           : null,
-        // Body movement, plus deliberate practice PER STREAM (never summed).
         movement: day.quota?.movement
           ? {
               h: h(day.quota.movement.plannedMin),
@@ -131,8 +125,8 @@ export class ReflectionService {
     };
 
     const fallback = this.heuristic(day.quota, sleptActual, tense);
-    // Hosted-AI reflection is gated; an unentitled user gets the deterministic
-    // heuristic caption (the Free floor), never a hard failure or an upsell.
+    // An unentitled user gets the deterministic caption, never a failure or an
+    // upsell.
     if (!this.client || !(await this.ent.isAiEntitled(userId)))
       return { date, text: fallback, aiAvailable: false };
 
@@ -144,9 +138,8 @@ export class ReflectionService {
     const cached = await this.cache.getJson<string>(cacheKey);
     if (cached) return { date, text: cached, aiAvailable: true };
 
-    // The Claude call below costs credits, so rate-limit it like chat (a cache hit
-    // above is free and skips this). Over budget / burst spike → the deterministic
-    // caption, never a hard 429 — reflection is ambient copy, not a user action.
+    // Over budget or burst gives the deterministic caption, never a 429:
+    // reflection is ambient copy rather than a user action.
     try {
       await this.ent.enforceRateLimit(userId);
     } catch {
@@ -211,9 +204,7 @@ export class ReflectionService {
           },
         ],
       });
-      // Meter this gated hosted-AI call against the user's rolling budget, same
-      // as chat — so an entitled user's total token spend is accounted honestly
-      // (best-effort, never blocks the reflection).
+      // Best-effort, and never blocks the reflection.
       void this.ent
         .recordTokens(
           userId,
@@ -235,7 +226,7 @@ export class ReflectionService {
     }
   }
 
-  /** Keyless floor: one deterministic line from the engine's states. */
+  /** The keyless floor: one line from the engine's states alone. */
   private heuristic(
     quota?: QuotaReport,
     sleptActual?: number | null,

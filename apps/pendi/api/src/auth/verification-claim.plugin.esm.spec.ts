@@ -9,10 +9,9 @@ import {
 } from './verification-claim.plugin';
 
 /**
- * The security contract of the verification claim, exercised against a real
- * Better Auth instance (memory adapter) rather than mocks — the properties that
- * matter here are properties of the *interaction* with Better Auth's sign-up
- * and verification routes, so stubbing those would test nothing.
+ * The security contract of the verification claim. Everything here is a property
+ * of the INTERACTION with Better Auth's sign-up and verification routes, so it
+ * runs against a real instance on the memory adapter; stubbing proves nothing.
  */
 
 type Store = Record<string, unknown[]>;
@@ -50,16 +49,15 @@ function makeAuth(
     ...(opts.rateLimit
       ? { rateLimit: { enabled: true, storage: 'memory' as const } }
       : {}),
-    // Mirrors AuthModule: the deployment's trustworthy client-IP header is
-    // x-real-ip (nginx overwrites it from $remote_addr), NOT the spoofable
-    // x-forwarded-for Better Auth reads by default.
+    // Mirrors AuthModule: the trustworthy client-IP header is `x-real-ip`,
+    // which nginx overwrites from `$remote_addr` — never the spoofable
+    // `x-forwarded-for` Better Auth reads by default.
     advanced: { ipAddress: { ipAddressHeaders: ['x-real-ip'] } },
     plugins: [bearer(), verificationClaim()],
   });
   return { auth, db, sent };
 }
 
-/** Sign up and return the claim handed back in the response header. */
 async function signUp(
   auth: ReturnType<typeof makeAuth>['auth'],
   email: string,
@@ -95,8 +93,7 @@ describe('verification-claim plugin', () => {
     });
 
     it('issues no claim when signup already establishes a session', async () => {
-      // Verification not required → Better Auth signs the user straight in, so
-      // there is no gap to bridge and nothing to poll for.
+      // Signed straight in, so there is no gap to bridge and nothing to poll.
       const { auth } = makeAuth({ requireEmailVerification: false });
       const { claim, body } = await signUp(auth, 'straight-in@example.com');
       expect(body.token).toEqual(expect.any(String));
@@ -133,8 +130,8 @@ describe('verification-claim plugin', () => {
       for (let i = 0; i < 5; i++) {
         expect((await redeem(auth, claim!)).status).toBe('pending');
       }
-      // The whole point: polling must not re-trigger the verification email the
-      // way a blocked signIn.email would (sendOnSignIn is deliberately still on).
+      // Polling must not re-trigger the verification email the way a blocked
+      // `signIn.email` would — `sendOnSignIn` is deliberately still on.
       expect(sent).toHaveLength(1);
     });
 
@@ -143,8 +140,7 @@ describe('verification-claim plugin', () => {
       const { claim } = await signUp(auth, 'clicker@example.com');
       expect((await redeem(auth, claim!)).status).toBe('pending');
 
-      // The emailed token, consumed by Better Auth's own verify-email route —
-      // the only thing in the system that sets `emailVerified`.
+      // Better Auth's own route is the only thing that sets `emailVerified`.
       await auth.api.verifyEmail({ query: { token: sent[0].token } });
 
       const result = await redeem(auth, claim!);
@@ -201,7 +197,7 @@ describe('verification-claim plugin', () => {
 
         jest.setSystemTime(Date.now() + CLAIM_TTL_MS + 1000);
 
-        // Verified, but the claim itself is stale — no session.
+        // Verified, but the claim itself is stale.
         const result = await redeem(auth, claim!);
         expect(result.status).toBe('expired');
         expect(result.session).toBeUndefined();
@@ -236,8 +232,7 @@ describe('verification-claim plugin', () => {
   describe('no email enumeration', () => {
     it('takes no address as input', async () => {
       const { auth } = makeAuth();
-      // The only accepted body field is the opaque claim; an address cannot be
-      // asked about, so no answer can be about one.
+      // No answer can be about an address that cannot be asked about.
       await expect(
         (
           auth.api.redeemVerificationClaim as unknown as (a: {
@@ -250,9 +245,8 @@ describe('verification-claim plugin', () => {
     it('answers a duplicate signup identically to a fresh one', async () => {
       const { auth } = makeAuth();
       const fresh = await signUp(auth, 'occupied@example.com');
-      // Someone else now signs up with the SAME address. Better Auth returns a
-      // synthetic user (its anti-enumeration defense) and we mint against that
-      // synthetic id, so the response is shaped identically...
+      // Better Auth answers a duplicate with a SYNTHETIC user, and the claim is
+      // minted against that synthetic id, so both responses are shaped alike.
       const dup = await signUp(
         auth,
         'occupied@example.com',
@@ -265,8 +259,8 @@ describe('verification-claim plugin', () => {
     });
 
     it('never trades a duplicate-signup claim for the real account', async () => {
-      // The takeover this design exists to prevent: bind by email lookup and the
-      // duplicate signup would hand the caller a claim on somebody else's row.
+      // The takeover this design exists to prevent: bound by email lookup, a
+      // duplicate signup hands the caller a claim on somebody else's row.
       const { auth, sent } = makeAuth();
       const victim = await signUp(auth, 'victim@example.com');
       const attacker = await signUp(
@@ -275,13 +269,11 @@ describe('verification-claim plugin', () => {
         'attacker-password',
       );
 
-      // The victim verifies, as they would.
       await auth.api.verifyEmail({ query: { token: sent[0].token } });
 
-      // The victim's own claim works.
       expect((await redeem(auth, victim.claim!)).status).toBe('verified');
-      // The attacker's claim is inert, and says nothing that distinguishes
-      // "this address exists" from "the owner hasn't clicked yet".
+      // `pending` distinguishes nothing: it is what "this address exists" and
+      // "the owner hasn't clicked yet" both look like.
       expect((await redeem(auth, attacker.claim!)).status).toBe('pending');
     });
 
@@ -290,8 +282,6 @@ describe('verification-claim plugin', () => {
       await signUp(auth, 'established@example.com');
       await auth.api.verifyEmail({ query: { token: sent[0].token } });
 
-      // Signing up against a long-established, verified address must not mint
-      // anything redeemable.
       const attacker = await signUp(
         auth,
         'established@example.com',
@@ -310,7 +300,6 @@ describe('verification-claim plugin', () => {
       expect(rule).toBeDefined();
       expect(rule!.max).toBe(REDEEM_RATE_LIMIT.max);
       expect(rule!.window).toBe(REDEEM_RATE_LIMIT.window);
-      // The rule must not accidentally blanket other auth routes.
       expect(rules.some((r) => r.pathMatcher('/sign-in/email'))).toBe(false);
     });
 
@@ -318,12 +307,9 @@ describe('verification-claim plugin', () => {
       const { auth } = makeAuth({ rateLimit: true });
       const { claim } = await signUp(auth, 'floody@example.com');
 
-      // x-real-ip, NOT x-forwarded-for. An earlier version of this test sent
-      // x-forwarded-for and passed, while the deployment set only x-real-ip --
-      // so getIp returned null, the rate limit was skipped ENTIRELY, and the
-      // test was green against a header nginx never sets (and which a client
-      // can forge and rotate per request anyway). Assert the header the
-      // deployment actually sets, or this proves nothing.
+      // `x-real-ip`, never `x-forwarded-for`: send the header the deployment
+      // does NOT set and `getIp` returns null, the rate limit is skipped
+      // ENTIRELY, and this passes while proving nothing.
       const call = (ip = '203.0.113.7') =>
         auth.handler(
           new Request(
@@ -350,8 +336,8 @@ describe('verification-claim plugin', () => {
     });
 
     it('does not let a client-supplied x-forwarded-for buy a fresh bucket', async () => {
-      // The whole point of pinning ipAddressHeaders to x-real-ip: an attacker
-      // rotating x-forwarded-for per request must NOT reset the counter.
+      // What pinning `ipAddressHeaders` buys: an attacker rotating
+      // `x-forwarded-for` per request must not reset the counter.
       const { auth } = makeAuth({ rateLimit: true });
       const { claim } = await signUp(auth, 'spoofy@example.com');
 
@@ -380,12 +366,11 @@ describe('verification-claim plugin', () => {
 
   describe('expiry is checked, not merely written', () => {
     it('rejects a claim whose stored expiresAt is an ISO STRING', async () => {
-      // The production read path returns this shape. With a secondary storage
-      // configured and verification.storeInDatabase unset, findVerificationValue
-      // returns a bare safeJSONParse of cached JSON, so expiresAt is a string --
-      // and `string < new Date()` coerces to NaN, making the comparison ALWAYS
-      // false. The memory adapter stores a real Date, so a test that only ever
-      // sees a Date passes whether the check works or not.
+      // The production shape: with secondary storage configured and
+      // `verification.storeInDatabase` unset, `findVerificationValue` returns a
+      // bare parse of cached JSON, so `expiresAt` is a STRING — and
+      // `string < new Date()` coerces to NaN, always false. The memory adapter
+      // stores a real Date, so a test that only sees one proves nothing.
       const { auth, db, sent } = makeAuth();
       const { claim } = await signUp(auth, 'stringly@example.com');
       await auth.api.verifyEmail({ query: { token: sent[0].token } });
@@ -426,7 +411,7 @@ describe('verification-claim plugin', () => {
   describe('response shape', () => {
     it('does not leak internal user fields', async () => {
       // The Surreal adapter is schemaless and selects *, so anything an admin
-      // tool writes onto the row would otherwise ride along in this response.
+      // tool writes onto the row rides along unless the response is narrowed.
       const { auth, db, sent } = makeAuth();
       const { claim } = await signUp(auth, 'tidy@example.com');
       await auth.api.verifyEmail({ query: { token: sent[0].token } });

@@ -20,14 +20,12 @@ import { BillingModule } from './billing/billing.module';
 
 @Module({
   imports: [
-    // Load the monorepo-root .env (shared SURREALDB_*/BETTER_AUTH_*/ADMIN_*),
-    // then any local .env, then process.env (docker).
+    // Root .env first, then a local one, then process.env — so a container's
+    // environment wins over both files.
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: [join(__dirname, '../../../../.env'), '.env'],
     }),
-    // The cross-process event bus (RabbitMQ). Global; provides EventsPublisher
-    // (bound as the billing realtime port) and feeds the admin dashboard SSE.
     EventsModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -48,7 +46,7 @@ import { BillingModule } from './billing/billing.module';
     BillingModule,
   ],
   controllers: [AppController],
-  // Default-deny: every route is gated by the admin allowlist unless @Public().
+  // Default-deny: every route is gated unless it says `@Public()`.
   providers: [{ provide: APP_GUARD, useClass: AdminGuard }],
 })
 export class AppModule {}

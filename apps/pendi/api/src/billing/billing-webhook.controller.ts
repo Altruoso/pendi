@@ -20,12 +20,11 @@ import {
 import { WebhookHealthRepository } from '@pendi/data';
 
 /**
- * PUBLIC provider webhooks (no `AuthGuard`). The Dodo webhook is handled
- * separately by the Better Auth plugin (mounted under `/api/auth/...` so it
- * gets the raw body for HMAC — see #98). This controller owns RevenueCat.
+ * PUBLIC (no `AuthGuard`). Dodo's webhook is elsewhere — the Better Auth plugin,
+ * mounted under `/api/auth/...` where it gets the raw body for HMAC (#98).
  *
- * A failure inside `applyEvents` (e.g. a transient reconcile) propagates as a
- * 5xx so RevenueCat RETRIES — never swallow (that would drop the event).
+ * A failure inside `applyEvents` propagates as a 5xx so RevenueCat RETRIES.
+ * Swallowing one drops the event for good.
  */
 @Controller('billing')
 export class BillingWebhookController implements OnApplicationBootstrap {
@@ -39,11 +38,9 @@ export class BillingWebhookController implements OnApplicationBootstrap {
     private readonly health: WebhookHealthRepository,
   ) {}
 
-  /** Loud misconfiguration warning, app-local (this controller only exists in
-   *  the product API, so the admin API can never false-fire it): RevenueCat
-   *  credentials WITHOUT the webhook auth secret means every RC webhook is
-   *  rejected 401 — store lifecycle changes then land only via reconcile
-   *  pulls, silently degraded. */
+  /** RevenueCat credentials WITHOUT the webhook auth secret means every webhook
+   *  is rejected 401, and store lifecycle changes then land only via reconcile
+   *  pulls — degraded, and silent about it. */
   onApplicationBootstrap(): void {
     if (
       this.rc.configured &&
@@ -57,11 +54,9 @@ export class BillingWebhookController implements OnApplicationBootstrap {
       );
     }
 
-    // A configured RC with a missing platform PUBLIC key is the silent killer:
-    // every store purchase on that platform charges the user, then fails to
-    // grant (submitReceipt throws → validate reconciles against a mapping RC
-    // never learned), so the buyer stays Expired no matter how often they
-    // restore. Make it impossible to miss.
+    // A missing platform PUBLIC key charges the buyer and then fails to grant:
+    // `submitReceipt` throws, validate reconciles against a mapping RevenueCat
+    // never learned, and they stay Expired however often they restore.
     const missingKeys = this.rc.missingReceiptKeys;
     if (missingKeys.length) {
       this.log.error(
@@ -84,9 +79,9 @@ export class BillingWebhookController implements OnApplicationBootstrap {
     if (!secret || !safeEqual(auth ?? '', secret)) {
       throw new UnauthorizedException();
     }
-    // Heartbeat: an authenticated RC webhook arrived — even an ignored TEST
-    // proves the delivery pipe is alive, so stamp BEFORE parse. Best-effort:
-    // a heartbeat write must never fail the webhook (RC would then retry).
+    // Stamped BEFORE the parse, because even an ignored TEST event proves the
+    // delivery pipe is alive. Best-effort: a failed heartbeat write must not
+    // fail the webhook, or RevenueCat retries a delivery that worked.
     const evtMeta = (body as { event?: { type?: string; id?: string } } | null)
       ?.event;
     void this.health
@@ -96,10 +91,9 @@ export class BillingWebhookController implements OnApplicationBootstrap {
       );
     const events = this.rc.parseWebhook(body);
     await this.ent.applyEvents(events);
-    // A TRANSFER silently re-homes a paying store sub between accounts — apply
-    // handles the entitlement, but an operator should still see it happened
-    // (support tickets about "my subscription vanished" start here). Emit AFTER
-    // apply so the dashboard's refetch sees the moved state. Best-effort.
+    // A transfer re-homes a paying subscription between accounts, which is
+    // where "my subscription vanished" tickets start. AFTER apply, so the
+    // dashboard's refetch sees the moved state.
     const type = (body as { event?: { type?: string } } | null)?.event?.type;
     if (type === 'TRANSFER' && events) {
       const list = Array.isArray(events) ? events : [events];

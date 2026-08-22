@@ -8,13 +8,12 @@ import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
 /**
- * Key/value cache over Valkey (or Redis — same protocol) with an in-memory
- * TTL fallback when `VALKEY_URL`/`REDIS_URL` is unset or unreachable, so dev
- * and CI keep working without the service.
+ * Key/value cache over Valkey (or Redis — same protocol), with an in-memory TTL
+ * fallback when `VALKEY_URL`/`REDIS_URL` is unset or unreachable so dev and CI
+ * keep working without the service.
  *
- * Used for: Better Auth session reads (skip a SurrealDB round-trip per
- * request) and AI results that are expensive to recompute (the plan
- * copy-refinement, amenity enrichment) — the credit-burn protection.
+ * Best-effort throughout: every read answers null and every write gives up
+ * quietly on a backend error, because nothing here may be load-bearing.
  */
 @Injectable()
 export class CacheService implements OnModuleInit, OnModuleDestroy {
@@ -27,7 +26,6 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
 
   constructor(private readonly config: ConfigService) {}
 
-  /** "valkey" when the real backend is connected, else "in-memory". */
   get kind(): 'valkey' | 'in-memory' {
     return this.redis ? 'valkey' : 'in-memory';
   }
@@ -48,7 +46,7 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
       connectTimeout: 4000,
       retryStrategy: (times) => Math.min(times * 500, 5000),
     });
-    // Don't let later blips crash the process; ioredis reconnects on its own.
+    // ioredis reconnects on its own; an unhandled 'error' would crash us first.
     client.on('error', (err) =>
       this.logger.debug(`Valkey error: ${err.message}`),
     );
@@ -74,7 +72,7 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
       try {
         return await this.redis.get(key);
       } catch {
-        return null; // cache is best-effort, never load-bearing
+        return null;
       }
     }
     const hit = this.memory.get(key);
@@ -100,7 +98,7 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
       v: value,
       exp: ttlSec ? Date.now() + ttlSec * 1000 : null,
     });
-    // Opportunistic sweep so the fallback can't grow unbounded.
+    // Opportunistic sweep: the fallback has no eviction of its own.
     if (this.memory.size > 5000) {
       const now = Date.now();
       for (const [k, e] of this.memory) {
@@ -109,11 +107,8 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /**
-   * Atomic increment with a first-write TTL (per-minute burst counters). Best
-   * effort: returns 0 if the backend errors so a cache outage never blocks a
-   * request (the rate-limit is protective, not load-bearing).
-   */
+  /** Atomic increment with a first-write TTL. Answers 0 on a backend error, so
+   *  a cache outage never turns a protective rate-limit into a wall. */
   async incr(key: string, ttlSec: number): Promise<number> {
     if (this.redis) {
       try {
@@ -135,11 +130,8 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     return n;
   }
 
-  /**
-   * `SET key val NX EX ttl` — acquire a lock / claim a bucket exactly once
-   * across replicas. Returns true only for the winner. Best-effort on the
-   * in-memory fallback (single-process, so still correct there).
-   */
+  /** True only for the winner. A backend error reads as "lost", so see
+   *  {@link tryAcquireLock} for a caller that must fail OPEN instead. */
   async setNx(key: string, value: string, ttlSec: number): Promise<boolean> {
     if (this.redis) {
       try {
@@ -156,12 +148,9 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  /**
-   * Like {@link setNx} but distinguishes a Valkey OUTAGE from genuine contention,
-   * so a caller can fail OPEN on infra errors instead of fail-closed. Returns
-   * `'acquired'` (won the lock), `'held'` (someone else holds it), or
-   * `'unavailable'` (Valkey errored — the caller should proceed without the lock).
-   */
+  /** Like {@link setNx}, but tells a Valkey OUTAGE apart from genuine
+   *  contention: `'unavailable'` means the caller should proceed WITHOUT the
+   *  lock rather than treat an infra error as somebody else's turn. */
   async tryAcquireLock(
     key: string,
     ttlSec: number,
@@ -195,22 +184,19 @@ export class CacheService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * `GETDEL` — read a key and remove it in ONE atomic step, so exactly one
-   * caller can ever consume it.
+   * `GETDEL` — read and remove in ONE step, so exactly one caller consumes it.
    *
-   * Better Auth's `consumeVerificationValue` prefers this on the secondary
-   * storage and falls back to an IN-PROCESS lock around get-then-delete when
-   * it's missing. That fallback serializes only within a single Node process,
-   * so two API replicas could both consume the same single-use credential (a
-   * verification claim, a one-time token) and both mint a session. Providing it
-   * makes single-use hold across replicas.
+   * Better Auth's `consumeVerificationValue` prefers this and otherwise falls
+   * back to an IN-PROCESS lock around get-then-delete, which serializes within
+   * one Node process only: two replicas would both consume the same single-use
+   * credential and both mint a session.
    */
   async getAndDelete(key: string): Promise<string | null> {
     if (this.redis) {
       try {
         return await this.redis.getdel(key);
       } catch {
-        return null; // cache is best-effort, never load-bearing
+        return null;
       }
     }
     const hit = this.memory.get(key);

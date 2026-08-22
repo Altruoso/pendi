@@ -11,14 +11,12 @@ import {
 } from './object-store';
 
 /**
- * Injectable façade over the active {@link ObjectStore}. Holds the singleton
- * S3 client(s), bootstraps the bucket once on startup (lazily retried on first
- * use if that fails so a transient MinIO/SeaweedFS hiccup doesn't wedge the
- * whole API), and exposes the small surface the media/story features need.
+ * The injectable façade over the active {@link ObjectStore}. Bucket bootstrap is
+ * retried lazily on first use, so a transient backend hiccup at boot cannot
+ * wedge the whole API.
  *
- * All keys are private. Avatars live under `avatars/{userId}/{id}`, story media
- * under `stories/{userId}/{id}`. Downloads go through {@link presignGet} after
- * the caller has done its own authorization check.
+ * **Every key is private.** A download goes through {@link presignGet} AFTER the
+ * caller has done its own authorization check — this class does none.
  */
 @Injectable()
 export class StorageService implements OnModuleInit {
@@ -64,7 +62,7 @@ export class StorageService implements OnModuleInit {
     );
   }
 
-  /** Default presigned-GET TTL (seconds). */
+  /** Seconds. */
   get presignTtl(): number {
     return this.config.presignTtl;
   }
@@ -125,10 +123,8 @@ export class StorageService implements OnModuleInit {
     return store.headObject(key);
   }
 
-  /**
-   * HeadObject with bounded retry for eventually-consistent backends
-   * (SeaweedFS). Returns null if the object never materializes in time.
-   */
+  /** Bounded retry, because a backend can be eventually consistent about an
+   *  object that was just written. Null if it never materializes in time. */
   async headObjectAfterUpload(key: string): Promise<ObjectHead | null> {
     const store = await this.ensureReady();
     const head = await store.headObject(key);
@@ -146,13 +142,11 @@ export class StorageService implements OnModuleInit {
     await store.deleteObject(key);
   }
 
-  /** Read an object's full bytes (e.g. to transcode an uploaded library asset). */
   async getObjectBytes(key: string): Promise<Buffer> {
     const store = await this.ensureReady();
     return store.getObjectBytes(key);
   }
 
-  /** Write bytes directly (e.g. the transcoded WebP rendition). */
   async putObjectBytes(
     key: string,
     body: Buffer,

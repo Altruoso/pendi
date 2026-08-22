@@ -7,12 +7,11 @@ import { BILLING_PROVIDERS, type BillingProviderMap } from '@pendi/billing';
 export type ManagementAction = 'cancel' | 'update_card' | 'price_consent';
 
 /**
- * The cross-platform management escape hatch (#97 §C). A user whose only device
- * is an iPhone but who subscribed on the WEB (Dodo) cannot cancel / fix a card /
- * consent to a price change in-app — iOS anti-steering forbids the outbound
- * link, and StoreKit can't manage a Dodo sub. So the SERVER emails/pushes the
- * Dodo customer-portal link (outside Apple's in-app anti-steering scope). Only
- * meaningful for a Dodo sub; store subs are managed in their store.
+ * The cross-platform management escape hatch (#97 §C). Someone who subscribed on
+ * the WEB but whose only device is an iPhone can manage nothing in-app: iOS
+ * anti-steering forbids the outbound link and StoreKit cannot touch a web sub.
+ * So the SERVER sends the portal link, which is outside that scope. Store subs
+ * are managed in their store and never reach here.
  */
 @Injectable()
 export class BillingManagementService {
@@ -30,7 +29,6 @@ export class BillingManagementService {
   ): Promise<{ sent: boolean }> {
     const rec = await this.subs.get(userId);
     const dodo = this.providers.dodo;
-    // Only a Dodo (web) sub has a portal we can link. Store subs manage in-store.
     if (!rec?.sources?.dodo || !dodo?.openPortal) return { sent: false };
 
     const { url } = await dodo.openPortal(userId);
@@ -69,11 +67,9 @@ export class BillingManagementService {
   }
 
   /**
-   * Payment-failed dunning nudge: a Dodo sub in its grace/dunning window gets an
-   * email + push with a portal link to fix their card, so a fixable failure
-   * doesn't silently churn them (fair to the customer) while access is bounded
-   * (fair to us). Dodo only — a store sub self-manages billing and has no portal
-   * we can link. Called by the reminders cron, deduped per grace window there.
+   * The dunning nudge, so a fixable payment failure does not silently churn
+   * somebody while their grace window quietly runs out. Called by the reminders
+   * cron, which is where it is deduped per grace window.
    */
   async sendDunningNudge(
     userId: string,

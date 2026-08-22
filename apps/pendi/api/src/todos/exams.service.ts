@@ -25,22 +25,11 @@ import { PursuitsService } from '../pursuits/pursuits.service';
 const today = (): string => new Date().toISOString().slice(0, 10);
 
 /**
- * The exam meta-flow's Nest entry point. All the orchestration (create /
- * update / confirm / remove + the standing-block, pursuit and reminder logic)
- * lives framework-neutrally in `@pendi/engine`'s `createExamPlanner` so the
- * on-device local mode runs the exact same code (AI is a feature, never a
- * gate — exam planning is 100% deterministic and must work offline). This
- * service only wires the planner's structural ports to its Nest repos +
- * PlansService + PursuitsService and passes the exam presets.
- *
- * An exam is never a hobby — it's an OBLIGATION pursuit (owed to self, parents,
- * career; Sheldon & Elliot 1999's self-concordance axis): picking one creates
- * the pursuit plus a standing practice block *pinned to the exam's typical
- * sitting time* (skill consolidation is time-of-day specific — train when
- * you'll have to perform; docs/research/skill-consolidation-…pdf). The block is
- * kind `work`, so prep minutes land in the obligated budget under the ceiling —
- * never disguised as leisure (Sonnentag & Fritz 2007). A reminder ahead of the
- * typical window asks to confirm the real slot; confirming re-pins practice.
+ * The exam meta-flow's Nest entry point: it wires `createExamPlanner`'s
+ * structural ports to this app's repositories and passes the presets. All the
+ * orchestration lives framework-neutrally in `@pendi/engine` so on-device local
+ * mode runs the same code — exam planning is deterministic and must work
+ * offline. The design is docs/GOALS.md.
  */
 @Injectable()
 export class ExamsService {
@@ -85,10 +74,9 @@ export class ExamsService {
     this.planner = createExamPlanner(ports, EXAM_PRESETS);
   }
 
-  /** Preserve the exam controller's HTTP contract: the framework-neutral
-   *  planner throws plain `Error`s, so re-map the known ones to the same Nest
-   *  exceptions the service used to throw (404 / 400), leaving anything else
-   *  as a 500 exactly as before. */
+  /** The framework-neutral planner throws plain `Error`s, so the known ones are
+   *  re-mapped to the status the route owes its caller. Anything else stays a
+   *  500. */
   private async mapErrors<T>(op: Promise<T>): Promise<T> {
     try {
       return await op;
@@ -106,7 +94,6 @@ export class ExamsService {
     return this.mapErrors(this.planner.create(userId, req));
   }
 
-  /** The plans as the Life page lists them (also the chat tools' id source). */
   list(userId: string): Promise<ExamPlan[]> {
     return this.examPlans.listByUser(userId);
   }

@@ -25,16 +25,13 @@ import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { CalendarSourcesService } from './calendar-sources.service';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** Widest range a single read may span, so one query can't scan a decade. */
+/** Widest range a single read may span, so one query cannot scan a decade. */
 const MAX_RANGE_DAYS = 400;
 
 /**
- * The user's connected external calendars.
- *
  * `@UseGuards(AuthGuard)` is on the CLASS and must stay there: this API has no
  * `@Public()` decorator and no global guard, and `@CurrentUserId()` silently
- * returns `''` on an unguarded route — which here would mean reading and
- * mutating a phantom account's calendars.
+ * returns `''` on an unguarded route — here, a phantom account's calendars.
  */
 @Controller('calendar-sources')
 @UseGuards(AuthGuard)
@@ -50,9 +47,9 @@ export class CalendarSourcesController {
   }
 
   /**
-   * Imported occurrences for a day (`?date=`) or an inclusive range
-   * (`?from=&to=`). Declared BEFORE the `:id` routes so `events` is never
-   * swallowed as a source id — Nest matches in declaration order.
+   * One day (`?date=`) or an inclusive range (`?from=&to=`). Declared BEFORE the
+   * `:id` routes so `events` is never swallowed as a source id — Nest matches in
+   * declaration order.
    */
   @Get('events')
   async listEvents(
@@ -93,8 +90,7 @@ export class CalendarSourcesController {
     return this.sources.create(userId, parsed.data);
   }
 
-  /** Import raw ICS text (a user-picked `.ics` file). Declared before `:id` for
-   *  the same route-ordering reason as `events`. */
+  /** Declared before `:id` for the same route-ordering reason as `events`. */
   @Post('import')
   async import(
     @CurrentUserId() userId: string,
@@ -140,8 +136,8 @@ export class CalendarSourcesController {
     @Param('id') id: string,
     @Body() body: unknown,
   ): Promise<CalendarSyncResult> {
-    // Optional: the caller's IANA zone, so a manual refresh self-heals a source
-    // saved before we captured one. A garbage value is ignored, not fatal.
+    // The caller's IANA zone, so a manual refresh self-heals a source saved
+    // without one. A garbage value is ignored rather than fatal.
     const tz =
       typeof body === 'object' && body !== null
         ? (body as { timeZone?: unknown }).timeZone

@@ -1,7 +1,6 @@
-// The controller decorates with AuthGuard, whose import chain reaches
-// better-auth's ESM-only build. These tests call controller methods directly,
-// so auth never runs — stub the boundary rather than teach jest to transform
-// the dependency.
+// AuthGuard's import chain reaches better-auth's ESM-only build. These tests
+// call controller methods directly, so auth never runs: stub the boundary rather
+// than teach jest to transform the dependency.
 jest.mock('../auth/auth.guard', () => ({
   AuthGuard: class {
     canActivate() {
@@ -17,26 +16,21 @@ import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
 import { notifyFriendChange } from './friend-notice';
 
-/**
- * The category layer: what a stored preference blob means, and what the send
- * path does with it. The interesting cases are all about NOT sending — a
- * suppression bug is silent by definition, so it only ever shows up here.
- */
+/** The interesting cases are all about NOT sending: a suppression bug is silent
+ *  by definition, so this file is the only place it ever shows up. */
 describe('notification categories', () => {
   describe('resolveNotificationPrefs (messages → circleMessages split)', () => {
     it('carries a pre-split opt-out across to circle messages', () => {
-      // The whole point of the helper: this blob was written when one key
-      // covered both, so the user silenced BOTH. A bare parse would resurrect
-      // circle messages at the default and start pushing to someone who opted
-      // out — the loudest possible regression.
+      // Written when one key covered both, so this person silenced BOTH. A bare
+      // parse resurrects circle messages at the default and starts pushing to
+      // somebody who opted out.
       const prefs = resolveNotificationPrefs({ messages: false });
       expect(prefs.messages).toBe(false);
       expect(prefs.circleMessages).toBe(false);
     });
 
     it('leaves an explicit circleMessages choice alone', () => {
-      // Post-split blob: the user deliberately kept circles on while muting
-      // DMs. The back-compat rule must not overwrite a real answer.
+      // A post-split blob: the back-compat rule must not overwrite a real answer.
       const prefs = resolveNotificationPrefs({
         messages: false,
         circleMessages: true,
@@ -65,11 +59,9 @@ describe('notification categories', () => {
       expect(prefs.dayBrief).toBe(false);
       expect(prefs.mediaReleases).toBe(false);
       // `rhythms` is the most product-initiated of the lot — Pendi decides on
-      // its own that a practice has gone quiet — so a `.default(true)` here
-      // would enrol every account that predates the category into a nudge
-      // nobody asked for. The test is named for the whole class; it has to
-      // assert the whole class, or the one member whose default matters most
-      // is the one it silently stops covering.
+      // its own that a practice has gone quiet — so a `.default(true)` would
+      // enrol every account predating the category into a nudge nobody asked
+      // for.
       expect(prefs.rhythms).toBe(false);
     });
 
@@ -86,7 +78,7 @@ describe('notification categories', () => {
         listForUsers: jest.fn(async (ids: string[]) =>
           ids.map((id) => ({ transport: 'fcm', token: `tok-${id}` })),
         ),
-        // Quiet hours resolves a zone per recipient before deciding to hold.
+        // Quiet hours resolves a zone per recipient before it decides to hold.
         timezonesForUsers: jest.fn(async () => new Map<string, string>()),
         deleteByToken: jest.fn(async () => undefined),
       };
@@ -130,8 +122,8 @@ describe('notification categories', () => {
     });
 
     it('still delivers a category the same user never silenced', async () => {
-      // The split must be surgical: muting messages pre-split says nothing
-      // about project handoffs, which used to ride the same key.
+      // Project handoffs rode the same key, and muting messages says nothing
+      // about them.
       const { svc, sent } = build({ messages: false });
       const out = await svc.notifyUsers(['u1'], payload, 'projects');
       expect(sent).toEqual(['tok-u1']);
@@ -151,7 +143,7 @@ describe('notification categories', () => {
         listForUsers: jest.fn(async (ids: string[]) =>
           ids.map((id) => ({ transport: 'fcm', token: `tok-${id}` })),
         ),
-        // Quiet hours resolves a zone per recipient before deciding to hold.
+        // Quiet hours resolves a zone per recipient before it decides to hold.
         timezonesForUsers: jest.fn(async () => new Map<string, string>()),
         deleteByToken: jest.fn(async () => undefined),
       };
@@ -209,10 +201,9 @@ describe('notification categories', () => {
     }
 
     it('keeps a pre-split opt-out when a partial payload omits it', async () => {
-      // The permanent-unmute bug: a client that PUTs only the keys it knows
-      // about would otherwise reset the rest to schema defaults, turning a
-      // muted category back on with an EXPLICIT true that
-      // resolveNotificationPrefs can never undo.
+      // A client that PUTs only the keys it knows about would otherwise reset
+      // the rest to schema defaults, turning a muted category back on with an
+      // explicit `true` that `resolveNotificationPrefs` can never undo.
       const { svc, saved } = build({ messages: false });
       const out = await svc.setPrefs('u1', { stories: false });
       expect(out.messages).toBe(false);
@@ -244,15 +235,14 @@ describe('notification categories', () => {
     });
 
     /**
-     * The merge above is only half the rule, and the tests above hand it an
-     * already-partial object — which is exactly why the other half went unseen.
+     * Through the real controller, so the ROUTE's parse is under test too — and
+     * the cases above cannot see it, because they hand `setPrefs` an
+     * already-partial object.
      *
-     * The ROUTE parses first, and it parsed with `NotificationPrefs.partial()`.
-     * `.partial()` marks a key optional but leaves its `.default()` firing, so
-     * a body naming one category arrived at `setPrefs` as EVERY key at its
-     * default, every one of them a boolean, and the merge dutifully layered
-     * the lot over what was stored. These go through the real controller, so
-     * the parse is part of what is under test.
+     * `NotificationPrefs.partial()` marks a key optional but leaves its
+     * `.default()` firing, so a body naming ONE category arrives as every key at
+     * its default, every one a boolean, and the merge layers the lot over what
+     * was stored.
      */
     function route(stored: Record<string, unknown>) {
       const saved: Record<string, unknown>[] = [];
@@ -278,18 +268,17 @@ describe('notification categories', () => {
       const { ctrl } = route({ messages: false, circleMessages: false });
       const out = await ctrl.setPrefs({ stories: false }, 'u1');
       expect(out.stories).toBe(false);
-      // The permanent un-mute: an explicit `true` written here is an answer,
-      // not an absence, so `resolveNotificationPrefs` can never take it back.
+      // An explicit `true` written here is an answer and not an absence, so
+      // `resolveNotificationPrefs` could never take it back.
       expect(out.messages).toBe(false);
       expect(out.circleMessages).toBe(false);
     });
 
     it('does not force the opt-INs off through the PUT route', async () => {
-      // The other direction, and the quieter one: every opt-IN category
-      // defaults to FALSE, so a partial body used to switch off a daily note
-      // the person had deliberately invited. Seed and assert ALL of them —
-      // an opt-IN missing from this list is one the regression can come back
-      // through, and the list grows every time a category is added.
+      // The quieter direction: every opt-IN category defaults to FALSE, so a
+      // partial body can switch off a daily note the person invited. ALL of
+      // them, because one missing here is a door the regression comes back
+      // through.
       const { ctrl } = route({
         dayBrief: true,
         planBlocks: true,

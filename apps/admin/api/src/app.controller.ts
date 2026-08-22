@@ -3,7 +3,7 @@ import { Public } from './common/admin-request';
 
 @Controller()
 export class AppController {
-  /** Unauthenticated liveness probe for container healthchecks. */
+  /** Deliberately UNAUTHENTICATED: a container healthcheck carries no session. */
   @Public()
   @Get('_health')
   health(): { ok: true; service: string } {

@@ -13,7 +13,6 @@ import { CreateReportRequest, type BlockedUser } from '@pendi/types';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { ModerationService } from './moderation.service';
 
-/** User-facing safety controls: block/unblock and report. */
 @Controller('moderation')
 @UseGuards(AuthGuard)
 export class ModerationController {

@@ -23,13 +23,12 @@ import {
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { NotificationsService } from './notifications.service';
 
-/** Device registration, notification preferences, the VAPID key, and inbox. */
 @Controller('notifications')
 @UseGuards(AuthGuard)
 export class NotificationsController {
   constructor(private readonly notifications: NotificationsService) {}
 
-  /** Register/refresh this device's push target (idempotent). */
+  /** Idempotent: re-registering the same device refreshes it. */
   @Post('devices')
   async register(
     @Body() body: unknown,
@@ -41,7 +40,6 @@ export class NotificationsController {
     return { ok: true };
   }
 
-  /** Drop a device's token (logout / web unsubscribe). */
   @Post('devices/unregister')
   @HttpCode(204)
   async unregister(@Body() body: unknown): Promise<void> {
@@ -60,21 +58,17 @@ export class NotificationsController {
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<NotificationPrefs> {
-    // `UpdateNotificationPrefsRequest`, NOT `NotificationPrefs.partial()`. The
-    // comment that used to sit here said the partial was what stopped a payload
-    // clobbering the categories it never mentioned, and it was wrong in the one
-    // way a comment can be worse than nothing: `.partial()` makes a key
-    // optional but leaves its `.default()` firing, so a body naming one
-    // category arrived here as EVERY key at its default and `setPrefs`
-    // layered the lot over what was stored. The patch shape is what makes an
-    // absent key absent.
+    // `UpdateNotificationPrefsRequest`, NOT `NotificationPrefs.partial()`:
+    // `.partial()` makes a key optional but leaves its `.default()` firing, so a
+    // body naming one category arrives as EVERY key at its default and clobbers
+    // the categories it never mentioned. This shape makes an absent key absent.
     const parsed = UpdateNotificationPrefsRequest.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     return this.notifications.setPrefs(userId, parsed.data);
   }
 
   /** The nightly window where nothing buzzes. Its own route rather than a field
-   *  on `prefs`: it cuts across every category instead of naming one. */
+   *  on `prefs`, because it cuts ACROSS the categories instead of naming one. */
   @Get('quiet-hours')
   getQuietHours(
     @CurrentUserId() userId: string,
@@ -92,7 +86,7 @@ export class NotificationsController {
     return this.notifications.setQuietHours(userId, parsed.data);
   }
 
-  /** The server's VAPID public key for web-push subscription (null = disabled). */
+  /** Null when web-push is not configured. */
   @Get('vapid')
   vapid(): VapidKeyResponse {
     return { publicKey: this.notifications.vapidPublicKey };

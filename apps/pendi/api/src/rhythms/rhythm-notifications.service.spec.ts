@@ -29,8 +29,6 @@ const rhythm = (over: Partial<Rhythm> = {}): Rhythm => ({
   ...over,
 });
 
-// ── The gap, and the grace on top of it ──────────────────────────────────────
-
 describe('graceDaysFor', () => {
   it('is a third of the gap again, so the margin scales with the habit', () => {
     expect(graceDaysFor(30)).toBe(10);
@@ -39,8 +37,6 @@ describe('graceDaysFor', () => {
   });
 
   it('floors at two days, so a short cadence still gets ordinary life', () => {
-    // A daily rhythm at a third of its gap would speak the morning after one
-    // missed day, which is a nag by any reading.
     expect(graceDaysFor(1)).toBe(2);
     expect(graceDaysFor(3)).toBe(2);
     expect(graceDaysFor(6)).toBe(2);
@@ -54,8 +50,8 @@ describe('daysBetweenDates', () => {
   });
 
   it('crosses a DST boundary without gaining or losing a day', () => {
-    // Both ends are read as UTC midnight precisely so a zone that springs
-    // forward between them cannot round a 7-day gap to 6.
+    // Both ends read as UTC midnight, so a zone that springs forward between
+    // them cannot round a 7-day gap to 6.
     expect(daysBetweenDates('2026-03-26', '2026-04-02')).toBe(7);
   });
 
@@ -64,13 +60,10 @@ describe('daysBetweenDates', () => {
   });
 });
 
-// ── Which rhythm, if any ─────────────────────────────────────────────────────
-
 describe('pickQuietRhythm', () => {
   it('says nothing about a rhythm the person is keeping', () => {
     // Cadence 10, done 10 days ago: due by the recommender's rule, and exactly
-    // the case an unprompted notification must NOT fire on. Someone who keeps
-    // their own cadence is never written to at all.
+    // the case an unprompted notification must NOT fire on.
     expect(
       pickQuietRhythm([rhythm({ lastDoneAt: '2026-07-31' })], '2026-08-10'),
     ).toBeNull();
@@ -93,8 +86,7 @@ describe('pickQuietRhythm', () => {
 
   it('goes quiet for good once the window has passed', () => {
     // Speakable from day 14 for seven days, so day 21 is out and everything
-    // after it stays out. Something untouched since February is not a rhythm
-    // any more, and raising it is dredging.
+    // after it stays out.
     expect(
       pickQuietRhythm([rhythm({ lastDoneAt: '2026-07-20' })], '2026-08-10'),
     ).toBeNull();
@@ -104,9 +96,6 @@ describe('pickQuietRhythm', () => {
   });
 
   it('gives one lapse exactly one weekly moment, never two', () => {
-    // The property the whole no-queue design rests on. Whichever weekday a
-    // person's moment falls on, stepping through a lapse in 7-day strides can
-    // land inside the speakable window once and only once.
     const lastDone = '2026-07-27'; // cadence 10, grace 4 → speakable [14, 21)
     for (let offset = 0; offset < 7; offset += 1) {
       const hits: string[] = [];
@@ -126,8 +115,8 @@ describe('pickQuietRhythm', () => {
   });
 
   it('never speaks about something never logged', () => {
-    // `rankRhythms` scores these as just-due on purpose — a fresh start is
-    // welcome in a list you opened. Being messaged about it is not.
+    // `rankRhythms` scores these as just-due on purpose — welcome in a list you
+    // opened, not in a message you did not ask for.
     expect(pickQuietRhythm([rhythm({})], '2026-08-10')).toBeNull();
   });
 
@@ -159,8 +148,7 @@ describe('pickQuietRhythm', () => {
   it('takes the one furthest out of its OWN rhythm, not the biggest number', () => {
     // Movement, cadence 3, quiet 8 days → 5 over, ratio 1.67.
     // Other, cadence 14, quiet 20 days → 6 over, ratio 0.43.
-    // The raw count favours the second; the person's week has changed far more
-    // in the first.
+    // The raw count favours the second.
     const pick = pickQuietRhythm(
       [
         rhythm({
@@ -190,9 +178,8 @@ describe('pickQuietRhythm', () => {
   });
 
   it('measures against the same gap the recommender ranks by', () => {
-    // Not a tautology dressed as a test: it pins that this file reads the
-    // engine's cadence rather than re-declaring the per-category defaults, so
-    // the two can never drift apart.
+    // Pins that this file reads the engine's cadence rather than re-declaring
+    // the per-category defaults, so the two cannot drift apart.
     expect(cadenceDaysOf(rhythm({ category: 'movement' }))).toBe(3);
     expect(
       pickQuietRhythm(
@@ -202,8 +189,6 @@ describe('pickQuietRhythm', () => {
     ).toBe('r1');
   });
 });
-
-// ── The weekly moment ────────────────────────────────────────────────────────
 
 describe('nudgeWeekdayFor', () => {
   it('is stable for a user id', () => {
@@ -278,8 +263,7 @@ describe('isWeeklyMoment', () => {
   });
 
   it('is hit exactly once by an hourly sweep across a whole week', () => {
-    // The property that replaces a durable marker: one moment per week means
-    // one nudge per week, with nothing written down anywhere.
+    // The property that replaces a durable marker: nothing is written down.
     let hits = 0;
     const start = Date.parse('2026-08-09T00:00:00Z');
     for (let h = 0; h < 24 * 7; h += 1) {
@@ -290,8 +274,7 @@ describe('isWeeklyMoment', () => {
   });
 
   it('is hit exactly once in a half-hour-offset zone too', () => {
-    // Kolkata's :30 offset puts the local hour boundary mid-sweep. A 60-minute
-    // window still contains exactly one of a 60-minute beat.
+    // Kolkata's :30 offset puts the local hour boundary mid-sweep.
     const kolkata: Zone = { kind: 'iana', id: 'Asia/Kolkata' };
     let hits = 0;
     const start = Date.parse('2026-08-09T00:00:00Z');
@@ -303,10 +286,9 @@ describe('isWeeklyMoment', () => {
   });
 
   it('is entered twice on a fall-back day — the one real duplicate path', () => {
-    // Named rather than left to be discovered. An autumn DST fall-back REPEATS a
-    // local hour, so somebody whose wake sits in it has their window entered by
-    // two sweeps on that one morning a year. Nothing in the arithmetic can
-    // prevent that, because both instants genuinely are their 01:30.
+    // An autumn DST fall-back REPEATS a local hour, so a wake inside it is
+    // entered by two sweeps on that one morning a year. Nothing in the
+    // arithmetic can prevent it: both instants genuinely are their 01:30.
     const ny: Zone = { kind: 'iana', id: 'America/New_York' };
     const earlyRiser = { wake: '01:00', sleep: '20:00' } as OnboardingProfile;
     const sundayUser = (() => {
@@ -322,10 +304,9 @@ describe('isWeeklyMoment', () => {
       if (isWeeklyMoment(sundayUser, clock, earlyRiser)) hits.push(clock.date);
     }
     expect(hits).toHaveLength(2);
-    // And the mitigation, proven rather than asserted: both land on the SAME
-    // local date, so both carry the same `collapseKey`. `appendOnce` writes one
-    // inbox row for it and the transports replace rather than stack — a second
-    // buzz, never a second item.
+    // The mitigation, proven rather than asserted: both land on the SAME local
+    // date, so both carry the same `collapseKey` — a second buzz, never a
+    // second item.
     expect(new Set(hits).size).toBe(1);
   });
 
@@ -346,8 +327,6 @@ describe('isWeeklyMoment', () => {
   });
 });
 
-// ── Copy ─────────────────────────────────────────────────────────────────────
-
 describe('buildRhythmPush', () => {
   it('names the rhythm and offers it unconditionally', () => {
     const { title, body } = buildRhythmPush('Beat Saber');
@@ -358,21 +337,13 @@ describe('buildRhythmPush', () => {
   });
 
   /**
-   * The vocabulary PRODUCT.md rejects, pinned so a later "helpful" rewrite has
-   * to argue with a test rather than slip past a reviewer.
-   *
-   * The elapsed-time terms are spelled out to the WEEK and MONTH deliberately.
-   * Banning `days` alone only guards short cadences: `lastDoneLabel` in
-   * `@pendi/engine` switches to weeks at 14 days and months at 60, and `play`
-   * and `hobby` default to a 14-day gap with `other` at 19 — so the categories
-   * this feature fires on most often are exactly the ones whose elapsed string
-   * is never spelled in days at all.
-   *
-   * `?` is banned for the same reason as `!`. `CATEGORY_CTA` is a table of eight
-   * questions, and `reasonFor` composes one onto every suggestion the API
-   * already serves, so "reuse the warm line the engine wrote" is the single most
-   * available rewrite here — and it is a question that wants answering, which is
-   * the one thing a nudge for somebody's bad week must not be.
+   * The vocabulary PRODUCT.md rejects, pinned so a later rewrite has to argue
+   * with a test. WEEK and MONTH are on the list because `lastDoneLabel`
+   * (`@pendi/engine`) switches to them at 14 and 60 days, which is where the
+   * categories this fires on most often land — banning `days` alone guards only
+   * short cadences. `?` is on it because `CATEGORY_CTA` is a table of eight
+   * questions and reusing one is the most available rewrite here, and a question
+   * wants answering, which is the one thing a nudge for a bad week must not do.
    */
   const REJECTED = [
     'streak',
@@ -399,11 +370,9 @@ describe('buildRhythmPush', () => {
   });
 
   it('rejects the engine suggestion line, which is the rewrite most likely to be tried', () => {
-    // Asserts the GUARD has teeth, not merely that today's copy is clean — the
-    // two are different claims, and only this one survives someone rewriting
-    // `buildRhythmPush`. This is `reasonFor`'s real shape for a lapsed hobby:
-    // an elapsed count in weeks and a question, both of which the list above
-    // must catch. Before `week` and `?` were added it passed unchallenged.
+    // Asserts the GUARD has teeth, not that today's copy happens to be clean —
+    // only this claim survives a rewrite of `buildRhythmPush`. The line is
+    // `reasonFor`'s real shape for a lapsed hobby.
     const engineLine =
       'Beat Saber — last done 2 weeks ago. Fancy a session today?';
     const caught = REJECTED.filter((w) => engineLine.toLowerCase().includes(w));
@@ -411,13 +380,9 @@ describe('buildRhythmPush', () => {
   });
 
   it('gives doing it and not doing it equal weight', () => {
-    // The sentence doing the real work: it says out loud that leaving it is a
-    // fine answer, which is what stops this being a nag.
     expect(buildRhythmPush('Piano').body).toContain("leave it if it doesn't");
   });
 });
-
-// ── The category's standing in the notification system ───────────────────────
 
 describe('the rhythms category', () => {
   it('is opt-IN, so no existing account is enrolled by a deploy', () => {
@@ -426,19 +391,16 @@ describe('the rhythms category', () => {
   });
 
   it('is NOT exempt from quiet hours', () => {
-    // The three that are exempt are all things somebody asked for by name at a
-    // moment they picked. Pendi picks this one, so it yields.
+    // The exempt categories are things somebody asked for by name at a moment
+    // they picked. Pendi picks this one, so it yields.
     expect(QUIET_HOURS_EXEMPT).not.toContain('rhythms');
   });
 
   it('is NOT withheld from a linked chat account', () => {
-    // Two separate opt-ins were given — the category and the channel. Honour
-    // both rather than second-guessing one of them.
+    // Two separate opt-ins were given — the category and the channel.
     expect(CHAT_NUDGE_EXCLUDED).not.toContain('rhythms');
   });
 });
-
-// ── The sweep ────────────────────────────────────────────────────────────────
 
 interface Notified {
   userId: string;
@@ -514,7 +476,7 @@ function makeSweep(
   return { svc, notified, listed };
 }
 
-/** A Monday 07:30 UTC instant — the moment `u-mon` is due. */
+/** A Monday 07:30 UTC instant. */
 const MONDAY_MORNING = Date.parse('2026-08-10T07:30:00Z');
 /** A user id whose weekday really is Monday. */
 const MON_USER = (() => {
@@ -561,7 +523,6 @@ describe('RhythmNotificationsService.sweep', () => {
   });
 
   it('sends nothing to a user who never opted in', async () => {
-    // The default, and the one that matters: nobody is enrolled by a deploy.
     const { svc, notified, listed } = makeSweep({
       users: [MON_USER],
       prefs: {},
@@ -586,14 +547,12 @@ describe('RhythmNotificationsService.sweep', () => {
       await svc.sweep(start + h * 3_600_000);
       total += notified.length;
     }
-    // An hourly beat over a full week, one nudge. This is the guarantee that
-    // stands in for a durable marker.
     expect(total).toBe(1);
   });
 
   it('holds a user whose zone cannot be resolved rather than guessing', async () => {
-    // No device zone and no profile location: there is no UTC hour that is
-    // morning everywhere, so a guess is somebody's small hours.
+    // No device zone and no profile location, and no UTC hour is morning
+    // everywhere.
     const { svc, notified } = makeSweep({
       users: [MON_USER],
       profile: null,
@@ -614,8 +573,8 @@ describe('RhythmNotificationsService.sweep', () => {
   });
 
   it('sends nothing when a rhythm read fails', async () => {
-    // A failed read is not "nothing has gone quiet"; treating it as one would
-    // spend this week's moment on a database blip.
+    // A failed read is not "nothing has gone quiet": treating it as one spends
+    // this week's only moment on a database blip.
     const { svc, notified } = makeSweep({
       users: [MON_USER],
       zones: { [MON_USER]: 'UTC' },

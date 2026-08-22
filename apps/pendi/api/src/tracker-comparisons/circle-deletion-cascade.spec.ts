@@ -1,23 +1,13 @@
 import { CirclesService } from '../circles/circles.service';
 
 /**
- * A circle-scoped comparison must not outlive its circle.
+ * A circle-scoped comparison left behind becomes a group nobody is in: every
+ * read re-checks live circle membership, so the row and one member row per
+ * participant are unreachable for good.
  *
- * Left behind it becomes a group nobody is in: every read re-checks live circle
- * membership, so nobody would ever be live in it again — an unreachable row and
- * an unreachable member row per participant, for good. Account deletion already
- * sweeps these in SQL (`purge.ts`); this is the same cascade for the far more
- * ordinary case of somebody simply deleting a circle.
- *
- * **Both comparison families are swept, and they are checked separately here on
- * purpose.** They are two tables with two id spaces, and a cascade that reached
- * only one of them would leave exactly the unreachable rows this test exists to
- * prevent — while still passing every assertion written about the other. The
- * per-family assertions below are what make "we swept comparisons" mean "we
- * swept BOTH".
- *
- * Only the cascade is exercised here; the rest of `deleteCircle` has its own
- * coverage.
+ * The two comparison families are checked SEPARATELY: they are two tables with
+ * two id spaces, so a cascade reaching only one still passes every assertion
+ * written about the other.
  */
 describe('deleteCircle → comparisons', () => {
   const OWNER = 'u-owner';
@@ -28,9 +18,8 @@ describe('deleteCircle → comparisons', () => {
       { id: 'cmp1', audienceId: CIRCLE },
       { id: 'cmp2', audienceId: CIRCLE },
     ];
-    // Different ids from the tracker rows', because they are a different table:
-    // a cascade that swept one list twice would look identical to a correct one
-    // if both families shared an id space in the fixture.
+    // Different ids from the tracker rows': sharing an id space here would make
+    // a cascade that swept one list twice look identical to a correct one.
     const mediaRows = [
       { id: 'mcmp1', audienceId: CIRCLE },
       { id: 'mcmp2', audienceId: CIRCLE },
@@ -140,9 +129,8 @@ describe('deleteCircle → comparisons', () => {
     const w = build();
     await w.svc.deleteCircle(OWNER, CIRCLE);
 
-    // The two id spaces are different tables. Passing a media comparison id to
-    // the tracker membership sweep would delete nothing and strand the rows,
-    // which is invisible to a test that only counts calls.
+    // Passing a media comparison id to the tracker membership sweep would delete
+    // nothing and strand the rows — invisible to a test that counts calls.
     const trackerSwept =
       w.comparisonMembers.removeAllForComparison.mock.calls.map((c) => c[0]);
     const mediaSwept =

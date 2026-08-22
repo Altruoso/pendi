@@ -22,7 +22,7 @@ import { PlansService } from '../plans/plans.service';
 import { ProfileRepository } from '@pendi/data';
 
 const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
-/** Shift a `YYYY-MM-DD` by whole UTC days (the recent-counterparty lookback). */
+/** Shift a `YYYY-MM-DD` by whole UTC days. */
 function shiftDay(day: string, n: number): string {
   const [y, m, d] = day.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + n));
@@ -31,12 +31,9 @@ function shiftDay(day: string, n: number): string {
 
 /**
  * Reads a `derived` tracker's ambient signal into a per-day `{ day: count }`
- * series, on demand — nothing is stored. A spec folds MANY sources (inline,
- * a referenced group's members, and dynamic-filter expansions) by its
- * `aggregate` (sum / any / distinct / max). The expand/dispatch/fold/clamp
- * ORCHESTRATION lives in `@pendi/engine` (`deriveTrackerSpec`), shared verbatim
- * with the on-device layer so the two can't drift; this service only binds the
- * NestJS repos + `PlansService` into the engine's data port.
+ * series on demand — nothing is stored. The orchestration is
+ * `deriveTrackerSpec` in `@pendi/engine`, shared verbatim with the on-device
+ * layer; this service only binds the NestJS repositories into its data port.
  */
 @Injectable()
 export class TrackerDeriveService {
@@ -58,7 +55,6 @@ export class TrackerDeriveService {
     private readonly profiles: ProfileRepository,
   ) {}
 
-  /** Bind the server's repos + plan service into the engine's data port. */
   private portsFor(userId: string): TrackerDerivePorts {
     return {
       planBalanceHistory: (from, to) =>
@@ -85,7 +81,6 @@ export class TrackerDeriveService {
     };
   }
 
-  /** The public entry: fold every effective source of `spec` into one series. */
   deriveSpec(
     userId: string,
     spec: TrackerSignalSpec,
@@ -102,12 +97,11 @@ export class TrackerDeriveService {
     );
   }
 
-  /** The offered ambient-signal catalog (server-authoritative). */
+  /** Server-authoritative. */
   signalCatalog() {
     return TRACKER_SIGNALS;
   }
 
-  /** Selectable refs for a system's picker — `{ id, label }`. */
   async resolveRefs(
     userId: string,
     system: TrackerSystem,
@@ -130,10 +124,9 @@ export class TrackerDeriveService {
         return list.map((m) => ({ id: m.id, label: m.title }));
       }
       case 'messages': {
-        // Recent DM counterparties (people) — the "family" building blocks. Only
-        // `messages` offers a ref: its derivation scopes by conversation, whereas
-        // `reactions` (no `refKind` in the catalog) buckets ALL reactions and would
-        // ignore a picked person, so it deliberately offers none.
+        // Only `messages` offers a ref, because its derivation scopes by
+        // conversation. `reactions` buckets them all and would ignore a picked
+        // person, so it deliberately offers none.
         const rows = await this.messages.sentBetween(
           userId,
           `${shiftDay(this.todayUtc(), -120)}T00:00:00.000Z`,
@@ -171,7 +164,7 @@ export class TrackerDeriveService {
     return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
   }
 
-  /** The other party's id in a `dm:<lo>:<hi>` conversation (best-effort label). */
+  /** The other party's id in a `dm:<lo>:<hi>` conversation. */
   private dmCounterpartyLabel(userId: string, conv: string): string {
     const parts = conv.replace(/^dm:/, '').split(':');
     const other = parts.find((p) => p !== userId) ?? parts[0] ?? conv;

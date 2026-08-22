@@ -33,8 +33,8 @@ const ADMIN_AUTH_DB = Symbol('ADMIN_AUTH_DB');
           username: config.get<string>('SURREALDB_USER') ?? 'root',
           password: config.get<string>('SURREALDB_PASS') ?? 'root',
         });
-        // Idempotent; the main API already owns these tables, this just makes
-        // the admin self-sufficient if it happens to boot first.
+        // Idempotent. The main API owns these tables; this only makes the admin
+        // self-sufficient when it boots first.
         await defineSchema(db, [
           'user',
           'session',
@@ -72,8 +72,7 @@ const ADMIN_AUTH_DB = Symbol('ADMIN_AUTH_DB');
 export class AdminAuthModule implements OnModuleDestroy {
   constructor(@Inject(ADMIN_AUTH_DB) private readonly authDb: Surreal) {}
 
-  /** Close the dedicated Better Auth connection on shutdown (see main.ts
-   *  enableShutdownHooks). */
+  /** Needs `enableShutdownHooks` in main.ts to fire. */
   async onModuleDestroy(): Promise<void> {
     await this.authDb.close();
   }

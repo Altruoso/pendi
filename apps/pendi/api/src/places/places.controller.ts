@@ -15,12 +15,11 @@ import { BETTER_AUTH, type AuthInstance } from '../auth/better-auth';
 import { PlacesService } from './places.service';
 
 /**
- * Location geocoding for the profile picker. Onboarding is build-first, so a
- * GUEST reaches the location step before any account exists — autocomplete
- * therefore takes auth OPTIONALLY: a signed-in session may spend the paid
- * Google key, anonymous traffic is served by the keyless Open-Meteo geocoder
- * only (the key can never be driven anonymously). Open-Meteo candidates carry
- * their coordinates, so the Google-only details endpoint stays auth-guarded.
+ * Onboarding is build-first, so a GUEST reaches the location step before any
+ * account exists and autocomplete takes auth OPTIONALLY. **The paid key can
+ * never be driven anonymously**: a session may spend it, anonymous traffic gets
+ * the keyless geocoder, whose candidates carry their own coordinates — which is
+ * what lets the details route stay guarded.
  */
 @Controller('places')
 export class PlacesController {
@@ -29,7 +28,6 @@ export class PlacesController {
     @Inject(BETTER_AUTH) private readonly auth: AuthInstance,
   ) {}
 
-  /** Type-ahead suggestions for a partial location string. */
   @Get('autocomplete')
   async autocomplete(
     @Req() req: Request,
@@ -50,7 +48,7 @@ export class PlacesController {
     });
   }
 
-  /** Resolve a picked candidate to coordinates (Google path only). */
+  /** Guarded, because only the paid path has candidates that need resolving. */
   @Get('details')
   @UseGuards(AuthGuard)
   details(

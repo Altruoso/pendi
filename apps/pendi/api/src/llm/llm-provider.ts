@@ -1,14 +1,10 @@
 /**
- * The model-hub provider seam. Every LLM provider (Anthropic, Sarvam, …) is a
- * strategy behind this one interface, so a feature can be pointed at a
- * different provider/model with zero change to the calling service.
+ * The model-hub provider seam: every LLM provider is a strategy behind this one
+ * interface, so a feature can be re-pointed with no change to its service.
  *
- * The request shape is deliberately the small, provider-neutral surface our
- * request/response features actually need — a system prompt, a few messages, a
- * token cap, and an optional JSON schema for structured output. Streaming +
- * tool-use chat is intentionally out of scope here (it has its own path in
- * `@pendi/agent`); this seam is for "fill this form" calls: classification,
- * enrichment, short judges.
+ * Scoped to request/response "fill this form" calls — classification,
+ * enrichment, short judges. Streaming tool-use chat has its own path in
+ * `@pendi/agent` and is deliberately not modelled here.
  */
 
 export type LlmRole = 'system' | 'user' | 'assistant';
@@ -18,70 +14,59 @@ export interface LlmMessage {
   content: string;
 }
 
-/** A JSON Schema (draft 2020-12 subset) the provider should constrain output to. */
+/** A draft 2020-12 subset, which is all every provider here accepts. */
 export interface LlmJsonSchema {
-  /** Short identifier for the schema (Sarvam names it; Anthropic embeds it). */
   name: string;
-  /** The JSON Schema object — usually produced by `z.toJSONSchema(...)`. */
   schema: Record<string, unknown>;
 }
 
 export interface LlmRequest {
-  /** Provider-specific model id; the hub fills this from the feature's route. */
+  /** Provider-specific; the hub fills it from the feature's route. */
   model: string;
-  /** Optional system prompt. */
   system?: string;
-  /** User/assistant turns (classification uses a single user turn). */
   messages: LlmMessage[];
-  /** Hard output cap. */
   maxTokens: number;
-  /** 0–2; omitted = the provider's own default. */
+  /** 0–2. Absent leaves the provider's own default. */
   temperature?: number;
-  /** When set, the provider returns JSON shaped by this schema. */
+  /** Present asks the provider to shape its reply to this schema. */
   json?: LlmJsonSchema;
 }
 
-/** Token usage for one completion, normalized across providers. */
+/** One completion's usage, normalized across providers. */
 export interface LlmUsage {
   inputTokens: number;
   outputTokens: number;
 }
 
 export interface LlmResponse {
-  /** Raw assistant text (the model's reply — JSON or prose). */
   text: string;
-  /** Parsed object when `json` was requested and the reply parsed cleanly. */
+  /** Present only when `json` was asked for AND the reply parsed cleanly. */
   json?: unknown;
-  /** Which provider served the call (for logging / telemetry). */
   provider: string;
-  /** The model that served it. */
   model: string;
-  /** Token usage when the provider reports it. */
+  /** Absent when the provider reports none. */
   usage?: LlmUsage;
 }
 
 export interface LlmProvider {
-  /** Stable id used in routes and logs: 'anthropic' | 'sarvam' | 'openrouter'. */
+  /** The id routes and logs are written in terms of. */
   readonly id: string;
-  /** True once an API key is configured for this provider. */
   isConfigured(): boolean;
-  /** Run a single (non-streaming) completion. Throws on transport/API error. */
+  /** Non-streaming. Throws on transport or API error. */
   complete(req: LlmRequest): Promise<LlmResponse>;
   /**
-   * An Anthropic-Messages-compatible SDK client, when this provider can drive
-   * the streaming tool-use chat loop in `@pendi/agent` (Anthropic natively;
-   * OpenRouter via its `/messages` compat endpoint). Absent/null = the
-   * provider can't serve the `chat` feature — the hub scopes chat's route
-   * candidates to providers that implement this.
+   * An Anthropic-Messages-compatible client for the streaming tool-use loop in
+   * `@pendi/agent` — natively, or through a provider's `/messages` compat
+   * endpoint. Absent or null means this provider cannot serve the `chat`
+   * feature at all, and the hub scopes chat's route candidates accordingly.
    */
   agentClient?(): import('@anthropic-ai/sdk').default | null;
 }
 
 /**
- * Pull the first balanced-looking JSON object out of a model reply and parse it.
- * Tolerates leading prose or a ```json fence a model might add even when asked
- * for bare JSON. Returns undefined when nothing parses — the caller then falls
- * back to its deterministic floor.
+ * The first balanced-looking JSON object in a model reply, tolerating leading
+ * prose or a fence a model adds even when asked for bare JSON. `undefined` when
+ * nothing parses, which is the caller's cue to use its deterministic floor.
  */
 export function parseJsonLoose(text: string): unknown {
   const start = text.indexOf('{');
@@ -95,9 +80,8 @@ export function parseJsonLoose(text: string): unknown {
 }
 
 /**
- * Strip the `$schema` header that `z.toJSONSchema(...)` emits — some
- * OpenAI-compatible `response_format` validators (Sarvam's included) reject the
- * key. The body is otherwise a clean, strict-compatible schema.
+ * Strips the `$schema` header `z.toJSONSchema(...)` emits: some OpenAI-compatible
+ * `response_format` validators reject the key outright.
  */
 export function jsonSchemaBody(
   schema: Record<string, unknown>,

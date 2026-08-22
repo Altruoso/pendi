@@ -15,16 +15,12 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 
 /**
- * Object storage for ALL user-uploaded media (avatars, story photos/videos).
- * Everything is PRIVATE — objects are never publicly readable; the API mints
- * short-lived presigned GET URLs only after an authorization check. This file
- * mirrors the proven adapter shape from the sibling `syr` project but drops its
- * public-read bucket policy and adds a first-class `aws` provider.
+ * Object storage for ALL user-uploaded media. Everything is PRIVATE — objects
+ * are never publicly readable, and the API mints short-lived presigned GET URLs
+ * only after an authorization check.
  *
- * Provider matrix:
- *   - aws        → real AWS S3 (no endpoint override; virtual-hosted style).
- *   - minio      → dev default via docker compose; strongly consistent.
- *   - seaweedfs  → self-host alternative; eventually consistent (finalize retries).
+ * `seaweedfs` is eventually consistent, so HeadObject can lag a successful PUT
+ * ({@link ObjectStore.requiresFinalizationRetry}); `aws` and `minio` are not.
  */
 
 export type S3Provider = 'aws' | 'minio' | 'seaweedfs';
@@ -69,8 +65,6 @@ function isoIn(seconds: number): string {
   return new Date(Date.now() + seconds * 1000).toISOString();
 }
 
-// ── Abstract store ──────────────────────────────────────────────────────────
-
 export abstract class ObjectStore {
   abstract readonly name: S3Provider;
   protected abstract get client(): S3Client;
@@ -112,9 +106,9 @@ export abstract class ObjectStore {
     expiresIn: number,
     opts?: { cacheControl?: string },
   ): Promise<PresignedGet> {
-    // `response-cache-control` is a signed query param S3 echoes back as the
-    // response's Cache-Control header — lets a heavy, immutable object (e.g. a
-    // Showcase-widget video) be browser-cached without a re-upload.
+    // `response-cache-control` is a SIGNED query param S3 echoes back as the
+    // response's Cache-Control, so a heavy immutable object can be
+    // browser-cached without a re-upload.
     const url = await getSignedUrl(
       this.publicClient,
       new GetObjectCommand({
@@ -150,7 +144,6 @@ export abstract class ObjectStore {
     );
   }
 
-  /** Read an object's full bytes (server-side transcode of small library assets). */
   async getObjectBytes(key: string): Promise<Buffer> {
     const r = await this.client.send(
       new GetObjectCommand({ Bucket: this.bucket, Key: key }),
@@ -160,7 +153,6 @@ export abstract class ObjectStore {
     return Buffer.from(bytes);
   }
 
-  /** Write bytes directly (the transcoded WebP rendition). */
   async putObjectBytes(
     key: string,
     body: Buffer,
@@ -176,7 +168,6 @@ export abstract class ObjectStore {
     );
   }
 
-  /** Delete every object under a prefix (account deletion / media cleanup). */
   async deleteByPrefix(prefix: string): Promise<void> {
     let token: string | undefined;
     do {
@@ -285,8 +276,6 @@ export abstract class ObjectStore {
   }
 }
 
-// ── AWS S3 ───────────────────────────────────────────────────────────────────
-
 class AwsStore extends ObjectStore {
   readonly name = 'aws' as const;
   private readonly _client: S3Client;
@@ -304,8 +293,8 @@ class AwsStore extends ObjectStore {
       // browser's direct upload won't send → SignatureDoesNotMatch.
       requestChecksumCalculation: 'WHEN_REQUIRED',
       responseChecksumValidation: 'WHEN_REQUIRED',
-      // Honor a custom endpoint if one is set (S3-compatible gateways); real
-      // AWS leaves it undefined and uses virtual-hosted-style addressing.
+      // Set only for an S3-compatible gateway; real AWS leaves it undefined and
+      // addresses virtual-hosted style.
       ...(config.endpoint
         ? { endpoint: config.endpoint, forcePathStyle: false }
         : {}),
@@ -326,8 +315,6 @@ class AwsStore extends ObjectStore {
   // console) so the API key can keep least-privilege rights. See docs/S3_SETUP.md.
   async initialize(): Promise<void> {}
 }
-
-// ── MinIO (dev default) ───────────────────────────────────────────────────────
 
 class MinioStore extends ObjectStore {
   readonly name = 'minio' as const;
@@ -366,9 +353,10 @@ class MinioStore extends ObjectStore {
   }
 
   async initialize(): Promise<void> {
-    // Admin ops via the native MinIO client — AWS SDK v3 checksum headers are
-    // rejected here. CORS is configured on the container (MINIO_API_CORS_ALLOW_ORIGIN).
-    // No bucket policy: all objects stay private (presigned access only).
+    // Admin ops go through the native MinIO client, which rejects AWS SDK v3's
+    // checksum headers. CORS is configured on the container
+    // (MINIO_API_CORS_ALLOW_ORIGIN), and no bucket policy is set, so every
+    // object stays private.
     const Minio = await import('minio');
     const endpoint = new URL(this.config.endpoint ?? 'http://localhost:9000');
     const mc = new Minio.Client({
@@ -384,8 +372,6 @@ class MinioStore extends ObjectStore {
   }
 }
 
-// ── SeaweedFS ─────────────────────────────────────────────────────────────────
-
 class SeaweedFsStore extends ObjectStore {
   readonly name = 'seaweedfs' as const;
   private readonly _client: S3Client;
@@ -397,7 +383,7 @@ class SeaweedFsStore extends ObjectStore {
       accessKeyId: config.accessKeyId,
       secretAccessKey: config.secretAccessKey,
     };
-    // As with AWS/MinIO: don't auto-embed a checksum into signed presigned PUTs.
+    // As with AWS and MinIO: never auto-embed a checksum into a signed PUT.
     const checksum = {
       requestChecksumCalculation: 'WHEN_REQUIRED' as const,
       responseChecksumValidation: 'WHEN_REQUIRED' as const,

@@ -35,7 +35,6 @@ export class PlansController {
     private readonly reflection: ReflectionService,
   ) {}
 
-  /** Resolve + expand a single day (schedule + overrides → energy curve), then refine copy. */
   @Post('generate')
   async generate(
     @Body() body: unknown,
@@ -53,7 +52,7 @@ export class PlansController {
     });
   }
 
-  /** Save a per-day adjustment (move/skip/swap/outcome) over the schedule. */
+  /** A per-day adjustment over the standing schedule, which it never edits. */
   @Post('override')
   async override(
     @Body() body: unknown,
@@ -65,7 +64,6 @@ export class PlansController {
     return { ok: true };
   }
 
-  /** Remove a per-day override (undo a one-time add / revert a this-day change). */
   @Delete('override/:date/:uid')
   async removeOverride(
     @Param('date') date: string,
@@ -79,8 +77,8 @@ export class PlansController {
     return { ok: true };
   }
 
-  /** One warm sentence about how a cycle's hours landed (the donut caption).
-   *  `today` (optional) is the client's local date — it anchors the tense. */
+  /** `today` is the CLIENT's local date, and it anchors the tense — a server
+   *  that guessed would write about tomorrow in the past. */
   @Get('balance/reflection')
   async balanceReflection(
     @CurrentUserId() userId: string,
@@ -98,7 +96,6 @@ export class PlansController {
     );
   }
 
-  /** Per-cycle balance + quota adherence over a range (Goals tab charts). */
   @Get('balance')
   async balance(
     @CurrentUserId() userId: string,
@@ -112,9 +109,8 @@ export class PlansController {
     return this.plans.balanceHistory(userId, from, to);
   }
 
-  /** Log a cycle's actual social / you-time hours (reality over allotment).
-   *  Which one the UI invites depends on the personality modifier; the API
-   *  accepts either from anyone. */
+  /** What actually happened, over what was allotted. The UI invites one or the
+   *  other by personality; the API accepts either from anyone. */
   @Post('balance/log')
   async logBalanceActuals(
     @Body() body: unknown,
@@ -125,7 +121,6 @@ export class PlansController {
     return this.plans.logCycleActuals(userId, parsed.data);
   }
 
-  /** The effective recurring schedule for a date (for editing the series). */
   @Get('schedule')
   async getSchedule(
     @CurrentUserId() userId: string,
@@ -136,7 +131,8 @@ export class PlansController {
     return resolved;
   }
 
-  /** Append a schedule version (append-only; temporary = higher priority + range). */
+  /** Append-only: a temporary change is a higher priority plus a range, never
+   *  an edit to what is already there. */
   @Post('schedule')
   async updateSchedule(
     @Body() body: unknown,
@@ -148,10 +144,9 @@ export class PlansController {
   }
 
   /**
-   * Recreate the standing schedule from the current profile — a full reset.
-   * Wipes every schedule version and all upcoming (today-onward) per-day edits,
-   * then generates a single fresh base from the latest amenities / commitments /
-   * goals. Past days are untouched (their overrides remain).
+   * A full reset: every schedule version and every today-onward per-day edit
+   * goes, replaced by one fresh base from the current profile. Past days keep
+   * their overrides.
    */
   @Post('schedule/recreate')
   async recreateSchedule(

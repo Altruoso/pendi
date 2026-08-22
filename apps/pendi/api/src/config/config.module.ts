@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigController } from './config.controller';
 
-/** Public, read-only app config (ConfigRepository comes from the global DbModule).
- *  Named AppConfigModule to avoid colliding with @nestjs/config's ConfigModule. */
+/** Public, read-only app config. Named `AppConfigModule` so it does not collide
+ *  with `@nestjs/config`'s own `ConfigModule`. */
 @Module({
   controllers: [ConfigController],
 })

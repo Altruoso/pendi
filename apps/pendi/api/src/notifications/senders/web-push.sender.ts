@@ -9,12 +9,11 @@ import {
   type SendOutcome,
 } from './sender';
 
-/** Web Push (VAPID) — browser notifications via a service worker. */
 @Injectable()
 export class WebPushSender implements PushSender {
   readonly transport = 'webpush' as const;
   private readonly log = new Logger('WebPushSender');
-  /** Exposed so the client can fetch it to subscribe (null = disabled). */
+  /** null = Web Push is not configured on this deployment. */
   readonly publicKey: string | null;
 
   constructor(config: NotificationsConfig) {

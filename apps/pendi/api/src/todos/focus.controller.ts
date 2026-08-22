@@ -27,21 +27,17 @@ const VersionOnlyRequest = z.object({
 /**
  * The live focus timer (docs/BOT.md § "The live focus timer").
  *
- * Sits beside the recorded-session routes in the todos module because the two
- * are one story: this is the run in progress, and stopping it is what writes the
- * `focus_session` rows `POST /todos/focus` otherwise records by hand.
- *
- * Note the read: **no live timer is an empty 200, never a 404.** A 404 there
- * would make "nothing is running" indistinguishable from a bad path or a
- * revoked session, and every caller would have to guess which it was.
+ * **No live timer is an empty 200, never a 404** — a 404 would make "nothing is
+ * running" indistinguishable from a bad path or a revoked session, and every
+ * caller would have to guess which.
  */
 @Controller('focus')
 @UseGuards(AuthGuard)
 export class FocusController {
   constructor(private readonly focus: FocusService) {}
 
-  /** The running timer, or an empty body. The client's `json()` maps that to
-   *  null, which is what `getLiveFocus()` returns. */
+  /** The running timer, or an EMPTY body — which the client's `json()` maps to
+   *  null. */
   @Get('live')
   async live(
     @CurrentUserId() userId: string,

@@ -6,13 +6,9 @@ import {
 } from './comparison-audience';
 
 /**
- * The consent rule itself, exercised directly against plain objects.
- *
- * Everything else in this feature — the reads, the chart, the live fan-out —
- * asks these two functions who is allowed to be where. That makes them worth
- * testing at this altitude and not only through a service: every branch here is
- * one sentence, and a branch that quietly stops working is a branch that leaks
- * somebody's daily numbers.
+ * The consent rule itself. Every read, chart and live fan-out in this feature
+ * asks these two functions who is allowed to be where, so a branch that quietly
+ * stops working is a branch that leaks somebody's daily numbers.
  */
 
 const OWNER = 'u-owner';
@@ -61,8 +57,8 @@ describe('liveMemberIds — friend scope', () => {
       circleMembers: circle({}),
     };
     const live = await liveMemberIds(deps, comparison, [row(OWNER)]);
-    // Friend-scope owners never leave — they delete instead — so there is no
-    // edge to check and nothing that could make them dormant in their own.
+    // A friend-scope owner never leaves, they delete, so there is no edge to
+    // check and nothing that could make them dormant in their own comparison.
     expect([...live]).toEqual([OWNER]);
     expect(deps.friendships.between).not.toHaveBeenCalled();
   });
@@ -89,7 +85,7 @@ describe('liveMemberIds — friend scope', () => {
       circleMembers: circle({}),
     };
     // An `accepted` MEMBER row is not evidence of a live relationship, which is
-    // the entire reason this is recomputed rather than read.
+    // why this is recomputed rather than read.
     expect(
       (await liveMemberIds(gone, comparison, [row(OWNER), row(FRIEND)])).has(
         FRIEND,
@@ -136,8 +132,8 @@ describe('liveMemberIds — circle scope', () => {
       row(OWNER),
       row(FRIEND),
     ]);
-    // The owner is checked like anybody else: an owner who left the circle has
-    // left the audience, and keeping them would be the leak, not a courtesy.
+    // The owner is checked like anybody else: one who left the circle left the
+    // audience, and keeping them would be the leak, not a courtesy.
     expect([...live]).toEqual([FRIEND]);
   });
 

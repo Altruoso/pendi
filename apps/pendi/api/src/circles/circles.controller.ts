@@ -41,7 +41,7 @@ import { StorageService } from '../storage/storage.service';
 
 const SharingBody = z.object({ share: z.boolean() });
 
-/** Friend/circle-mate avatars get a long-lived presigned GET (see ProfileController). */
+/** Long-lived, matching `ProfileController`. */
 const AVATAR_GET_TTL = 24 * 60 * 60; // 24h
 
 @Controller()
@@ -51,8 +51,6 @@ export class CirclesController {
     private readonly circles: CirclesService,
     private readonly storage: StorageService,
   ) {}
-
-  // ── Availability windows (open hours) ────────────────────────────────────
 
   @Get('availability-windows')
   windows(@CurrentUserId() userId: string): Promise<AvailabilityWindow[]> {
@@ -69,7 +67,6 @@ export class CirclesController {
     return this.circles.setWindows(userId, parsed.data);
   }
 
-  /** Append one window (Days-tab "offer free time"). */
   @Post('availability-windows')
   addWindow(
     @Body() body: unknown,
@@ -80,7 +77,6 @@ export class CirclesController {
     return this.circles.addWindow(userId, parsed.data);
   }
 
-  /** My own free gaps for a date — seeds the offer-slot list. */
   @Get('availability-windows/free-gaps')
   freeGaps(
     @CurrentUserId() userId: string,
@@ -89,8 +85,6 @@ export class CirclesController {
     if (!date) throw new BadRequestException('date is required');
     return this.circles.freeGaps(userId, date);
   }
-
-  // ── Availability visibility grants ───────────────────────────────────────
 
   @Get('availability-grants')
   grants(@CurrentUserId() userId: string): Promise<AvailabilityGrant[]> {
@@ -120,14 +114,12 @@ export class CirclesController {
     return this.circles.removeGrant(userId, id);
   }
 
-  // ── Invites ──────────────────────────────────────────────────────────────
-
   @Get('invites')
   invites(@CurrentUserId() userId: string): Promise<IncomingInvite[]> {
     return this.circles.listIncoming(userId);
   }
 
-  /** Invite people as plain friends (no circle). */
+  /** Plain friends, hence the null circle. */
   @Post('invites')
   async inviteFriends(
     @Body() body: unknown,
@@ -157,7 +149,6 @@ export class CirclesController {
     return { ok: true };
   }
 
-  /** Accept via the emailed link's token (after login/signup). */
   @Post('invites/token/:token/accept')
   async acceptToken(
     @Param('token') token: string,
@@ -166,8 +157,6 @@ export class CirclesController {
     await this.circles.acceptByToken(userId, token);
     return { ok: true };
   }
-
-  // ── Hangouts (id-scoped) ─────────────────────────────────────────────────
 
   @Post('hangouts/:id/rsvp')
   rsvp(
@@ -189,16 +178,16 @@ export class CirclesController {
     return { ok: true };
   }
 
-  // ── Friend / circle-mate avatar (static path BEFORE circles/:id) ─────────
-
+  // Must stay ABOVE `circles/:id` — a static segment loses to the parameter
+  // once the parameter route is registered first.
   @Get('circles/users/:userId/avatar')
   @Header('Cache-Control', 'private, no-cache')
   async userAvatar(
     @Param('userId') targetId: string,
     @CurrentUserId() userId: string,
   ): Promise<AvatarUrlResponse> {
-    // avatarFor enforces visibility (friendship or shared circle); null = none
-    // OR not allowed to see it.
+    // `avatarFor` enforces visibility, and null means "none set" OR "not yours
+    // to see" — one answer on purpose, so the 404 below reveals neither.
     const avatar = await this.circles.avatarFor(userId, targetId);
     if (!avatar) throw new NotFoundException('No avatar set');
     if (avatar.kind === 'url') return { kind: 'url', url: avatar.url };
@@ -206,12 +195,10 @@ export class CirclesController {
       const got = await this.storage.presignGet(avatar.key, AVATAR_GET_TTL);
       return { kind: 's3', url: got.url, expiresAt: got.expiresAt };
     }
-    // Inline bytes are an embedded-only path; never reached for friends.
+    // Inline bytes are an embedded-only path, never reached for a friend.
     const b64 = Buffer.from(avatar.bytes).toString('base64');
     return { kind: 'url', url: `data:${avatar.mime};base64,${b64}` };
   }
-
-  // ── Circles ──────────────────────────────────────────────────────────────
 
   @Get('circles')
   list(@CurrentUserId() userId: string): Promise<Circle[]> {
@@ -254,9 +241,6 @@ export class CirclesController {
     return { ok: true };
   }
 
-  // ── Circle photo (owner only; presigned upload like the avatar flow) ──────
-
-  /** Step 1: validate + presign a direct PUT for a new circle photo. */
   @Post('circles/:id/icon/presign')
   presignIcon(
     @Param('id') id: string,
@@ -268,7 +252,6 @@ export class CirclesController {
     return this.circles.presignIcon(userId, id, parsed.data);
   }
 
-  /** Step 2: confirm the upload and promote it to the circle's photo. */
   @Post('circles/:id/icon/finalize')
   finalizeIcon(
     @Param('id') id: string,
@@ -280,7 +263,7 @@ export class CirclesController {
     return this.circles.finalizeIcon(userId, id, parsed.data.key);
   }
 
-  /** Remove the circle photo (falls back to emoji/color). */
+  /** The circle falls back to its emoji and colour. */
   @Delete('circles/:id/icon')
   removeIcon(
     @Param('id') id: string,

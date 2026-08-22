@@ -37,22 +37,21 @@ import { StorageService } from '../storage/storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UserResolver } from '../db/user-resolver.service';
 
-/** Story media presigned-GET lifetime — short; the viewer re-mints on demand. */
+/** Deliberately short — the viewer re-mints on demand. */
 const STORY_GET_TTL = 5 * 60; // 5 min
 /** A draft presigned but never finalized is reaped after this long. */
 const STORY_DRAFT_TTL_MS = 60 * 60 * 1000; // 1h
 
-/** The viewer's social graph, resolved once per request. */
+/** Resolved once per request. */
 interface ViewerContext {
   friendIds: Set<string>;
   circleIds: Set<string>;
 }
 
 /**
- * Ephemeral 24h stories with a per-story audience ACL. Generalizes
- * `CirclesService.canSeeUser`: a story is visible to its author, to anyone
- * listed explicitly, to all of the author's friends (when `allFriends`), or to
- * members of any circle in the audience — and never across a block.
+ * Ephemeral 24h stories with a per-story audience ACL: visible to the author, to
+ * anyone listed explicitly, to all of the author's friends (when `allFriends`),
+ * or to members of any circle in the audience — and never across a block.
  */
 @Injectable()
 export class StoriesService {
@@ -70,8 +69,6 @@ export class StoriesService {
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
-
-  // ── Upload lifecycle ───────────────────────────────────────────────────────
 
   async presign(
     userId: string,
@@ -140,8 +137,6 @@ export class StoriesService {
       ...patch,
     };
 
-    // Tell the resolved audience a story landed (push is wired by the
-    // notifications service; realtime refreshes the rings for open clients).
     const recipients = await this.resolveAudienceUserIds(userId, audience);
     if (recipients.length) {
       this.realtime?.emitToUsers(recipients, {
@@ -153,7 +148,6 @@ export class StoriesService {
     return this.toSlide(updated, true);
   }
 
-  /** Push a new story to its resolved audience (best-effort). */
   private async pushStory(
     recipientIds: string[],
     authorId: string,
@@ -168,8 +162,7 @@ export class StoriesService {
         {
           title: `${who} shared a story`,
           body: 'Tap to watch.',
-          // `storyId` has always been on the wire; omitting it left the tap
-          // landing on the story list instead of the story.
+          // Without `storyId` the tap lands on the story list, not the story.
           data: { kind: 'story', actorId: authorId, storyId },
         },
         'stories',
@@ -179,10 +172,7 @@ export class StoriesService {
     }
   }
 
-  // ── Reads ──────────────────────────────────────────────────────────────────
-
-  /** The viewer's story feed: connections' active stories they're allowed to
-   *  see, grouped by author, unseen-first. */
+  /** Grouped by author, unseen groups first, then most recent. */
   async feed(viewerId: string): Promise<StoryFeed> {
     const ctx = await this.viewerContext(viewerId);
     const mates = await this.circleMateIds([...ctx.circleIds], viewerId);
@@ -224,7 +214,6 @@ export class StoriesService {
         latestAt: slides[slides.length - 1]?.publishedAt ?? now,
       });
     }
-    // Unseen groups first, then most recent.
     groups.sort((a, b) => {
       if (a.hasUnseen !== b.hasUnseen) return a.hasUnseen ? -1 : 1;
       return b.latestAt.localeCompare(a.latestAt);
@@ -232,12 +221,9 @@ export class StoriesService {
     return groups;
   }
 
-  /** One author's active slides the viewer is allowed to see.
-   *
-   *  Every refusal in this file says the same sentence on purpose. A block and
+  /** Every refusal in this file says the same sentence on purpose: a block and
    *  an audience the viewer is not in are both 403s, and wording them apart
-   *  would let someone tell which one they hit — so the copy stays uniform and
-   *  says only what is true either way: it can't be shown. */
+   *  would tell someone which one they hit. */
   async authorStory(viewerId: string, authorId: string): Promise<StorySlide[]> {
     if (
       viewerId !== authorId &&
@@ -261,7 +247,6 @@ export class StoriesService {
     return Promise.all(rows.map((r) => this.toSlide(r, seen.has(r.id))));
   }
 
-  /** The signed-in user's own active stories, with viewer counts. */
   async mine(userId: string): Promise<MyStory> {
     const now = new Date().toISOString();
     const rows = await this.stories.listMineActive(userId, now);
@@ -301,7 +286,7 @@ export class StoriesService {
     await this.storyViews.removeForStories([storyId]).catch(() => undefined);
   }
 
-  /** Reclaim expired stories + abandoned drafts (called hourly by the poller). */
+  /** Expired stories AND abandoned drafts. */
   async sweepExpired(): Promise<number> {
     const now = new Date().toISOString();
     const stale = new Date(Date.now() - STORY_DRAFT_TTL_MS).toISOString();
@@ -316,10 +301,8 @@ export class StoriesService {
     return reaped.length;
   }
 
-  // ── Audience: validation, resolution, visibility ─────────────────────────────
-
-  /** Validate a chosen audience against the creator's real friends/circles —
-   *  silently dropping stale ids, rejecting only an empty result. */
+  /** Checked against the creator's real friends and circles: a stale id is
+   *  dropped silently, and only an empty result is rejected. */
   private async validateAudience(
     userId: string,
     audience: StoryAudience,
@@ -342,8 +325,8 @@ export class StoriesService {
     return { allFriends: !!audience.allFriends, circleIds: circles, userIds };
   }
 
-  /** Everyone (other than the author, minus blocks) who can see the story —
-   *  the realtime/push recipient set. */
+  /** Everyone who can see the story, less the author and anyone on either side
+   *  of a block with them. */
   private async resolveAudienceUserIds(
     authorId: string,
     audience: StoryAudienceRow,
@@ -406,8 +389,6 @@ export class StoriesService {
     }
     return out;
   }
-
-  // ── Wire mapping ─────────────────────────────────────────────────────────────
 
   private async toSlide(row: StoryRow, seen: boolean): Promise<StorySlide> {
     const got = await this.storage.presignGet(row.mediaKey, STORY_GET_TTL);

@@ -19,8 +19,6 @@ import { ClientLookupBroker } from './client-lookup.broker';
     PursuitsModule,
     TodosModule,
     ProjectsModule,
-    // TodosModule also supplies the live timer; TrackerModule the tap, and
-    // SocialModule the friends/free-time reads behind get_mutual_availability.
     TrackerModule,
     SocialModule,
   ],

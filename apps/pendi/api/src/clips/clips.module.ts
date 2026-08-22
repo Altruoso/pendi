@@ -4,10 +4,9 @@ import { ClipsService } from './clips.service';
 import { KlipyProvider } from './providers/klipy.provider';
 
 /**
- * Klipy-backed GIF/sticker/clip/meme picker. Exports ClipsService so the
- * messages module can fire Klipy share-tracking + validate media URLs when a
- * picked clip is sent. Add a second provider (Giphy/Tenor) here behind the same
- * ClipFeedResponse contract if ever needed — mirrors the media module.
+ * The gif and meme picker. Exported so the messages module can validate a picked
+ * clip's media url on send; a second provider belongs here, behind the same
+ * `ClipFeedResponse` contract.
  */
 @Module({
   controllers: [ClipsController],

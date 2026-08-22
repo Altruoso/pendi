@@ -7,10 +7,7 @@ import type {
 } from '@pendi/types';
 import { TmdbClient } from '@pendi/media-providers';
 
-/** TMDB — movies & TV (incl. anime films/series) with poster art. Free key.
- *  Thin `@Injectable` shim over the shared `@pendi/media-providers` client;
- *  availability + fetch + mapping are relocated there, keyed off the same
- *  `TMDB_API_KEY`. */
+/** An `@Injectable()` shim; the client is `@pendi/media-providers`'. */
 @Injectable()
 export class TmdbProvider {
   readonly id = 'tmdb';

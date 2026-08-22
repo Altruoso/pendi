@@ -1,7 +1,6 @@
-// The controller decorates with AuthGuard, whose import chain reaches
-// better-auth's ESM-only build. These tests call controller methods directly,
-// so auth never runs — stub the boundary rather than teach jest to transform
-// the dependency.
+// AuthGuard's import chain reaches better-auth's ESM-only build. These tests
+// call controller methods directly, so auth never runs: stub the boundary rather
+// than teach jest to transform the dependency.
 jest.mock('../auth/auth.guard', () => ({
   AuthGuard: class {
     canActivate() {
@@ -18,12 +17,10 @@ import { RemindersService } from './reminders.service';
 /**
  * A reminder must never outlive the thing it points at.
  *
- * These target the REPOSITORY, not the controller, because that is where the
- * rule lives — and it lives there precisely because the HTTP form is only one
- * door. The AI chat tools (`update_todo` / `remove_todo`) write straight
- * through this repository, so a lifecycle enforced in the controller would be
- * bypassed by "Pendi, I paid that bill" and the reminder would buzz hours
- * later for finished work. One crossing point, one rule.
+ * Against the REPOSITORY rather than the controller, because the HTTP form is
+ * one door of two: the chat tools write straight through here, so a lifecycle
+ * enforced in the controller is bypassed by "Pendi, I paid that bill" and the
+ * reminder buzzes hours later for finished work.
  */
 describe('TodoRepository linked-reminder lifecycle', () => {
   const TODO = {
@@ -47,8 +44,8 @@ describe('TodoRepository linked-reminder lifecycle', () => {
         removed.push([u, kind, id]);
       }),
     };
-    // Every read of the todo row answers with the patch already applied, which
-    // is what the real SELECT-after-MERGE returns.
+    // Every read answers with the patch already applied, which is what the real
+    // SELECT-after-MERGE returns.
     let patched: Record<string, unknown> = { ...TODO };
     const query = jest.fn(
       async (sql: string, vars: Record<string, unknown>) => {
@@ -70,7 +67,7 @@ describe('TodoRepository linked-reminder lifecycle', () => {
   it('rewrites the linked reminder when remindAt moves', async () => {
     const { repo, created, removed } = build();
     await repo.patch('u1', 't1', { remindAt: '2026-07-30T09:00:00.000Z' });
-    // Old cue gone, one new cue at the new instant. Not two.
+    // One new cue at the new instant, not two.
     expect(removed).toEqual([['u1', 'todo', 't1']]);
     expect(created).toHaveLength(1);
     expect(created[0].dueAt).toBe('2026-07-30T09:00:00.000Z');
@@ -87,8 +84,7 @@ describe('TodoRepository linked-reminder lifecycle', () => {
   });
 
   it('drops the reminder when remindAt is explicitly CLEARED', async () => {
-    // `null` is the whole point of widening the field: absent means unchanged,
-    // so a cleared time used to be invisible on the wire and the cue survived.
+    // Absent means unchanged, so only an explicit `null` can say "cleared".
     const { repo, created, removed } = build();
     await repo.patch('u1', 't1', { remindAt: null });
     expect(removed).toEqual([['u1', 'todo', 't1']]);
@@ -96,8 +92,8 @@ describe('TodoRepository linked-reminder lifecycle', () => {
   });
 
   it('does not resurrect a reminder when a to-do is re-opened', async () => {
-    // The chosen instant has passed. Inventing a new one would be us picking a
-    // time the user never picked.
+    // The chosen instant has passed, and inventing another is Pendi picking a
+    // time nobody picked.
     const { repo, created } = build();
     await repo.patch('u1', 't1', { status: 'open' });
     expect(created).toHaveLength(0);
@@ -151,11 +147,9 @@ describe('TodoRepository linked-reminder lifecycle', () => {
   });
 });
 
-/**
- * The controller keeps no lifecycle of its own; it forwards the two things the
- * repository cannot infer from the row: the cleared-vs-unchanged distinction,
- * and whether this request restated the email choice.
- */
+/** The controller keeps no lifecycle; it forwards the two things the repository
+ *  cannot infer from the row — cleared-versus-unchanged, and whether this
+ *  request restated the email choice. */
 describe('TodosController delegates the lifecycle', () => {
   function build() {
     const patch = jest.fn(
@@ -190,10 +184,9 @@ describe('TodosController delegates the lifecycle', () => {
 
   it('carries EVERY clear through to the repository, not just the reminder', async () => {
     // The controller destructures the parsed request and rebuilds the patch,
-    // which is exactly where a `null` goes missing without anything failing:
-    // the write still succeeds, the response still says "Updated", and the
-    // value the person deleted is still on the row. The plate's "Unlink" item
-    // is the one that was visibly broken; the rest are the same shape.
+    // which is where a `null` goes missing with nothing failing: the write
+    // succeeds, the response says "Updated", and the value the person deleted
+    // is still on the row.
     const { ctrl, patch } = build();
     await ctrl.updateTodo(
       't1',
@@ -222,9 +215,8 @@ describe('TodosController delegates the lifecycle', () => {
   });
 
   it('rejects a priority of null rather than pretending it clears something', async () => {
-    // An absent priority IS P2, so there is no removed state to reach — and a
-    // request shape that accepted the word would owe the person a behaviour it
-    // cannot deliver.
+    // An absent priority IS P2, so there is no cleared state to reach, and a
+    // shape accepting the word would owe a behaviour it cannot deliver.
     const { ctrl, patch } = build();
     await expect(
       ctrl.updateTodo('t1', { priority: null }, 'u1'),
@@ -257,9 +249,6 @@ describe('TodosController delegates the lifecycle', () => {
   });
 });
 
-/**
- * Delivery: the reminder's own words, once, under its own category.
- */
 describe('RemindersService delivery', () => {
   function build(opts: { lockWon?: boolean } = {}) {
     const due = [
@@ -310,7 +299,7 @@ describe('RemindersService delivery', () => {
     expect(sends).toHaveLength(1);
     expect(sends[0].category).toBe('reminders');
     expect(sends[0].payload.data.kind).toBe('reminder');
-    // The body is the user's own sentence, verbatim — nothing added, no urgency.
+    // The person's own sentence, verbatim — nothing added, no urgency.
     expect(sends[0].payload.body).toBe('Stretch your legs');
   });
 
@@ -321,8 +310,8 @@ describe('RemindersService delivery', () => {
   });
 
   it('skips a reminder another replica already claimed', async () => {
-    // The Valkey lock only covers the window between two replicas reading the
-    // same due row; losing it means someone else is delivering this one.
+    // The Valkey lock covers only the window between two replicas reading the
+    // same due row, so losing it means somebody else is delivering this one.
     const { svc, sends, statuses } = build({ lockWon: false });
     await svc.deliverDue();
     expect(sends).toHaveLength(0);

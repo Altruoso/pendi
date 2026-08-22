@@ -34,7 +34,7 @@ const SharingRequest = z.object({ share: z.boolean() });
 export class SocialController {
   constructor(private readonly social: SocialService) {}
 
-  /** Friend request by email — response never reveals account existence. */
+  /** The response never reveals whether the account exists. */
   @Post('requests')
   async request(
     @Body() body: unknown,
@@ -81,7 +81,7 @@ export class SocialController {
     return { ok: true };
   }
 
-  /** Mutual free windows this week (both accepted + both sharing). */
+  /** Both accepted AND both sharing. */
   @Get('availability/:userId')
   availability(
     @Param('userId') otherId: string,
@@ -95,8 +95,7 @@ export class SocialController {
     );
   }
 
-  /** The hand-drawn availability graph: marks for me + a friend, or a circle's
-   *  members. Manual only — nothing is computed behind these. */
+  /** The HAND-DRAWN graph: nothing here is computed. */
   @Get('availability-marks')
   availabilityMarks(
     @CurrentUserId() userId: string,
@@ -119,8 +118,7 @@ export class SocialController {
     );
   }
 
-  /** Computed free time (schedule gaps within open hours) for the visible
-   *  people, backing the matrix's base tint — sharing-gated, day-clamped. */
+  /** The COMPUTED counterpart — schedule gaps within open hours, sharing-gated. */
   @Get('availability-free')
   availabilityFree(
     @CurrentUserId() userId: string,
@@ -143,15 +141,13 @@ export class SocialController {
     );
   }
 
-  /** Draw one free-time window on a date (a drag on the graph). A body with no
-   *  `id` adds a window; one carrying an `id` re-draws that window, including
-   *  onto another date.
+  /** A body with no `id` adds a window; one carrying an `id` re-draws that
+   *  window, including onto another date.
    *
-   *  Answers with the date's windows AFTER the write, not `{ ok: true }`: the
-   *  server merges the day (overlapping or touching windows become one) and
-   *  assigns the ids, so this is the only place the client can learn either
-   *  without a second round trip — and a bar with no id is a bar the per-window
-   *  delete cannot be offered on. */
+   *  Answers with the date's windows AFTER the write, because the server merges
+   *  overlapping or touching windows and assigns the ids — so this is the only
+   *  place a client learns either without a second round trip, and a bar with no
+   *  id is a bar the per-window delete cannot be offered on. */
   @Put('availability-marks')
   async saveAvailabilityMark(
     @Body() body: unknown,
@@ -162,11 +158,10 @@ export class SocialController {
     return this.social.saveAvailabilityMark(userId, parsed.data);
   }
 
-  /** Remove ONE window by the opaque id it came back with (the × on a bar).
-   *  Idempotent, and scoped to the caller — an id lifted from someone else's
-   *  lane on the shared graph deletes nothing. A distinct path segment rather
-   *  than an overload of the date route below: both are one string, and a
-   *  delete that silently took the wrong one would wipe a day. */
+  /** Idempotent, and scoped to the caller: an id lifted from someone else's lane
+   *  on the shared graph deletes nothing. A distinct path segment rather than an
+   *  overload of the date route below, because both are one string and a delete
+   *  that silently took the wrong one would wipe a day. */
   @Delete('availability-marks/id/:id')
   async deleteAvailabilityMarkById(
     @Param('id') id: string,
@@ -178,7 +173,7 @@ export class SocialController {
     return { ok: true };
   }
 
-  /** Clear EVERY window I drew on one date (the × on my lane). */
+  /** EVERY window the caller drew on one date. */
   @Delete('availability-marks/:date')
   async clearAvailabilityMarks(
     @Param('date') date: string,

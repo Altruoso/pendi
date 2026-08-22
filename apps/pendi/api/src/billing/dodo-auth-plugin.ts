@@ -20,22 +20,15 @@ import {
 const log = new Logger('DodoAuthPlugin');
 
 /**
- * Build the `@dodopayments/better-auth` plugin, with every webhook handler
- * routed through `EntitlementService.applyEvent` (the ONE writer). Mounted under
- * `/api/auth/...`, so it receives the raw body for HMAC verification for free.
- * Returns null when Dodo isn't configured, so the app runs (Free-only) without
- * keys — and the checkout/portal endpoints simply don't exist.
+ * Build the `@dodopayments/better-auth` plugin, with every webhook handler routed
+ * through `EntitlementService.applyEvent` — the ONE writer. Mounted under
+ * `/api/auth/...`, so it receives the raw body for HMAC verification for free,
+ * and null when Dodo is unconfigured, so the app runs Free-only without keys.
  *
- * Every lifecycle handler routes to the SAME `apply` — the provider's
- * `buildEvent` reads the webhook TYPE (and the payload's `payload_type`
- * discriminant) to derive status / timeline / reversal itself, so there is no
- * per-handler status guessing to keep in sync with the provider. `onRefundFailed`
- * is the one exception (it reconciles + alerts rather than writing an event).
- *
- * `alerts`/`realtime` are the operator-attention seams: an unresolvable
- * refund/dispute persists a `billing_alert` row (+ live SSE cue) so an admin
- * sees the orphaned revocation while Dodo retries the webhook, and a FAILED
- * refund is alerted so the money is re-issued by hand.
+ * Every lifecycle handler routes to the SAME `apply`: the provider's `buildEvent`
+ * derives status / timeline / reversal from the webhook type, so no per-handler
+ * guess can drift from it. `onRefundFailed` is the one exception, reconciling and
+ * alerting rather than writing an event.
  */
 export function buildDodoAuthPlugin(
   dodo: DodoBillingProvider,
@@ -58,10 +51,9 @@ export function buildDodoAuthPlugin(
       await ent.applyEvents(evt);
     } catch (e) {
       if (e instanceof DodoOrphanedRevocationError) {
-        // Money moved but nobody was revoked. Persist the alert NOW (keyed
-        // by eventId, so Dodo's retries upsert one row, not one per retry)
-        // and cue the dashboard — then still rethrow so Dodo keeps retrying
-        // (a later retry may resolve once the customer mapping lands).
+        // Money moved but nobody was revoked. Keyed by eventId, so Dodo's
+        // retries upsert one row rather than one per retry — and still rethrown,
+        // because a later retry may resolve once the customer mapping lands.
         log.error(e.message);
         await alerts
           ?.record({
@@ -87,11 +79,10 @@ export function buildDodoAuthPlugin(
   };
 
   /**
-   * A FAILED refund is the inverse of the optimistic admin-refund path: the
-   * local source was already expired, but the customer did NOT get their money
-   * back. Alert loudly (the refund must be re-issued from the Dodo dashboard)
-   * and reconcile so the still-billed customer gets their access back — never
-   * strand a charged user.
+   * The inverse of the optimistic admin-refund path: the local source was
+   * already expired, but the customer did NOT get their money back. Alert (it
+   * must be re-issued by hand) and reconcile, so a still-billed customer is
+   * never stranded without access.
    */
   const onRefundFailed = async (payload: unknown): Promise<void> => {
     const userId = await dodo.resolveWebhookUser(
@@ -118,11 +109,8 @@ export function buildDodoAuthPlugin(
     createCustomerOnSignUp: true,
     use: [
       checkout({
-        // Resolve the product id at checkout time (not boot): the admin override
-        // in `providerRefs.dodo.productId` wins, else the DODO_PRODUCT_ID env
-        // seed — so changing the Dodo product in the admin dash takes effect
-        // without a redeploy. Same env-default-then-override model the store
-        // product ids use (storeRefs / storeProductIds).
+        // Resolved at checkout time rather than at boot, so changing the product
+        // in the admin dash takes effect without a redeploy.
         products: async () => {
           const productId = await ent.resolveDodoProductId();
           return productId ? [{ productId, slug: 'pendi' }] : [];
@@ -133,10 +121,9 @@ export function buildDodoAuthPlugin(
       portal(),
       webhooks({
         webhookKey: dodo.webhookKey,
-        // Heartbeat: the catch-all fires for EVERY delivered event (handled or
-        // not), so the admin can see the Dodo webhook pipe is alive. Best-effort
-        // and swallowed — a heartbeat write must never 500 the webhook (which
-        // would make Dodo needlessly retry a perfectly-good delivery).
+        // Fires for EVERY delivered event, handled or not, so an admin can see
+        // the pipe is alive. Swallowed: a heartbeat write must never 500 a
+        // perfectly good delivery into a retry.
         onPayload: async (payload: unknown): Promise<void> => {
           const type = (payload as { type?: string } | null)?.type;
           await health
@@ -145,11 +132,8 @@ export function buildDodoAuthPlugin(
               log.warn(`Dodo webhook health stamp failed: ${String(e)}`),
             );
         },
-        // Every lifecycle event routes to the SAME applier — the provider maps
-        // the webhook TYPE (via DODO_EVENT) to status / timeline / reversal, so
-        // there is no per-handler hint to drift from the provider. First-charge
-        // payment declines and unmapped/informational types are ignored inside
-        // buildEvent; the dispute-won/withdrawn reversal is encoded in the map.
+        // Unmapped and informational types, and first-charge payment declines,
+        // are ignored inside `buildEvent`.
         onSubscriptionActive: apply,
         onSubscriptionRenewed: apply,
         onSubscriptionPlanChanged: apply,

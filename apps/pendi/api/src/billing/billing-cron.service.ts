@@ -6,22 +6,19 @@ import {
 } from '@pendi/data';
 import { BillingDeletionService, EntitlementService } from '@pendi/billing';
 
-/** After this many failed cancel attempts, stop auto-retrying and leave the
- *  tombstone for manual inspection (it never re-grants entitlement regardless). */
+/** Past this, retrying stops and the tombstone waits for a human — it never
+ *  re-grants entitlement either way. */
 const MAX_CANCEL_ATTEMPTS = 12;
 
-/** How far back the lapsed-paid self-heal scans. Anything older has been
- *  treated as inactive by the read path for days already; a bounded window
- *  keeps the hourly scan from trawling the full historical backlog. */
+/** Anything older has read as inactive for days already, so the hourly scan is
+ *  bounded rather than trawling the whole backlog. */
 const SELF_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
- * Reconcile the two states that have NO provider webhook to announce them:
- *  - comp sources past `expiresAt` (access codes just lapse — no callback), and
- *  - grace/dunning windows past `graceUntil` (a provider MAY send EXPIRATION,
- *    but we don't rely on it — access must not linger if the webhook is lost).
- * Everything else flows through `applyEvent`. Hourly is plenty (the read-path
- * recompute already treats a lapsed source as inactive immediately).
+ * The two states with NO provider webhook to announce them: a comp source past
+ * `expiresAt` (an access code simply lapses) and a grace window past
+ * `graceUntil` (a provider MAY send EXPIRATION, but access must not linger when
+ * that is lost). Everything else arrives through `applyEvent`.
  */
 @Injectable()
 export class BillingCronService {
@@ -44,8 +41,8 @@ export class BillingCronService {
 
     for (const rec of await this.subs.findExpiredGrace(nowIso)) {
       if (!rec.id) continue;
-      // `expireGraceSource` reconciles-via-GET first, so a recovered payer whose
-      // recovery webhook was lost is NOT falsely cut when the window lapses.
+      // `expireGraceSource` reconciles via GET first, so a recovered payer whose
+      // recovery webhook was lost is not cut when the window lapses.
       if (
         rec.sources?.dodo?.status === 'grace' &&
         rec.sources?.dodo.graceUntil &&
@@ -64,15 +61,12 @@ export class BillingCronService {
   }
 
   /**
-   * Self-heal for LOST provider webhooks: a paid source whose stored
-   * `expiresAt` lapsed while its status still reads live (active / trialing /
-   * canceled / rc paused) means either the renewal webhook was missed (the
-   * payer is still paying — refresh them) or the terminal webhook was missed
-   * (the sub really ended — close it). `expireGraceSource` already does
-   * exactly that arbitration: reconcile-via-GET under the per-user apply lock,
-   * write a genuinely-live remote state, otherwise expire. The read path
-   * treats a lapsed source as inactive immediately, so this only heals the
-   * STORED record (and un-revokes a still-paying customer) — hourly is plenty.
+   * Self-heal for LOST provider webhooks. A paid source whose `expiresAt` lapsed
+   * while its status still reads live means one of two webhooks went missing —
+   * the renewal (the payer is still paying) or the terminal one (it really
+   * ended) — and `expireGraceSource` is already the arbitration between them.
+   * The read path treats a lapsed source as inactive immediately, so all this
+   * heals is the STORED record, plus the still-paying customer it un-revokes.
    */
   @Cron(CronExpression.EVERY_HOUR)
   async selfHealLapsedPaid(): Promise<void> {
@@ -105,21 +99,18 @@ export class BillingCronService {
   }
 
   /**
-   * Drain cancellations that failed during account deletion (provider outage,
-   * etc.). Works off the deletion-surviving tombstone's captured ids — the user
-   * row is long gone. Bounded retries so a permanently-broken id doesn't spin
-   * forever; the tombstone still denies any re-grant either way.
+   * Cancellations that failed during account deletion, retried off the
+   * tombstone's captured ids — the user row is long gone. Bounded, so a
+   * permanently broken id does not spin forever.
    */
   @Cron(CronExpression.EVERY_30_MINUTES)
   async drainCancelTombstones(): Promise<void> {
     for (const t of await this.tombstones.pending()) {
       if ((t.attempts ?? 0) >= MAX_CANCEL_ATTEMPTS) {
-        // Retries exhausted. Don't silently drop it — a deleted user can no
-        // longer be looked up by email, so a permanently-failing cancel would
-        // over-charge them invisibly. Mark 'abandoned' (drops it out of the
-        // pending queue and surfaces distinctly in the admin billing-internals
-        // tombstone list) and log LOUDLY so an operator cancels it by hand in the
-        // provider dashboard. Only escalate once.
+        // Never dropped silently: a deleted user cannot be looked up by email,
+        // so a permanently failing cancel over-charges them invisibly.
+        // `abandoned` leaves the pending queue and shows distinctly in admin;
+        // the loud log is what gets an operator to cancel it by hand. Once only.
         if (t.status !== 'abandoned') {
           this.log.error(
             `ABANDONED cancel tombstone for ${t.userId} after ${t.attempts} attempts ` +

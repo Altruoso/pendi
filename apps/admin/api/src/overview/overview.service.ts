@@ -14,7 +14,7 @@ interface Slice {
   value: number;
 }
 
-/** Build the last `n` UTC day labels (oldest first) for filling chart gaps. */
+/** The last `n` UTC day labels, OLDEST FIRST. */
 function lastNDays(n: number): string[] {
   const out: string[] = [];
   const today = Date.now();
@@ -40,7 +40,7 @@ export class OverviewService {
     return data;
   }
 
-  /** Resolve a query defensively — a single bad statement never sinks the page. */
+  /** A single bad statement must never sink the whole page. */
   private async safe<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
     try {
       return await fn();
@@ -391,10 +391,9 @@ export class OverviewService {
   }
 
   /**
-   * Point-in-time billing rollup: fold every subscription row through the
-   * SHARED `isSourceActive` (the same semantics the entitlement gate applies),
-   * so the KPIs can never disagree with what the paywall actually grants.
-   * Duplicates = both billing methods live at once, or RC flagged multi-store.
+   * Folded through the SHARED `isSourceActive`, the same predicate the
+   * entitlement gate applies, so these KPIs cannot disagree with what the paywall
+   * actually grants. A duplicate is two live billing methods at once.
    */
   private async billingStats(): Promise<{
     activeWeb: number;
@@ -434,7 +433,7 @@ export class OverviewService {
     return out;
   }
 
-  /** Histogram of circle memberships per user, bucketed for a bar chart. */
+  /** Memberships per user, bucketed 1–4 and 5+. */
   private async circleHistogram(): Promise<Slice[]> {
     const res = await this.db
       .getDb()

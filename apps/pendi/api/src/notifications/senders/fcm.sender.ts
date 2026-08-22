@@ -18,7 +18,7 @@ import {
 
 const APP_NAME = 'pendi-fcm';
 
-/** Firebase Cloud Messaging — Android push (and iOS-via-FCM if ever used). */
+/** Firebase Cloud Messaging — Android push, and iOS-via-FCM if ever used. */
 @Injectable()
 export class FcmSender implements PushSender {
   readonly transport = 'fcm' as const;

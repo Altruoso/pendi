@@ -12,10 +12,9 @@ import { CurrentAdmin } from '../auth/current-admin.decorator';
 import type { AdminContext } from '../common/admin-request';
 import { SettingsService, type WelcomeKitValue } from './settings.service';
 
-/** The kits the signed-out welcome screen can draw its artwork from. */
+/** What the signed-out welcome screen can draw its artwork from. */
 const WELCOME_KITS: readonly WelcomeKitValue[] = ['retro-warm', 'pendulum'];
 
-/** App-wide settings the admin manages: the community Discord URL + branding. */
 @Controller('settings')
 export class SettingsController {
   constructor(private readonly settings: SettingsService) {}
@@ -25,7 +24,6 @@ export class SettingsController {
     return this.settings.getDiscord();
   }
 
-  /** Set/update the URL and whether it's live (toggle `enabled` off to disable). */
   @Put('discord')
   setDiscord(
     @Body() body: { url?: unknown; enabled?: unknown },
@@ -43,7 +41,7 @@ export class SettingsController {
     if (parsed.protocol !== 'https:') {
       throw new BadRequestException('The URL must start with https://');
     }
-    // Default to enabled when setting a URL; pass enabled:false to disable it.
+    // Setting a URL enables it unless `enabled: false` says otherwise.
     const enabled = body?.enabled !== false;
     return this.settings.setDiscord(url, enabled, admin);
   }
@@ -53,7 +51,6 @@ export class SettingsController {
     return this.settings.getBrand();
   }
 
-  /** Choose the illustration kit the signed-out welcome screen uses. */
   @Put('brand')
   setBrand(
     @Body() body: { welcomeKit?: unknown },
@@ -71,19 +68,15 @@ export class SettingsController {
     return this.settings.setBrand(kit as WelcomeKitValue, admin);
   }
 
-  /** The current asset cache epoch, for showing the admin what it is now. */
   @Get('assets')
   getAssets(): Promise<ConfigRow | null> {
     return this.settings.getAssets();
   }
 
   /**
-   * Bump the epoch. POST, not PUT: it is not idempotent — each call is a
-   * deliberate new epoch, and replaying it must bust again rather than settle on
-   * a value. Takes no body for the same reason the service picks the number.
-   *
-   * Never null, unlike the getters: a bump that answers 200 has written a row,
-   * so the console can show the number it produced without a fallback.
+   * POST, not PUT: bumping the asset epoch is not idempotent, and a replay must
+   * bust again rather than settle on a value. Never null, unlike the getters — a
+   * 200 here means a row was written.
    */
   @Post('assets/bust')
   bustAssets(@CurrentAdmin() admin: AdminContext): Promise<ConfigRow> {

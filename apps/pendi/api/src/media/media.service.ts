@@ -16,14 +16,11 @@ import { OpenLibraryProvider } from './providers/openlibrary.provider';
 import { TvmazeProvider } from './providers/tvmaze.provider';
 
 /**
- * Unified media search over the free-first provider lineup: AniList
- * (anime/manga, keyless), TMDB (movies/TV, free key), IGDB (games, free
- * Twitch creds, + HowLongToBeat enrichment), Open Library (books, keyless).
- * Webtoons/serial fiction are tracked via their per-title RSS feeds instead.
- * Each provider self-reports availability; absent keys just narrow the lineup.
+ * Unified media search. Each provider self-reports availability, so an absent
+ * key narrows the lineup rather than breaking it.
  *
- * The search/detail fan-out lives in `@pendi/media-providers` (shared with
- * on-device local mode); this service just wires the injected providers in.
+ * The fan-out itself lives in `@pendi/media-providers`, shared with on-device
+ * local mode; this only wires the injected providers in.
  */
 @Injectable()
 export class MediaService {
@@ -47,7 +44,7 @@ export class MediaService {
     };
   }
 
-  /** Provider-backed rich detail; null when the provider can't answer. */
+  /** Null when the provider cannot answer. */
   detail(
     provider: string,
     externalId: string,
@@ -60,18 +57,16 @@ export class MediaService {
     return searchMedia(this.providers, query, kind);
   }
 
-  /** Light per-title memo for the covers fan-out — a picker reopening
-   *  within a few minutes (media dialog or pursuit editor, which share this
-   *  path) must not re-hit the providers. */
+  /** Per-title memo: the media dialog and the pursuit editor share this path, so
+   *  reopening either within a few minutes must not re-hit the providers. */
   private readonly coverOptionsCache = new Map<
     string,
     { options: string[]; at: number }
   >();
   private static readonly COVER_OPTIONS_TTL_MS = 10 * 60 * 1000;
 
-  /** Alternative cover images for one item, from its own source (deduped
-   *  https urls, capped, the source's current default first). [] when the
-   *  provider has nothing to offer. */
+  /** Deduped https urls, capped, the source's current default first. Empty when
+   *  the provider has nothing to offer. */
   async coverOptions(
     provider: string,
     externalId: string,
@@ -92,9 +87,8 @@ export class MediaService {
     return options;
   }
 
-  /** The two halves of the hosted hybrid search: the browser runs the keyless
-   *  slice on the user's own IP, the server keeps the keyed slice — and runs
-   *  the keyless one itself only as the timeout fallback. */
+  /** The browser runs the KEYLESS slice on its own IP and the server keeps the
+   *  keyed one, running the keyless slice itself only as a timeout fallback. */
   searchKeyedOnly(
     query: string,
     kind?: MediaKind,

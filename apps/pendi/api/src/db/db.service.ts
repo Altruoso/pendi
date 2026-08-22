@@ -9,11 +9,10 @@ import type { Surreal } from 'surrealdb';
 import { connectSurreal, defineCoreSchema, type DbHandle } from '@pendi/data';
 
 /**
- * Owns the app-domain SurrealDB connection lifecycle; the schema and the
- * repositories themselves live in @pendi/data (shared with the native app's
- * embedded engine). Implements DbHandle so package repositories can be
- * constructed directly over this service. Better Auth keeps its own
- * connection (auth.module) since it manages its own schema.
+ * Owns the app-domain SurrealDB connection lifecycle. The schema and the
+ * repositories are `@pendi/data`'s, shared with the native app's embedded
+ * engine, and implementing `DbHandle` is what lets them be constructed straight
+ * over this. Better Auth keeps its OWN connection: it manages its own schema.
  */
 @Injectable()
 export class DbService implements OnModuleInit, OnModuleDestroy, DbHandle {

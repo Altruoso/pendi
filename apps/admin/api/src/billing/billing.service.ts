@@ -69,16 +69,11 @@ const SOURCES = ['dodo', 'rc', 'comp'] as const;
 /** Providers that deliver webhooks (comp has none; stripe is future). */
 const WEBHOOK_PROVIDERS: BillingProviderKind[] = ['rc', 'dodo'];
 
-// Safe fallbacks shown in the editor before anything is configured. The main
-// API owns the runtime defaults; these are only what the console displays when
-// the `config:billing` / `config:limits` singletons are empty.
+// Safe fallbacks for the editor before anything is configured: the main API
+// owns the runtime defaults, these are only what the console displays.
 const DEFAULT_BILLING: BillingConfig = BillingConfig.parse({
   default: { amount: 1000, currency: 'usd', interval: 'month' },
 });
-// The Limits editor falls back to (and prefills from) the SAME enforcement
-// defaults the product API applies — never the permissive all-null config that
-// `LimitsConfig.parse({...})` would yield, which one no-edit Save would persist
-// and thereby disable the quota gate for everyone.
 
 /** A code without ambiguous characters (no 0/O/1/I), 10 chars. */
 function generateCode(): string {
@@ -128,10 +123,8 @@ export interface UserBillingView {
 
 /**
  * The operator-attention billing dashboard: every condition no automated path
- * can fully resolve, in one derived-at-read view. Nothing here is persisted
- * except `orphaned` (the `billing_alert` rows the webhook path writes when a
- * refund/dispute's user cannot be resolved) — the rest is recomputed from the
- * live subscription/tombstone tables on every GET, so it can never go stale.
+ * can resolve. Only `orphaned` is persisted; the rest is recomputed from the
+ * live subscription/tombstone tables on every GET, so it cannot go stale.
  */
 export interface BillingAlertsView {
   generatedAt: string;
@@ -142,8 +135,7 @@ export interface BillingAlertsView {
     userId: string;
     email: string;
     name: string;
-    /** Each live source keyed by provider (never per-provider status fields).
-     *  `store`/`multiStore` are set only by store sources. */
+    /** `store`/`multiStore` are set only by store sources. */
     sources: Partial<
       Record<
         BillingProviderKind,
@@ -192,17 +184,14 @@ export interface BillingAlertsView {
   /** Wiring health — an unset piece here silently breaks store billing. */
   config: {
     rcWebhookAuth: boolean;
-    /** Whether each store platform's product id is set (ios/android), keyed by
-     *  platform — never a per-store-brand field. */
+    /** Whether each store platform's product id is set. */
     storeProductIds: Partial<Record<StorePlatform, boolean>>;
   };
-  /** Per-provider webhook delivery health — one entry per provider that
-   *  delivers webhooks, keyed by provider id (never per-provider fields), so a
-   *  new provider adds a row, not a schema change. `lastWebhookAt` is the ISO of
-   *  the most recent RECEIVED webhook (even an ignored TEST) — the primary "is
-   *  the delivery pipe alive" signal; `stale` is true when that provider has a
-   *  live paid subscription but its webhook has been silent past the window (or
-   *  never arrived), i.e. the dashboard webhook is likely mis-configured. */
+  /** Per-provider webhook delivery health. `lastWebhookAt` is the ISO of the
+   *  most recent RECEIVED webhook, even an ignored TEST — the "is the pipe
+   *  alive" signal; `stale` means that provider has a live paid subscription and
+   *  its webhook has been silent past the window (or never arrived), so the
+   *  dashboard webhook is likely mis-configured. */
   webhooks: Array<{
     provider: BillingProviderKind;
     lastWebhookAt: string | null;
@@ -219,12 +208,10 @@ export interface BillingAlertsView {
 }
 
 /**
- * Reads/writes the paywall's admin-tunable knobs over the SHARED @pendi/data
- * repositories, so the main API reads the exact same records: pricing
- * (`config:billing`), per-tier token limits (`config:limits`), issued access
- * codes, and a non-invasive per-user support view (subscription + usage
- * rollup — never message content). Every mutation is audit-logged, like the
- * rest of the console.
+ * The paywall's admin-tunable knobs, read and written over the SHARED
+ * @pendi/data repositories so the main API sees the exact same records
+ * (docs/BILLING.md). The per-user support view is non-invasive — subscription
+ * and usage rollup, never message content — and every mutation is audit-logged.
  */
 @Injectable()
 export class BillingService {
@@ -241,14 +228,12 @@ export class BillingService {
     private readonly audit: AuditService,
     private readonly db: DbService,
     private readonly env: ConfigService,
-    // The SHARED entitlement writer, wired in-process (see billingCoreProviders)
-    // — comp grants + the subscription actions run through it so the product
-    // API's entitlement cache is busted (immediate effect) and SSE fires.
+    // The SHARED entitlement writer, wired in-process: every grant and action
+    // runs through it, so `aiEntitled` cannot drift, the product API's
+    // entitlement cache is busted immediately, and `subscription.changed` fires.
     private readonly entitlement: EntitlementService,
     private readonly users: UsersService,
   ) {}
-
-  // ── Pricing (config:billing) ───────────────────────────────────────────────
 
   async getBilling(): Promise<BillingConfig> {
     const raw = await this.config.getBilling();
@@ -269,11 +254,10 @@ export class BillingService {
       );
     }
     const before = await this.getBilling();
-    // `updatedAt` is stamped by the repository; don't let a client set it.
-    // `sandboxUserIds` is managed EXCLUSIVELY by setSandboxAllowance — strip it
-    // here so a pricing save (possibly from a stale tab) can neither wipe the
-    // allowlist nor silently re-add a revoked tester; MERGE leaves absent keys
-    // untouched.
+    // `updatedAt` is stamped by the repository. `sandboxUserIds` is managed
+    // EXCLUSIVELY by setSandboxAllowance: stripping it here stops a pricing save
+    // from a stale tab wiping the allowlist or re-adding a revoked tester, and
+    // MERGE leaves the absent key untouched.
     const { updatedAt: _drop, sandboxUserIds: _managed, ...data } = parsed.data;
     void _drop;
     void _managed;
@@ -290,23 +274,20 @@ export class BillingService {
     return after;
   }
 
-  /** Env-seeded product-id defaults (read-only) for the pricing editor: it shows
-   *  these as the fallback and the per-field reset restores them. Sourced from
-   *  the shared entitlement writer so the env-default-then-override resolution
-   *  lives in ONE place (mirrored by the product API at consumption). */
+  /** Env-seeded product-id defaults for the pricing editor's fallback and its
+   *  per-field reset. Read from the shared entitlement writer, so the
+   *  env-default-then-override resolution lives in ONE place. */
   productIdDefaults(): { dodo?: string; ios?: string; android?: string } {
     return this.entitlement.productIdEnvDefaults();
   }
 
-  // ── Limits (config:limits) ──────────────────────────────────────────────────
-
   async getLimits(): Promise<LimitsConfig> {
     const raw = await this.config.getLimits();
     if (!raw) return DEFAULT_LIMITS;
-    // Merge each stored tier OVER the enforcement default for that tier, so a tier
-    // the admin never touched keeps its real default (e.g. free tokenBudget 0)
-    // instead of zod's permissive null. An explicit admin edit still wins. This
-    // mirrors the product API's `resolvedLimits()` shallow merge.
+    // Merge each stored tier OVER the enforcement default, so a tier the admin
+    // never touched keeps its real default (free tokenBudget 0) rather than
+    // zod's permissive null — which one no-edit Save would persist, disabling the
+    // quota gate for everyone. An explicit admin edit still wins.
     const merged = {
       free: { ...DEFAULT_LIMITS.free, ...((raw.free as object) ?? {}) },
       trial: { ...DEFAULT_LIMITS.trial, ...((raw.trial as object) ?? {}) },
@@ -340,8 +321,6 @@ export class BillingService {
     });
     return after;
   }
-
-  // ── Access codes ────────────────────────────────────────────────────────────
 
   listCodes(): Promise<AccessCode[]> {
     return this.codes.list();
@@ -433,18 +412,13 @@ export class BillingService {
     return after;
   }
 
-  // ── Subscriber roster (read-only) ───────────────────────────────────────────
-
-  /** Paginated roster over all subscription records, filterable by tier /
-   *  status / source, searchable by the holder's email/name/exact id. Rows
-   *  carry a point-in-time summary + a `drift` flag when the stored
-   *  tier/aiEntitled disagree with it (records go stale between reconcile
-   *  crons — surfaced, never written back from here).
+  /** Paginated roster over all subscription records. Rows carry a point-in-time
+   *  summary and a `drift` flag when the stored tier/aiEntitled disagree with it.
    *
    *  `flag=duplicate` narrows to accounts carrying BOTH billing methods, then
-   *  post-filters the page to rows where both are live right now (SurrealQL
-   *  can't evaluate the status/expiry semantics, so `total` counts the
-   *  both-present candidates while the page shows only true duplicates). */
+   *  post-filters the page to rows where both are live right now — SurrealQL
+   *  cannot evaluate the status/expiry semantics, so `total` counts the
+   *  both-present candidates while the page shows only true duplicates. */
   async listSubscriptions(query: {
     page?: string;
     pageSize?: string;
@@ -537,11 +511,10 @@ export class BillingService {
           summary.aiEntitledNow !== aiEntitled ||
           summary.effectiveTier !== tier;
         if (drift) {
-          // Auto-heal local staleness on read so the roster always shows fresh
-          // state ("if it drifted, just reconcile"). LOCAL recompute only, no
+          // Auto-heal local staleness on read. LOCAL recompute only, no
           // provider call, bounded to this page and guarded by drift, so a
-          // steady-state page does zero writes. The per-user provider Resync
-          // stays for deep missed-webhook drift.
+          // steady-state page does zero writes; the per-user provider Resync
+          // stays for deeper missed-webhook drift.
           const healed = await this.entitlement
             .reconcileLocal(id, 'reconcile')
             .catch(() => false);
@@ -603,27 +576,17 @@ export class BillingService {
     };
   }
 
-  // ── Operator-attention alerts ───────────────────────────────────────────────
-
-  /**
-   * Everything that needs a human: duplicate billing, store subs still charging
-   * blocked accounts, stuck deletion cancels, orphaned revocations, and unset
-   * wiring. Derived at read time (except the persisted `billing_alert` rows) so
-   * the view is always current — see {@link BillingAlertsView}.
-   */
+  /** Everything that needs a human — see {@link BillingAlertsView}. */
   async billingAlerts(): Promise<BillingAlertsView> {
     const db = this.db.getDb();
     const now = Date.now();
     const cutoff = new Date(now - DAY_MS).toISOString();
 
-    // Every scan below is bounded AND deterministically ordered (updatedAt
-    // DESC): both underlying sets grow monotonically (expired sources are kept
-    // on the record; tombstones are a permanent deny-list), so once a table
-    // outgrows its LIMIT an unordered scan returns an arbitrary subset and
-    // real live alerts silently vanish while the overview's unbounded counts
-    // still see them. Recency-ordering biases truncation toward live records,
-    // and each section reports `truncated` so the page never implies
-    // completeness.
+    // Every scan below is bounded AND ordered by updatedAt DESC. Both underlying
+    // sets grow monotonically (expired sources stay on the record, tombstones are
+    // a permanent deny-list), so once a table outgrows its LIMIT an unordered
+    // scan returns an arbitrary subset and live alerts silently vanish while the
+    // overview's unbounded counts still see them.
 
     // 1) Duplicate billing: both sources present (or RC flagged multi-store),
     //    then a JS isSourceActive filter — SurrealQL can't evaluate the
@@ -644,11 +607,10 @@ export class BillingService {
     });
 
     // 2) Store sub on a blocked/deleted account: live rc × tombstones, joined
-    //    FROM the subscription side (bounded at 500 by construction — feeding
-    //    up to 1000 tombstone ids into a 500-row subscription query silently
-    //    dropped rows). Only accounts whose subscription row still exists can
-    //    show here (a purge erases the record) — fully-deleted stragglers
-    //    surface via the tombstone queue below instead.
+    //    FROM the subscription side so the 500 bound holds by construction —
+    //    feeding up to 1000 tombstone ids into a 500-row subscription query
+    //    silently dropped rows. Only accounts whose subscription row still
+    //    exists show here; fully-deleted stragglers surface in the queue below.
     const [rcSubRaw] = await db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS _key FROM subscription
          WHERE sources.rc != NONE ORDER BY updatedAt DESC LIMIT 500;`,
@@ -691,12 +653,10 @@ export class BillingService {
       });
     }
 
-    // 3) Stuck tombstones: not terminal ('cancelled'/'rc_deleted' are done) and
-    //    no longer making progress — retries exhausted ('abandoned'), attempts
-    //    piling up, or simply sitting unfinished for over a day. The STUCK
-    //    predicate lives in the query (like the overview's count does), so the
-    //    LIMIT bounds the stuck set itself — a blind 1000-row scan let stuck
-    //    rows past the window vanish while the overview still counted them.
+    // 3) Stuck tombstones: not terminal, and no longer making progress. The
+    //    STUCK predicate lives in the query so the LIMIT bounds the stuck set
+    //    itself — a blind scan let stuck rows past the window vanish from here
+    //    while the overview still counted them.
     const [stuckRaw] = await db.query<[Record<string, unknown>[]]>(
       `SELECT *, meta::id(id) AS _key FROM billing_cancel_tombstone
          WHERE status NOT IN ['cancelled','rc_deleted']
@@ -751,12 +711,9 @@ export class BillingService {
       >
     ).some((r) => isSourceActive(r.sources?.dodo, now));
 
-    // Heartbeat → per-provider webhook health, built by iterating the providers
-    // that deliver webhooks rather than hard-coding a field each (a new provider
-    // adds a row, not a schema change). The staleness window comfortably exceeds
-    // a monthly renewal cycle, so an active paid sub with NO webhook inside it
-    // means the dashboard webhook is broken (the sandbox-delivery incident); a
-    // provider with no live subs never alarms.
+    // The staleness window comfortably exceeds a monthly renewal cycle, so an
+    // active paid sub with NO webhook inside it means the dashboard webhook is
+    // broken; a provider with no live subs never alarms.
     const STALE_MS = 32 * DAY_MS;
     const isStale = (last: string | null) =>
       !last || now - Date.parse(last) > STALE_MS;
@@ -775,7 +732,6 @@ export class BillingService {
       };
     });
 
-    // Resolve holder identities for the user-keyed sections in one round-trip.
     const resolved = await this.users.resolve([
       ...dupLive.map((r) => String(r._key)),
       ...storeSubOnBlock.map((r) => r.userId),
@@ -872,8 +828,6 @@ export class BillingService {
     return { ok: true };
   }
 
-  // ── Per-user support view (read-only, non-invasive) ─────────────────────────
-
   /** The read endpoint accepts an email as well as a user id (support agents
    *  usually start from an email); the mutation endpoints keep exact ids. */
   async resolveUserId(idOrEmail: string): Promise<string> {
@@ -890,10 +844,9 @@ export class BillingService {
   }
 
   async userBilling(userId: string): Promise<UserBillingView> {
-    // Self-heal local staleness before building the panel so support always
-    // sees fresh state (no manual Resync for plain drift). LOCAL recompute only,
+    // Self-heal local staleness before building the panel. LOCAL recompute only,
     // guarded by drift inside reconcileLocal, so a steady-state account is a
-    // no-op. Best-effort: never block the view on a heal failure.
+    // no-op, and best-effort so a heal failure never blocks the view.
     await this.entitlement.reconcileLocal(userId, 'reconcile').catch(() => {});
 
     const [idRows] = await this.db
@@ -924,9 +877,8 @@ export class BillingService {
         this.tombstones.get(userId),
       ]);
 
-    // Fold the trial ledger once into the identity's ONE trial window — it
-    // yields the consumed/abuse flags AND whether a free trial is still on the
-    // table (a single read replaces the old hasConsumed + hasAbuse pair).
+    // One fold of the trial ledger yields the consumed/abuse flags AND whether
+    // a free trial is still on the table.
     const totalMs = (billing.trialDays ?? 7) * DAY_MS;
     const window = trialWindow(trialRow, { totalMs, nowMs: Date.now() });
     const trialConsumed = window.hasHistory;
@@ -977,14 +929,10 @@ export class BillingService {
     };
   }
 
-  // ── Per-user timeline (#131) ────────────────────────────────────────────────
-
   /**
-   * A RevenueCat-style normalized history for one user: the append-only
-   * `billing_timeline` (provider/engine events, `source:'event'`) MERGED with the
-   * `admin_audit` rows for this subscription (`source:'admin'`) into one
-   * reverse-chron page. Provider-agnostic — every event carries its `provider`
-   * value, nothing is switched on a brand. `before` is an ISO `at` cursor.
+   * One user's normalized billing history (#131): the append-only
+   * `billing_timeline` merged with this subscription's `admin_audit` rows into
+   * one reverse-chron page. `before` is an ISO `at` cursor.
    */
   async userTimeline(
     userId: string,
@@ -1070,13 +1018,6 @@ export class BillingService {
     return { userId, entries, nextBefore };
   }
 
-  // ── Subscription actions (delegate to the shared EntitlementService) ────────
-  // Comp grants + the disable/cancel/refund/block actions all run through the
-  // SAME hardened writer the product API uses — so `aiEntitled` never drifts, the
-  // product's entitlement cache is busted (immediate effect, not a 60s wait), and
-  // `subscription.changed` fires to the user's live session. Every mutation is
-  // audit-logged, like the rest of the console.
-
   async grantComp(
     userId: string,
     input: { kind?: string; days?: number; note?: string },
@@ -1135,8 +1076,6 @@ export class BillingService {
     return after;
   }
 
-  // ── Subscription enforcement actions (support + abuse prevention) ───────────
-
   /** Immediately expire every entitlement source → no-AI now (billing untouched). */
   async disableAi(
     userId: string,
@@ -1160,10 +1099,9 @@ export class BillingService {
     try {
       await this.entitlement.adminCancel(userId, mode);
     } catch (e) {
-      // adminCancel now throws ONLY when nothing was provider-cancelable (a
-      // store-only sub) — but `immediate` mode still expired local access
-      // first, and that mutation must reach the audit trail before the honest
-      // 400 surfaces (every mutation is audit-logged; a throw must not skip it).
+      // adminCancel throws only when nothing was provider-cancelable (a
+      // store-only sub) — but `immediate` already expired local access, and that
+      // mutation must reach the audit trail before the 400 surfaces.
       if (e instanceof BadRequestException && mode === 'immediate') {
         await this.recordAction(userId, admin, before, 'cancel_immediate', {
           storeResidue: true,
@@ -1242,11 +1180,10 @@ export class BillingService {
   }
 
   /**
-   * Re-pull the live provider state and re-run the money-safe reconcile, so an
-   * admin can heal a record that drifted from Dodo/RC (a missed or out-of-order
-   * webhook). Uses the SAME hardened `reconcile` the webhook path does — sticky
-   * revocations stay sticky, so this can't silently re-grant a refunded user.
-   * Comp has no remote to pull and Stripe isn't wired, so only dodo/rc resync.
+   * Re-pull the live provider state and re-run the money-safe reconcile, healing
+   * a record that drifted on a missed or out-of-order webhook. Uses the SAME
+   * hardened `reconcile` the webhook path does, so sticky revocations stay
+   * sticky and this cannot silently re-grant a refunded user.
    */
   async resync(
     userId: string,
@@ -1333,7 +1270,6 @@ export class BillingService {
     return this.userBilling(userId);
   }
 
-  /** Shared audit-trail entry for a subscription action. */
   private async recordAction(
     userId: string,
     admin: AdminContext,

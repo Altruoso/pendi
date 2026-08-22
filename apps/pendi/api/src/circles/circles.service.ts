@@ -83,9 +83,9 @@ import { StorageService } from '../storage/storage.service';
 import { UserResolver } from '../db/user-resolver.service';
 
 const HORIZON_DAYS = 56;
-/** Circle photos are shown widely to members; give their presigned GET a long
- *  TTL (matches the friend/circle-mate avatar GET in CirclesController). */
-const ICON_GET_TTL = 24 * 60 * 60; // 24h
+/** Seconds. Long because a circle photo is shown widely, and it matches the
+ *  friend/circle-mate avatar GET in CirclesController. */
+const ICON_GET_TTL = 24 * 60 * 60;
 /** Widened to `readonly string[]` so `.includes(mime: string)` typechecks. */
 const ALLOWED_ICON_MIME: readonly string[] = CIRCLE_ICON_MIME;
 const COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -102,16 +102,14 @@ const HTML_ESCAPES: Record<string, string> = {
   '"': '&quot;',
   "'": '&#39;',
 };
-/** Escape user-controlled text before interpolating into an HTML email. */
 const escapeHtml = (s: string): string =>
   s.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 
 /**
- * Circles (shared groups) + email-backed invites with an accept-later state +
- * open-hours availability + one-time/recurring hangouts that land on each
- * "going" member's calendar. Friendships stay the base 1:1 relationship; a
- * circle is a named group layered on top, and accepting any invite also makes
- * the two people friends.
+ * Circles: a named group layered on top of the base 1:1 friendship, plus
+ * email-backed invites, open-hours availability, and hangouts that land on each
+ * "going" member's calendar. Accepting ANY invite also makes the two people
+ * friends.
  */
 @Injectable()
 export class CirclesService {
@@ -145,9 +143,6 @@ export class CirclesService {
     @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
-  // ── Live updates ───────────────────────────────────────────────────────────
-
-  /** Fan an event out to every current member of a circle. */
   private async notifyCircle(
     circleId: string,
     event: RealtimeEvent,
@@ -157,13 +152,8 @@ export class CirclesService {
     this.realtime.emitToUsers(ids, event);
   }
 
-  /**
-   * A visibility grant changed — tell whoever it newly affects so their DM /
-   * circle "who's sharing" view updates live. `person` → that one friend;
-   * `circle` → that circle; `everyone` → every accepted friend + every circle
-   * I'm in. The per-friend / per-circle toggles already emit directly; this is
-   * for the settings-panel grants path, which otherwise stayed silent.
-   */
+  /** The per-friend and per-circle toggles emit directly; this covers the
+   *  settings-panel grants path, which otherwise stays silent. */
   private async notifyGrantChange(
     userId: string,
     scope: 'everyone' | 'circle' | 'person',
@@ -183,7 +173,6 @@ export class CirclesService {
       });
       return;
     }
-    // 'everyone' — fan out to every accepted friend and every circle I'm in.
     const friendIds = (await this.friendships.listFor(userId))
       .filter((r) => r.status === 'accepted')
       .map((r) => (r.requester === userId ? r.addressee : r.requester));
@@ -199,8 +188,6 @@ export class CirclesService {
       await this.notifyCircle(cid, { type: 'circle.changed', circleId: cid });
     }
   }
-
-  // ── Circles ────────────────────────────────────────────────────────────────
 
   async listCircles(userId: string): Promise<Circle[]> {
     const memberships = await this.members.listByUser(userId);
@@ -254,16 +241,10 @@ export class CirclesService {
     }
     await this.hangoutsRepo.removeForCircle(circleId);
     await this.invites.removeForCircle(circleId);
-    // A circle-scoped comparison outlives its circle as a group nobody is in
-    // any more, so it goes with it — member rows first, since the comparison
-    // row is what names them and dropping it first would orphan them forever.
-    //
-    // BOTH comparison families, and they are two different tables with two
-    // different id spaces: a media comparison scoped to this circle is exactly
-    // as unreachable once the circle is gone, and leaving it behind would strand
-    // rows nothing can ever name again. (The account purge already deletes both
-    // — purge.ts — so a circle deletion that only swept one of them would be the
-    // odd path out.)
+    // Member rows FIRST: the comparison row is what names them, so dropping it
+    // first orphans them forever. Both families, because they are two tables
+    // with two id spaces and a circle-scoped row of either is unreachable once
+    // the circle is gone (purge.ts sweeps both for the same reason).
     for (const comparison of await this.trackerComparisons.listByAudienceId(
       circleId,
     )) {
@@ -281,25 +262,17 @@ export class CirclesService {
     );
     await this.members.removeAllForCircle(circleId);
     await this.circles.remove(circleId);
-    // Drop the circle's uploaded photo (and any staged orphans) from S3.
     await this.storage
       .deleteByPrefix(`circles/${circleId}/`)
       .catch(() => undefined);
-    // The group thread dies with the circle — drop its messages + read markers.
     const conversationId = circleConversationId(circleId);
     await this.messages.removeForConversation(conversationId);
     await this.conversationReads.removeForConversation(conversationId);
     this.realtime?.emitToUsers(memberIds, { type: 'circle.removed', circleId });
   }
 
-  // ── Circle photo (icon) — private S3, presigned upload like avatars ────────
-
-  /**
-   * Step 1 of setting a circle photo (owner only): validate the type/size and
-   * hand back a presigned PUT the client uploads to directly. The key isn't
-   * stored on the circle until {@link finalizeIcon} promotes it, so an abandoned
-   * upload just leaves an orphan object (swept on circle delete).
-   */
+  /** The key is not stored on the circle until {@link finalizeIcon} promotes it,
+   *  so an abandoned upload leaves only an orphan object (swept on delete). */
   async presignIcon(
     userId: string,
     circleId: string,
@@ -327,11 +300,6 @@ export class CirclesService {
     };
   }
 
-  /**
-   * Step 2: confirm the bytes landed (HEAD + size re-check), point the circle at
-   * the new key, drop the previous photo, and tell members to refresh. Returns
-   * the updated circle (with a fresh presigned `iconUrl`).
-   */
   async finalizeIcon(
     userId: string,
     circleId: string,
@@ -356,7 +324,6 @@ export class CirclesService {
     return this.getCircle(userId, circleId);
   }
 
-  /** Remove the circle photo (owner only) — members fall back to emoji/color. */
   async removeIcon(userId: string, circleId: string): Promise<Circle> {
     await this.requireOwner(circleId, userId);
     const row = await this.circles.byId(circleId);
@@ -422,13 +389,10 @@ export class CirclesService {
     share: boolean,
   ): Promise<void> {
     await this.requireMember(circleId, userId);
-    // The toggle writes a circle grant (no expiry); the grants UI adds expiry.
     await this.visibility.setCircleGrant(userId, circleId, share);
-    // Sharing changes who appears in "find a time we're all free" — refresh all.
+    // Sharing changes who appears in "find a time we're all free".
     await this.notifyCircle(circleId, { type: 'circle.changed', circleId });
   }
-
-  // ── Availability visibility grants (passthrough to the authority) ────────
 
   getGrants(userId: string) {
     return this.visibility.getGrants(userId);
@@ -451,11 +415,9 @@ export class CirclesService {
   }
 
   async removeGrant(userId: string, id: string) {
-    // Resolve the grant's scope/target from the RAW grants before removal. (The
-    // display-enriched getGrants() drops any grant whose person/circle was
-    // deleted, which would skip the notify; the raw grant always carries
-    // scope + target.) So the owner's "who I'm sharing with" view still
-    // refreshes live even when the target behind the grant is gone.
+    // The RAW grants, not the display-enriched `getGrants()`: that one drops a
+    // grant whose person or circle was deleted, so the notify would be skipped
+    // for exactly the targets a viewer most needs refreshed.
     const grant = (await this.visibility.activeGrants(userId)).find(
       (g) => g.id === id,
     );
@@ -466,13 +428,8 @@ export class CirclesService {
     return grants;
   }
 
-  // ── Invites ──────────────────────────────────────────────────────────────
-
-  /**
-   * Invite one or more emails to a circle (`circleId`) or as a plain friend
-   * (`circleId = null`). Always records the invite; the actual email send is
-   * rate-limited to one per recipient address per 24h (anti-spam cooldown).
-   */
+  /** `circleId = null` invites as a plain friend. The invite is always recorded;
+   *  the EMAIL is rate-limited to one per recipient address per 24h. */
   async invite(
     userId: string,
     circleId: string | null,
@@ -491,7 +448,6 @@ export class CirclesService {
 
     const results: InviteResult[] = [];
     const seen = new Set<string>();
-    // Existing users whose incoming-invite list changed → nudge them live.
     const notifyUsers = new Set<string>();
     for (const raw of emails) {
       const email = raw.trim().toLowerCase();
@@ -507,9 +463,8 @@ export class CirclesService {
         results.push({ email, status: 'already-member' });
         continue;
       }
-      // Friend-only invite (no circle) to a REGISTERED user → a real in-app
-      // friend request, never an email. (Emails are only for people who aren't
-      // on Pendi yet — handled by the invite-row path below.)
+      // A friend-only invite to a REGISTERED user is an in-app friend request,
+      // never an email; email is only for people not on Pendi yet.
       if (!circle && target) {
         results.push(await this.inviteFriend(userId, target, email));
         continue;
@@ -557,7 +512,6 @@ export class CirclesService {
       circleName,
       inviterName,
     );
-    // A new pending invite shows on every member's circle view.
     if (circle) {
       await this.notifyCircle(circle, {
         type: 'circle.changed',
@@ -567,13 +521,6 @@ export class CirclesService {
     return results;
   }
 
-  /**
-   * A friend-only invite (no circle) to a registered user IS an in-app friend
-   * request — the small state machine over the existing friendship: a mutual
-   * request (they asked us first) is accepted; a request we already sent is a
-   * no-op; anything else opens a new pending request. Emits + pushes as a side
-   * effect and returns the row's `InviteResult` status.
-   */
   private async inviteFriend(
     userId: string,
     target: PublicUserRow,
@@ -582,7 +529,7 @@ export class CirclesService {
     const f = await this.friendships.between(userId, target.id);
     if (f?.status === 'accepted') return { email, status: 'already-friend' };
     if (f?.status === 'pending') {
-      // They already asked us first → mutual intent, so accept it.
+      // They asked first, so this is mutual intent rather than a second request.
       if (f.requester === target.id) {
         await this.friendships.save({ ...f, status: 'accepted' });
         this.realtime?.emitToUsers([userId, target.id], {
@@ -608,8 +555,6 @@ export class CirclesService {
     return { email, status: 'requested' };
   }
 
-  /** Push an invite to existing users (best-effort). Circle invites use the
-   *  circle category; bare friend invites use the friend-request category. */
   private async pushInvites(
     recipientIds: string[],
     actorId: string,
@@ -619,8 +564,8 @@ export class CirclesService {
   ): Promise<void> {
     if (!this.notifications || !recipientIds.length) return;
     try {
-      // Blocks apply here as they do on every other path: an invite is still
-      // someone reaching you, and this one skipped the filter its siblings run.
+      // An invite is still someone reaching you, so the block filter applies
+      // here as on every other path.
       const blocked = new Set(await this.blocks.blockedEitherWayIds(actorId));
       const recipients = recipientIds.filter(
         (id) => id !== actorId && !blocked.has(id),
@@ -696,8 +641,8 @@ export class CirclesService {
       row.invitedUserId === userId ||
       (!!me && row.email === me.email.toLowerCase());
     if (!mine) throw new ForbiddenException('Not your invite');
-    // Idempotent: re-accepting an already-accepted invite is a no-op (mirrors
-    // acceptByToken), rather than a confusing "no such pending invite" error.
+    // Re-accepting is a no-op rather than a confusing "no such pending invite",
+    // mirroring acceptByToken.
     if (accept && row.status === 'accepted') return;
     if (row.status !== 'pending') {
       throw new NotFoundException('No such pending invite');
@@ -722,8 +667,6 @@ export class CirclesService {
     await this.acceptInvite(row, userId);
   }
 
-  // ── Availability windows ─────────────────────────────────────────────────
-
   async getWindows(userId: string): Promise<AvailabilityWindow[]> {
     const stored = await this.windows.getFor(userId);
     const mine = await this.myCircleIds(userId);
@@ -741,7 +684,6 @@ export class CirclesService {
     return this.getWindows(userId);
   }
 
-  /** Append a single window — the Days-tab "offer free time" flow. */
   async addWindow(
     userId: string,
     input: AvailabilityWindowInput,
@@ -754,7 +696,6 @@ export class CirclesService {
     return this.getWindows(userId);
   }
 
-  /** My own free gaps for a date — seeds the "offer free time" slot list. */
   freeGaps(userId: string, date: string): Promise<FreeGap[]> {
     return this.availabilityService.freeGapsFor(userId, date);
   }
@@ -764,7 +705,6 @@ export class CirclesService {
     return new Set(memberships.map((m) => m.circle));
   }
 
-  /** Drop a `circleId` that points at a circle the user is no longer in. */
   private validCircleId(
     circleId: string | undefined,
     mine: Set<string>,
@@ -806,7 +746,6 @@ export class CirclesService {
     };
   }
 
-  /** Windows where every sharing member of the circle is free together. */
   async circleAvailability(
     userId: string,
     circleId: string,
@@ -814,8 +753,6 @@ export class CirclesService {
   ): Promise<CircleAvailability> {
     await this.requireMember(circleId, userId);
     const members = await this.members.listByCircle(circleId);
-    // Per-member sharing status — surfaced so the UI can say exactly who has
-    // (and hasn't) shared their free/busy with this circle.
     const shareFlags = await Promise.all(
       members.map((m) => this.visibility.sharesWithCircle(m.user, circleId)),
     );
@@ -823,10 +760,8 @@ export class CirclesService {
       userId: m.user,
       shares: shareFlags[i],
     }));
-    // Contributors to the computation: me (I always see my own free/busy) plus
-    // anyone who shares with the circle. Each window then carries WHICH of them
-    // is free, so the group view shows avatars and the slider can ask for a
-    // subset ("a time when at least N are free").
+    // I contribute whether or not I granted the circle anything — my own
+    // free/busy was never hidden from me.
     const contributors = members
       .filter((m, i) => m.user === userId || shareFlags[i])
       .map((m) => m.user);
@@ -857,8 +792,6 @@ export class CirclesService {
     }
     return { members: memberStatus, windows };
   }
-
-  // ── Hangouts ─────────────────────────────────────────────────────────────
 
   async listHangouts(userId: string, circleId: string): Promise<Hangout[]> {
     await this.requireMember(circleId, userId);
@@ -892,7 +825,7 @@ export class CirclesService {
       rsvps,
       createdAt: nowIso(),
     });
-    await this.materializeForMember(row, userId); // organizer auto-going
+    await this.materializeForMember(row, userId);
     const wire = await this.toHangoutWire(row, userId);
     if (!wire) throw new NotFoundException('Organizer account missing');
     this.realtime?.emitToUsers(
@@ -914,11 +847,9 @@ export class CirclesService {
     return wire;
   }
 
-  /**
-   * A circle hangout notice. The audience is always explicit and block-filtered
-   * the way `pushCircle` filters a circle message: the organizer never hears
-   * their own plan, and neither does anyone either side of a block.
-   */
+  /** The audience is always explicit, and block-filtered the way a circle
+   *  message is: the actor never hears their own act, and neither does anybody
+   *  either side of a block. */
   private async pushHangout(
     recipientIds: string[],
     actorId: string,
@@ -943,8 +874,8 @@ export class CirclesService {
             actorId,
             circleId: hangout.circle,
             entityId: hangout.id,
-            // Per hangout, so a burst of RSVPs leaves the organizer one notice
-            // rather than one per person.
+            // Per hangout, so a burst of RSVPs leaves one notice rather than
+            // one per person.
             collapseKey: `hangout-${hangout.id}`,
           },
         },
@@ -976,8 +907,8 @@ export class CirclesService {
       type: 'circle.changed',
       circleId: row.circle,
     });
-    // The ORGANIZER only. Broadcasting every RSVP to the whole circle is noise
-    // nobody asked for; the person who has to count heads is the one who cares.
+    // The ORGANIZER only — the person counting heads is the one who cares, and
+    // every RSVP broadcast to the circle is noise nobody asked for.
     void this.pushHangout([row.organizer], userId, updated, {
       title: (who) =>
         status === 'going' ? `${who} is in` : `${who} cannot make it`,
@@ -992,8 +923,6 @@ export class CirclesService {
   async deleteHangout(userId: string, hangoutId: string): Promise<void> {
     const row = await this.hangoutsRepo.byId(hangoutId);
     if (!row) return;
-    // The hangout's organizer OR the circle's owner may delete it — either way,
-    // every "going" member's calendar block is cleared below.
     const membership = await this.members.get(row.circle, userId);
     const mayDelete = row.organizer === userId || membership?.role === 'owner';
     if (!mayDelete) {
@@ -1011,7 +940,7 @@ export class CirclesService {
     });
   }
 
-  /** Top up every weekly hangout's "going" members across the horizon (cron). */
+  /** Cron. Tops the horizon back up as it rolls forward. */
   async materializeRecurring(): Promise<void> {
     const rows = await this.hangoutsRepo.listActiveRecurring();
     for (const row of rows) {
@@ -1020,8 +949,6 @@ export class CirclesService {
       }
     }
   }
-
-  // ── Avatars (privacy-gated friend/circle-mate avatar serving) ────────────
 
   async avatarFor(
     viewerId: string,
@@ -1034,9 +961,8 @@ export class CirclesService {
     }
     const stored = await this.avatars.get(targetId);
     if (stored) return stored;
-    // OAuth users whose provider picture lives only on the Better Auth
-    // `user.image` (never explicitly synced into the avatar table) — serve it
-    // directly so friends/circle-mates still see their photo.
+    // An OAuth provider's picture lives only on the Better Auth `user.image`,
+    // never synced into the avatar table.
     const image = await this.users.imageById(targetId);
     return image ? { kind: 'url', url: image } : null;
   }
@@ -1054,8 +980,6 @@ export class CirclesService {
     return theirs.some((m) => set.has(m.circle));
   }
 
-  // ── Internals ────────────────────────────────────────────────────────────
-
   private async requireMember(
     circleId: string,
     userId: string,
@@ -1065,7 +989,6 @@ export class CirclesService {
     return m;
   }
 
-  /** Membership AND ownership — for settings changes like the circle photo. */
   private async requireOwner(
     circleId: string,
     userId: string,
@@ -1077,7 +1000,6 @@ export class CirclesService {
     return m;
   }
 
-  /** Pull a member out of every hangout in a circle (clear blocks + RSVP). */
   private async detachMember(circleId: string, userId: string): Promise<void> {
     const hangouts = await this.hangoutsRepo.listByCircle(circleId);
     for (const h of hangouts) {
@@ -1113,7 +1035,6 @@ export class CirclesService {
           shareAvailability: true,
           joinedAt: nowIso(),
         });
-        // Slot the new member into existing hangouts as pending.
         const hangouts = await this.hangoutsRepo.listByCircle(row.circle);
         for (const h of hangouts) {
           if (!h.rsvps.some((r) => r.user === userId)) {
@@ -1126,7 +1047,6 @@ export class CirclesService {
       }
     }
     await this.invites.setStatus(row.id, 'accepted', nowIso());
-    // Live: the new friendship + (maybe) circle membership land for both sides.
     if (this.realtime) {
       this.realtime.emitToUsers([row.inviter, userId], {
         type: 'friends.changed',
@@ -1139,10 +1059,8 @@ export class CirclesService {
         });
       }
     }
-    // Close the loop for whoever sent it: an accepted invite was silent before,
-    // so an inviter learned nothing unless they went looking. A friend-only
-    // invite stores '' for the circle, so normalize it away and the notice
-    // picks the friend wording instead of looking up an empty circle.
+    // A friend-only invite stores '' for the circle, so normalize it away or the
+    // notice looks up an empty circle instead of picking the friend wording.
     void this.pushInviteAccepted(
       row.inviter,
       userId,
@@ -1150,7 +1068,6 @@ export class CirclesService {
     ).catch(() => undefined);
   }
 
-  /** Tell the inviter their invite was taken up (best-effort). */
   private async pushInviteAccepted(
     inviterId: string,
     actorId: string,
@@ -1168,8 +1085,8 @@ export class CirclesService {
       await this.notifications.notifyUsers(
         [inviterId],
         {
-          // The friend wording matches `notifyFriendChange` exactly: one event,
-          // one voice, whichever door it came through.
+          // The friend wording matches `notifyFriendChange` word for word: one
+          // event, one voice, whichever door it came through.
           title: circle
             ? `${who} joined ${circle.name}`
             : `${who} accepted your request`,
@@ -1252,9 +1169,6 @@ export class CirclesService {
     }
   }
 
-  /** Notify a registered user of a fresh friend request / acceptance
-   *  (best-effort). Shares one sender with SocialService: a friend-only invite
-   *  here IS a friend request, so the two must never word it differently. */
   private pushFriendRequest(
     recipientId: string,
     actorId: string,
@@ -1305,9 +1219,9 @@ export class CirclesService {
     try {
       await this.mail.send({ to: email, subject, html, text });
     } catch (e) {
-      // Mail failures must not break the invite — it still lives in-app — but
-      // don't swallow them silently, or a misconfigured transport just looks
-      // like "nothing happens". Surface it so it's diagnosable.
+      // The invite still lives in-app, so a mail failure must not break it —
+      // but swallowed silently, a misconfigured transport just looks like
+      // "nothing happens".
       this.log.warn(`Invite email to ${email} failed to send: ${String(e)}`);
     }
   }
@@ -1323,8 +1237,6 @@ export class CirclesService {
     const memberRows = await this.members.listByCircle(row.id);
     const me = memberRows.find((m) => m.user === viewerId);
     const users = await this.resolveUsers(memberRows.map((m) => m.user));
-    // Each member's open-hours grant, resolved in parallel — the list wears it
-    // as a badge so "who can you actually compare times with" is visible.
     const sharing = await Promise.all(
       memberRows.map((m) =>
         this.visibility.sharesWithCircle(m.user, row.id).catch(() => false),

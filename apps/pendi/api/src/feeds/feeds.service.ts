@@ -25,13 +25,10 @@ import {
 import { CacheService } from '../cache/cache.service';
 
 /**
- * Per the RSS/Atom + Media RSS specs, items legitimately carry media:
- * enclosures (podcast audio, video files), `media:content`/`media:thumbnail`
- * (previews), and embedded `<video>`/`<iframe>` players in `content:encoded`.
- * We allow those through — restricted to safe attributes and known embed
- * hosts — so "Play Video" actually plays. This heavy allowlist stays on the
- * server: it runs at ingest and the on-device client relies on render-time
- * DOMPurify instead (see `@pendi/reader`'s injected `sanitize`).
+ * Media RSS items legitimately carry players, so `<video>`/`<iframe>` are
+ * allowed through — restricted to safe attributes and known embed hosts — and
+ * "Play Video" actually plays. Server-side only: it runs at INGEST, while the
+ * on-device client sanitizes at render (`@pendi/reader`'s injected `sanitize`).
  */
 const SANITIZE: sanitizeHtml.IOptions = {
   allowedTags: [
@@ -103,16 +100,10 @@ const SANITIZE: sanitizeHtml.IOptions = {
 };
 
 /**
- * The in-app reader's server side. Feeds are global and deduped by URL;
- * subscriptions, folders, and read marks are PER-USER and live here on the
- * server, so the reader follows the account across devices. Items are
- * fetched, parsed, and sanitized at ingest (subscribe, refresh, poll cron);
- * a short Valkey cache absorbs refresh bursts without hammering publishers.
- *
- * The item mapping + reader orchestration are the shared `@pendi/reader`
- * package (so on-device runs byte-identical logic); this service supplies the
- * server transport: `rss-parser` as tokenizer, Valkey as the fetch cache, and
- * `sanitize-html` as the injected sanitizer.
+ * The in-app reader's server side. Feeds are global and deduped by URL, while
+ * subscriptions, folders and read marks are PER-USER, so the reader follows the
+ * account across devices. The orchestration is `@pendi/reader`, shared verbatim
+ * with on-device; this supplies only the server transport.
  */
 @Injectable()
 export class FeedsService {
@@ -139,7 +130,6 @@ export class FeedsService {
     private readonly folders: ReaderFolderRepository,
     private readonly reads: ItemReadRepository,
   ) {
-    // The shared orchestration over this service's repos + the server transport.
     const ports: ReaderPorts = {
       feeds: {
         upsertByUrl: (feed) => this.feedsRepo.upsertByUrl(feed),
@@ -168,9 +158,6 @@ export class FeedsService {
     this.reader = createReader(ports);
   }
 
-  // ── Server-side reader state (delegated to the shared reader) ────────────
-
-  /** Validate + fetch a feed URL, register it, subscribe the user, ingest. */
   subscribeByUrl(
     userId: string,
     url: string,
@@ -179,16 +166,12 @@ export class FeedsService {
     return this.reader.subscribeByUrl(userId, url, folderId);
   }
 
-  /** The user's whole reader organization in one shot. */
   readerState(userId: string): Promise<ReaderState> {
     return this.reader.readerState(userId);
   }
 
-  /**
-   * Newest items across the user's subscriptions, with read flags. `before` is
-   * a keyset cursor (the oldest item already loaded) for infinite scroll — pass
-   * the last item's publishedAt + guid to page backwards through the timeline.
-   */
+  /** `before` is a keyset cursor: the OLDEST item already loaded, paging
+   *  backwards through the timeline. */
   itemsFor(
     userId: string,
     query: {
@@ -205,22 +188,16 @@ export class FeedsService {
     return this.reader.markRead(userId, guids);
   }
 
-  /** Poll one feed: fetch (cache-busting), ingest new items, bookkeeping. */
   poll(feed: Feed, bustCache = false): Promise<number> {
     return this.reader.poll(feed, bustCache);
   }
 
-  /** Refresh just this user's feeds now (the reader's refresh button). */
   refreshFor(userId: string): Promise<number> {
     return this.reader.refreshFor(userId);
   }
 
-  /**
-   * The server transport handed to the shared reader: a short Valkey cache in
-   * front of the `rss-parser` fetch + `mapRawItems` (with `sanitize-html` as
-   * the injected sanitizer). Cache-busting lives here — the orchestration only
-   * passes `{ bustCache }` through — so the reader stays cache-agnostic.
-   */
+  /** Cache-busting lives HERE, not in the orchestration, which only passes
+   *  `{ bustCache }` through so the reader stays cache-agnostic. */
   private async fetchAndParse(
     url: string,
     opts: { bustCache?: boolean } = {},
@@ -239,8 +216,6 @@ export class FeedsService {
       );
     }
     const title = parsed.title?.trim() || new URL(url).hostname;
-    // rss-parser's custom-field item shape already matches NormalizedRawItem,
-    // so this hands the parsed items straight through with no adaptation.
     const items = mapRawItems(
       (parsed.items ?? []) as NormalizedRawItem[],
       url,

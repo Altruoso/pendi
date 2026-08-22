@@ -64,20 +64,18 @@ import {
   addDays,
 } from '@pendi/engine';
 
-// `today`/`addDays` now live in @pendi/engine (the shared date helpers the chat
-// tools also need); re-exported here so the API's existing import sites
-// (controller, pursuits, social) keep resolving them from plans.service.
+// Owned by @pendi/engine; re-exported so the API's import sites (controller,
+// pursuits, social) keep resolving them from here.
 export { today, addDays };
 
 /**
- * The one place day plans are generated and schedules/overrides are mutated.
- * The REST controller, the chat tools, the social meetup flow, and the exam
- * flow all go through these methods so behavior never forks per entry point.
+ * The one place day plans are generated and schedules/overrides are mutated —
+ * REST controller, chat tools, meetups and exams all come through here, so
+ * behaviour never forks per entry point. Model: docs/SCHEDULING.md.
  */
-/** TTL for cached AI copy — long; the input hash already handles correctness. */
+/** Long, because the input hash already handles correctness. */
 const COPY_TTL_SEC = 48 * 3600;
 
-/** The cached slice of a refined plan: just the words Claude wrote. */
 interface RefinedCopy {
   intro: string;
   recs: Record<string, string>;
@@ -105,20 +103,16 @@ export class PlansService {
     private readonly availabilityNotifier: AvailabilityNotifierService,
     private readonly planChanges: PlanChangeNotifier,
     private readonly ent: EntitlementService,
-    // APPENDED, not slotted in beside `calendarSources` where it would read
-    // better: `plans.service.overrides.spec.ts` constructs this service
-    // positionally, so inserting a parameter in the middle silently re-aims
-    // every dependency that test pins by index.
+    // APPENDED, not slotted in where it would read better:
+    // `plans.service.overrides.spec.ts` constructs this service positionally, so
+    // a parameter inserted in the middle silently re-aims every dependency that
+    // test pins by index.
     private readonly conflictDecisions: PlanConflictDecisionRepository,
   ) {}
 
-  /**
-   * Cache key for the AI copy-refinement: hashes exactly the inputs Claude's
-   * rewrite consumes (profile + intro + each block's id/kind/title/energy/
-   * interest/recommendation). Anything that would change the refined copy —
-   * a moved block, new weather substitution, edited goals — changes the hash,
-   * so stale entries are simply never hit; no manual invalidation needed.
-   */
+  /** Hashes exactly the inputs the rewrite consumes, so anything that would
+   *  change the copy changes the key and stale entries are never hit — there is
+   *  no invalidation path to keep correct. */
   private copyKey(
     userId: string,
     date: string,
@@ -129,12 +123,9 @@ export class PlansService {
   ): string {
     const basis = JSON.stringify({
       p: profile,
-      // The compact health view Claude actually sees — stable across
-      // same-day refreshes, so an unchanged morning still hits the cache
-      // while a new workout/nap re-keys the copy.
+      // The compact views the model sees, not the raw records: stable across
+      // same-day refreshes, so an unchanged morning still hits the cache.
       h: healthContextFor(health),
-      // Pursuit context + quota report ride the refine payload the same way:
-      // logged progress or a quota change re-keys the copy naturally.
       pc: pursuitContextFor(pursuits ?? [], date),
       q: plan.quota ?? null,
       i: plan.intro,
@@ -151,7 +142,6 @@ export class PlansService {
     return `plan:copy:v1:${userId}:${date}:${hash}`;
   }
 
-  /** A base schedule version from the profile (priority 0, effective from today). */
   baseVersion(profile: OnboardingProfile): ScheduleVersion {
     return {
       id: randomUUID(),
@@ -164,7 +154,7 @@ export class PlansService {
     };
   }
 
-  /** Resolve the blocks effective on `date`, persisting a base version on first use. */
+  /** Persists a base version on first use. */
   async resolveBlocks(
     userId: string,
     profile: OnboardingProfile,
@@ -181,21 +171,13 @@ export class PlansService {
   }
 
   /**
-   * The calendars the user has switched ON, as `id → user-given name`.
+   * The calendars the user has switched ON, as `id → user-given name`. Two jobs
+   * in ONE read because they must agree: the keys gate which sources shape the
+   * day, the values carry the user's own label through to the block, and
+   * deriving them apart is how a name ends up on a source the gate dropped.
    *
-   * Two jobs in one read, because they must agree. The KEYS are the gate: events
-   * from a disabled source stay stored (re-enabling is instant and costs no
-   * re-sync) but must stop shaping the day — the Life-tab toggle promises
-   * exactly that, and the per-day event query keys only on `(user, date)`, so
-   * the filter has to happen here. The VALUES are provenance: a block the
-   * timeline says came from "Work" and not just "a calendar" needs the label the
-   * user themselves gave that source, and this is the only place it is known.
-   * Deriving the two separately is how a name ends up attached to a source the
-   * gate already dropped.
-   *
-   * A read failure yields an empty map, i.e. no imported anchors: a broken
-   * calendar read may quietly cost the day its meetings, never quietly reinstate
-   * a calendar the user turned off.
+   * A read failure yields an empty map: a broken calendar read may cost the day
+   * its meetings, never quietly reinstate a calendar the user turned off.
    */
   private async enabledCalendarSources(
     userId: string,
@@ -211,15 +193,9 @@ export class PlansService {
   }
 
   /**
-   * Resolve + expand one day (schedule + overrides → blocks + energy curve).
-   * `refine` runs the copy generator (Claude when configured); skip it for
-   * internal consumers (chat tools, free/busy intersection) that only need
-   * the deterministic structure.
-   *
-   * The Claude rewrite is the only part that costs credits, so its output is
-   * cached by an input hash: regenerating an unchanged day serves the cached
-   * copy on top of a freshly computed deterministic plan. Pass `refresh` to
-   * explicitly force a new rewrite.
+   * Resolve + expand one day — docs/SCHEDULING.md § "Resolving a day". `refine`
+   * runs the copy generator on top; internal consumers (chat tools, free/busy
+   * intersection) skip it and take the deterministic structure alone.
    */
   async generateForDate(
     userId: string,
@@ -237,15 +213,14 @@ export class PlansService {
   ): Promise<GeneratedDayPlan> {
     const profile = opts.profile ?? (await this.profiles.get(userId));
     if (!profile) throw new NotFoundException('No profile yet');
-    // No snapshot on the request (web, chat without a fresh one) → the one
-    // the native app last synced. The engine's same-day gate makes a stale
-    // snapshot harmlessly inert for other dates.
+    // No snapshot on the request (web, chat) → the one the native app last
+    // synced. The engine's same-day gate makes a stale snapshot inert.
     const health =
       opts.health ??
       (await this.healthSnapshots.get(userId).catch(() => null)) ??
       undefined;
-    // A forced refresh (user pull-to-refresh) refetches live weather too, not
-    // just the AI copy — so a now-clearing sky updates on demand.
+    // A pull-to-refresh refetches live weather too, not just the copy, so a
+    // now-clearing sky updates on demand.
     const weather = await this.weather.forLocationOnDate(
       profile.location,
       date,
@@ -253,23 +228,14 @@ export class PlansService {
     );
     const blocks = await this.resolveBlocks(userId, profile, date);
     const overrides = await this.overrides.byDate(userId, date);
-    // Imported external-calendar events become this day's FIXED ANCHORS — the
-    // same role commitments play (docs/SCHEDULING.md). They ride in as
-    // IN-MEMORY `add` overrides that are never written back: persisting them
-    // would feed them into the outbound .ics and echo every imported event
-    // straight back out of Pendi. `externalEventAnchors` also stamps the
-    // `extcal-` uid prefix the feed filters on, and honours the user's own
-    // `exclude` overrides so "not on my day today" still wins. Best-effort: a
-    // calendar read must never be able to break the day.
+    // Imported events are this day's FIXED ANCHORS (docs/SCHEDULING.md), riding
+    // in as IN-MEMORY `add` overrides that are never written back: persisting
+    // them would feed the outbound .ics and echo every imported event straight
+    // back out of Pendi. Best-effort — a calendar read must not break the day.
     //
-    // `sourceNames` carries the user's own label for each connected calendar
-    // through to the block, so the timeline can say "from Work" instead of "from
-    // somewhere". The engine cannot look it up: it never sees `calendar_source`.
-    //
-    // `externalEventAnchors` and not the thinner `externalEventOverrides`
-    // wrapper: the latter throws away `notes`, and the per-day import ceiling
-    // used to bite in silence — a person whose afternoon is missing from the
-    // timeline is owed the sentence that says why.
+    // `externalEventAnchors` and not the thinner `externalEventOverrides`: the
+    // latter throws away `notes`, so the per-day import ceiling bites in silence
+    // and a person whose afternoon is missing is owed the sentence saying why.
     const external = await this.externalEvents
       .byUserAndDate(userId, date)
       .then(async (events) => {
@@ -291,15 +257,13 @@ export class PlansService {
     const nextWakeOverride = wakeOverrideOf(
       await this.overrides.byDate(userId, addDays(date, 1)).catch(() => []),
     );
-    // Tracked-media releases landing on this date get a suggested watch slot.
     const releases = await this.releases
       .forUser(userId, date, date)
       .catch(() => []);
-    // Active pursuits: a near-finish one may earn a suggested evening session;
-    // the quota report reads the profile's quotas (docs/GOALS.md).
+    // docs/GOALS.md — a near-finish pursuit may earn a suggested evening session.
     const pursuits = await this.pursuits.listByUser(userId).catch(() => []);
-    // Active projects + their steps: a deadline-driven project may claim the
-    // day's one focus session, ahead of pursuit leisure (docs/PROJECTS.md).
+    // docs/PROJECTS.md — a deadline-driven project may claim the day's focus
+    // session, ahead of pursuit leisure.
     const owned = (
       await this.projects.listByUser(userId).catch(() => [] as Project[])
     ).filter((p) => p.status === 'active');
@@ -313,9 +277,8 @@ export class PlansService {
         .catch(() => [] as ProjectStep[]);
       for (const s of steps) projectSteps[s.projectId]?.push(s);
     }
-    // Group projects shared WITH me (accepted only): my day carries MY
-    // workstream — steps assigned to me — resolved through the owner's scope.
-    // The full chain rides along so blocking stays honest.
+    // Projects shared WITH me, resolved through the owner's scope. The full step
+    // chain rides along so blocking stays honest.
     try {
       const rows = (await this.projectMembers.listByUser(userId)).filter(
         (r) => r.status !== 'invited' && !ownedIds.has(r.project),
@@ -335,22 +298,18 @@ export class PlansService {
     } catch {
       /* shared projects are best-effort — the owned day never breaks */
     }
-    // Whose step lands on MY day: an ACCEPTED assignment to me always; a
-    // proposed hand-off is nobody's until consented; unassigned stays on the
-    // owner's day (docs/PROJECTS.md).
+    // Whose step lands on MY day (docs/PROJECTS.md): an accepted assignment to
+    // me always; a proposed hand-off is nobody's until consented; unassigned
+    // stays on the owner's day.
     const myProjectStep = (s: ProjectStep) => {
       const a = effectiveAssignee(s);
       return a == null ? ownedIds.has(s.projectId) : a === userId;
     };
-    // The ideal timeline anchors at the USER's local today (their profile's
-    // resolved timezone; UTC fallback) — the plan's `date` arrives client-
-    // local, and comparing it against a UTC anchor would blank the real
-    // today every evening west of UTC.
+    // The USER's local today, not UTC: the plan's `date` arrives client-local,
+    // so a UTC anchor would blank the real today every evening west of UTC.
     const projectsRefDate = todayInTz(profile.location?.timezone);
-    // Group projects run member-PARALLEL: the day places sessions from the
-    // allocation's per-member walk (the same windows the project timeline
-    // shows), so the two surfaces can never disagree. The allocation math
-    // only needs the roster rows, never resolved users. Best-effort.
+    // Group projects run member-PARALLEL, off the same per-member walk the
+    // project timeline draws, so the two surfaces cannot disagree.
     const projectAllocWindows: Record<
       string,
       NonNullable<ProjectAllocation['windows']>
@@ -381,8 +340,7 @@ export class PlansService {
         /* member-parallel windows are best-effort; the fill always stands */
       }
     }
-    // User-logged actuals for this cycle: reality over allotment for unmet-need
-    // detection, so a logged social/solo day isn't nudged "under" (docs/GOALS.md).
+    // Reality over allotment, so a logged social day isn't nudged "under".
     const actuals = (
       await this.cycleLogs.byRange(userId, date, date).catch(() => [])
     ).find((a) => a.date === date);
@@ -394,8 +352,6 @@ export class PlansService {
       projects,
       projectSteps,
       myProjectStep,
-      // The ideal timeline anchors at the user's real today: a future day's
-      // plan shows THAT day's planned sessions, a past day's history only.
       projectsRefDate,
       projectAllocWindows,
       actuals,
@@ -403,18 +359,13 @@ export class PlansService {
       // hiding the double-booking underneath it.
       distinctPairs: (await this.conflictKeys(userId)).distinct,
       nowMin: opts.nowMin,
-      // What the import pass had to say for itself (today: the ceiling dropped
-      // events). The engine cannot derive it — a dropped event never became an
+      // The engine cannot derive these: a dropped event never became an
       // override, so by expansion time it has left no trace.
       externalNotes: external.notes,
     });
 
-    // The engine reports the clashes it refuses to repair; the standing answers
-    // to them live here, so hiding the settled ones is this layer's job.
     const surfaced = await this.hideSettledConflicts(userId, plan);
 
-    // The deterministic plan is done; resolving the words on top of it (durable
-    // warm copy + the cached Claude rewrite) is its own concern.
     return this.resolveCopy({
       userId,
       date,
@@ -422,77 +373,26 @@ export class PlansService {
       profile,
       health,
       pursuits,
-      // AI copy-refinement is a hosted-AI accelerator → gate it on entitlement AND
-      // the rolling rate limit. The deterministic plan above is untouched (the Free
-      // floor), and any previously-saved warm copy still shows; only a NEW Claude
-      // rewrite is withheld from an unentitled / over-budget user — so a chat-429'd
-      // user can't loop `refresh:true` for free, unmetered rewrites. (`&&`
-      // short-circuits when refine=false, skipping the rate-limit read.)
+      // Only a NEW rewrite is withheld from an unentitled or over-budget user:
+      // the deterministic plan above is untouched and saved warm copy still
+      // shows, so nobody can loop `refresh: true` for free, unmetered rewrites.
       refine: (opts.refine ?? false) && (await this.aiRefineAllowed(userId)),
       refresh: opts.refresh,
     });
   }
 
-  /**
-   * Drop the clashes this user has already answered.
-   *
-   * IN THE SERVICE AND NOT THE ENGINE, deliberately. The conflict pass is a pure
-   * function of the day's blocks; a person's standing answers are neither an
-   * input to that computation nor derivable from it, and pushing them down would
-   * mean every caller of `expandSchedule` — the on-device path, the free/busy
-   * intersection, every test — has to carry a user's decision set to get a
-   * correct day out.
-   *
-   * EVERY resolution suppresses, not just two of them. `PlanConflictDecision`
-   * defines all three as permanent statements about the PAIR rather than about
-   * one morning, precisely so a standing 09:00 clash between a work calendar and
-   * a family calendar stops asking after the first answer; re-raising a settled
-   * question because the answer happened to be `merged` is the thing the table
-   * exists to prevent. `merged` does carry one instruction beyond suppression —
-   * "these two imported events are the same real meeting", which a future
-   * generation folds into a single block carrying both sources.
-   *
-   * THIS function never touches `blocks` — it only decides what still gets
-   * asked, and `accepted` / `distinct` do nothing else at all. The one answer
-   * that changes a day is `merged`, and it acts upstream via
-   * `mergedConflictKeys`, in the importer. Undoing any decision
-   * (`DELETE /plans/conflicts/decisions/:key`) brings the question back and
-   * unfolds the pair, because nothing here was ever written to a stored block —
-   * Pendi still never moves what it does not own.
-   *
-   * `undefined` in stays `undefined` out: absent means "the pass did not run",
-   * which is NOT "no conflicts", and a filter must not quietly upgrade one into
-   * the other. A failed read of the decisions suppresses nothing — being asked
-   * again about something you settled is a nuisance; never being shown a real
-   * clash is a missed appointment.
-   */
-  /**
-   * The `PlanConflict.id`s this user answered `merged` — "those two imported
-   * events are the same real meeting".
-   *
-   * Fed to the importer so the pair actually folds into ONE anchor. Suppressing
-   * the question without folding would leave the day showing two blocks after
-   * the user said there was one, which is the opposite of what they told us.
-   *
-   * Fails open to an empty set: a failed read means nothing folds, which shows
-   * a duplicate that could have been tidied — strictly better than a read error
-   * making a real commitment disappear.
-   */
+  /** Fed to the IMPORTER so the pair actually folds into one anchor —
+   *  suppressing the question without folding would leave the day showing two
+   *  blocks after the user said there was one. */
   private async mergedConflictKeys(userId: string): Promise<Set<string>> {
     return (await this.conflictKeys(userId)).merged;
   }
 
   /**
-   * The two answers the ENGINE needs, from one read.
-   *
-   * `merged` folds a pair into a single anchor. `distinct` stops a settled
-   * duplicate question from suppressing the double-booking underneath it —
-   * without it, answering "two different meetings" makes Pendi go quiet about
-   * two real commitments on the same minutes.
-   *
-   * Fails open to empty sets: nothing folds and nothing un-suppresses, which
-   * costs a duplicate on screen or a question already answered. Both are
-   * nuisances; a read error hiding a real clash is a missed appointment.
+   * `merged` folds a pair into one anchor; `distinct` stops a settled duplicate
+   * question from suppressing the double-booking underneath it. Fails open to
+   * empty sets — an unfolded duplicate or a re-asked question is a nuisance,
+   * while a read error hiding a real clash is a missed appointment.
    */
   private async conflictKeys(
     userId: string,
@@ -505,6 +405,14 @@ export class PlansService {
     return { merged: of('merged'), distinct: of('distinct') };
   }
 
+  /**
+   * Drop the clashes this user has already answered. Here and not in the engine:
+   * the conflict pass is a pure function of the day's blocks, so pushing standing
+   * answers down would make every caller of `expandSchedule` carry a decision set
+   * to get a correct day out. It touches `blocks` never — only what still gets
+   * asked. `undefined` in stays `undefined` out, because absent means "the pass
+   * did not run", not "no conflicts" (docs/SCHEDULING.md).
+   */
   private async hideSettledConflicts(
     userId: string,
     plan: GeneratedDayPlan,
@@ -515,9 +423,8 @@ export class PlansService {
       .byUser(userId)
       .catch(() => [] as PlanConflictDecision[]);
     if (!answered.length) return plan;
-    // `PlanConflictDecision.key` IS the `PlanConflict.id` being answered — one
-    // canonical spelling from `planConflictId`, so this is a plain lookup and
-    // never a re-derivation.
+    // `PlanConflictDecision.key` IS the `PlanConflict.id`, one canonical
+    // spelling from `planConflictId` — a lookup, never a re-derivation.
     const settled = new Set(answered.map((d) => d.key));
     const remaining: PlanConflict[] = conflicts.filter(
       (c) => !settled.has(c.id),
@@ -527,19 +434,9 @@ export class PlansService {
       : { ...plan, conflicts: remaining };
   }
 
-  /**
-   * Resolve the words on top of a computed plan. The durable per-(user, date)
-   * copy is written when Claude refines a day and read back on EVERY later
-   * request for it, so quiet `refine: false` refreshes keep the warm words
-   * instead of regressing to deterministic copy, and the web shows the same
-   * intro the phone's health-aware generation produced even when this request
-   * has no snapshot. The Claude rewrite is the only part that costs credits, so
-   * it's cached by an input hash and persisted.
-   */
-  /** Whether a NEW Claude copy-rewrite may run: entitled AND within the rolling
-   *  budget. Over budget (or a burst spike) → false, so the day keeps its
-   *  last-saved / deterministic copy rather than a 429 (copy is ambient, not an
-   *  action). Mirrors the chat rate-limit so the quota means the same everywhere. */
+  /** Entitled AND within the rolling budget. Over budget yields false rather
+   *  than a 429, so the day keeps its last-saved copy — copy is ambient, not an
+   *  action the user asked for. */
   private async aiRefineAllowed(userId: string): Promise<boolean> {
     if (!(await this.ent.isAiEntitled(userId))) return false;
     try {
@@ -550,6 +447,13 @@ export class PlansService {
     }
   }
 
+  /**
+   * The words on top of a computed plan. The durable per-(user, date) copy is
+   * written whenever a day is refined and read back on every later request, so a
+   * quiet `refine: false` refresh keeps the warm words instead of regressing to
+   * deterministic copy — and the web shows the intro the phone's health-aware
+   * generation produced.
+   */
   private async resolveCopy(args: {
     userId: string;
     date: string;
@@ -590,8 +494,8 @@ export class PlansService {
       const cached = await this.cache.getJson<RefinedCopy>(key);
       if (cached) return applyCopy(cached);
     }
-    // No health context on THIS request but a health-aware copy already
-    // exists for the day → it beats regenerating blander words.
+    // A health-aware copy already written for the day beats regenerating blander
+    // words from a request that carries no snapshot.
     if (saved?.healthAware && !healthContextFor(health)) {
       return applyCopy(saved);
     }
@@ -600,8 +504,7 @@ export class PlansService {
       profile,
       health,
       extras,
-      // Meter the paid rewrite against the user's rolling budget (best-effort,
-      // never blocks the plan) — this path previously spent tokens uncounted.
+      // Best-effort: metering must never block the plan.
       (u) =>
         void this.ent
           .recordTokens(userId, u.inputTokens + u.outputTokens)
@@ -624,12 +527,8 @@ export class PlansService {
     return refined;
   }
 
-  /**
-   * Per-cycle balance + quota adherence over a date range (≤31 days) — the
-   * Goals tab's history charts. Deterministic structure only: no weather, no
-   * copy refinement, no suggestion blocks; just how each cycle's hours land
-   * against the user's quotas.
-   */
+  /** Deterministic structure only — no weather, no copy refinement, no
+   *  suggestion blocks. */
   async balanceHistory(
     userId: string,
     from: string,
@@ -642,15 +541,14 @@ export class PlansService {
         86400000,
     );
     if (Number.isNaN(span) || span < 0) return [];
-    // Up to a year — the Reflect tab's Year view buckets these into months.
-    // expandSchedule is pure/in-memory per day, so a year stays cheap.
+    // Up to a year, for the Reflect tab's Year view. `expandSchedule` is pure
+    // and in-memory per day, so a year stays cheap.
     const days = Math.min(span, 366) + 1;
     const versions = await this.schedules.listByUser(userId);
     const allOverrides = await this.overrides
       .byRange(userId, from, addDays(from, days - 1))
       .catch(() => [] as DayOverride[]);
-    // User-logged actuals (social / you-time) ride along — reality over
-    // allotment, same as measured sleep.
+    // Reality over allotment, same as measured sleep.
     const actualsByDate = new Map(
       (
         await this.cycleLogs
@@ -663,29 +561,19 @@ export class PlansService {
       byDate.set(o.date, [...(byDate.get(o.date) ?? []), o]);
     }
     // Imported calendar time is real obligated time, so the balance lens must
-    // see it too — otherwise a week spent in meetings reads as wide open. One
-    // range read, then the same in-memory injection the single-day path uses.
+    // see it too — a week spent in meetings would otherwise read as wide open.
     const externalByDate = new Map<string, ExternalEvent[]>();
     for (const e of await this.externalEvents
       .byUserAndDateRange(userId, from, addDays(from, days - 1))
       .catch(() => [] as ExternalEvent[])) {
       externalByDate.set(e.date, [...(externalByDate.get(e.date) ?? []), e]);
     }
-    // Same enabled-source gate as the single-day path: a calendar the user
-    // switched off must not shape the balance lens either, or the history
-    // would disagree with the days it summarizes. Provenance rides along for the
-    // same reason — one read, one shape, so the two paths cannot disagree about
-    // which calendar a block came from.
+    // The single-day path's own gate, fold and entry point, read once for the
+    // whole range: a lens reaching them through another door would describe a
+    // different week than the days it summarizes.
     const sourceNames = await this.enabledCalendarSources(userId);
     const enabledSourceIds = new Set(sourceNames.keys());
-    // Read once for the whole range: the same fold has to apply to every day in
-    // it, or the balance view and the day view disagree about how many meetings
-    // the user has.
     const mergedPairs = await this.mergedConflictKeys(userId);
-    // `externalEventAnchors`, the same entry point the single-day path uses.
-    // Cross-source reconciliation, provenance and the ceiling note are ONE
-    // behaviour; a lens that reached them through a different door would
-    // eventually describe a different week than the days it summarizes.
     const anchorsFor = (date: string): ExternalEventAnchors => {
       const own = byDate.get(date) ?? [];
       const ext = externalByDate.get(date);
@@ -718,9 +606,8 @@ export class PlansService {
         {
           actuals: actualsByDate.get(date),
           // Forwarded even though `BalanceDay` has nowhere to show it: the two
-          // paths differing in what they hand the engine is how they start
-          // computing different days, and a note is one `conflictNotes` entry
-          // away from being surfaced here the moment there is a place for it.
+          // paths handing the engine different inputs is how they start
+          // computing different days.
           externalNotes: anchors.notes,
         },
       );
@@ -748,8 +635,7 @@ export class PlansService {
     return out;
   }
 
-  /** Log what actually happened in a cycle (social / you-time minutes) —
-   *  merge-upsert per date; the balance views speak from it. */
+  /** Merge-upsert per date; the balance views speak from it. */
   async logCycleActuals(
     userId: string,
     req: LogCycleActualsRequest,
@@ -763,19 +649,17 @@ export class PlansService {
     req: SaveOverrideRequest,
     source: 'user' | 'llm' = 'user',
   ): Promise<DayOverride> {
-    // Patches MERGE into the day's existing override for the uid — marking
-    // a moved block done must never un-move it — and an explicit `null`
-    // clears that key ("unmark it"). Nulls are transient request markers:
-    // they are stripped here and never persisted.
+    // Patches MERGE into the day's existing override for the uid — marking a
+    // moved block done must never un-move it — and an explicit `null` clears
+    // that key. Nulls are transient request markers, stripped and never stored.
     //
     // AN IMPORTED CALENDAR ANCHOR IS NEVER PERSISTED AS AN `add`. Its `add`
-    // lives only in memory (`externalEventAnchors`), so the client — which
-    // sees `recurring: false` and therefore sends `op: 'add'` for any this-day
-    // edit — would write a SECOND add for the same uid: the day would render
-    // the meeting twice forever, and the stored add would flow straight into
-    // the outbound feed, the exact echo the `extcal-` prefix exists to stop.
-    // A `modify` says the same thing correctly: `expandSchedule` layers it onto
-    // the in-memory add, and no add row is ever written for the uid.
+    // lives only in memory, so honouring the client's `op: 'add'` (it sees
+    // `recurring: false` and sends one for any this-day edit) would write a
+    // SECOND add for the same uid: the day would render the meeting twice
+    // forever, and the stored add would flow into the outbound feed — the echo
+    // the `extcal-` prefix exists to stop. `modify` says the same thing
+    // correctly, layering onto the in-memory add.
     const external = isExternalEventUid(req.uid);
     let op = external && req.op === 'add' ? 'modify' : req.op;
     let patch = req.patch;
@@ -821,29 +705,20 @@ export class PlansService {
     return override;
   }
 
-  /** Remove a per-day override (undo a one-time add / revert a this-day change).
-   *
-   *  For an imported calendar anchor there is no row to remove — its `add` is
-   *  in-memory — so "take this off my day" is an `exclude`, which is what
-   *  `externalEventAnchors` reads and the only thing that can keep the anchor
-   *  off the day. Deleting nothing and reporting success would let the block
-   *  reappear behind a "Removed" toast. */
   async removeOverride(
     userId: string,
     date: string,
     uid: string,
   ): Promise<void> {
     if (isExternalEventUid(uid)) {
-      // An imported event has no stored row to delete — it is re-injected in
-      // memory on every expand — so "remove it from today" can only be recorded
-      // as an `exclude`, the one signal the importer reads.
+      // An imported event is re-injected in memory on every expand, so "remove
+      // it from today" can only be recorded as an `exclude` — the one signal the
+      // importer reads.
       //
-      // Which makes this route BIDIRECTIONAL, and it has to be: if the block is
-      // already excluded, the caller is undoing the hide, and re-upserting the
-      // same exclude would silently re-affirm it. That was the bug — the Undo on
-      // "Hidden from this day" appeared to work and changed nothing, and there
-      // was no way back short of clearing the day. Deleting the exclusion is the
-      // only un-hide an imported event can have.
+      // Which makes this route BIDIRECTIONAL, and it has to be: on an already
+      // excluded block the caller is undoing the hide, and re-upserting the same
+      // exclude would silently re-affirm it, leaving no way back short of
+      // clearing the day.
       const excluded = await this.overrides
         .byDate(userId, date)
         .then((rows) => rows.some((o) => o.uid === uid && o.op === 'exclude'))
@@ -869,7 +744,6 @@ export class PlansService {
     this.planChanges.dayChanged(userId, date);
   }
 
-  /** The effective recurring schedule version for a date, or null. */
   async getSchedule(
     userId: string,
     date: string,
@@ -883,12 +757,11 @@ export class PlansService {
     userId: string,
     req: ScheduleUpdateRequest,
   ): Promise<ScheduleVersion> {
-    // Removing a profile-derived block "everywhere" must also remove its
-    // source (commitment / goal / meal), or the next profile save would
-    // rebuild the base schedule and resurrect it. ONLY for permanent base
-    // edits: a temporary ranged version (finish push, vacation week) merely
-    // *pauses* blocks — pruning there would permanently delete the goals it
-    // paused, turning a two-week push into a profile edit.
+    // Removing a profile-derived block "everywhere" must also remove its source,
+    // or the next profile save rebuilds the base schedule and resurrects it.
+    // ONLY for permanent base edits: a ranged version (finish push, vacation
+    // week) merely PAUSES blocks, so pruning there would turn a two-week push
+    // into a permanent profile edit.
     if ((req.priority ?? 0) === 0 && (req.validUntil ?? null) == null) {
       await this.pruneProfileEntities(userId, req);
     }
@@ -903,18 +776,13 @@ export class PlansService {
     };
     await this.schedules.append(userId, version);
     void this.availabilityNotifier.availabilityChanged(userId);
-    // The standing schedule is where a recurring block's notifyAtStart lives,
-    // so every upcoming day may have changed shape under a queued nudge.
+    // A recurring block's `notifyAtStart` lives on the standing schedule, so
+    // every upcoming day may have changed shape under a queued nudge.
     this.planChanges.scheduleChanged(userId);
     return version;
   }
 
-  /**
-   * Mirror whole-schedule block removals back into the profile: a dropped
-   * `commit-*` uid deletes that commitment, `goal-*` deletes the goal, and a
-   * dropped meal anchor flips its "I skip this meal" essential. Non-derived
-   * uids (wind-down, gentle-start, user events) are left alone.
-   */
+  /** Non-derived uids (wind-down, gentle-start, user events) are left alone. */
   private async pruneProfileEntities(
     userId: string,
     req: ScheduleUpdateRequest,
@@ -933,8 +801,8 @@ export class PlansService {
     if (!removed.length) return;
 
     let changed = false;
-    // Normalized up front so a legacy profile (three meal fields, no list)
-    // gets migrated by the same write that skips one of them.
+    // Normalized up front so a legacy profile (three meal fields, no list) is
+    // migrated by the same write that skips one of them.
     const breaks = [...essentialsToBreaks(profile.essentials)];
     for (const uid of removed) {
       if (uid.startsWith('commit-')) {
@@ -955,9 +823,8 @@ export class PlansService {
           changed = true;
         }
       } else if (uid.startsWith('break-')) {
-        // Removing a break from the day marks it skipped rather than deleting
-        // it: the configuration (its time, its length, how much caffeine is in
-        // it) survives, so putting it back is one switch and not a setup.
+        // Skipped rather than deleted: the configuration survives, so putting
+        // the break back is one switch and not a setup.
         const id = uid.slice('break-'.length);
         const idx = breaks.findIndex((b) => b.id === id);
         if (idx !== -1 && breaks[idx].skip !== true) {
@@ -972,11 +839,8 @@ export class PlansService {
     }
   }
 
-  /**
-   * Recreate the standing schedule from the current profile — a full reset.
-   * Wipes every schedule version and all upcoming (today-onward) per-day edits,
-   * then generates a single fresh base. Past days are untouched.
-   */
+  /** A full reset: every version and all upcoming (today-onward) per-day edits
+   *  go, replaced by one fresh base. Past days are untouched. */
   async recreate(userId: string): Promise<ScheduleVersion> {
     const profile = await this.profiles.get(userId);
     if (!profile) throw new NotFoundException('No profile to build from');
@@ -984,8 +848,7 @@ export class PlansService {
     await this.overrides.clearFrom(userId, today());
     const base = this.baseVersion(profile);
     await this.schedules.append(userId, base);
-    // A full reset: versions gone, upcoming per-day edits gone. Anything queued
-    // off the old shape is owed to nobody.
+    // Anything queued off the old shape is owed to nobody.
     this.planChanges.scheduleChanged(userId);
     return base;
   }

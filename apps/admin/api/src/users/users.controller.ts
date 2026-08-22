@@ -38,7 +38,6 @@ export class UsersController {
     });
   }
 
-  /** Batch-resolve user ids → {email, name} for user-column links. */
   @Post('resolve')
   resolve(@Body() body: { ids?: string[] }) {
     return this.users.resolve(Array.isArray(body?.ids) ? body.ids : []);

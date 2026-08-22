@@ -7,8 +7,8 @@ import {
 } from '@pendi/types';
 import { JournalRepository } from '@pendi/data';
 
-/** Per-day journal entries. The preview snippet is derived here (shared with the
- *  on-device local API) so the digest never re-parses the Markdown. */
+/** The preview snippet is derived HERE, shared with the on-device local API, so
+ *  the digest never re-parses the Markdown. */
 @Injectable()
 export class JournalService {
   constructor(private readonly journals: JournalRepository) {}

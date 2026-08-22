@@ -3,13 +3,10 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { SocialController } from './social.controller';
 
 /**
- * The availability graph's three gestures are three different requests, and the
- * client hard-codes their URLs. Nothing in this repo compiles those two halves
+ * The client hard-codes these three URLs and nothing compiles the two halves
  * against each other, so a renamed segment would surface only as a 404 in a
- * browser — the paths are pinned here instead.
- *
- * `.esm.spec.ts` deliberately: importing the controller pulls in `AuthGuard`,
- * and better-auth ships ESM that only the esm jest project transforms.
+ * browser. `.esm.spec.ts` because importing the controller pulls in `AuthGuard`,
+ * and better-auth ships ESM only the esm jest project transforms.
  */
 describe('the availability-marks wire surface', () => {
   const routeOf = (handler: keyof SocialController) => ({
@@ -31,9 +28,8 @@ describe('the availability-marks wire surface', () => {
       method: 'PUT',
       path: 'availability-marks',
     });
-    // A separate segment rather than a second meaning for `:date`: an id and a
-    // date are both one string, and a delete that took the wrong reading would
-    // wipe a whole day instead of one window.
+    // A separate segment rather than a second meaning for `:date`: both are one
+    // string, and the wrong reading wipes a whole day instead of one window.
     expect(routeOf('deleteAvailabilityMarkById')).toEqual({
       method: 'DELETE',
       path: 'availability-marks/id/:id',
@@ -61,8 +57,8 @@ describe('the availability-marks wire surface', () => {
     } as never);
 
   it('answers a save with the merged day, not an acknowledgement', async () => {
-    // The ids live here and nowhere else until the marks layer is refetched: a
-    // bar that came back without one cannot be offered a per-window delete.
+    // Until the marks layer refetches, the ids live here and nowhere else, so a
+    // bar that came back without one cannot be offered its ×.
     const day = await controller().saveAvailabilityMark(
       { date: '2026-07-21', start: '18:00', end: '20:30' },
       'me',
@@ -86,8 +82,7 @@ describe('the availability-marks wire surface', () => {
       { user: 'them', date: '2026-07-21', start: '18:00', end: '20:30' },
       'me',
     );
-    // `user` is not in the schema, so it does not survive parsing either — the
-    // service is handed the caller's id and a body with nothing else in it.
+    // `user` is not in the schema, so it does not survive parsing either.
     expect(saveAvailabilityMark).toHaveBeenCalledWith('me', {
       date: '2026-07-21',
       start: '18:00',
@@ -97,7 +92,7 @@ describe('the availability-marks wire surface', () => {
 
   it('refuses a window covering nothing before it reaches storage', async () => {
     // `saveWindow` throws on one, which would surface as a 500; the request
-    // schema turns it into the 400 it is.
+    // schema makes it the 400 it is.
     await expect(
       controller().saveAvailabilityMark(
         { date: '2026-07-21', start: '18:00', end: '18:00' },
@@ -113,9 +108,8 @@ describe('the availability-marks wire surface', () => {
   });
 
   it('passes an opaque id through untouched — it parses nothing out of it', async () => {
-    // Rows written before multi-window support are addressed by a token that
-    // LOOKS structured (`<user>:<date>`). Only the repository may look inside
-    // it; the controller must hand it over exactly as it arrived.
+    // Some ids LOOK structured (`<user>:<date>`). Only the repository may read
+    // inside one; the controller hands it over exactly as it arrived.
     const deleteAvailabilityMarkById = jest.fn(async () => undefined);
     await controller({ deleteAvailabilityMarkById }).deleteAvailabilityMarkById(
       'u2:2026-08-01',

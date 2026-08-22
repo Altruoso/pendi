@@ -1,15 +1,13 @@
 import type { DayOverride } from '@pendi/types';
 import { PlansService } from './plans.service';
 
-// Imported calendar anchors (`extcal-…`) exist ONLY as in-memory `add`
-// overrides. Two rules follow, and both are load-bearing for the .ics echo
-// contract, so they are pinned here rather than trusted to review:
-//
-//  1. An `add` for such a uid is never persisted — the client sends `add` for
-//     anything non-recurring, and storing it would render the meeting twice
-//     forever AND publish it back out of Pendi's own feed.
-//  2. "Take it off my day" cannot be a row delete (there is no row): it must be
-//     an `exclude`, the only signal `externalEventOverrides` reads.
+// An imported calendar anchor (`extcal-…`) exists ONLY as an in-memory `add`,
+// which forces two rules the .ics echo contract depends on. An `add` for such a
+// uid is never persisted — the client sends `add` for anything non-recurring,
+// and storing one renders the meeting twice forever AND publishes it back out of
+// Pendi's own feed. And "take it off my day" cannot be a row delete, because
+// there is no row: it has to be the `exclude` that `externalEventOverrides`
+// reads.
 
 const EXT_UID = 'extcal-src1-e1';
 
@@ -27,8 +25,8 @@ function serviceWith(rows: DayOverride[]) {
       if (i !== -1) store.splice(i, 1);
     }),
   };
-  // Positional construction: only the override repository and the two
-  // notifiers are exercised by these paths.
+  // Positional: only the override repository and the two notifiers are reached
+  // on these paths.
   const deps: unknown[] = new Array(19).fill(undefined);
   deps[4] = overrides;
   deps[16] = { availabilityChanged: jest.fn() };
@@ -123,10 +121,9 @@ describe('removeOverride — imported calendar anchors', () => {
 });
 
 describe('removeOverride — undoing the hide on an imported anchor', () => {
-  // An imported event has no stored row to delete; hiding it can only be
-  // recorded as an `exclude`. That made the route look one-way, so the Undo on
-  // "Hidden from this day" re-upserted the same exclude, appeared to work, and
-  // changed nothing — with no other un-hide path in the product.
+  // Hiding an imported event can only be recorded as an `exclude`, so the same
+  // call has to un-hide as well: there is no other un-hide path in the product,
+  // and re-upserting the exclude would look like it worked and change nothing.
   const excluded = (): DayOverride[] => [
     {
       id: `2026-06-10:${EXT_UID}`,
@@ -154,8 +151,8 @@ describe('removeOverride — undoing the hide on an imported anchor', () => {
   });
 
   it("does not confuse another day's exclusion for this one", async () => {
-    // `byDate` is already scoped, but the uid match must not be the only test —
-    // an exclusion on a different date must never count as "already hidden".
+    // An exclusion on another DATE must never read as "already hidden", so the
+    // uid match cannot be the only test even though `byDate` is scoped.
     const { service, store } = serviceWith([]);
     await service.removeOverride('u1', '2026-06-11', EXT_UID);
     expect(store.map((o) => o.op)).toEqual(['exclude']);

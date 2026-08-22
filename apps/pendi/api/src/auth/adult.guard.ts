@@ -12,9 +12,9 @@ interface AuthedRequest {
 }
 
 /**
- * Gates a route to adults (18+). Pendi serves a teen+ (13+) audience, so
- * features that surface unfiltered external content — the RSS reader — are
- * kept away from minors. Runs after AuthGuard (which sets `req.userId`).
+ * Pendi serves a 13+ audience, so a feature surfacing unfiltered external
+ * content is kept away from minors. Runs after AuthGuard, which sets
+ * `req.userId`.
  */
 @Injectable()
 export class AdultGuard implements CanActivate {
@@ -25,8 +25,8 @@ export class AdultGuard implements CanActivate {
     const userId = req.userId;
     if (!userId) throw new ForbiddenException();
     const profile = await this.profiles.get(userId);
-    // Compute from dob so the gate is birthday-accurate (the repo already derives
-    // age, but read it through profileAge to stay correct if that ever changes).
+    // Through `profileAge` rather than a stored age, so the gate stays
+    // birthday-accurate however the row was written.
     if (!profile || profileAge(profile) < ADULT_AGE) {
       throw new ForbiddenException(
         'This feature is available to users 18 and over.',

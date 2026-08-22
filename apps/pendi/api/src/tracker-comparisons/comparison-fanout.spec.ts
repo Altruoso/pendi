@@ -2,22 +2,16 @@ import type { ComparisonMemberRow, TrackerComparisonRow } from '@pendi/data';
 import { ComparisonFanoutService } from './comparison-fanout.service';
 
 /**
- * The live-update fan-out that runs on the LOG WRITE path.
- *
- * Two things are being pinned here and they pull against each other. It must
- * reach exactly the people entitled to the news — accepted, and still in the
- * relationship the comparison was granted under — and it must never, under any
- * failure, become a reason somebody's glass of water did not get recorded.
+ * Two properties that pull against each other: the fan-out must reach exactly
+ * the people still entitled to the news, and it must never become a reason
+ * somebody's glass of water did not get recorded.
  */
 
 const LOGGER = 'u-logger';
-/** The other PARTICIPANT — `row()` binds them a tracker. Deliberately not named
- *  "watcher": that is now a wire term for a member who binds nothing
- *  (`ComparisonMemberKind`), and this person is the opposite of one. */
+/** The other PARTICIPANT. Not "watcher" — that is a wire term for a member who
+ *  binds nothing, and this person is the opposite of one. */
 const OTHER = 'u-other';
 const INVITEE = 'u-invitee';
-/** A member who accepted an invitation to WATCH: `kind: 'watcher'`, nothing
- *  bound, no series of their own — and entitled to hear the chart move. */
 const WATCHER = 'u-watcher';
 
 function build(
@@ -25,7 +19,7 @@ function build(
   opts: {
     friends?: Array<[string, string]>;
     blocks?: Array<[string, string]>;
-    /** Who is in the circle, when the comparison is circle-scoped. */
+    /** Only consulted when the comparison is circle-scoped. */
     circle?: string[];
     comparison?: Partial<TrackerComparisonRow>;
     listByTracker?: () => Promise<ComparisonMemberRow[]>;
@@ -113,10 +107,8 @@ describe('ComparisonFanoutService.trackerChanged', () => {
   });
 
   it('nudges the logger even when they are the only one in yet', async () => {
-    // A pending invitee still consented to nothing and hears nothing. But the
-    // logger's own chart has to move: nobody else's log is coming to refresh it
-    // for them, and a comparison waiting on its first acceptance is exactly when
-    // somebody sits watching their own line.
+    // A pending invitee consented to nothing and hears nothing. The logger's own
+    // chart still has to move: no other log is coming to refresh it for them.
     const w = build([row(LOGGER), row(INVITEE, { status: 'pending' })], {
       friends: [[LOGGER, INVITEE]],
     });
@@ -128,12 +120,10 @@ describe('ComparisonFanoutService.trackerChanged', () => {
   it('stops reaching somebody once the friendship is gone', async () => {
     // Same rows, same accepted statuses — only the friendship is missing. An
     // "accepted" member row is not evidence the relationship still exists, and
-    // even a bare refresh cue would tell them WHEN their ex-friend logged.
+    // even a bare refresh cue tells them WHEN their ex-friend logged.
     const w = build([row(LOGGER), row(OTHER)], { friends: [] });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    // The ex-friend hears nothing. The logger still does — a dormant comparison
-    // is still THEIRS to look at, and their own line has to move in it.
     expect(w.emitted.flatMap((e) => e.ids)).not.toContain(OTHER);
     expect(w.emitted).toEqual([{ ids: [LOGGER], comparisonId: 'cmp1' }]);
   });
@@ -149,24 +139,21 @@ describe('ComparisonFanoutService.trackerChanged', () => {
   });
 
   it('stops reaching somebody the logger has blocked, circle or not', async () => {
-    // The friendship is gone (a block severs it) but this is a CIRCLE-scope
-    // comparison, so both are still live and liveness alone would let the nudge
-    // through — telling the blocked party exactly when the other one logged.
+    // A block severs the friendship, but circle scope keeps both members live,
+    // and liveness alone would let the nudge through — telling the blocked party
+    // exactly when the other one logged.
     const w = build([row(LOGGER), row(OTHER)], {
       comparison: { scope: 'circle', audienceId: 'c-1' },
-      // Both remain in the circle; only the block stands between them.
       circle: [LOGGER, OTHER],
       blocks: [[LOGGER, OTHER]],
     });
     w.svc.trackerChanged(LOGGER, `t-${LOGGER}`);
     await settle();
-    // The blocked party hears nothing; the logger's own chart still moves.
     expect(w.emitted.flatMap((e) => e.ids)).not.toContain(OTHER);
     expect(w.emitted).toEqual([{ ids: [LOGGER], comparisonId: 'cmp1' }]);
 
-    // Control: same circle, same rows, no block — the nudge does reach the other
-    // person, so the assertion above is the block doing the work and not the
-    // harness.
+    // Control: same circle and rows, no block. Without it the assertion above
+    // passes on a broken harness.
     const open = build([row(LOGGER), row(OTHER)], {
       comparison: { scope: 'circle', audienceId: 'c-1' },
       circle: [LOGGER, OTHER],
@@ -177,12 +164,9 @@ describe('ComparisonFanoutService.trackerChanged', () => {
   });
 
   it('tells the person who just logged — their own client cannot recompute it', async () => {
-    // The inverse of this assertion shipped first, on the reasoning that a
-    // logging client already knows what it wrote. It knows its own TRACKER
-    // count; it cannot know the comparison's band, anyone's typical, or which
-    // points fall off-scale, because all three are fitted to every member's days
-    // at once. Without this the logger watched everybody's line move but their
-    // own, until they reloaded.
+    // A logging client knows its own TRACKER count, but not the comparison's
+    // band, anyone's typical, or which points fall off-scale — all three are
+    // fitted to every member's days at once.
     const w = build([row(LOGGER), row(OTHER)], {
       friends: [[LOGGER, OTHER]],
     });
@@ -192,11 +176,10 @@ describe('ComparisonFanoutService.trackerChanged', () => {
   });
 
   it('nudges a watcher, who has no other way of finding out', async () => {
-    // The fan-out is keyed on WHO IS IN THE COMPARISON, not on who contributes
-    // to it — every accepted, live, visible member hears that the chart moved.
-    // A watcher needs that more than anybody: they log nothing, so they can
-    // never move the chart themselves, and a stale one is a stale one until
-    // they think to reload. Nothing here filters on `kind`, and nothing should.
+    // Keyed on who is IN the comparison, never on who contributes to it: a
+    // watcher logs nothing, so they can never move the chart themselves and a
+    // stale one stays stale until they think to reload. Nothing filters on
+    // `kind`, and nothing should.
     const w = build(
       [row(LOGGER), row(WATCHER, { tracker: undefined, kind: 'watcher' })],
       { friends: [[LOGGER, WATCHER]] },

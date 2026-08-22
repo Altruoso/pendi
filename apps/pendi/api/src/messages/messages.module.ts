@@ -5,13 +5,8 @@ import { EmbedService } from './embed.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { ClipsModule } from '../clips/clips.module';
 
-/**
- * Friend DMs + circle group threads. Repositories come from the global DbModule,
- * RealtimeService from the global RealtimeModule, and StorageService/CacheService
- * from their @Global modules; NotificationsModule pushes to offline devices and
- * ClipsModule supplies Klipy share-tracking + URL validation. EmbedService
- * (link previews) is local to this module.
- */
+/** Friend DMs and circle group threads. `EmbedService` (link previews) is local
+ *  to this module; everything else comes from the @Global modules. */
 @Module({
   imports: [NotificationsModule, ClipsModule],
   controllers: [MessagesController],

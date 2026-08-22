@@ -9,10 +9,8 @@ import {
   type Consensus,
 } from './weather.service';
 
-// ── Builders ──────────────────────────────────────────────────────────────
-
-/** Open-Meteo flattens a multi-model request into precipitation_<model> /
- *  weather_code_<model> series. Build that shape from per-model arrays. */
+/** Open-Meteo flattens a multi-model request into `precipitation_<model>` /
+ *  `weather_code_<model>` series; this builds that shape. */
 function consensusInput(
   precipPerModel: (number | null)[][],
   codePerModel: (number | null)[][] = [],
@@ -28,7 +26,6 @@ function consensusInput(
   return out;
 }
 
-/** A one-hour best_match hourly block at 12:00 with the given code/wind. */
 function hourly(
   code: number | null,
   opts: { gust?: number; wind?: number } = {},
@@ -46,8 +43,6 @@ function single(votes: number, amt: number, storms: number): Consensus {
 }
 
 const kindsOf = (e?: WeatherEvent[]) => (e ?? []).map((x) => x.kind);
-
-// ── computeConsensus: votes / median amount / storm votes ───────────────────
 
 describe('computeConsensus', () => {
   it('lone-model storm → 1 precip vote, 1 storm vote (no consensus)', () => {
@@ -112,11 +107,9 @@ describe('computeConsensus', () => {
   });
 });
 
-// ── buildEvents: the rescue must require agreement ──────────────────────────
-
 describe('buildEvents rescue', () => {
   it('lone-model storm does NOT become a thunderstorm (the reported bug)', () => {
-    // best_match says cloudy; only one model saw 0.3mm and one (other) said storm.
+    // best_match cloudy; one model saw 0.3mm and a DIFFERENT one said storm.
     const e = buildEvents(hourly(3), single(1, 0.3, 1));
     expect(kindsOf(e)).toEqual(['cloudy']); // stays best_match, no escalation
     expect(kindsOf(e)).not.toContain('thunderstorm');
@@ -162,7 +155,7 @@ describe('buildEvents rescue', () => {
   });
 
   it('snow is never reclassified as a thunderstorm, even with storm votes', () => {
-    // best_match code 73 → snow; 3 models reporting code ≥95 must NOT flip it.
+    // Code 73 is snow, and three models at code ≥95 must not flip it.
     expect(kindsOf(buildEvents(hourly(73), single(3, 2.0, 3)))).toEqual([
       'snow',
     ]);
@@ -173,16 +166,13 @@ describe('buildEvents rescue', () => {
     expect(buildEvents(hourly(0), undefined)).toBeUndefined();
   });
 
-  // ── Storm VETO: best_match's OWN phantom storm must lose to the consensus ──
-
   it('lone best_match thunderstorm with no model agreement is dropped entirely', () => {
-    // The reported bug, from the other side: best_match itself says storm (95)
-    // but no model corroborates → no phantom storm band at all.
+    // best_match itself says storm (95) and no model corroborates it.
     expect(buildEvents(hourly(95), single(0, 0, 0)) ?? []).toHaveLength(0);
   });
 
   it('best_match thunderstorm with ≥2 wet but <2 storm votes demotes to rain', () => {
-    // Models see credible precip but not a storm → keep it wet, not a storm.
+    // Credible precip, but no storm: it stays wet.
     expect(kindsOf(buildEvents(hourly(95), single(2, 1.4, 0)))).toEqual([
       'rain',
     ]);
@@ -210,8 +200,6 @@ describe('buildEvents rescue', () => {
   });
 });
 
-// ── headlineCode: the day's label must agree with the vetoed timeline ────────
-
 describe('headlineCode (consensus-corrected day headline)', () => {
   const ev = (kind: WeatherEvent['kind']): WeatherEvent => ({
     startLocal: '12:00',
@@ -227,7 +215,7 @@ describe('headlineCode (consensus-corrected day headline)', () => {
   });
 
   it('phantom daily storm with no surviving precip → the day’s real sky', () => {
-    // best_match daily said 95, but the vetoed timeline has no precip → overcast.
+    // Daily said 95, but the vetoed timeline has no precip left in it.
     expect(headlineCode(95, { weather_code: [2, 3, 3, 2] }, [])).toBe(3);
   });
 
@@ -251,8 +239,6 @@ describe('headlineCode (consensus-corrected day headline)', () => {
     expect(headlineCode(95, { weather_code: [95, 95] }, [])).toBe(2);
   });
 });
-
-// ── liveHeadlineCode: the live "today" headline can't headline a phantom storm ─
 
 describe('liveHeadlineCode (live "today" headline veto)', () => {
   const now = { time: '2026-06-21T12:00', weather_code: 95 };
@@ -309,8 +295,6 @@ describe('liveHeadlineCode (live "today" headline veto)', () => {
   });
 });
 
-// ── reconcileCurrentHour: live observation wins for "now" ───────────────────
-
 describe('reconcileCurrentHour', () => {
   const TIMES = [
     '2026-06-21T13:00',
@@ -330,7 +314,6 @@ describe('reconcileCurrentHour', () => {
       },
     ];
     const out = reconcileCurrentHour(events, { time: TIMES }, clearNow)!;
-    // 14:00–15:00 carved out → two flanking storm bands remain.
     expect(out).toEqual([
       {
         startLocal: '13:00',
@@ -345,7 +328,6 @@ describe('reconcileCurrentHour', () => {
         label: 'Thunderstorm',
       },
     ]);
-    // Nothing covers the now-clear hour.
     expect(
       out.some((e) => e.startLocal < '15:00' && e.endLocal > '14:00'),
     ).toBe(false);
@@ -420,7 +402,7 @@ describe('reconcileCurrentHour', () => {
       { startLocal: '13:00', endLocal: '16:00', kind: 'rain', label: 'Rain' },
     ];
     const out = reconcileCurrentHour(events, { time: times }, clearNow)!;
-    // Window resolves to 13:00–15:00; the band is trimmed to start at 15:00.
+    // The window resolves to 13:00–15:00, so the band is trimmed to 15:00.
     expect(out).toEqual([
       { startLocal: '15:00', endLocal: '16:00', kind: 'rain', label: 'Rain' },
     ]);
@@ -436,7 +418,7 @@ describe('reconcileCurrentHour', () => {
     expect(
       reconcileCurrentHour(events, { time: TIMES }, { weather_code: 0 }),
     ).toEqual(events);
-    // A Z/offset means the clocks aren't comparable as local strings → keep forecast.
+    // A Z or an offset makes the clocks incomparable as local strings.
     expect(
       reconcileCurrentHour(
         events,
@@ -450,13 +432,11 @@ describe('reconcileCurrentHour', () => {
   });
 });
 
-// ── forLocationOnDate cache: eager today TTL + refresh bypass + outage LKG ───
-
 describe('WeatherService cache', () => {
   const loc = { label: 'Mohali', lat: 30.68, lon: 76.72 };
   const today = new Date().toISOString().slice(0, 10);
 
-  /** Minimal Open-Meteo /forecast JSON the nearToday parser accepts. */
+  /** The minimum of Open-Meteo's `/forecast` the nearToday parser accepts. */
   function forecastBody(code: number) {
     return {
       current: {
@@ -507,11 +487,9 @@ describe('WeatherService cache', () => {
     const callsAfterFirst = calls;
     expect(a?.label).toBe('Clear');
 
-    // Second call within TTL → no new fetch.
     await svc.forLocationOnDate(loc, today);
     expect(calls).toBe(callsAfterFirst);
 
-    // Forced refresh → bypasses the cache and fetches again.
     await svc.forLocationOnDate(loc, today, { refresh: true });
     expect(calls).toBeGreaterThan(callsAfterFirst);
   });
@@ -549,12 +527,10 @@ describe('WeatherService cache', () => {
       );
 
     expect((await svc.forLocationOnDate(loc, today))?.place).toBe('Mohali');
-    // The cached read is the value the first call stored, place and all — the
-    // stamp goes on before the cache, not on the way out of it.
+    // The stamp goes on BEFORE the cache, not on the way out of it, so the
+    // second read is the value the first one stored, place and all.
     expect((await svc.forLocationOnDate(loc, today))?.place).toBe('Mohali');
 
-    // A resurrected summary carries the place of the location it was fetched
-    // for, which is the same one the cache key is built from.
     healthy = false;
     const lkg = await svc.forLocationOnDate(loc, today, { refresh: true });
     expect(lkg?.place).toBe('Mohali');
@@ -569,9 +545,9 @@ describe('WeatherService cache', () => {
       })) as unknown as typeof fetch,
     );
 
-    // `GeoLocation.label` is required, so this is the defensive case the service
-    // already keys its cache around (a coords-only location) — a tile must not
-    // be handed `place: ''` to render a separator for.
+    // `GeoLocation.label` is required, so a coords-only location is the
+    // defensive case: a tile must not be handed `place: ''` and render a
+    // separator for it.
     const s = await svc.forLocationOnDate(
       { label: '', lat: 30.68, lon: 76.72 },
       today,

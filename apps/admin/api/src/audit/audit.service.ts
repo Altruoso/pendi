@@ -8,17 +8,16 @@ export type AuditAction = 'create' | 'update' | 'delete';
 export interface AuditEntry {
   admin: AdminContext;
   action: AuditAction;
-  /** The table/entity affected. */
   entity: string;
-  /** The affected record's canonical id (display form). */
+  /** The record's canonical id, in DISPLAY form. */
   recordId: string;
-  /** Snapshot before the change (null for create). */
+  /** null for a create. */
   before?: unknown;
-  /** Snapshot after the change (null for delete). */
+  /** null for a delete. */
   after?: unknown;
 }
 
-/** Append-only log of every admin mutation. */
+/** Append-only: nothing here is ever updated or removed. */
 @Injectable()
 export class AuditService {
   constructor(private readonly db: DbService) {}

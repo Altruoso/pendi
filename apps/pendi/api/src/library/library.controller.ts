@@ -25,12 +25,6 @@ import {
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { LibraryService } from './library.service';
 
-/**
- * The media-library surface: upload (presign → finalize-with-transcode) and
- * manage custom emoji / stickers / saved gifs, plus the lightweight emoji
- * catalog the chat composer + bubble renderer consume. Every route is the
- * MANUAL path (AI is a feature, never a gate).
- */
 @Controller('library')
 @UseGuards(AuthGuard)
 export class LibraryController {
@@ -88,8 +82,8 @@ export class LibraryController {
     @CurrentUserId() userId: string,
     @Query('userId') ofUserId?: string,
   ): Promise<EmojiCatalog> {
-    // A user may resolve another user's catalog (their own emoji + global) so
-    // recipients render a message sender's custom emoji. Emoji aren't sensitive.
+    // Resolving ANOTHER person's catalog is allowed, so a recipient can render
+    // the sender's custom emoji. An emoji is not sensitive.
     return this.library.catalog(ofUserId || userId);
   }
 
@@ -113,8 +107,8 @@ export class LibraryController {
     return this.library.saveEmoji(userId, parsed.data);
   }
 
-  /** Replace a tree's mutable state blob (growth + settings + daily tally). The
-   *  state lives on the tree entity so every dashboard placement shares it. */
+  /** The state lives on the TREE entity, so every dashboard placement of it
+   *  shares one. */
   @Patch('items/:id')
   async updateTreeState(
     @CurrentUserId() userId: string,

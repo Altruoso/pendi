@@ -19,9 +19,8 @@ import {
 import { EventsPublisher } from '@pendi/events';
 
 /**
- * User safety: blocking and reporting. Blocking is mutual-effect — a block
- * severs the friendship and stops messaging in both directions. Reports are
- * queued for staff review in the admin console.
+ * Blocking is MUTUAL in effect: it severs the friendship and stops messaging in
+ * both directions, whichever side raised it.
  */
 @Injectable()
 export class ModerationService {
@@ -40,8 +39,8 @@ export class ModerationService {
       throw new BadRequestException('You cannot block yourself');
     }
     await this.blocks.block(blocker, blocked);
-    // Severing the friendship hides each from the other (lists, availability,
-    // messaging). Messaging is also guarded by the block check itself.
+    // Belt and braces: this hides each from the other's lists and availability,
+    // and messaging is separately guarded by the block check itself.
     await this.friendships.remove(blocker, blocked).catch(() => undefined);
   }
 
@@ -79,7 +78,6 @@ export class ModerationService {
       if (req.targetId === reporter) {
         throw new BadRequestException('You cannot report yourself');
       }
-      // Don't queue reports against accounts that don't exist.
       if (!(await this.users.publicById(req.targetId))) {
         throw new NotFoundException('That account does not exist');
       }
@@ -91,8 +89,8 @@ export class ModerationService {
         throw new BadRequestException('You cannot report your own message');
       }
     }
-    // Idempotent: one open report per (reporter, target). Quietly succeed so the
-    // UI always confirms, without creating duplicate moderation work.
+    // One open report per (reporter, target), and a repeat succeeds QUIETLY: the
+    // reporter is confirmed either way, without duplicating moderation work.
     if (await this.reports.hasOpenFor(reporter, req.kind, req.targetId)) {
       return;
     }
@@ -104,7 +102,6 @@ export class ModerationService {
       reason: req.reason,
       ...(req.note ? { note: req.note } : {}),
     });
-    // Nudge the admin dashboard's Moderation view for the new report.
     this.events.emitToAdmins({ type: 'moderation.changed' });
   }
 }

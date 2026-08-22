@@ -3,27 +3,20 @@ import { mergeClockWindows } from '@pendi/types';
 import { SocialService } from './social.service';
 
 /**
- * The hand-drawn availability graph's server rules: reading follows the
- * surface (accepted friendship / circle membership), writing is mine alone and
- * always fans out the availability.changed poke so open graphs refetch.
- *
- * The marks repository is FAKED here, storage and all, because the service's
- * job is exactly the part a fake can show: which repository operation each
- * gesture reaches for, whose id it is scoped to, and whether the poke fires.
- * The merge itself and the SQL scoping that enforces ownership are the
- * repository's, and are attacked in `@pendi/data`'s own spec against a model of
- * the table.
+ * The hand-drawn availability graph's SERVICE rules: which repository call each
+ * gesture reaches for, whose id it is scoped to, whether the poke fires. The
+ * merge and the SQL that enforces ownership belong to the repository and are
+ * attacked in `@pendi/data`'s own spec.
  */
 function harness(over: {
   friendship?: { status: string } | null;
   membership?: { user: string } | null;
   members?: { user: string }[];
-  /** What windowedFreeIntervals returns (minute intervals), for free tests. */
+  /** As `windowedFreeIntervals` returns them: minutes from midnight. */
   freeIntervals?: [number, number][];
-  /** Friend visibility grant (canSee) / circle grant (sharesWithCircle). */
   canSee?: boolean;
   sharesWithCircle?: boolean;
-  /** Rows the marks table starts with, across every user and date. */
+  /** Rows the table starts with, across every user and date. */
   marks?: Mark[];
 }) {
   const listByUsers = jest.fn(async () => []);
@@ -68,20 +61,15 @@ type Mark = {
 
 /**
  * A stand-in for `AvailabilityMarksRepository` that really stores rows, so a
- * test can say what the DAY looks like after a gesture instead of only which
- * method was called with what. It reproduces the three behaviours the service
- * depends on and nothing else: `saveWindow` re-merges the date through the one
- * shared `mergeClockWindows` (a second copy of that rule is the one thing this
- * file must never grow), every write is filtered by the `userId` it is handed,
- * and a delete naming nothing is a no-op.
+ * test can assert on the DAY rather than on which method was called. It merges
+ * through the one shared `mergeClockWindows` — a second copy of that rule is the
+ * one thing this file must never grow.
  *
- * That middle one is an ASSUMPTION this fake makes, not a fact it can prove:
- * ownership scoping is SQL, it lives in the real repository, and a fake that
- * applies it unconditionally would keep agreeing with itself even if the SQL
- * lost the clause. So it is attacked where it actually lives — @pendi/data's
- * spec deletes `user = $uid` from each statement and expects tests to fail. All
- * this file can hold the service to is the argument it passes, which the
- * cross-user test below asserts directly.
+ * Filtering every write by `userId` is an ASSUMPTION here, not a fact this can
+ * prove: the scoping is SQL in the real repository, and a fake that applies it
+ * unconditionally agrees with itself even once the clause is gone. @pendi/data's
+ * spec deletes `user = $uid` and expects failures; all this file holds the
+ * service to is the argument it passes.
  */
 function marksTable(initial: Mark[]) {
   const rows: Mark[] = initial.map((r) => ({ ...r }));
@@ -100,9 +88,8 @@ function marksTable(initial: Mark[]) {
       const before = day(userId, input.date);
       const others = id != null ? before.filter((r) => r.id !== id) : before;
       const merged = mergeClockWindows([...others, input]);
-      // Everything of this user's on the date goes, plus the row the id names
-      // if it lived on another date (a move) — both scoped by `user`, which is
-      // what makes someone else's token inert here.
+      // Everything of this user's on the date, plus the row the id names if it
+      // lived on another date — that second case is what makes a move a move.
       for (let i = rows.length - 1; i >= 0; i--) {
         const r = rows[i];
         if (r.user !== userId) continue;
@@ -135,7 +122,6 @@ function marksTable(initial: Mark[]) {
   };
 }
 
-/** The stored day as `[start, end]` pairs — what the user sees as bars. */
 const spans = (marks: { start: string; end: string }[]) =>
   marks.map((m) => [m.start, m.end]);
 
@@ -178,8 +164,6 @@ describe('manual availability marks', () => {
   });
 
   it('a second draw on a date ADDS a window instead of replacing the first', async () => {
-    // The whole point of the change: a day is "free 09:00–12:00 and again
-    // 18:00–20:30", not whichever window was drawn last.
     const { svc } = harness({});
     await svc.saveAvailabilityMark('me', {
       date: '2026-07-21',
@@ -216,8 +200,7 @@ describe('manual availability marks', () => {
     });
     expect(spans(overlapping)).toEqual([['09:00', '14:00']]);
 
-    // Touching counts as one stretch too — a seam at 14:00 is a line the user
-    // never drew.
+    // Touching merges too: a seam at 14:00 is a line the user never drew.
     const touching = await svc.saveAvailabilityMark('me', {
       date: '2026-07-21',
       start: '14:00',
@@ -233,18 +216,17 @@ describe('manual availability marks', () => {
       start: '18:00',
       end: '20:30',
     });
-    // Absent — never `''` — is the only way to say "not a persisted mark", so
-    // a row from a save must carry a real id or the bar is undeletable.
+    // Absent, never `''`, is how "not a persisted mark" is spelled — so a saved
+    // row without a real id is an undeletable bar.
     expect(day.every((m) => typeof m.id === 'string' && m.id.length > 0)).toBe(
       true,
     );
   });
 
   it('re-draws the window an id names rather than stacking onto its old place', async () => {
-    // A drag moves a bar. Sent without its id it would be a NEW window that
-    // merges with where the bar used to be, and a 12:00–18:00 bar dragged two
-    // hours later would come back 12:00–20:00 — the drag "sticking" to its
-    // origin. The id is what makes it a move.
+    // Without its id a drag is a NEW window that merges with where the bar used
+    // to be: 12:00–18:00 moved two hours later returns 12:00–20:00, the drag
+    // "sticking" to its origin.
     const { svc } = harness({
       marks: [
         {
@@ -266,8 +248,8 @@ describe('manual availability marks', () => {
   });
 
   it('treats an id that names nothing as a fresh draw, never a 404', async () => {
-    // A stale id (a second tab, a live update mid-drag) must not throw away
-    // the drag the user just made.
+    // A stale id — a second tab, a live update mid-drag — must not cost the
+    // user the drag they just made.
     const { svc } = harness({});
     const day = await svc.saveAvailabilityMark('me', {
       id: 'w-vanished',
@@ -317,8 +299,7 @@ describe('manual availability marks', () => {
       svc.deleteAvailabilityMarkById('me', 'w-gone'),
     ).resolves.toBeUndefined();
     expect(spans(rows)).toEqual([['09:00', '12:00']]);
-    // Still pokes: the caller believes something changed, and a graph that
-    // refetches once too often is cheaper than one left stale.
+    // Still pokes: a graph that refetches once too often beats a stale one.
     expect(availabilityChanged).toHaveBeenCalledWith('me');
   });
 
@@ -361,9 +342,8 @@ describe('manual availability marks', () => {
   });
 
   it('writes as the AUTHENTICATED user, never as one named in the body', async () => {
-    // The id is opaque now, so ownership is no longer carried by the key: the
-    // caller's own id is the only thing scoping a write. A body that tries to
-    // name someone else must not reach the repository as them.
+    // The id is opaque, so it carries no ownership: the caller's own id is the
+    // only thing scoping a write.
     const { svc, saveWindow, removeById, removeForDate } = harness({});
     await svc.saveAvailabilityMark('me', {
       user: 'them',
@@ -391,8 +371,7 @@ describe('manual availability marks', () => {
     const { svc, rows, saveWindow, removeById, removeForDate } = harness({
       marks: theirs,
     });
-    // Every write path, addressed with a token lifted from their lane on the
-    // shared graph.
+    // Every write path, addressed with a token lifted from their lane.
     await svc.deleteAvailabilityMarkById('me', 'w-theirs');
     await svc.clearAvailabilityMarks('me', '2026-07-21');
     const day = await svc.saveAvailabilityMark('me', {
@@ -401,13 +380,9 @@ describe('manual availability marks', () => {
       start: '20:00',
       end: '21:00',
     });
-    // What the SERVICE is answerable for, and the only half of this a fake of
-    // the repository can show: every write reached the repository as the
-    // AUTHENTICATED caller, never as an owner inferred from the token it was
-    // handed. Enforcing that scoping from there is the repository's `user =
-    // $uid`, and it is attacked — clause deleted, tests expected to fail —
-    // against a model of the table in @pendi/data's own spec, because a fake
-    // that filters by user of its own accord can only ever agree with itself.
+    // The half a fake CAN show: every write reached the repository as the
+    // authenticated caller, never as an owner inferred from the token handed in.
+    // Enforcing it from there is the repository's `user = $uid`.
     for (const call of [
       ...saveWindow.mock.calls,
       ...removeById.mock.calls,
@@ -415,8 +390,7 @@ describe('manual availability marks', () => {
     ]) {
       expect(call[0]).toBe('me');
     }
-    // Their window is untouched, and the save landed on MY day — a foreign id
-    // is a create, the same as any other id that names nothing of mine.
+    // A foreign id is a create, like any other id naming nothing of mine.
     expect(rows.filter((r) => r.user === 'them')).toEqual(theirs);
     expect(spans(day)).toEqual([['20:00', '21:00']]);
   });
@@ -516,10 +490,9 @@ describe('computed free time (sharing-gated)', () => {
   });
 
   it('computes the window in parallel, bounded, and still in day order', async () => {
-    // Each cell is a day plan, and a cold one waits on a weather call — done one
-    // after another that is people × days round trips before anything paints.
-    // They overlap now, but not without limit: a big circle must not become a
-    // burst of upstream calls.
+    // Each cell is a day plan and a cold one waits on a weather call, so serial
+    // is people × days round trips before anything paints — but a big circle
+    // must not become a burst of upstream calls either.
     const { svc, windowedFreeIntervals } = harness({
       membership: { user: 'me' },
       members: [{ user: 'me' }, { user: 'a' }, { user: 'b' }],
@@ -545,8 +518,7 @@ describe('computed free time (sharing-gated)', () => {
     expect(windowedFreeIntervals).toHaveBeenCalledTimes(12); // 3 people × 4 days
     expect(peak).toBeGreaterThan(1); // they really do overlap…
     expect(peak).toBeLessThanOrEqual(6); // …up to the cap, never past it
-    // Order is part of the contract: the client reads these positionally per
-    // day, so parallelism must not shuffle them.
+    // The client reads these positionally per day, so order is contract.
     expect(rows.map((r) => `${r.date} ${r.user}`)).toEqual([
       '2026-07-21 me',
       '2026-07-21 a',

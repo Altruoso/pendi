@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { AuthGuard, CurrentUserId } from '../auth/auth.guard';
 import { RealtimeService } from './realtime.service';
 
-/** How often to nudge the connection so proxies/load-balancers don't reap it. */
+/** How often to nudge the connection so proxies don't reap it. */
 const HEARTBEAT_MS = 25_000;
 
 @Controller('realtime')
@@ -12,10 +12,9 @@ export class RealtimeController {
   constructor(private readonly realtime: RealtimeService) {}
 
   /**
-   * The aggregate live-updates stream — one long-lived SSE connection per
-   * client. Authed by bearer token (the client opens it via fetch, not raw
-   * EventSource, so it can send the Authorization header — same as chat). The
-   * connection stays open until the client disconnects; we never end it.
+   * One long-lived SSE connection per client, authed by BEARER TOKEN — the
+   * client opens it via fetch rather than raw EventSource so it can send the
+   * header. It stays open until the client disconnects; nothing here ends it.
    */
   @Get('stream')
   stream(@CurrentUserId() userId: string, @Res() res: Response): void {
@@ -27,7 +26,7 @@ export class RealtimeController {
     res.write('event: ready\ndata: {}\n\n');
 
     const unregister = this.realtime.register(userId, res);
-    // SSE comment line — keeps the socket warm; the client parser ignores it.
+    // An SSE comment line: keeps the socket warm, and the client parser ignores it.
     const heartbeat = setInterval(() => {
       try {
         res.write(': ping\n\n');

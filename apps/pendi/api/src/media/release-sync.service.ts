@@ -16,10 +16,9 @@ import { IgdbProvider } from './providers/igdb.provider';
 import { TvmazeProvider } from './providers/tvmaze.provider';
 
 /**
- * Keeps `media_release` fresh for everything anyone tracks: AniList airing
- * schedules (anime), TMDB next-episodes & movie dates, IGDB game release
- * dates. Webtoons/serial fiction arrive as per-title RSS feeds instead (the
- * reader), since those platforms don't expose schedule APIs.
+ * Keeps `media_release` fresh for everything anyone tracks. Serial fiction is
+ * deliberately absent: those platforms expose no schedule API, so they arrive
+ * through the reader as per-title RSS instead.
  */
 @Injectable()
 export class ReleaseSyncService implements OnApplicationBootstrap {
@@ -48,7 +47,7 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
   }
 
   onApplicationBootstrap(): void {
-    // Freshen shortly after boot so dev/demo sees releases without waiting an hour.
+    // Freshen shortly after boot, so a fresh deployment is not an hour empty.
     setTimeout(() => void this.sync(), 8_000);
   }
 
@@ -72,7 +71,7 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
     }
   }
 
-  /** Fetch + persist releases for a subset right away (e.g. on first track). */
+  /** Out of band with the cron, so a title just tracked shows a date now. */
   async syncFor(items: TrackedMedia[]): Promise<void> {
     try {
       const releases = await this.fetchFor(items);
@@ -85,7 +84,6 @@ export class ReleaseSyncService implements OnApplicationBootstrap {
   }
 
   private fetchFor(tracked: TrackedMedia[]): Promise<MediaRelease[]> {
-    // Fan-out lives in @pendi/media-providers (shared with on-device mode).
     return fetchReleases(this.providers, tracked);
   }
 }

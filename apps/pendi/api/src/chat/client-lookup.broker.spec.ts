@@ -2,7 +2,6 @@ import type { ChatSink } from '@pendi/agent';
 import type { MediaSearchResponse } from '@pendi/types';
 import { ClientLookupBroker } from './client-lookup.broker';
 
-/** Captures the lookup event the broker emits down the chat stream. */
 function captureSink() {
   const events: { type: string; id?: string; query?: string; kind?: string }[] =
     [];
@@ -38,7 +37,6 @@ describe('ClientLookupBroker', () => {
 
     expect(broker.deliver('u1', id, ANSWER)).toBe(true);
     await expect(pending).resolves.toEqual(ANSWER);
-    // A second delivery for the same id has no waiter left.
     expect(broker.deliver('u1', id, ANSWER)).toBe(false);
   });
 
@@ -51,7 +49,7 @@ describe('ClientLookupBroker', () => {
     expect(broker.deliver('intruder', id, ANSWER)).toBe(false);
     expect(broker.deliver('u1', 'not-a-real-id', ANSWER)).toBe(false);
 
-    // The rightful owner still gets the answer afterward.
+    // A refused delivery must not have consumed the waiter.
     expect(broker.deliver('u1', id, ANSWER)).toBe(true);
     await expect(pending).resolves.toEqual(ANSWER);
   });
@@ -64,7 +62,6 @@ describe('ClientLookupBroker', () => {
       const pending = broker.request('u1', sink, 'orphaned');
       jest.advanceTimersByTime(9_000);
       await expect(pending).resolves.toBeNull();
-      // A too-late delivery is rejected — the waiter is gone.
       expect(broker.deliver('u1', events[0].id!, ANSWER)).toBe(false);
     } finally {
       jest.useRealTimers();

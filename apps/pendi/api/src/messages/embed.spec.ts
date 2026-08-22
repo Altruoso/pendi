@@ -1,8 +1,8 @@
 import { resolveVideoEmbed, isPublicIp } from './embed.service';
 
 /**
- * The embed provider rules and the SSRF guard are the load-bearing, pure parts
- * of link previews — the rest is a network fetch + cache. These are hermetic.
+ * The provider rules and the SSRF guard are the pure, load-bearing parts of link
+ * previews; the rest is a network fetch and a cache.
  */
 describe('resolveVideoEmbed (provider rules)', () => {
   it.each([

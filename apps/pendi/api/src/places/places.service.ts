@@ -6,7 +6,7 @@ import type {
   PlacesAutocompleteResponse,
 } from '@pendi/types';
 
-/** Bounded fetch — a wedged upstream must not stall the picker. */
+/** Bounded: a wedged upstream must not stall the picker. */
 function fetchBounded(url: string, init?: RequestInit): Promise<Response> {
   return fetch(url, { ...init, signal: AbortSignal.timeout(8000) });
 }
@@ -34,14 +34,12 @@ interface OpenMeteoResult {
 }
 
 /**
- * Location geocoding for the picker. Prefers Google Places (New) when
- * `GOOGLE_PLACES_API_KEY` is set — far better fuzzy/local matching than a raw
- * geocoder — and falls back to Open-Meteo's keyless geocoding (multi-result, so
- * the user disambiguates) otherwise OR when Google errors. The key never leaves
- * the server; clients only ever see resolved candidates.
+ * Location geocoding for the picker. Google Places (New) where
+ * `GOOGLE_PLACES_API_KEY` is set, otherwise — and whenever Google errors —
+ * Open-Meteo's keyless geocoder. The key never leaves the server.
  *
- * This is an ACCELERATOR, never a gate: the profile form still accepts free-text
- * locations the weather service geocodes server-side, exactly as before.
+ * An ACCELERATOR, never a gate: the profile form still accepts a free-text
+ * location that the weather service geocodes server-side.
  */
 @Injectable()
 export class PlacesService {
@@ -52,7 +50,6 @@ export class PlacesService {
     this.googleKey = config.get<string>('GOOGLE_PLACES_API_KEY');
   }
 
-  /** True when the Google-backed picker is available (else Open-Meteo fallback). */
   hasGoogle(): boolean {
     return !!this.googleKey;
   }
@@ -63,8 +60,8 @@ export class PlacesService {
       session?: string;
       regionCode?: string;
       language?: string;
-      /** False for anonymous callers (build-first onboarding guests): the
-       *  paid Google path is skipped and the keyless geocoder answers. */
+      /** False for an anonymous caller: the PAID path is skipped and the
+       *  keyless geocoder answers. */
       allowPaid?: boolean;
     } = {},
   ): Promise<PlacesAutocompleteResponse> {
@@ -75,8 +72,7 @@ export class PlacesService {
         const candidates = await this.googleAutocomplete(q, opts);
         return { candidates, provider: 'google' };
       } catch (err) {
-        // Resilience: a transient Google failure shouldn't leave the user with a
-        // dead picker — fall back to the keyless geocoder for this request.
+        // A transient Google failure must not leave a dead picker.
         this.logger.warn(
           `Google autocomplete failed, falling back: ${(err as Error).message}`,
         );
@@ -86,8 +82,7 @@ export class PlacesService {
     return { candidates, provider: 'open-meteo' };
   }
 
-  /** Resolve a picked candidate to coordinates. Only Google candidates need this
-   *  (Open-Meteo candidates already carry coords); returns null otherwise. */
+  /** Null for an Open-Meteo candidate, which already carries its coords. */
   async details(
     id: string,
     opts: { session?: string; language?: string } = {},
@@ -105,16 +100,14 @@ export class PlacesService {
     return this.googleKey ? 'google' : 'open-meteo';
   }
 
-  // ── Google Places (New) ───────────────────────────────────────────────────
-
   private async googleAutocomplete(
     q: string,
     opts: { session?: string; regionCode?: string; language?: string },
   ): Promise<PlaceCandidate[]> {
     const body: Record<string, unknown> = {
       input: q,
-      // Bias to populated places (cities/towns/regions), not businesses/addresses
-      // — this is a "where do you live" field, not a place search.
+      // A "where do you live" field, not a place search: bias to towns and
+      // regions rather than businesses and street addresses.
       includedPrimaryTypes: ['(cities)'],
     };
     if (opts.session) body.sessionToken = opts.session;
@@ -167,8 +160,8 @@ export class PlacesService {
         method: 'GET',
         headers: {
           'X-Goog-Api-Key': this.googleKey!,
-          // Essentials-tier mask (id,location) keeps this the cheapest SKU; the
-          // human label already came from autocomplete.
+          // An Essentials-tier mask keeps this the cheapest SKU, and the human
+          // label already came back from autocomplete.
           'X-Goog-FieldMask': 'id,location,formattedAddress',
         },
       },
@@ -183,13 +176,10 @@ export class PlacesService {
     const lat = data.location?.latitude;
     const lon = data.location?.longitude;
     if (lat == null || lon == null) return null;
-    // No timezone: the time-zone field is a Pro-tier SKU and the weather service
-    // resolves the zone from lat/lon via `timezone=auto` anyway, so paying for it
-    // here buys nothing. (Open-Meteo candidates carry it for free; harmless.)
+    // No timezone: it is a Pro-tier SKU, and the weather service resolves the
+    // zone from lat/lon via `timezone=auto` anyway.
     return { lat, lon, label: data.formattedAddress };
   }
-
-  // ── Open-Meteo geocoding (keyless fallback) ───────────────────────────────
 
   private async openMeteoAutocomplete(
     q: string,
@@ -212,7 +202,7 @@ export class PlacesService {
         secondary: r.admin2 || undefined,
         lat: r.latitude,
         lon: r.longitude,
-        timezone: r.timezone, // present on every Open-Meteo result
+        timezone: r.timezone,
       });
     }
     return out;
