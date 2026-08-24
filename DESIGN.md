@@ -623,6 +623,15 @@ The board is the first thing someone sees after onboarding, and on a phone it is
 densest surface Pendi has. A widget is not a small page — it is a **glance**, with the
 rest one tap away.
 
+### Curating boards is a desk affordance
+
+The switcher above the board — switch, rename, delete, "New view" — renders only on a
+**desktop**: `(min-width: 1024px) and (pointer: fine)`. Phone and tablet get the active
+board's name as plain text. The store already resolves which board a device shows from
+its form factor and pins that choice per factor, so on a touch device the menu offers a
+decision the device has already made. `pointer: fine` is the half that excludes a tablet:
+an iPad in landscape is ≥1024px wide, so width alone reads it as a desk.
+
 ### The boxes are small, and they are known
 
 The board (`@pendi/widgets`' `board.svelte`) is a gridstack of **square** cells
