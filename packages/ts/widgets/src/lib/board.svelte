@@ -52,6 +52,31 @@
 
 	onMount(() => dashboards.init(KNOWN_TYPES));
 
+	// Curating a SET of boards is desk work; a phone or tablet already has its board
+	// picked for it by form factor, so it gets the name and nothing to manage.
+	// `pointer: fine` is the half that excludes a TABLET — an iPad in landscape is
+	// ≥1024px wide, so width alone reads it as a desktop.
+	const DESKTOP_QUERY = '(min-width: 1024px) and (pointer: fine)';
+	let canManageBoards = $state(
+		typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(DESKTOP_QUERY).matches
+	);
+	onMount(() => {
+		if (typeof window === 'undefined' || !window.matchMedia) return;
+		const mql = window.matchMedia(DESKTOP_QUERY);
+		const sync = () => {
+			canManageBoards = mql.matches;
+			// A window dragged narrow must not strand an open popover, or a half-typed
+			// rename, over a board that no longer has a switcher.
+			if (!canManageBoards) {
+				switcherOpen = false;
+				renamingId = null;
+			}
+		};
+		sync();
+		mql.addEventListener('change', sync);
+		return () => mql.removeEventListener('change', sync);
+	});
+
 	const active = $derived(dashboards.active);
 	const dims = $derived(dashboards.grid);
 
@@ -236,90 +261,101 @@
 
 <div class="mb-4">
 	<div class="mb-2 flex items-center justify-between gap-2">
-		<Popover.Root bind:open={switcherOpen}>
-			<Popover.Trigger
-				class="flex items-center gap-1.5 rounded-lg px-2 py-1 font-display text-lg font-semibold tracking-tight transition-colors hover:bg-muted/50"
-			>
-				<LayoutGrid class="size-4 text-muted-foreground" />
-				{active.name}
-				<ChevronDown class="size-4 text-muted-foreground" />
-			</Popover.Trigger>
-			<Popover.Content class="w-60 p-1.5" align="start">
-				<p class="px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
-					Your dashboards
-				</p>
-				{#each dashboards.all as d (d.id)}
-					<div class="flex items-center gap-1">
-						{#if renamingId === d.id}
-							<!-- svelte-ignore a11y_autofocus -->
-							<input
-								class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-primary/40"
-								bind:value={renameDraft}
-								autofocus
-								aria-label="Dashboard name"
-								onblur={commitRename}
-								onkeydown={(e) => {
-									if (e.key === 'Enter') commitRename();
-									if (e.key === 'Escape') renamingId = null;
-								}}
-							/>
-						{:else}
-							<button
-								type="button"
-								class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60 {d.id ===
-								active.id
-									? 'bg-muted/60 font-medium'
-									: ''}"
-								title={d.id === active.id ? 'Click the name to rename' : undefined}
-								onclick={() => {
-									// The active board's name edits in place; other rows switch.
-									if (d.id === active.id) {
-										startRename(d.id, d.name);
-									} else {
-										dashboards.setActive(d.id);
-										switcherOpen = false;
-									}
-								}}
-							>
-								<span class="truncate">{d.name}</span>
-								<span class="ml-auto text-[10px] text-muted-foreground capitalize">{d.type}</span>
-							</button>
-						{/if}
-						{#if dashboards.all.length > 1}
-							<button
-								type="button"
-								class="rounded-md p-1 text-muted-foreground transition-colors hover:text-destructive"
-								aria-label="Remove dashboard"
-								onclick={() => dashboards.removeDashboard(d.id)}
-							>
-								<Trash2 class="size-3.5" />
-							</button>
-						{/if}
-					</div>
-				{/each}
-				<div class="mt-1 border-t pt-1">
+		{#if canManageBoards}
+			<Popover.Root bind:open={switcherOpen}>
+				<Popover.Trigger
+					class="flex items-center gap-1.5 rounded-lg px-2 py-1 font-display text-lg font-semibold tracking-tight transition-colors hover:bg-muted/50"
+				>
+					<LayoutGrid class="size-4 text-muted-foreground" />
+					{active.name}
+					<ChevronDown class="size-4 text-muted-foreground" />
+				</Popover.Trigger>
+				<Popover.Content class="w-60 p-1.5" align="start">
 					<p
 						class="px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
 					>
-						New view
+						Your dashboards
 					</p>
-					<div class="flex gap-1 px-1 pb-1">
-						{#each NEW_TYPES as t (t)}
-							<button
-								type="button"
-								class="flex-1 rounded-md border px-2 py-1 text-xs capitalize transition-colors hover:bg-muted/60"
-								onclick={() => {
-									dashboards.addDashboard(t);
-									switcherOpen = false;
-								}}
-							>
-								{t}
-							</button>
-						{/each}
+					{#each dashboards.all as d (d.id)}
+						<div class="flex items-center gap-1">
+							{#if renamingId === d.id}
+								<!-- svelte-ignore a11y_autofocus -->
+								<input
+									class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-primary/40"
+									bind:value={renameDraft}
+									autofocus
+									aria-label="Dashboard name"
+									onblur={commitRename}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') commitRename();
+										if (e.key === 'Escape') renamingId = null;
+									}}
+								/>
+							{:else}
+								<button
+									type="button"
+									class="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted/60 {d.id ===
+									active.id
+										? 'bg-muted/60 font-medium'
+										: ''}"
+									title={d.id === active.id ? 'Click the name to rename' : undefined}
+									onclick={() => {
+										// The active board's name edits in place; other rows switch.
+										if (d.id === active.id) {
+											startRename(d.id, d.name);
+										} else {
+											dashboards.setActive(d.id);
+											switcherOpen = false;
+										}
+									}}
+								>
+									<span class="truncate">{d.name}</span>
+									<span class="ml-auto text-[10px] text-muted-foreground capitalize">{d.type}</span>
+								</button>
+							{/if}
+							{#if dashboards.all.length > 1}
+								<button
+									type="button"
+									class="rounded-md p-1 text-muted-foreground transition-colors hover:text-destructive"
+									aria-label="Remove dashboard"
+									onclick={() => dashboards.removeDashboard(d.id)}
+								>
+									<Trash2 class="size-3.5" />
+								</button>
+							{/if}
+						</div>
+					{/each}
+					<div class="mt-1 border-t pt-1">
+						<p
+							class="px-2 py-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase"
+						>
+							New view
+						</p>
+						<div class="flex gap-1 px-1 pb-1">
+							{#each NEW_TYPES as t (t)}
+								<button
+									type="button"
+									class="flex-1 rounded-md border px-2 py-1 text-xs capitalize transition-colors hover:bg-muted/60"
+									onclick={() => {
+										dashboards.addDashboard(t);
+										switcherOpen = false;
+									}}
+								>
+									{t}
+								</button>
+							{/each}
+						</div>
 					</div>
-				</div>
-			</Popover.Content>
-		</Popover.Root>
+				</Popover.Content>
+			</Popover.Root>
+		{:else}
+			<h2
+				class="flex min-w-0 items-center gap-1.5 px-2 py-1 font-display text-lg font-semibold tracking-tight"
+			>
+				<LayoutGrid class="size-4 shrink-0 text-muted-foreground" />
+				<span class="truncate">{active.name}</span>
+			</h2>
+		{/if}
 
 		{#if editing}
 			<div class="flex gap-2">
