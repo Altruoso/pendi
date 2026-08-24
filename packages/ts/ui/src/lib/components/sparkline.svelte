@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import PlotBox from './plot-box.svelte';
 	export type SparklinePoint = { value: number; label?: string };
 </script>
 
@@ -56,7 +57,12 @@
 	});
 </script>
 
-<div class={cn('w-full', className)} style="height: {height}px" role="img" aria-label={ariaLabel}>
+<PlotBox
+	class={cn('w-full', className)}
+	style="height: {height}px"
+	role="img"
+	aria-label={ariaLabel}
+>
 	{#if points.length > 0}
 		<LayerCake
 			data={points}
@@ -146,4 +152,4 @@
 			</Svg>
 		</LayerCake>
 	{/if}
-</div>
+</PlotBox>

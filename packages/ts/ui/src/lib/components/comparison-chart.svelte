@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import PlotBox from './plot-box.svelte';
 	/**
 	 * One member's numbers, already resolved for display. Mirrors
 	 * `ComparisonMemberSeries` from `@pendi/types` with the user turned into a
@@ -378,7 +379,7 @@
 		     the caller's say over that height (tailwind-merge lets their `h-*`
 		     beat the default), so an empty comparison and a drawn one occupy the
 		     same box on whichever surface asked. -->
-		<div class={cn('relative h-56 w-full', className)} bind:clientHeight={boxHeight}>
+		<PlotBox class={cn('relative h-56 w-full', className)} bind:boxHeight>
 			<LayerCake
 				data={frame}
 				x="x"
@@ -733,7 +734,7 @@
 					No days logged in this window yet — the lines start as soon as anyone does.
 				</div>
 			{/if}
-		</div>
+		</PlotBox>
 
 		<!-- The name strip: a face beside its name so the picture can be read
 		     without looking anything up, and the toggle, which is a real control and

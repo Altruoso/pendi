@@ -4,6 +4,7 @@
 	import { max } from 'd3-array';
 	import { formatCalendarDate } from '@pendi/types';
 	import { cn } from '$lib/utils.js';
+	import PlotBox from './plot-box.svelte';
 
 	/**
 	 * Per-cycle values against a comfort band (sleep vs target, you-time vs the
@@ -81,19 +82,10 @@
 	const fmt = (m: number): string => (unit === 'h' ? `${Math.round(m / 30) / 2}h` : `${m}m`);
 
 	const dayLabel = (iso: string): string => formatCalendarDate(iso);
-
-	// The chart's own box, measured. LayerCake derives the plot from the container
-	// minus padding, so mounting inside a hidden ancestor — an inactive
-	// `Tabs.Content` keeps its panel mounted — makes that `0 - 4 - 16 = -20`: it
-	// warns about the container, and every mark inherits nonsense geometry. Waiting
-	// for a real box is also what makes a chart nobody is looking at cost nothing.
-	// The binding is a ResizeObserver, so becoming visible mounts it.
-	let boxW = $state(0);
-	let boxH = $state(0);
 </script>
 
-<div class={cn('h-28 w-full', className)} bind:clientWidth={boxW} bind:clientHeight={boxH}>
-	{#if data.length > 0 && boxW > 0 && boxH > 0}
+<PlotBox class={cn('h-28 w-full', className)}>
+	{#if data.length > 0}
 		<LayerCake
 			{data}
 			x="date"
@@ -267,4 +259,4 @@
 			</Svg>
 		</LayerCake>
 	{/if}
-</div>
+</PlotBox>
