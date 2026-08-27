@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import PlotBox from './plot-box.svelte';
 	export type DuoSeries = {
 		/** Legend label ("You", "Sam"). */
 		label: string;
@@ -58,7 +59,7 @@
 </script>
 
 <div class={cn('space-y-1.5', className)}>
-	<div class="h-16 w-full">
+	<PlotBox class="h-16 w-full">
 		<LayerCake
 			data={a}
 			x="x"
@@ -109,7 +110,7 @@
 				{/if}
 			</Svg>
 		</LayerCake>
-	</div>
+	</PlotBox>
 	<div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
 		<span class="inline-flex items-center gap-1.5">
 			<span class="size-2 shrink-0 rounded-full" style="background:{primary.color}"></span>

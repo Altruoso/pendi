@@ -4,6 +4,7 @@
 	import { max } from 'd3-array';
 	import { formatCalendarDate } from '@pendi/types';
 	import { cn } from '$lib/utils.js';
+	import PlotBox from './plot-box.svelte';
 
 	/**
 	 * Per-cycle values against a comfort band (sleep vs target, you-time vs the
@@ -83,7 +84,7 @@
 	const dayLabel = (iso: string): string => formatCalendarDate(iso);
 </script>
 
-<div class={cn('h-28 w-full', className)}>
+<PlotBox class={cn('h-28 w-full', className)}>
 	{#if data.length > 0}
 		<LayerCake
 			{data}
@@ -258,4 +259,4 @@
 			</Svg>
 		</LayerCake>
 	{/if}
-</div>
+</PlotBox>

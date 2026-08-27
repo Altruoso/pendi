@@ -2,6 +2,7 @@
 	import { LayerCake, Svg } from 'layercake';
 	import { scaleLinear } from 'd3-scale';
 	import { cn } from '$lib/utils.js';
+	import PlotBox from './plot-box.svelte';
 
 	/**
 	 * A day-by-day count trend (area + line) against a daily goal — a generic tally
@@ -58,7 +59,7 @@
 
 <!-- Fills its parent — the caller sets the height (a thin strip on the tile, a
      taller box in the editor) so the chart never overflows onto neighbouring text. -->
-<div class={cn('h-full w-full', className)}>
+<PlotBox class={cn('h-full w-full', className)}>
 	<LayerCake
 		data={series}
 		x="x"
@@ -129,4 +130,4 @@
 			{/if}
 		</Svg>
 	</LayerCake>
-</div>
+</PlotBox>

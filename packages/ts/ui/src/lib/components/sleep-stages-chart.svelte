@@ -4,6 +4,7 @@
 	import { max } from 'd3-array';
 	import { formatCalendarDate } from '@pendi/types';
 	import { cn } from '$lib/utils.js';
+	import PlotBox from './plot-box.svelte';
 
 	/**
 	 * Nights against the sleep band — stage-detailed where the device recorded
@@ -67,7 +68,7 @@
 </script>
 
 <div class={cn('w-full', className)}>
-	<div class="h-28 w-full">
+	<PlotBox class="h-28 w-full">
 		{#if data.length > 0}
 			<LayerCake
 				{data}
@@ -223,7 +224,7 @@
 				</Svg>
 			</LayerCake>
 		{/if}
-	</div>
+	</PlotBox>
 	{#if anyStaged}
 		<p class="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
 			{#each LEGEND as item (item.key)}

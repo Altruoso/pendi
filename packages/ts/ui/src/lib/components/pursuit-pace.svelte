@@ -4,6 +4,7 @@
 	import { formatCalendarDate } from '@pendi/types';
 	import { cn } from '$lib/utils.js';
 	import { monotonePath } from '$lib/internal/monotone-path.js';
+	import PlotBox from './plot-box.svelte';
 
 	/**
 	 * Cumulative pursuit progress with a dashed projection to the finish line.
@@ -58,7 +59,7 @@
      on the surface rather than a fill with text on them: `--primary-mark`, not
      `--primary`. On the shipped Dawn + Clementine default the raw accent draws
      this chart at 2.72:1 against the page. -->
-<div class={cn('text-primary-mark h-24 w-full', className)}>
+<PlotBox class={cn('text-primary-mark h-24 w-full', className)}>
 	{#if pts.length > 0}
 		<LayerCake
 			data={pts}
@@ -140,4 +141,4 @@
 			</Svg>
 		</LayerCake>
 	{/if}
-</div>
+</PlotBox>
