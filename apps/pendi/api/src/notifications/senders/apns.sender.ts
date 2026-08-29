@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { Notification, Provider } from 'apn';
 import type { DeviceTokenRow } from '@pendi/data';
@@ -42,7 +43,8 @@ export class ApnsSender implements PushSender {
     note.sound = 'default';
     note.payload = flattenData(payload.data);
     if (payload.data.collapseKey) {
-      note.collapseId = payload.data.collapseKey;
+      note.collapseId = collapseId(payload.data.collapseKey);
+      // No length limit of its own, so it keeps the key whole.
       note.threadId = payload.data.conversationId ?? payload.data.collapseKey;
     }
     try {
@@ -68,4 +70,18 @@ export class ApnsSender implements PushSender {
       return { prune: false };
     }
   }
+}
+
+/**
+ * APNs rejects an `apns-collapse-id` over 64 bytes with `InvalidCollapseId`,
+ * dropping the notification. A DM's conversation id is 68 — `dm:` and two
+ * 32-character user ids — so every direct-message push failed until this.
+ *
+ * Hashed rather than truncated: two conversations sharing a first participant
+ * agree on their first 64 bytes, and collapsing them onto one id would let a
+ * notification from one replace a notification from the other.
+ */
+export function collapseId(key: string): string {
+  if (Buffer.byteLength(key, 'utf8') <= 64) return key;
+  return createHash('sha256').update(key, 'utf8').digest('hex');
 }
