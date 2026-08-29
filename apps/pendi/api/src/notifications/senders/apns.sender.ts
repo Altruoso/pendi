@@ -21,7 +21,7 @@ export class ApnsSender implements PushSender {
     if (!a) return;
     try {
       this.provider = new Provider({
-        token: { key: a.keyPath, keyId: a.keyId, teamId: a.teamId },
+        token: { key: a.key, keyId: a.keyId, teamId: a.teamId },
         production: a.production,
       });
       this.topic = a.bundleId;

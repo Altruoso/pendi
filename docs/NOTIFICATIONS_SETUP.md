@@ -109,6 +109,8 @@ iOS Safari needs the PWA installed (Add to Home Screen — the manifest is wired
    — that choice is irreversible. Server `.env`:
    ```
    APNS_KEY_PATH=/absolute/path/AuthKey_XXXXXXXXXX.p8
+   # or inline, which is what containers want — see §2:
+   # APNS_KEY_VAL=<base64 of the .p8>
    APNS_KEY_ID=XXXXXXXXXX
    APNS_TEAM_ID=XXXXXXXXXX
    APNS_BUNDLE_ID=io.pendi.app
@@ -141,9 +143,19 @@ The API runs from `docker-compose.prod.yml`, which already passes every
     ```
   - _Mounted file:_ add a Docker secret / bind mount and set
     `FCM_SERVICE_ACCOUNT_PATH=/run/secrets/firebase-adminsdk.json`.
-- **APNs** — mount the `.p8` and point `APNS_KEY_PATH` at it; set `APNS_KEY_ID`,
-  `APNS_TEAM_ID`, `APNS_BUNDLE_ID=io.pendi.app`, **`APNS_PRODUCTION=true`**
-  (TestFlight + App Store use the production APNs gateway).
+- **APNs** — paste the key itself into `APNS_KEY_VAL`:
+
+  ```bash
+  base64 -i AuthKey_XXXXXXXXXX.p8 | tr -d '\n'
+  ```
+
+  Raw or `\n`-escaped PEM work too. Then `APNS_KEY_ID`, `APNS_TEAM_ID`,
+  `APNS_BUNDLE_ID=io.pendi.app`, **`APNS_PRODUCTION=true`** (TestFlight + App
+  Store use the production APNs gateway).
+
+  `APNS_KEY_PATH` also still works, but this stack mounts nothing into the API
+  container, so a path is only meaningful where you have arranged the file
+  yourself. `APNS_KEY_VAL` wins when both are set.
 
 Everything is opt-in: leave a transport's vars empty and that transport stays
 off without affecting the others. See `docs/DEPLOY.md` for the broader Dokploy
@@ -219,7 +231,7 @@ at deploy/run time.
 | Var                                                                                                            | Plane     | Notes                                                         |
 | -------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
 | `FCM_SERVICE_ACCOUNT_PATH` / `FCM_SERVICE_ACCOUNT_JSON`                                                        | Server    | One or the other. JSON may be raw or base64.                  |
-| `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`, `APNS_PRODUCTION`                            | Server    | All required to enable APNs; `APNS_PRODUCTION=true` in prod.  |
+| `APNS_KEY_VAL` _or_ `APNS_KEY_PATH`, plus `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`, `APNS_PRODUCTION`   | Server    | All required to enable APNs; `APNS_PRODUCTION=true` in prod.  |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`                                                       | Server    | Public key is exposed to clients; private key is server-only. |
 | `ANDROID_GOOGLE_SERVICES_JSON_BASE64`                                                                          | CI secret | Android client FCM config.                                    |
 | `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID` | CI secret | iOS signing (profile must include Push).                      |
