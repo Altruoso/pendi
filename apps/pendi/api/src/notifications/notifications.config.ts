@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { readFileSync } from 'node:fs';
 
 export interface ApnsConfig {
-  /** Path to the .p8 auth key (apn reads it). */
-  keyPath: string;
+  /** The .p8 auth key — PEM contents, or a path to read them from. `apn`
+   *  accepts either, distinguishing them by the PEM header. */
+  key: string;
   keyId: string;
   teamId: string;
   bundleId: string;
@@ -33,13 +33,18 @@ export class NotificationsConfig {
   }
 
   apns(): ApnsConfig | null {
-    const keyPath = this.cfg.get<string>('APNS_KEY_PATH');
+    // Inline first: a container has an environment but rarely a filesystem to
+    // put a key on, which is why FCM and Sign in with Apple both take theirs
+    // this way too.
+    const key =
+      parsePemMaybeBase64(this.cfg.get<string>('APNS_KEY_VAL')) ??
+      this.cfg.get<string>('APNS_KEY_PATH');
     const keyId = this.cfg.get<string>('APNS_KEY_ID');
     const teamId = this.cfg.get<string>('APNS_TEAM_ID');
     const bundleId = this.cfg.get<string>('APNS_BUNDLE_ID');
-    if (!keyPath || !keyId || !teamId || !bundleId) return null;
+    if (!key || !keyId || !teamId || !bundleId) return null;
     return {
-      keyPath,
+      key,
       keyId,
       teamId,
       bundleId,
@@ -75,6 +80,17 @@ function parseJsonMaybeBase64(value: string): Record<string, unknown> | null {
   }
 }
 
-export function readApnsKey(keyPath: string): string {
-  return readFileSync(keyPath, 'utf8');
+/**
+ * A PEM private key however it survived the environment: raw, base64, or with
+ * its newlines backslash-escaped. Null when unset or when the value does not
+ * decode to a PEM block — the caller then falls back to `APNS_KEY_PATH`, rather
+ * than handing `apn` a string it would try to open as a filename.
+ */
+function parsePemMaybeBase64(value: string | undefined): string | null {
+  const raw = value?.trim();
+  if (!raw) return null;
+  const unescaped = raw.replace(/\\n/g, '\n');
+  if (unescaped.includes('-----BEGIN')) return unescaped;
+  const decoded = Buffer.from(raw, 'base64').toString('utf8');
+  return decoded.includes('-----BEGIN') ? decoded : null;
 }

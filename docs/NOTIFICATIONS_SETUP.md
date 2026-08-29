@@ -6,8 +6,8 @@ the settings page hides what isn't available).
 
 | Transport    | Platform | Client                                 | Server library   | Credentials needed                                                       |
 | ------------ | -------- | -------------------------------------- | ---------------- | ------------------------------------------------------------------------ |
-| **FCM**      | Android  | choochmeque plugin → FCM token         | `firebase-admin` | `google-services.json` (client) + service account (server)               |
-| **APNs**     | iOS      | choochmeque plugin → APNs token        | `apn`            | App ID w/ Push + provisioning profile (client) + `.p8` auth key (server) |
+| **FCM**      | Android  | spicavi push plugin → FCM token        | `firebase-admin` | `google-services.json` (client) + service account (server)               |
+| **APNs**     | iOS      | spicavi push plugin → APNs token       | `apn`            | App ID w/ Push + provisioning profile (client) + `.p8` auth key (server) |
 | **Web Push** | Browser  | service worker + `PushManager` (VAPID) | `web-push`       | VAPID keypair (server)                                                   |
 
 One user can register **many devices**; a notification broadcasts to all of
@@ -15,10 +15,10 @@ them, honors the per-category toggle in **Settings → Notifications**, excludes
 the actor, filters blocks, and prunes dead tokens. Triggers: new messages,
 friend requests, circle invites, new stories.
 
-> The native client uses `@choochmeque/tauri-plugin-notifications-api` +
-> `tauri-plugin-notifications` (same as the metastate app).
-> `registerForPushNotifications()` returns an FCM token on Android and an APNs
-> token on iOS, sent server-side through `firebase-admin` / `apn` respectively.
+> The native client uses `@spicavi/tauri-plugin-push-notifications` +
+> `tauri-plugin-push-notifications`. `registerForPush()` returns an FCM token on
+> Android and an APNs token on iOS, sent server-side through `firebase-admin` /
+> `apn` respectively.
 
 There are **two distinct credential planes**, don't confuse them:
 
@@ -94,22 +94,32 @@ iOS Safari needs the PWA installed (Add to Home Screen — the manifest is wired
    yourself a DM from another account. `POST_NOTIFICATIONS` is already declared
    (requested at runtime on Android 13+).
 
-### Apple (APNs) — pre-wired; not this release's focus
+### Apple (APNs)
 
 1. Apple Developer → **Identifiers** → your App ID (`io.pendi.app`) → enable the
    **Push Notifications** capability. Regenerate the provisioning profile.
-2. The push entitlement is already set: `gen/apple/app_iOS/app_iOS.entitlements`
-   has `aps-environment = development` (used by `pnpm tauri ios dev`; CACI flips
-   it to `production` for release — see §3).
-3. Apple Developer → **Keys** → create an **APNs Auth Key** (`.p8`); note the
-   **Key ID** and your **Team ID**. Server `.env`:
+2. The push entitlement resolves from the build configuration:
+   `gen/apple/app_iOS/app_iOS.entitlements` sets
+   `aps-environment = $(APS_ENVIRONMENT)`, which `project.yml` defines as
+   `development` for debug and `production` for release. CI also asserts it —
+   see §3.
+3. Apple Developer → **Keys** → create a key with **Apple Push Notifications
+   service (APNs)** enabled; note the **Key ID** and your **Team ID**. Choose
+   **Sandbox & Production** for the environment so one key serves both gateways
+   — that choice is irreversible. Server `.env`:
    ```
    APNS_KEY_PATH=/absolute/path/AuthKey_XXXXXXXXXX.p8
+   # or inline, which is what containers want — see §2:
+   # APNS_KEY_VAL=<base64 of the .p8>
    APNS_KEY_ID=XXXXXXXXXX
    APNS_TEAM_ID=XXXXXXXXXX
    APNS_BUNDLE_ID=io.pendi.app
    APNS_PRODUCTION=false
    ```
+   `APNS_PRODUCTION` picks the **gateway** and must match the build's
+   `aps-environment`. A token minted in the other environment comes back as
+   `BadDeviceToken`, which prunes the device row — so a mismatch looks exactly
+   like "push silently does nothing", forever.
 4. Run `pnpm tauri ios dev` on a real device (the simulator can't receive push).
 
 ---
@@ -133,9 +143,19 @@ The API runs from `docker-compose.prod.yml`, which already passes every
     ```
   - _Mounted file:_ add a Docker secret / bind mount and set
     `FCM_SERVICE_ACCOUNT_PATH=/run/secrets/firebase-adminsdk.json`.
-- **APNs** — mount the `.p8` and point `APNS_KEY_PATH` at it; set `APNS_KEY_ID`,
-  `APNS_TEAM_ID`, `APNS_BUNDLE_ID=io.pendi.app`, **`APNS_PRODUCTION=true`**
-  (TestFlight + App Store use the production APNs gateway).
+- **APNs** — paste the key itself into `APNS_KEY_VAL`:
+
+  ```bash
+  base64 -i AuthKey_XXXXXXXXXX.p8 | tr -d '\n'
+  ```
+
+  Raw or `\n`-escaped PEM work too. Then `APNS_KEY_ID`, `APNS_TEAM_ID`,
+  `APNS_BUNDLE_ID=io.pendi.app`, **`APNS_PRODUCTION=true`** (TestFlight + App
+  Store use the production APNs gateway).
+
+  `APNS_KEY_PATH` also still works, but this stack mounts nothing into the API
+  container, so a path is only meaningful where you have arranged the file
+  yourself. `APNS_KEY_VAL` wins when both are set.
 
 Everything is opt-in: leave a transport's vars empty and that transport stays
 off without affecting the others. See `docs/DEPLOY.md` for the broader Dokploy
@@ -211,12 +231,16 @@ at deploy/run time.
 | Var                                                                                                            | Plane     | Notes                                                         |
 | -------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
 | `FCM_SERVICE_ACCOUNT_PATH` / `FCM_SERVICE_ACCOUNT_JSON`                                                        | Server    | One or the other. JSON may be raw or base64.                  |
-| `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`, `APNS_PRODUCTION`                            | Server    | All required to enable APNs; `APNS_PRODUCTION=true` in prod.  |
+| `APNS_KEY_VAL` _or_ `APNS_KEY_PATH`, plus `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`, `APNS_PRODUCTION`   | Server    | All required to enable APNs; `APNS_PRODUCTION=true` in prod.  |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`                                                       | Server    | Public key is exposed to clients; private key is server-only. |
 | `ANDROID_GOOGLE_SERVICES_JSON_BASE64`                                                                          | CI secret | Android client FCM config.                                    |
 | `APPLE_CERTIFICATE_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_PROVISIONING_PROFILE_BASE64`, `APPLE_TEAM_ID` | CI secret | iOS signing (profile must include Push).                      |
 
 ## 6. Troubleshooting
+
+The API logs which transports came up at boot — `Push transports: fcm=on
+apns=OFF webpush=on`. An `OFF` transport drops every send for its platform
+silently, so check that line before suspecting the client.
 
 - **No Android token / push silently absent** → `google-services.json` missing at
   build time, so the Gradle plugin didn't apply. Confirm the file (dev) or the CI

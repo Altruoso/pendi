@@ -187,6 +187,9 @@ services:
       # Push notifications (optional; each transport independent).
       FCM_SERVICE_ACCOUNT_PATH: ${FCM_SERVICE_ACCOUNT_PATH:-}
       FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+      # The .p8 itself, base64 or raw PEM — this stack mounts nothing, so a
+      # path only works where something else put the file there.
+      APNS_KEY_VAL: ${APNS_KEY_VAL:-}
       APNS_KEY_PATH: ${APNS_KEY_PATH:-}
       APNS_KEY_ID: ${APNS_KEY_ID:-}
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
