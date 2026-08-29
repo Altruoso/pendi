@@ -77,11 +77,13 @@ import { detectPlanConflicts } from "./conflicts.js";
 import { resolveDayConflicts } from "./resolve-day.js";
 import { applyAmenitySubstitutions } from "./substitutions.js";
 import {
+  addDaysISO,
   bandFor,
   busyIntervalsOf,
   clock,
   daysBetweenISO,
   durationMin,
+  endMinFor,
   firstFreeSlot,
   blockSlug as slug,
   isFree,
@@ -767,13 +769,7 @@ function toPlanBlock(
   recurring: boolean,
 ): PlanBlock {
   const startMin = parseClock(rb.startLocal);
-  // 1440, not 1439: Pendi does not shrink what it does not own, and `isoAt`
-  // folds 1440 to "00:00" which every consumer either unfolds or wraps.
-  // **Except when that lands back on the start** — a block from 00:00 running
-  // the whole day would render start === end, `durationMin` would read the wrap
-  // as ZERO, and the placer would treat a completely booked day as free.
-  const rawEnd = Math.min(startMin + rb.durationMin, 1440);
-  const endMin = rawEnd % 1440 === startMin ? 1439 : rawEnd;
+  const endMin = endMinFor(startMin, rb.durationMin);
   return {
     id: `${date}-${rb.uid}`,
     uid: rb.uid,
@@ -1325,14 +1321,17 @@ export function externalEventAnchors(
     // elsewhere — Pendi moving an imported event, which it must never do.
     const startMin = Math.min(...members.map((m) => minutesOfISO(m.start)));
     const endMin = Math.max(
-      ...members.map((m) =>
-        // An event may run past midnight (or, malformed, across days). It only
-        // owns time on THIS day, so clamp the tail at the boundary rather than
-        // letting a single wrap invent a plausible-looking length.
-        m.end.slice(0, 10) === m.start.slice(0, 10)
-          ? minutesOfISO(m.end)
-          : 1440,
-      ),
+      ...members.map((m) => {
+        const startDate = m.start.slice(0, 10);
+        const endDate = m.end.slice(0, 10);
+        if (endDate === startDate) return minutesOfISO(m.end);
+        // One day over is a real overnight event and keeps its tail. Anything
+        // further is a malformed DTEND, and a day is all one block can claim —
+        // without the ceiling a single bad row invents a 40-hour obligation.
+        return endDate === addDaysISO(startDate, 1)
+          ? minutesOfISO(m.end) + 1440
+          : 1440;
+      }),
     );
     const dur = Math.max(5, Math.min(1440, endMin - startMin));
     const title = e.title.trim() || "Calendar event";

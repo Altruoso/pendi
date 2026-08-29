@@ -67,6 +67,13 @@ export const PlanBlock = z.object({
   recurring: z.boolean().default(false),
   title: z.string().min(1),
   start: z.iso.datetime(),
+  /**
+   * **An `end` whose time-of-day is not LATER than `start`'s is the next day.**
+   * A block that runs past midnight stays one row on the day it starts, so
+   * readers must unfold it ({@link endMinuteOf}) rather than subtract the two
+   * wall clocks — plain subtraction gives an overnight block a negative
+   * duration. docs/SCHEDULING.md § "A block that runs past midnight".
+   */
   end: z.iso.datetime(),
   kind: TimeKind.default("personal"),
   energy: EnergyLevel.default("medium"),
@@ -130,6 +137,27 @@ export const PlanBlock = z.object({
   origin: BlockOrigin.optional(),
 });
 export type PlanBlock = z.infer<typeof PlanBlock>;
+
+/** Minute-of-day of a plan datetime's wall clock. */
+export const clockMinuteOf = (iso: string): number => {
+  const m = /T(\d{2}):(\d{2})/.exec(iso);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+};
+
+/** Minute-of-day a block starts at — the frame {@link endMinuteOf} unfolds into. */
+export const startMinuteOf = (block: { start: string }): number =>
+  clockMinuteOf(block.start);
+
+/**
+ * A block's end in {@link startMinuteOf}'s frame, past 1440 when it runs into
+ * the next day. **THE way to read {@link PlanBlock.end}** — see the invariant
+ * there. An end equal to the start reads as zero minutes, not a full day.
+ */
+export const endMinuteOf = (block: { start: string; end: string }): number => {
+  const s = clockMinuteOf(block.start);
+  const e = clockMinuteOf(block.end);
+  return e >= s ? e : e + 1440;
+};
 
 /** A point on the predicted energy curve. */
 export const EnergyPoint = z.object({
