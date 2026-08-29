@@ -11,6 +11,7 @@ import {
   type Project,
   type ProjectStep,
   precisionFor,
+  endMinuteOf,
 } from "@pendi/types";
 import {
   baselineEnergy,
@@ -715,6 +716,71 @@ describe("generateDayPlan", () => {
     expect(plan.blocks.length).toBeGreaterThanOrEqual(5);
     expect(plan.blocks.some((b) => b.interest === "guitar")).toBe(true);
     expect(plan.targetEvents).toBe(plan.blocks.length); // informational, not a cap
+  });
+});
+
+describe("a block that runs past midnight (#228)", () => {
+  const nightShift: Commitment = {
+    id: "c-shift",
+    type: "work",
+    label: "Night shift",
+    days: ["MO", "TU", "WE", "TH", "FR", "SA", "SU"],
+    start: "22:30",
+    end: "00:30",
+    commuteMin: 0,
+  };
+  const p: OnboardingProfile = { ...profile, commitments: [nightShift] };
+
+  it("keeps all 120 minutes from the base schedule through the plan", () => {
+    const base = buildBaseSchedule(p).find((b) => b.uid.startsWith("commit-"))!;
+    expect(base.durationMin).toBe(120);
+
+    const shift = generateDayPlan(p, DATE).blocks.find(
+      (b) => b.uid === base.uid,
+    )!;
+    expect(shift.start.slice(11, 16)).toBe("22:30");
+    expect(shift.end.slice(11, 16)).toBe("00:30");
+    expect(endMinuteOf(shift) - minutesOf(shift.start)).toBe(120);
+  });
+
+  it("still owns the minutes past midnight — nothing is placed into them", () => {
+    for (const b of generateDayPlan(p, DATE).blocks) {
+      if (b.uid.startsWith("commit-")) continue;
+      const s = minutesOf(b.start);
+      // The shift owns [22:30, 24:00) and [00:00, 00:30); everything else has
+      // to start outside both.
+      expect(s >= 30 && s < 22 * 60 + 30).toBe(true);
+    }
+  });
+
+  it("a 24-hour block stays measurable rather than wrapping onto its start", () => {
+    // `isoAt` folds a full day back to the start's own wall clock, and
+    // `durationMin` cannot tell that wrap from a zero-minute block.
+    const allDay: DayOverride[] = [
+      {
+        id: "o-allday",
+        date: DATE,
+        uid: "evt-offsite",
+        op: "add",
+        source: "user",
+        createdAt: "2026-06-08T00:00:00Z",
+        patch: {
+          title: "Offsite",
+          kind: "work",
+          activityType: "other",
+          startLocal: "09:00",
+          durationMin: 1440,
+        },
+      },
+    ];
+    const offsite = expandSchedule(
+      buildBaseSchedule(profile),
+      profile,
+      DATE,
+      undefined,
+      allDay,
+    ).blocks.find((b) => b.uid === "evt-offsite")!;
+    expect(endMinuteOf(offsite) - minutesOf(offsite.start)).toBe(1439);
   });
 });
 

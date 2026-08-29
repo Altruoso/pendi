@@ -12,6 +12,7 @@ import {
   bandFor,
   clock,
   durationMin,
+  endMinFor,
   isoAt,
   minutesOfISO,
   overlaps,
@@ -147,7 +148,6 @@ export function resolveDayConflicts(
   const emit = (span: Span, newStart?: number, newDur?: number): void => {
     const s = newStart ?? span.s;
     const dur = newDur ?? span.e - span.s;
-    const endMin = Math.min(s + dur, 1439 + 1440); // guard absurd spans
     placed.push([s, guardedEnd(span.block, s + dur)]);
     if (s === span.s && dur === span.e - span.s) {
       out.push(span.block);
@@ -156,7 +156,7 @@ export function resolveDayConflicts(
     out.push({
       ...span.block,
       start: isoAt(date, s),
-      end: isoAt(date, Math.min(s + dur, s < 1440 ? 1439 : endMin)),
+      end: isoAt(date, endMinFor(s, dur)),
       energy: bandFor(energyAt(baseline, s % 1440)),
       // A relocation can carry a goal across a daypart boundary and its copy
       // names the daypart, so re-derive. Raw `s` on purpose: ≥1440 keeps a

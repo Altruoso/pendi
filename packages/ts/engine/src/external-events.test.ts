@@ -102,12 +102,21 @@ describe("externalEventOverrides", () => {
     ).toEqual([]);
   });
 
-  it("clamps an event that runs past midnight to the day boundary", () => {
+  it("keeps the whole of an event that runs past midnight", () => {
     const [o] = externalEventOverrides([
       event({ start: `${DATE}T22:00`, end: "2026-06-10T02:00" }),
     ]);
     expect(o.patch?.startLocal).toBe("22:00");
-    expect(o.patch?.durationMin).toBe(120); // 22:00 → midnight, not a wrap
+    expect(o.patch?.durationMin).toBe(240);
+  });
+
+  it("still stops a DTEND days out at this day's boundary", () => {
+    // The tail belongs to days this row does not speak for, and a wrap would
+    // read as a 4-hour meeting rather than the three weeks it claims.
+    const [o] = externalEventOverrides([
+      event({ start: `${DATE}T22:00`, end: "2026-06-30T02:00" }),
+    ]);
+    expect(o.patch?.durationMin).toBe(120);
   });
 
   it("honours the user's own exclude override and de-dupes", () => {

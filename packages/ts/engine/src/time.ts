@@ -2,7 +2,13 @@
  * Small shared time helpers. Minutes-domain throughout; a day's waking frame
  * may extend past 1440 when sleep crosses midnight.
  */
-import type { EnergyLevel, PlanBlock, Weekday } from "@pendi/types";
+import {
+  clockMinuteOf,
+  endMinuteOf,
+  type EnergyLevel,
+  type PlanBlock,
+  type Weekday,
+} from "@pendi/types";
 
 export type Interval = [number, number];
 
@@ -119,26 +125,38 @@ export const isoAt = (date: string, min: number): string =>
   `${date}T${clock(min)}:00Z`;
 
 /** Minutes-of-day for an ISO datetime string (local components). */
-export const minutesOfISO = (iso: string): number => {
-  const m = /T(\d{2}):(\d{2})/.exec(iso);
-  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
-};
+export const minutesOfISO = clockMinuteOf;
 
 /**
  * Duration in minutes between two ISO datetimes read as wall-clock on the same
  * day, wrapping ONCE past midnight (end-before-start ⇒ crosses into the next
  * day, so an end equal to the start reads as 0 rather than 1440).
  */
-export const durationMin = (startIso: string, endIso: string): number => {
-  const s = minutesOfISO(startIso);
-  const e = minutesOfISO(endIso);
-  return e >= s ? e - s : e + 1440 - s;
+export const durationMin = (startIso: string, endIso: string): number =>
+  endMinuteOf({ start: startIso, end: endIso }) - minutesOfISO(startIso);
+
+/**
+ * The end minute to STAMP on a block starting at `startMin` and running `dur`.
+ * Past 1440 on purpose: {@link isoAt} folds it to the next day's wall clock,
+ * which is how a block running past midnight keeps its tail.
+ *
+ * A day is the most one block can claim, and a span landing back on its own
+ * start is pulled a minute short — {@link durationMin} cannot tell that wrap
+ * from a zero-minute block, so the placer would read a fully booked day as free.
+ */
+export const endMinFor = (startMin: number, dur: number): number => {
+  const raw = startMin + Math.min(dur, 1440);
+  return raw % 1440 === ((startMin % 1440) + 1440) % 1440 ? raw - 1 : raw;
 };
 
 /**
  * Blocks → busy intervals in the waking frame, sorted by start. Each is forced
  * to ≥ 5 min so a zero-length block still blocks its minute. `unfold` maps a
  * raw minute-of-day into the frame (see {@link awakeWindow}).
+ *
+ * Length comes from {@link durationMin}, never from unfolding the end: at a
+ * wake of exactly 00:00 `unfold` lifts nothing, so an overnight block would
+ * hand its tail back to the placer as free time.
  */
 export const busyIntervalsOf = (
   blocks: PlanBlock[],
@@ -147,8 +165,7 @@ export const busyIntervalsOf = (
   blocks
     .map((b) => {
       const s = unfold(minutesOfISO(b.start));
-      const e = Math.max(s + 5, unfold(minutesOfISO(b.end)));
-      return [s, e] as Interval;
+      return [s, s + Math.max(5, durationMin(b.start, b.end))] as Interval;
     })
     .sort((a, b) => a[0] - b[0]);
 
