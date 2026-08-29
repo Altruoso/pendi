@@ -72,8 +72,9 @@ export class FcmSender implements PushSender {
         code.includes('registration-token-not-registered') ||
         code.includes('invalid-registration-token') ||
         code.includes('invalid-argument');
-      if (!prune)
-        this.log.warn(`FCM send error: ${code || (err as Error).message}`);
+      const detail = code || (err as Error).message;
+      if (prune) this.log.warn(`FCM token dropped (${detail}).`);
+      else this.log.warn(`FCM send error: ${detail}`);
       return { prune };
     }
   }

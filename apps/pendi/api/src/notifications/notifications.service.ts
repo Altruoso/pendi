@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import {
   DeviceTokenRepository,
   NotificationRepository,
@@ -31,7 +31,7 @@ import {
  * user excluded, blocks removed) — this layer does not know the social graph.
  */
 @Injectable()
-export class NotificationsService {
+export class NotificationsService implements OnModuleInit {
   private readonly senders: Record<PushSender['transport'], PushSender>;
 
   constructor(
@@ -49,6 +49,15 @@ export class NotificationsService {
   }
 
   private readonly log = new Logger(NotificationsService.name);
+
+  /** An unconfigured transport drops every send for its platform in silence,
+   *  which is indistinguishable from "nobody has a device" from the outside. */
+  onModuleInit(): void {
+    const state = Object.entries(this.senders)
+      .map(([name, sender]) => `${name}=${sender.enabled ? 'on' : 'OFF'}`)
+      .join(' ');
+    this.log.log(`Push transports: ${state}`);
+  }
 
   get vapidPublicKey(): string | null {
     return (this.senders.webpush as WebPushSender).publicKey;

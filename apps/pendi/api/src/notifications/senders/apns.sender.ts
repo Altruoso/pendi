@@ -55,8 +55,13 @@ export class ApnsSender implements PushSender {
         reason === 'Unregistered' ||
         reason === 'DeviceTokenNotForTopic' ||
         failure.status === '410';
-      if (!prune)
-        this.log.warn(`APNs send failed: ${reason || failure.status}`);
+      if (prune)
+        this.log.warn(
+          `APNs token dropped (${reason || failure.status}). A token minted ` +
+            `against the other gateway reads as BadDeviceToken: check ` +
+            `APNS_PRODUCTION against the build's aps-environment.`,
+        );
+      else this.log.warn(`APNs send failed: ${reason || failure.status}`);
       return { prune };
     } catch (err) {
       this.log.warn(`APNs send error: ${(err as Error).message}`);
