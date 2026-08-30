@@ -1181,7 +1181,11 @@
 	   Base layer, so a `select-text` utility on any element still wins where a
 	   surface genuinely wants selectable prose. */
 	@media (hover: none) and (pointer: coarse) {
-		:root {
+		/* `body` as well as the root: WebKit roots a selection at the document,
+		   and honours the opt-out only from `body` down. On `:root` alone the
+		   long press still selects the whole page. */
+		:root,
+		body {
 			-webkit-user-select: none;
 			user-select: none;
 			-webkit-touch-callout: none;
