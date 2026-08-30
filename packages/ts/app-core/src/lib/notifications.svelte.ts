@@ -1,4 +1,5 @@
 import { toast } from 'svelte-sonner';
+import PushToast from './components/push-toast.svelte';
 import { goto } from '$app/navigation';
 import { api } from './api.js';
 import { runtime } from './runtime.js';
@@ -83,15 +84,15 @@ class Notifications {
 					// iOS presents no system banner for a push that lands while the app is
 					// open, so this toast is the only way through to what it is about.
 					const path = deepLinkForPush(n.data);
-					toast(n.title ?? 'Pendi', {
-						description: n.body,
-						action: path
-							? {
-									label: 'Open',
-									// eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic /social/c|/f route, not in the typed route union
-									onClick: () => void goto(path)
-								}
-							: undefined
+					toast.custom(PushToast, {
+						componentProps: {
+							title: n.title ?? 'Pendi',
+							body: n.body,
+							onOpen: path
+								? // eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic /social/c|/f route, not in the typed route union
+									() => void goto(path)
+								: undefined
+						}
 					});
 				});
 			}
