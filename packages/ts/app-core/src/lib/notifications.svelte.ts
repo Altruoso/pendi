@@ -49,6 +49,7 @@ class Notifications {
 	#foregroundUnsub: (() => void) | null = null;
 	#tapUnsub: (() => void) | null = null;
 	#nativeToken: string | null = null;
+	#registering: Promise<PushRegisterOutcome> | null = null;
 
 	/** Gated on the stored opt-in, so a first login never triggers the OS prompt out
 	 *  of nowhere. */
@@ -57,8 +58,20 @@ class Notifications {
 		await this.enableNativePush();
 	}
 
-	/** The explicit settings action, and where the OS prompt may appear. */
-	async enableNativePush(): Promise<PushRegisterOutcome> {
+	/**
+	 * The explicit settings action, and where the OS prompt may appear.
+	 *
+	 * Signing in and a page's `auth.restore()` both land here on the same launch,
+	 * so concurrent callers share one run: a second pass through subscribes a
+	 * second native listener, and the plugin delivers every push to all of them.
+	 */
+	enableNativePush(): Promise<PushRegisterOutcome> {
+		return (this.#registering ??= this.#register().finally(() => {
+			this.#registering = null;
+		}));
+	}
+
+	async #register(): Promise<PushRegisterOutcome> {
 		if (!serverBacked()) return 'unsupported';
 		const native = runtime.notifications();
 		if (!native) return 'unsupported'; // web uses opt-in enableWebPush(); desktop has none
