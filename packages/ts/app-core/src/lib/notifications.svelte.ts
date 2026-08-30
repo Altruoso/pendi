@@ -79,7 +79,20 @@ class Notifications {
 			});
 			if (!this.#foregroundUnsub) {
 				this.#foregroundUnsub = await native.onForeground((n) => {
-					if (n.title || n.body) toast(n.title ?? 'Pendi', { description: n.body });
+					if (!n.title && !n.body) return;
+					// iOS presents no system banner for a push that lands while the app is
+					// open, so this toast is the only way through to what it is about.
+					const path = deepLinkForPush(n.data);
+					toast(n.title ?? 'Pendi', {
+						description: n.body,
+						action: path
+							? {
+									label: 'Open',
+									// eslint-disable-next-line svelte/no-navigation-without-resolve -- dynamic /social/c|/f route, not in the typed route union
+									onClick: () => void goto(path)
+								}
+							: undefined
+					});
 				});
 			}
 			if (!this.#tapUnsub) {
