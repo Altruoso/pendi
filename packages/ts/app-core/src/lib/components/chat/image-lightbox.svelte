@@ -35,7 +35,10 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- Covers the conversation while living inside it, so the pane's
+     swipe-to-go-back must not read a drag in here as its own. -->
 <div
+	data-no-swipe-back
 	class="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 backdrop-blur-sm"
 	onclick={onclose}
 >

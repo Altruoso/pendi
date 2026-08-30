@@ -9,12 +9,16 @@
 	import { auth } from '$lib/auth.svelte.js';
 	import { runtime } from '$lib/runtime.js';
 	import { conversations } from '$lib/conversations.svelte.js';
+	import { goBack, trackBackHistory } from '$lib/back-nav.js';
+	import { swipeBack } from '$lib/swipe-back.js';
 	import AvatarChip from '$lib/components/circles/avatar-chip.svelte';
 	import BackButton from '$lib/components/back-button.svelte';
 	import CircleAvatar from '$lib/components/circles/circle-avatar.svelte';
 	import MessageThread from '$lib/components/chat/message-thread.svelte';
 
 	let { kind, id }: { kind: 'dm' | 'circle'; id: string } = $props();
+
+	trackBackHistory();
 
 	let view = $state<'auth' | 'guest' | 'server-only' | 'ready'>('auth');
 	let peer = $state<PublicUser | null>(null);
@@ -67,10 +71,12 @@
      chrome on these immersive routes today, so the var is unset and the fallback
      is identical, and the pane stays right if that ever changes. -->
 <main
+	use:swipeBack={{ onBack: () => goBack('/social', true) }}
 	class="mx-auto flex h-[calc(100dvh-1rem-var(--app-chrome-top,0px)-env(safe-area-inset-top))] max-w-2xl flex-col px-4 pt-6"
 >
 	<header class="mb-2 flex items-center gap-2 border-b pb-2">
-		<!-- A conversation always steps back to the social list, never a sibling. -->
+		<!-- A conversation always steps back to the social list, never a sibling —
+		     the same destination the rightward swipe on this pane commits to. -->
 		<BackButton fallback="/social" label="Back to chats" hierarchical class="-ml-1" />
 		{#if view === 'ready'}
 			<a
