@@ -8,6 +8,7 @@ import {
 import { withResponseDeadline } from '../api-fetch';
 import { DiscordBotConfig } from '../config/discord-bot.config';
 import { TokenBrokerService } from '../link/token-broker.service';
+import { createBotLog } from './bot-log';
 
 /**
  * The core runtime, built once for the process.
@@ -50,6 +51,9 @@ export class BotRuntimeService {
           // a connection and then says nothing becomes a throw the dispatcher
           // can answer — rather than a placeholder nobody ever replaces.
           fetch: withResponseDeadline(globalThis.fetch),
+          // Without this the runtime is silent by construction, and a command
+          // that answers nobody leaves no trace at all — see `bot-log.ts`.
+          log: createBotLog(),
         })
       : null;
   }

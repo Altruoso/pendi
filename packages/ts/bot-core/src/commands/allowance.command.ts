@@ -41,6 +41,10 @@ export const allowanceCommand: CommandSpec = defineCommand({
   args,
   async handler(ctx): Promise<Reply> {
     const ent = await ctx.api.getEntitlement();
+    ctx.log.info("allowance read", {
+      entitled: ent.aiEntitled,
+      metered: Boolean(ent.usage),
+    });
     const spec: AllowanceCardSpec = {
       entitled: ent.aiEntitled,
       ...(ent.usage ? { usage: ent.usage } : {}),
@@ -50,6 +54,7 @@ export const allowanceCommand: CommandSpec = defineCommand({
 
     const lines = [words(spec)];
     const minted = await mintCard(ctx, CARD_KINDS.allowance, spec, "hero");
+    ctx.log.info("allowance card", { drawn: minted.drawn });
     if (!minted.drawn) lines.push(copy.card.noPicture());
 
     // The door, and only where it leads somewhere: an entitled person who has

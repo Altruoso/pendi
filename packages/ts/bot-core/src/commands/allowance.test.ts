@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CardImageRef, EntitlementDTO } from "@pendi/types";
 import type { AllowanceCardSpec } from "../cards";
 import { copy } from "../copy";
-import { fakeClient, fakeCtx } from "../testing/fakes";
+import { RecordingLog, fakeClient, fakeCtx } from "../testing/fakes";
 import { dispatchCommand } from "./index";
 import { words } from "./allowance.command";
 
@@ -225,5 +225,58 @@ describe("the picture", () => {
     expect(reply.accent).toBeUndefined();
     expect(reply.text).toContain(copy.allowance.left(78, 30));
     expect(reply.text).toContain(copy.card.noPicture());
+  });
+
+  it("tells the operator why there is no picture", async () => {
+    // The person is told, warmly, that there is no picture. Nobody is told WHY
+    // unless this line exists — and a mint refused on every call looks exactly
+    // like a deployment that draws no cards.
+    const log = new RecordingLog();
+    const refusal = new Error("no route yet");
+    await dispatchCommand(
+      fakeCtx({
+        log,
+        api: fakeClient({
+          getEntitlement: async () => ent(),
+          mintCardImage: async () => {
+            throw refusal;
+          },
+        } as never),
+      }),
+      "allowance",
+      undefined,
+      {},
+    );
+
+    const refused = log.lines.find((l) => l.event === "card mint refused");
+    expect(refused?.err).toBe(refusal);
+    expect(refused?.fields?.kind).toBe("allowance");
+  });
+});
+
+describe("what the operator sees", () => {
+  it("says what came back and whether it drew", async () => {
+    // The two questions a stuck `/allowance` needs answered: did the read
+    // return, and did the mint. Their absence is the diagnosis.
+    const log = new RecordingLog();
+    await dispatchCommand(
+      fakeCtx({
+        log,
+        api: fakeClient({
+          getEntitlement: async () => ent(),
+          mintCardImage: async () => REF,
+        } as never),
+      }),
+      "allowance",
+      undefined,
+      {},
+    );
+
+    expect(log.events()).toEqual(["allowance read", "allowance card"]);
+    expect(log.lines[0]?.fields).toMatchObject({
+      entitled: true,
+      metered: true,
+    });
+    expect(log.lines[1]?.fields).toMatchObject({ drawn: true });
   });
 });

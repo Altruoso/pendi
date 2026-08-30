@@ -1,5 +1,5 @@
 // The seams. Everything platform-shaped or deployment-shaped enters through one
-// of these three. Keeping them small is the point: an adapter should be
+// of these four. Keeping them small is the point: an adapter should be
 // rendering and transport, and the shorter this file is, the more of that
 // promise is real.
 
@@ -169,3 +169,37 @@ export interface ReplyPort {
   update(reply: Reply): Promise<void>;
   finish(reply: Reply): Promise<void>;
 }
+
+/**
+ * Where the runtime says what it just did.
+ *
+ * **The seam exists because this package's failure mode is silence.** A slash
+ * command is answered by EDITING a placeholder somebody is already looking at,
+ * so a handler that throws, a mint that 403s, or a `finish` the platform
+ * rejects all look identical from the outside: "Pendi is thinking…", forever.
+ * The pipeline catches every one of those and answers warmly, which is right
+ * for the person and leaves the operator with nothing.
+ *
+ * Deployment-shaped like the other three: a container passes its host's logger,
+ * a test passes an array, an embedder passes nothing and gets {@link SILENT_LOG}.
+ * What the trail looks like, and how to read the line it stops on, is
+ * docs/BOT.md § "When a command never answers".
+ *
+ * `fields` is structured rather than interpolated so a deployment shipping JSON
+ * logs can filter on `command` or `ms` without parsing a sentence.
+ */
+export interface BotLog {
+  info(event: string, fields?: LogFields): void;
+  error(event: string, err: unknown, fields?: LogFields): void;
+}
+
+/** What may ride alongside an event. **Never a token, never a person's own
+ *  words** — an id and a duration are enough to find a failure, and a log is
+ *  the one place a secret survives past its expiry. */
+export type LogFields = Record<string, string | number | boolean | undefined>;
+
+/** The default: nothing is said. */
+export const SILENT_LOG: BotLog = {
+  info: () => {},
+  error: () => {},
+};

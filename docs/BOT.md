@@ -928,3 +928,54 @@ answers over HTTP and gets noticed — and neither has been changed.
 
 Production does not use a watcher at all: it runs `start:prod`, which is plain
 `node dist/main`.
+
+## When a command never answers
+
+"Pendi is thinking…" that never becomes anything is the bot's characteristic
+failure, and it has to be read from the logs, because by construction the person
+is told nothing: a slash command is answered by EDITING that placeholder, so a
+handler that throws, a mint that is refused and an edit Discord rejects all look
+identical from the outside. The pipeline catches all three and apologises
+warmly — which is right for the person and, on its own, leaves an operator with
+nothing.
+
+So the runtime narrates itself through `BotLog`, the fourth seam in
+`packages/ts/bot-core/src/ports.ts` (`createBotLog` in
+`apps/discord/bot/src/runtime/bot-log.ts` is the Discord adapter's). One
+invocation looks like this, oldest first:
+
+```
+[InteractionsService] /allowance received [user=… ephemeral=true]
+[InteractionsService] /allowance deferred
+[BotRuntime] started         [command=/allowance platform=discord user=… ms=0]
+[BotRuntime] session resolved [command=/allowance … ms=41 linked=true]
+[BotRuntime] allowance read   [command=/allowance … ms=180 entitled=true metered=true]
+[BotRuntime] allowance card   [command=/allowance … ms=903 drawn=true]
+[BotRuntime] handler answered [command=/allowance … ms=903]
+[BotRuntime] reply sent       [command=/allowance … ms=1102]
+```
+
+**The diagnosis is the line the trail stops on**, and every line carries `ms`
+since the command arrived, so the step something is stuck inside needs no
+subtraction:
+
+| Last line          | What is stuck                                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| nothing at all     | the gateway never handed this process the interaction — check `Connected to Discord as …` and whether an older build still holds the port                                   |
+| `received`         | `deferReply` itself failed; the person sees "the application did not respond" after three seconds                                                                           |
+| `started`          | the token broker — `INTEGRATION_SERVICE_SECRET`, or the API's `/integrations/service/*`                                                                                     |
+| `session resolved` | the handler's first API call. Every one has a 30s deadline (`api-fetch.ts`), so a hang longer than that is not the network                                                  |
+| `handler answered` | the platform refused the reply. `reply rejected` is logged with Discord's own reason — an oversized embed, a malformed button URL, a card URL that is not a well-formed URL |
+
+Two errors are worth knowing by name because neither reaches the person:
+
+- **`card mint refused`** — the picture was declined and the command answered in
+  words. Harmless once; on every call it means the API and `cards.ts` disagree
+  about the spec, and the command has silently stopped drawing (see
+  `cards.mirror.spec.ts`).
+- **`reply rejected`** — the answer was built and Discord would not carry it.
+  This is the one with no second message to apologise in: the placeholder simply
+  stands. If a command is stuck for everybody, look here first.
+
+Nothing logged carries a token or anything the person typed; a log outlives the
+session in it.

@@ -9,7 +9,12 @@
 
 import type { PendiClient } from "@pendi/client";
 import type { BotCtx, RuntimeLinks } from "../ctx";
-import { MemoryPendingActionStore, type ReplyPort } from "../ports";
+import {
+  MemoryPendingActionStore,
+  type BotLog,
+  type LogFields,
+  type ReplyPort,
+} from "../ports";
 import type { Reply, ReplyCapabilities } from "../replies";
 import { nowMinutes, today } from "../time";
 
@@ -75,6 +80,34 @@ export function fakeClient(stub: Partial<PendiClient>): PendiClient {
   return stub as unknown as PendiClient;
 }
 
+/** A {@link BotLog} that keeps what it was told, so a test can assert on the
+ *  breadcrumb a failure leaves rather than on the apology it produces. */
+export class RecordingLog implements BotLog {
+  readonly lines: {
+    level: "info" | "error";
+    event: string;
+    err?: unknown;
+    fields?: LogFields;
+  }[] = [];
+
+  info(event: string, fields?: LogFields): void {
+    this.lines.push({ level: "info", event, ...(fields ? { fields } : {}) });
+  }
+  error(event: string, err: unknown, fields?: LogFields): void {
+    this.lines.push({
+      level: "error",
+      event,
+      err,
+      ...(fields ? { fields } : {}),
+    });
+  }
+  events(level?: "info" | "error"): string[] {
+    return this.lines
+      .filter((l) => !level || l.level === level)
+      .map((l) => l.event);
+  }
+}
+
 /** A context with everything stubbed to something harmless, overridable per
  *  test. `zone` answers all three of its questions — day, minute AND instant —
  *  from {@link FIXTURE_NOW_MS}, so a handler that asks the time gets the
@@ -103,6 +136,7 @@ export function fakeCtx(over: Partial<BotCtx> = {}): BotCtx {
     },
     reply: port,
     store: new MemoryPendingActionStore(),
+    log: new RecordingLog(),
     links: LINKS,
     unlink: async () => {},
     ...over,

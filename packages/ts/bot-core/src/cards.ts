@@ -229,6 +229,10 @@ export async function mintCard(
     });
   } catch (err) {
     if (err instanceof PendiApiError && err.status === 401) throw err;
+    // Every other failure is answered in words, so the operator is the only one
+    // who ever learns a picture was refused — a mint 403ing on every call looks
+    // from the outside exactly like a deployment that draws no cards.
+    ctx.log.error("card mint refused", err, { kind });
     return { drawn: false };
   }
   return {
