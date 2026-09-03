@@ -6,6 +6,7 @@ import {
   FIXTURE_ZONE,
   LINKS,
   RICH_CAPS,
+  RecordingLog,
   RecordingReplyPort,
   fakeCtx,
 } from "./testing/fakes";
@@ -294,7 +295,7 @@ describe("createBotRuntime — a broker that throws", () => {
     expect(port.final?.text).toContain("didn't work");
   });
 
-  it("does not swallow a handler's own failure silently either", async () => {
+  it("answers a handler's own failure too", async () => {
     const port = new RecordingReplyPort();
     const fetchImpl = (async () => {
       throw new Error("network down");
@@ -310,6 +311,119 @@ describe("createBotRuntime — a broker that throws", () => {
 
     expect(port.finishes).toHaveLength(1);
     expect(port.final?.text).toContain("didn't work");
+  });
+});
+
+// Everything above proves the PERSON is answered. The apology names nothing, on
+// purpose — which leaves the deployment with nothing to read unless the failure
+// is also said out loud, exactly once, where it is caught.
+describe("createBotRuntime — what the operator is told", () => {
+  it("names the command and keeps the error the person never sees", async () => {
+    const log = new RecordingLog();
+    const cause = new Error("service route answered 404");
+    const rt = createBotRuntime({
+      broker: {
+        resolve: async () => {
+          throw cause;
+        },
+        unlink: vi.fn(),
+      },
+      apiBaseUrl: "https://pendi.test/api",
+      links: LINKS,
+      log,
+    });
+
+    const port = new RecordingReplyPort();
+    await rt.handleCommand({
+      platform: { kind: "discord", userId: "u1" },
+      command: "allowance",
+      caps: RICH_CAPS,
+      reply: port,
+    });
+
+    const failure = log.lines.find((l) => l.level === "error");
+    expect(failure?.err).toBe(cause);
+    expect(failure?.fields).toMatchObject({
+      command: "/allowance",
+      platform: "discord",
+      user: "u1",
+    });
+    // The diagnostic is the operator's alone.
+    expect(port.final?.text).not.toContain("404");
+  });
+
+  it("says so when the platform refuses the answer itself", async () => {
+    // The one failure with no second message to apologise in: the reply was
+    // built, `finish` threw, and the placeholder the person is looking at
+    // simply stands. This line is the only trace it leaves.
+    const log = new RecordingLog();
+    const refusal = new Error("Invalid Form Body");
+    const port: RecordingReplyPort = new RecordingReplyPort();
+    port.finish = async () => {
+      throw refusal;
+    };
+
+    await createBotRuntime({
+      broker: broker(UNLINKED),
+      apiBaseUrl: "https://pendi.test/api",
+      links: LINKS,
+      log,
+    }).handleCommand({
+      platform: { kind: "discord", userId: "u1" },
+      command: "allowance",
+      caps: RICH_CAPS,
+      reply: port,
+    });
+
+    const rejected = log.lines.find((l) => l.event === "reply rejected");
+    expect(rejected?.err).toBe(refusal);
+  });
+
+  it("traces a command that worked, so a stuck one is the trail that stops", async () => {
+    const log = new RecordingLog();
+    await createBotRuntime({
+      broker: broker(UNLINKED),
+      apiBaseUrl: "https://pendi.test/api",
+      links: LINKS,
+      log,
+    }).handleCommand({
+      platform: { kind: "discord", userId: "u1" },
+      command: "allowance",
+      caps: RICH_CAPS,
+      reply: new RecordingReplyPort(),
+    });
+
+    expect(log.events()).toEqual(["started", "session resolved"]);
+    // Elapsed on every line, so the step a command died inside is the last one
+    // printed rather than a subtraction of two timestamps.
+    for (const line of log.lines) {
+      expect(typeof line.fields?.ms).toBe("number");
+    }
+  });
+
+  it("carries no token into a log that outlives it", async () => {
+    const log = new RecordingLog();
+    const fetchImpl = (async () => {
+      throw new Error("network down");
+    }) as unknown as typeof fetch;
+
+    await createBotRuntime({
+      broker: broker(LINKED),
+      apiBaseUrl: "https://pendi.test/api",
+      links: LINKS,
+      log,
+      fetch: fetchImpl,
+    }).handleCommand({
+      platform: { kind: "discord", userId: "u1" },
+      command: "allowance",
+      caps: RICH_CAPS,
+      reply: new RecordingReplyPort(),
+    });
+
+    expect(log.lines.length).toBeGreaterThan(0);
+    expect(JSON.stringify(log.lines.map((l) => l.fields))).not.toContain(
+      LINKED.token,
+    );
   });
 });
 

@@ -95,6 +95,13 @@ const NOT_CONFIGURED =
 const SOMETHING_BROKE =
   'That one fell over on my end — nothing you did. Give it another go.';
 
+/** A thrown error's stack for Nest's second argument, and nothing for a
+ *  rejected non-error — passing a string there prints a stack that belongs to
+ *  no throw. */
+function stackOf(err: unknown): string | undefined {
+  return err instanceof Error ? err.stack : undefined;
+}
+
 /** Whether this reply has to be ephemeral — everywhere but the bot's own DM.
  *  The one place that question is answered; see the file header for why
  *  `inGuild()` cannot express it and why an unknown context fails CLOSED. */
@@ -121,7 +128,7 @@ export class InteractionsService implements OnApplicationBootstrap {
       // and one person's failed command is not a reason for everybody else's to
       // stop working.
       void this.dispatch(interaction).catch((err) => {
-        this.log.error(`Interaction failed: ${String(err)}`);
+        this.log.error(`Interaction failed: ${String(err)}`, stackOf(err));
       });
     });
   }
@@ -140,7 +147,7 @@ export class InteractionsService implements OnApplicationBootstrap {
         await this.onModalSubmit(interaction);
       }
     } catch (err) {
-      this.log.error(`Interaction failed: ${String(err)}`);
+      this.log.error(`Interaction failed: ${String(err)}`, stackOf(err));
       await this.confess(interaction);
     }
   }
@@ -175,7 +182,10 @@ export class InteractionsService implements OnApplicationBootstrap {
         ...(isEphemeral(interaction) ? { flags: MessageFlags.Ephemeral } : {}),
       });
     } catch (err) {
-      this.log.error(`Could not say that it failed: ${String(err)}`);
+      this.log.error(
+        `Could not say that it failed: ${String(err)}`,
+        stackOf(err),
+      );
     }
   }
 
@@ -184,9 +194,17 @@ export class InteractionsService implements OnApplicationBootstrap {
   ): Promise<void> {
     const runtime = this.runtimes.runtime;
     const ephemeral = isEphemeral(interaction);
+    // Both sides of the acknowledgement, because they fail differently and the
+    // core can see neither: nothing before the first line means the gateway
+    // never handed this process the interaction, and nothing after the second
+    // means the placeholder somebody is looking at was never even posted.
+    this.log.log(
+      `/${interaction.commandName} received [user=${interaction.user.id} ephemeral=${ephemeral}]`,
+    );
     await interaction.deferReply(
       ephemeral ? { flags: MessageFlags.Ephemeral } : {},
     );
+    this.log.log(`/${interaction.commandName} deferred`);
     if (!runtime) return this.apologise(interaction);
 
     this.rememberHandle(interaction);

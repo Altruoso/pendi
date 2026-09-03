@@ -27,6 +27,9 @@ import { copy } from "./copy";
 import type { BotCtx, PlatformContext, RuntimeLinks, ZoneContext } from "./ctx";
 import {
   MemoryPendingActionStore,
+  SILENT_LOG,
+  type BotLog,
+  type LogFields,
   type PendingActionStore,
   type ReplyPort,
   type TokenBroker,
@@ -71,27 +74,67 @@ export interface BotRuntimeOptions {
   store?: PendingActionStore;
   links: RuntimeLinks;
   fetch?: typeof fetch;
+  /** Where the runtime reports what it did. Absent, it says nothing — see
+   *  {@link BotLog} for why a bot that says nothing is hard to operate. */
+  log?: BotLog;
 }
 
 export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
   const sessions = new SessionCache(opts.broker);
   const store = opts.store ?? new MemoryPendingActionStore();
+  const log = opts.log ?? SILENT_LOG;
 
   /** Wrap the adapter's port so `finish` lands exactly once however many code
    *  paths reach for it — `/pendi` finishes its own streamed turn, and the
-   *  pipeline would otherwise finish the returned frame a second time. */
-  function once(port: ReplyPort): ReplyPort & { finished: boolean } {
+   *  pipeline would otherwise finish the returned frame a second time.
+   *
+   *  **A `finish` that throws is the one failure the person cannot be told
+   *  about**: the answer was built and the platform refused to carry it, so
+   *  there is no second message an apology could arrive in — the placeholder
+   *  simply stands. The line logged here is the only trace it leaves. */
+  function once(
+    port: ReplyPort,
+    trail: BotLog,
+  ): ReplyPort & { finished: boolean } {
     let finished = false;
     return {
       get finished() {
         return finished;
       },
       update: (r) => (finished ? Promise.resolve() : port.update(r)),
-      finish: (r) => {
-        if (finished) return Promise.resolve();
+      finish: async (r) => {
+        if (finished) return;
         finished = true;
-        return port.finish(r);
+        try {
+          await port.finish(r);
+        } catch (err) {
+          trail.error("reply rejected", err, { chars: r.text.length });
+          throw err;
+        }
       },
+    };
+  }
+
+  /**
+   * One invocation's breadcrumbs.
+   *
+   * Every line carries which command it is and how long that command has been
+   * running, so neither the pipeline nor a handler ever passes either — and so
+   * a stuck command is found by looking for the `ms` that never arrived rather
+   * than by subtracting timestamps by hand.
+   */
+  function trace(label: string, platform: PlatformContext): BotLog {
+    const startedAt = Date.now();
+    const base = (): LogFields => ({
+      command: label,
+      platform: platform.kind,
+      user: platform.userId,
+      ms: Date.now() - startedAt,
+    });
+    return {
+      info: (event, fields) => log.info(event, { ...base(), ...fields }),
+      error: (event, err, fields) =>
+        log.error(event, err, { ...base(), ...fields }),
     };
   }
 
@@ -123,6 +166,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
 
   /** Everything both entry points need: resolve, build a context, run, finish. */
   async function withCtx(
+    label: string,
     platform: PlatformContext,
     caps: ReplyCapabilities,
     port: ReplyPort,
@@ -130,17 +174,24 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     requiresLink: boolean,
     run: (ctx: BotCtx) => Promise<Reply>,
   ): Promise<Reply> {
-    const guarded = once(port);
+    const trail = trace(label, platform);
+    const guarded = once(port, trail);
+    trail.info("started");
     try {
       return await withResolvedCtx(
         guarded,
+        trail,
         platform,
         caps,
         signal,
         requiresLink,
         run,
       );
-    } catch {
+    } catch (err) {
+      // Logged where it is caught, because this is where it stops existing: the
+      // person gets a warm apology that names nothing, and without this line
+      // the deployment gets nothing at all.
+      trail.error("failed", err);
       // **Every failure reaches the person.** Resolving the link happens before
       // the handler's own try, and a broker that throws there — the API down,
       // the service secret unset, DNS gone — used to escape past a caller that
@@ -159,6 +210,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
 
   async function withResolvedCtx(
     guarded: ReplyPort,
+    trail: BotLog,
     platform: PlatformContext,
     caps: ReplyCapabilities,
     signal: AbortSignal | undefined,
@@ -166,6 +218,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     run: (ctx: BotCtx) => Promise<Reply>,
   ): Promise<Reply> {
     const resolution = await sessions.resolve(platform.kind, platform.userId);
+    trail.info("session resolved", { linked: resolution.linked });
 
     if (!resolution.linked && requiresLink) {
       // The warm invitation. A URL button needs no custom id and never comes
@@ -222,6 +275,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
       zone: buildZone(platform.kind, platform.userId, linkZone, profileZone),
       reply: guarded,
       store,
+      log: trail,
       links: opts.links,
       ...(signal ? { signal } : {}),
       unlink: () => sessions.unlink(platform.kind, platform.userId),
@@ -230,8 +284,10 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     let reply: Reply;
     try {
       reply = await run(ctx);
+      trail.info("handler answered");
     } catch (err) {
       if (isAuthLapse(err)) {
+        trail.info("session lapsed mid-handler");
         // Drop the rejected session so the next command mints fresh — and ask
         // rather than retrying. A handler can be mid-mutation when this lands,
         // and re-running it would log the same thing twice. See session.ts.
@@ -252,6 +308,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
       finalReply.text = `${finalReply.text}\n\n${copy.general.noTimezone()}`;
     }
     await guarded.finish(finalReply);
+    trail.info("reply sent");
     return finalReply;
   }
 
@@ -259,6 +316,9 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
     async handleCommand(inv): Promise<Reply> {
       const spec = findRequiresLink(inv.command);
       return withCtx(
+        inv.subcommand
+          ? `/${inv.command} ${inv.subcommand}`
+          : `/${inv.command}`,
         inv.platform,
         inv.caps,
         inv.reply,
@@ -284,6 +344,7 @@ export function createBotRuntime(opts: BotRuntimeOptions): BotRuntime {
       // Every button belongs to somebody's own data, so a press always needs a
       // session — there is no unlinked action.
       return withCtx(
+        decoded.kind,
         inv.platform,
         inv.caps,
         inv.reply,

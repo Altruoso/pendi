@@ -97,9 +97,12 @@ export type {
 export {
   DEFAULT_PENDING_TTL_SEC,
   MemoryPendingActionStore,
+  SILENT_LOG,
 } from "./ports";
 export type {
+  BotLog,
   LinkResolution,
+  LogFields,
   PendingActionStore,
   ReplyPort,
   TokenBroker,

@@ -8,7 +8,12 @@
 
 import type { ChatPlatformKind } from "@pendi/types";
 import type { PendiClient } from "@pendi/client";
-import type { LinkResolution, PendingActionStore, ReplyPort } from "./ports";
+import type {
+  BotLog,
+  LinkResolution,
+  PendingActionStore,
+  ReplyPort,
+} from "./ports";
 import type { ReplyCapabilities } from "./replies";
 
 /** Where the invocation came from. `channelId` and `locale` are the adapter's
@@ -87,6 +92,10 @@ export interface BotCtx {
    *  can ignore this and return a Reply; the AI turn uses it to stream. */
   reply: ReplyPort;
   store: PendingActionStore;
+  /** What this handler is doing, for whoever is reading the deployment's logs.
+   *  Always present — the no-op is the default — so a handler never guards a
+   *  breadcrumb behind an optional chain. */
+  log: BotLog;
   /** Aborted when the platform gives up waiting. Pass it to `chatStream`. */
   signal?: AbortSignal;
   /** Links the runtime was configured with, for the copy that needs them. */
