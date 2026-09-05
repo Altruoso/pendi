@@ -4,6 +4,7 @@ import { ReminderRepository } from './todos.repository';
 import { UserRepository } from '../auth/user.repository';
 import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
+import { escapeHtml, headerLine } from '../mail/escape';
 import { NotificationsService } from '../notifications/notifications.service';
 
 /**
@@ -48,8 +49,8 @@ export class RemindersService {
             await this.mail
               .send({
                 to,
-                subject: `Pendi reminder: ${reminder.message.slice(0, 80)}`,
-                html: `<p>${reminder.message}</p><p style="color:#888">— Pendi</p>`,
+                subject: headerLine(`Pendi reminder: ${reminder.message}`),
+                html: `<p>${escapeHtml(reminder.message)}</p><p style="color:#888">— Pendi</p>`,
                 text: `${reminder.message}\n\n— Pendi`,
               })
               .catch((err: Error) =>

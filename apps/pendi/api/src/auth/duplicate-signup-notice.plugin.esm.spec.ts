@@ -120,6 +120,27 @@ describe('duplicate-signup-notice plugin', () => {
       expect(h.notices[0].html).not.toContain('Impersonator');
     });
 
+    it('greets a name made of markup as TEXT', async () => {
+      const noticeFor = async (name: string) => {
+        const h = makeAuth();
+        await signUp(h.auth, 'returning@example.com', name);
+        await settle();
+        h.notices.length = 0;
+        await signUp(h.auth, 'returning@example.com');
+        await settle();
+        return h.notices[0].html;
+      };
+      const tags = (html: string) => html.match(/<\/?[a-z][^>]*>/gi) ?? [];
+
+      const hostile = await noticeFor('<img src=x onerror="alert(1)">');
+      // The notice draws the tags it writes and not one more, whatever the name
+      // says — and still greets the owner by the name they chose.
+      expect(tags(hostile)).toEqual(tags(await noticeFor('Original Name')));
+      expect(hostile).toContain(
+        'Hi &lt;img src=x onerror=&quot;alert(1)&quot;&gt;,',
+      );
+    });
+
     it('sends nothing extra for a genuinely new address', async () => {
       const h = makeAuth();
       await signUp(h.auth, 'newcomer@example.com');

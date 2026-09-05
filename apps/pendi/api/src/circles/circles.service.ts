@@ -64,6 +64,7 @@ import {
   type StoredAvailabilityWindow,
 } from '@pendi/data';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
+import { escapeHtml, headerLine } from '../mail/escape';
 import {
   AvailabilityService,
   clockOf,
@@ -94,16 +95,6 @@ const weekdayOf = (date: string): string =>
   ICAL_WEEKDAY[new Date(`${date}T00:00:00`).getDay()];
 const hangoutUid = (id: string): string => `hangout-${id.slice(0, 12)}`;
 const nowIso = (): string => new Date().toISOString();
-
-const HTML_ESCAPES: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-const escapeHtml = (s: string): string =>
-  s.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 
 /**
  * Circles: a named group layered on top of the base 1:1 friendship, plus
@@ -1196,12 +1187,11 @@ export class CirclesService {
     ).replace(/\/+$/, '');
     const link = `${base}/circle/invite/${token}`;
     const subject = circleName
-      ? `${inviterName} invited you to “${circleName}” on Pendi`
-      : `${inviterName} wants to connect on Pendi`;
+      ? headerLine(`${inviterName} invited you to “${circleName}” on Pendi`)
+      : headerLine(`${inviterName} wants to connect on Pendi`);
     const lead = circleName
       ? `${inviterName} added you to their circle “${circleName}” on Pendi.`
       : `${inviterName} would like to connect with you on Pendi.`;
-    // Name & circle are user-controlled — escape before interpolating into HTML.
     const leadHtml = circleName
       ? `${escapeHtml(inviterName)} added you to their circle “${escapeHtml(circleName)}” on Pendi.`
       : `${escapeHtml(inviterName)} would like to connect with you on Pendi.`;

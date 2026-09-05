@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { SubscriptionRepository, UserRepository } from '@pendi/data';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
+import { escapeHtml } from '../mail/escape';
 import { NotificationsService } from '../notifications/notifications.service';
 import { BILLING_PROVIDERS, type BillingProviderMap } from '@pendi/billing';
 
@@ -46,9 +47,9 @@ export class BillingManagementService {
         to: user.email,
         subject: 'Manage your Pendi subscription',
         html:
-          `<p>Hi ${user.name || 'there'},</p>` +
+          `<p>Hi ${escapeHtml(user.name || 'there')},</p>` +
           `<p>Use this secure link to ${verb}:</p>` +
-          `<p><a href="${url}">Open your Pendi billing portal</a></p>`,
+          `<p><a href="${escapeHtml(url)}">Open your Pendi billing portal</a></p>`,
         text: `Manage your Pendi subscription (${verb}): ${url}`,
       });
     }
@@ -95,9 +96,9 @@ export class BillingManagementService {
         to: user.email,
         subject: 'Action needed: update your Pendi payment',
         html:
-          `<p>Hi ${user.name || 'there'},</p>` +
+          `<p>Hi ${escapeHtml(user.name || 'there')},</p>` +
           `<p>${lede}</p>` +
-          `<p><a href="${url}">Update your payment method</a></p>`,
+          `<p><a href="${escapeHtml(url)}">Update your payment method</a></p>`,
         text: `${lede}\n\nUpdate your payment method: ${url}`,
       });
     }
