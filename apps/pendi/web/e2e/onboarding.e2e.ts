@@ -81,12 +81,11 @@ test.describe('onboarding — build first, save later (guest)', () => {
 		// a single submit persists everything.
 		await ob.saveStep(page, { email: uniqueEmail('e2e-onboard'), password: MOCK_PASSWORD });
 		await ob.passPostSetupTrial(page);
-		await expectDayView(page);
-		// The saved profile must actually load into a built day plan (not the
-		// no-profile empty state) — the "Your day" cell only renders in the ready view.
-		await expect(page.getByRole('button', { name: /Your day/ })).toBeVisible();
-		// The cell is the doorway: opening it reveals the full editable timeline.
-		await page.getByRole('button', { name: /Your day/ }).click();
+		// The saved profile must actually load into a built day plan, not the
+		// no-profile empty state — `{ ready: true }` is that assertion.
+		await expectDayView(page, { ready: true });
+		// And the day is editable where it lands: Today opens ON the timeline, so
+		// there is no cell to open first.
 		await expect(page.getByRole('button', { name: 'Add event' })).toBeVisible();
 	});
 
