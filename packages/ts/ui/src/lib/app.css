@@ -1241,60 +1241,73 @@ b.bionic {
    The ramp is EASED (smoothstep-ish stops), not linear: a linear ramp keeps
    content ~visible right up to the boundary and then just stops, which reads
    as a hard edge. Easing hugs full transparency for the outer quarter of the
-   fade zone, so content is completely gone before the container ends. */
+   fade zone, so content is completely gone before the container ends.
+
+   EACH EDGE ANSWERS FOR ITSELF. `--scroll-fade` is the depth the author asks
+   for; `--scroll-fade-lead` / `--scroll-fade-trail` are what the mask really
+   reads, and the scroll timeline below takes the edge a region is already
+   against down to 0 — so a rail at rest keeps its first chip whole, a thread
+   scrolled to the top keeps the first message's crown, and a region with
+   nothing to scroll wears no mask at all. A fade over content nothing is
+   hiding is not an affordance, it is a cut. Where the browser cannot report
+   scroll position both edges stay lit, which is what every region did before. */
 @utility scroll-fade-x {
+	--scroll-fade-lead: var(--scroll-fade, 1.5rem);
+	--scroll-fade-trail: var(--scroll-fade, 1.5rem);
 	mask-image: linear-gradient(
 		to right,
 		transparent,
-		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
-		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
-		#000 var(--scroll-fade, 1.5rem),
-		#000 calc(100% - var(--scroll-fade, 1.5rem)),
-		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
-		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade-lead) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade-lead) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade-lead) * 0.8),
+		#000 var(--scroll-fade-lead),
+		#000 calc(100% - var(--scroll-fade-trail)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade-trail) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade-trail) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade-trail) * 0.3),
 		transparent
 	);
 	-webkit-mask-image: linear-gradient(
 		to right,
 		transparent,
-		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
-		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
-		#000 var(--scroll-fade, 1.5rem),
-		#000 calc(100% - var(--scroll-fade, 1.5rem)),
-		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
-		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade-lead) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade-lead) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade-lead) * 0.8),
+		#000 var(--scroll-fade-lead),
+		#000 calc(100% - var(--scroll-fade-trail)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade-trail) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade-trail) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade-trail) * 0.3),
 		transparent
 	);
 }
 @utility scroll-fade-y {
+	--scroll-fade-lead: var(--scroll-fade, 1.5rem);
+	--scroll-fade-trail: var(--scroll-fade, 1.5rem);
 	mask-image: linear-gradient(
 		to bottom,
 		transparent,
-		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
-		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
-		#000 var(--scroll-fade, 1.5rem),
-		#000 calc(100% - var(--scroll-fade, 1.5rem)),
-		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
-		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade-lead) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade-lead) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade-lead) * 0.8),
+		#000 var(--scroll-fade-lead),
+		#000 calc(100% - var(--scroll-fade-trail)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade-trail) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade-trail) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade-trail) * 0.3),
 		transparent
 	);
 	-webkit-mask-image: linear-gradient(
 		to bottom,
 		transparent,
-		rgb(0 0 0 / 0.08) calc(var(--scroll-fade, 1.5rem) * 0.3),
-		rgb(0 0 0 / 0.35) calc(var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.75) calc(var(--scroll-fade, 1.5rem) * 0.8),
-		#000 var(--scroll-fade, 1.5rem),
-		#000 calc(100% - var(--scroll-fade, 1.5rem)),
-		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade, 1.5rem) * 0.8),
-		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade, 1.5rem) * 0.55),
-		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade, 1.5rem) * 0.3),
+		rgb(0 0 0 / 0.08) calc(var(--scroll-fade-lead) * 0.3),
+		rgb(0 0 0 / 0.35) calc(var(--scroll-fade-lead) * 0.55),
+		rgb(0 0 0 / 0.75) calc(var(--scroll-fade-lead) * 0.8),
+		#000 var(--scroll-fade-lead),
+		#000 calc(100% - var(--scroll-fade-trail)),
+		rgb(0 0 0 / 0.75) calc(100% - var(--scroll-fade-trail) * 0.8),
+		rgb(0 0 0 / 0.35) calc(100% - var(--scroll-fade-trail) * 0.55),
+		rgb(0 0 0 / 0.08) calc(100% - var(--scroll-fade-trail) * 0.3),
 		transparent
 	);
 }
@@ -1324,6 +1337,73 @@ b.bionic {
 @utility scroll-fade-none {
 	mask-image: none;
 	-webkit-mask-image: none;
+}
+/* Opt out of the scroll tracking below, for a box that is CLIPPED rather than
+   scrolled — a scene panning under a transform, where both cut edges are cuts
+   the whole time and the fade is a scrim over them, not an affordance. Pair it
+   with `scroll-fade-x` / `-y`. */
+@utility scroll-fade-static {
+	--scroll-fade-lead: var(--scroll-fade, 1.5rem);
+	--scroll-fade-trail: var(--scroll-fade, 1.5rem);
+}
+
+/* Registered so the two depths INTERPOLATE across the first and last few pixels
+   of scroll; unregistered they would flip at the halfway point of that range. */
+@property --scroll-fade-lead {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+@property --scroll-fade-trail {
+	syntax: '<length>';
+	inherits: false;
+	initial-value: 0px;
+}
+@keyframes scroll-fade-lead-in {
+	from {
+		--scroll-fade-lead: 0px;
+	}
+	to {
+		--scroll-fade-lead: var(--scroll-fade, 1.5rem);
+	}
+}
+@keyframes scroll-fade-trail-out {
+	from {
+		--scroll-fade-trail: var(--scroll-fade, 1.5rem);
+	}
+	to {
+		--scroll-fade-trail: 0px;
+	}
+}
+
+/* Both depths start at 0 here and the region's own scroll position raises them:
+   an inactive timeline — nothing to scroll — leaves them there, which is the
+   no-mask answer. Each animation is ranged over its own edge's `--scroll-fade`
+   px, so a scroller only restyles while it is leaving or reaching an end.
+
+   Unlayered (like `.select-text` above) so it lands after the utilities it
+   pairs with, and MASK-FREE on purpose: re-declaring `mask-image` here would
+   outrank the layered `sm:scroll-fade-none` that cancels the effect at a
+   breakpoint. */
+@supports (animation-timeline: scroll()) {
+	.scroll-fade-x:not(.scroll-fade-static),
+	.scroll-fade-y:not(.scroll-fade-static) {
+		--scroll-fade-lead: 0px;
+		--scroll-fade-trail: 0px;
+		animation-name: scroll-fade-lead-in, scroll-fade-trail-out;
+		animation-duration: auto, auto;
+		animation-timing-function: linear, linear;
+		animation-fill-mode: both, both;
+		animation-range:
+			0 var(--scroll-fade, 1.5rem),
+			calc(100% - var(--scroll-fade, 1.5rem)) 100%;
+	}
+	.scroll-fade-x:not(.scroll-fade-static) {
+		animation-timeline: scroll(self x), scroll(self x);
+	}
+	.scroll-fade-y:not(.scroll-fade-static) {
+		animation-timeline: scroll(self y), scroll(self y);
+	}
 }
 
 /* Viewport edge scrims — the scroll-fade's sibling for PAGE-level scroll on

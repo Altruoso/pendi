@@ -376,7 +376,7 @@
 										     axis and de-anchor the chip. Reduced motion parks on the meetup,
 										     the scene's point. -->
 										<div
-											class="scroll-fade-y mt-4 min-h-0 flex-1 overflow-hidden [--scroll-fade:2rem]"
+											class="scroll-fade-y scroll-fade-static mt-4 min-h-0 flex-1 overflow-hidden [--scroll-fade:2rem]"
 										>
 											<div
 												inert
