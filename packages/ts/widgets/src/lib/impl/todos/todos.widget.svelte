@@ -420,8 +420,11 @@
 			(menu ? TAP_MIN_PX + ROW_GAP_PX : 0);
 		const roomy = titleW >= TITLE_MIN_PX;
 		/** A done to-do is a nice thing to see and a poor use of the two rows a
-		 *  264 × 124 strip has, so it waits for the balanced card. */
-		const list = full ? ordered : openOrdered;
+		 *  264 × 124 strip has, so below `card` it gives way to an OPEN one. It only
+		 *  gives way to one, though: with nothing open it is competing with an empty
+		 *  box, and dropping it makes a plate of finished work read as a plate that
+		 *  never had any — the same widget listing six items one size up. */
+		const list = full || open.length === 0 ? ordered : openOrdered;
 		// Where the add control lives. From `card` up the shell header holds it
 		// (16 px there against 40 px for a bar) — EXCEPT on an empty plate, where the
 		// one thing to do is add the first to-do and a bare `+` glyph is a poor
@@ -439,7 +442,7 @@
 		// `rich` has the width for a phrase). Its PRESENCE is decided without its own
 		// height, so it can never be the reason it is needed.
 		const focusFoot = rich && ctx.todos.focusCount > 0;
-		const countFoot = !named && open.length > 0;
+		const countFoot = !named && list.length > 0;
 		// "+N more" is a fact about the list and costs a row of the list to say, so
 		// it waits for a box with rows to spare: a 264 × 124 strip fits FOUR titles
 		// or three and a line saying two are missing, and rule 2 takes the four.
@@ -467,7 +470,9 @@
 		const addHere = bodyAdd || (!editing && full && slack >= ADD_PX + ROW_GAP_PX);
 		const more = list.length - n;
 		const foot = countFoot
-			? `${open.length} on your plate`
+			? open.length > 0
+				? `${open.length} on your plate`
+				: 'All done'
 			: [
 					more > 0 ? `+${more} more` : null,
 					doneCount > 0 ? `${doneCount} done` : null,
@@ -689,7 +694,11 @@
 	<li class="flex min-w-0 shrink-0 items-center gap-2 rounded-lg {l.padCls}" style="height:{h}px">
 		{@render urgencyMark(mark, h)}
 		<span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-			<span class="{plan.clamp} {h >= 30 ? 'text-sm' : 'text-xs'}">{t.title}</span>
+			<span
+				class="{plan.clamp} {h >= 30 ? 'text-sm' : 'text-xs'} {t.status === 'done'
+					? 'text-muted-foreground line-through'
+					: ''}">{t.title}</span
+			>
 			{#each plan.subs as s, i (i)}
 				<span class="truncate text-[11px] leading-4 text-muted-foreground">{s}</span>
 			{/each}
