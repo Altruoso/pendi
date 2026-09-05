@@ -3,16 +3,24 @@
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import type { OnboardingProfile, Reminder, Todo } from '@pendi/types';
+	import {
+		ClearDoneAfter,
+		staleDoneTodos,
+		type OnboardingProfile,
+		type Reminder,
+		type Todo
+	} from '@pendi/types';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import { Button } from '@pendi/ui/button';
 	import { Input } from '@pendi/ui/input';
 	import { Switch } from '@pendi/ui/switch';
 	import { Label } from '@pendi/ui/label';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
+	import * as Select from '@pendi/ui/select';
 	import EmptyState from '@pendi/ui/empty-state';
 	import { Bell, CalendarClock, Link2, Plus, X } from '@lucide/svelte';
 	import { api } from '$lib/api.js';
+	import { saveProfile } from '$lib/profile.js';
 	import { errorMessage } from '$lib/error-message.js';
 	import { formatClock } from '$lib/time-format.js';
 	import { todoRequest, type TodoDraftField } from './todo-draft.js';
@@ -37,7 +45,22 @@
 	 *  than resolved by adding the to-do without one. */
 	let addError = $state<{ field: TodoDraftField; message: string } | null>(null);
 
-	const open = $derived((todos ?? []).filter((t) => t.status === 'open'));
+	const todayIso = (): string => new Date().toISOString().slice(0, 10);
+	/** Past its deadline and still open. The plate and the board widget answer this
+	 *  the same way, and both put the red BAR on the row rather than trusting the
+	 *  words: `--destructive` as TEXT measures 3.76 on a dusk card, under WCAG 2.2
+	 *  SC 1.4.3's 4.5 for the size it is set in, while the same colour as a
+	 *  GRAPHICAL OBJECT needs 3:1 and clears it on every theme. */
+	const isOverdue = (t: Todo): boolean =>
+		t.status === 'open' && !!t.deadline && t.deadline < todayIso();
+
+	// Late first inside each pile — the one thing on a plate that can no longer be
+	// done later, so it does not wait its turn.
+	const open = $derived(
+		(todos ?? [])
+			.filter((t) => t.status === 'open')
+			.sort((a, b) => Number(isOverdue(b)) - Number(isOverdue(a)))
+	);
 	const promises = $derived(open.filter((t) => t.goalLabel));
 	const errands = $derived(open.filter((t) => !t.goalLabel));
 	const doneRecent = $derived(
@@ -66,6 +89,56 @@
 			]);
 		} catch {
 			todos = [];
+			return;
+		}
+		await sweepDone();
+	}
+
+	/** What the plate was asked to keep, applied to what just arrived. Silent: the
+	 *  user asked for this once, in a setting, and does not need telling each time. */
+	async function sweepDone() {
+		const stale = staleDoneTodos(todos ?? [], clearAfter);
+		if (!stale.length) return;
+		const gone = new Set(stale.map((t) => t.id));
+		try {
+			await Promise.all(stale.map((t) => api.deleteTodo(t.id)));
+			todos = (todos ?? []).filter((t) => !gone.has(t.id));
+		} catch {
+			/* it will be swept on the next load */
+		}
+	}
+
+	// The plate's own housekeeping rule. The profile is the answer of record; this
+	// holds only what the user has just picked, because `saveProfile` writes to the
+	// server and not to the prop this component was handed.
+	let picked = $state<ClearDoneAfter | null>(null);
+	const clearAfter = $derived(picked ?? profile.plate?.clearDoneAfter ?? 'never');
+	let savingClearAfter = $state(false);
+	const CLEAR_LABEL: Record<ClearDoneAfter, string> = {
+		never: 'Keep them',
+		day: 'After a day',
+		week: 'After a week',
+		month: 'After a month'
+	};
+	/** What the choice MEANS for the person, not when the sweep runs. */
+	const CLEAR_BLURB: Record<ClearDoneAfter, string> = {
+		never: 'They stay on your plate until you clear them.',
+		day: 'They come off your plate a day after you tick them.',
+		week: 'They come off your plate a week after you tick them.',
+		month: 'They come off your plate a month after you tick them.'
+	};
+	async function setClearAfter(next: ClearDoneAfter) {
+		const previous = picked;
+		picked = next;
+		savingClearAfter = true;
+		try {
+			await saveProfile({ ...profile, plate: { ...profile.plate, clearDoneAfter: next } });
+			await sweepDone();
+		} catch {
+			picked = previous;
+			toast.error("Couldn't save just now.");
+		} finally {
+			savingClearAfter = false;
 		}
 	}
 	async function refreshReminders() {
@@ -195,21 +268,31 @@
 </script>
 
 {#snippet todoRow(t: Todo)}
+	{@const late = isOverdue(t)}
+	{@const meta = [
+		t.goalLabel ? `for ${t.goalLabel}` : null,
+		t.subtasks?.length
+			? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps`
+			: null
+	].filter(Boolean)}
+	{@const when = t.remindAt
+		? `remind ${dueLabel(t.remindAt)}`
+		: t.deadline
+			? `due ${t.deadline}`
+			: null}
+	{@const rest = [when, ...meta].filter(Boolean).join(' · ')}
 	<li class="flex items-center gap-2.5 rounded-xl border p-2.5">
+		{#if late}
+			<span class="h-8 w-1.5 shrink-0 rounded-full bg-destructive" role="img" aria-label="Overdue"
+			></span>
+		{/if}
 		<Checkbox checked={false} onCheckedChange={(v) => setDone(t, Boolean(v))} aria-label="Done" />
 		<span class="min-w-0 flex-1">
 			<span class="block truncate text-sm">{t.title}</span>
-			{#if t.remindAt || t.deadline || t.goalLabel || t.subtasks?.length}
+			{#if late || rest}
 				<span class="block text-xs text-muted-foreground">
-					{[
-						t.remindAt ? `remind ${dueLabel(t.remindAt)}` : t.deadline ? `due ${t.deadline}` : null,
-						t.goalLabel ? `for ${t.goalLabel}` : null,
-						t.subtasks?.length
-							? `${t.subtasks.filter((s) => s.done).length}/${t.subtasks.length} steps`
-							: null
-					]
-						.filter(Boolean)
-						.join(' · ')}
+					{#if late}<span class="font-medium text-destructive">overdue</span>{/if}
+					{late && rest ? `· ${rest}` : rest}
 				</span>
 			{/if}
 			{#if t.firstStep}
@@ -391,6 +474,28 @@
 				description="Add the small stuff here: give it a time to be reminded, or link a to-do to a practice to make it a promise to yourself."
 			/>
 		{/if}
+
+		<div
+			class="flex min-h-9 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+		>
+			<div class="space-y-0.5">
+				<Label class="text-sm font-medium">Finished to-dos</Label>
+				<p class="text-xs text-muted-foreground">{CLEAR_BLURB[clearAfter]}</p>
+			</div>
+			<Select.Root
+				type="single"
+				value={clearAfter}
+				disabled={savingClearAfter}
+				onValueChange={(v) => v && void setClearAfter(v as ClearDoneAfter)}
+			>
+				<Select.Trigger class="w-full shrink-0 sm:w-44">{CLEAR_LABEL[clearAfter]}</Select.Trigger>
+				<Select.Content>
+					{#each ClearDoneAfter.options as o (o)}
+						<Select.Item value={o} label={CLEAR_LABEL[o]} />
+					{/each}
+				</Select.Content>
+			</Select.Root>
+		</div>
 
 		{#if doneRecent.length}
 			<div class="space-y-1.5">

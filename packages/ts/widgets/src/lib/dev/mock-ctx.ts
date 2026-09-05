@@ -366,6 +366,16 @@ const todos = [
 		],
 		createdAt: at('08:00', -2)
 	}),
+	// PAST ITS DEADLINE — the state the plate has to make unmistakable, and one no
+	// fixture carried, so no gallery cell and no audit run had ever drawn it.
+	Todo.parse({
+		id: 't0',
+		title: 'File the quarterly return',
+		priority: 2,
+		deadline: iso(-3),
+		status: 'open',
+		createdAt: at('09:00', -12)
+	}),
 	Todo.parse({
 		id: 't2',
 		title: 'Book the dentist',
@@ -750,6 +760,7 @@ export function mockWidgetCtx(opts: MockCtxOptions = {}): WidgetContext {
 			update: log('todos.update'),
 			toggle: log('todos.toggle'),
 			remove: log('todos.remove'),
+			clearDone: log('todos.clearDone'),
 			startFocus: log('todos.startFocus')
 		},
 		projects: empty ? { list: [], steps: {} } : { list: projects, steps },

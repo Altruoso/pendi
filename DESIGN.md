@@ -874,12 +874,21 @@ answer:
   twenty on two.
 - **`card`** — done to-dos join the list, each row gains its own menu (edit / focus /
   delete) and a chip, "+N more" says what did not fit, and the add and focus controls move
-  into the shell header (16px there against 40px for a bottom bar). Below `card` a done
-  to-do gives way to an OPEN one and to nothing else: a plate with nothing open still
-  lists what was finished, because the alternative is the widget showing six items at
-  `card` and an empty-plate invitation one size down.
+  into the shell header (16px there against 40px for a bottom bar), joined by a clear-done
+  control wherever there is something finished to clear. Below `card` a done to-do gives
+  way to an OPEN one and to nothing else: a plate with nothing open still lists what was
+  finished, because the alternative is the widget showing six items at `card` and an
+  empty-plate invitation one size down.
 - **`rich`** — the same, with each row grown to carry its second line (the first two
   minutes, the next subtask) and the day's focus sessions in the foot.
+
+**Past its deadline outranks the number the user gave it**, and keeps its 6px bar at every
+size — including `card` and up, where the chips otherwise take the mark's slot. A P2 three
+days late is more pressing than a P1 due next week, and on a tile that fits three rows the
+ordering is the difference between seeing it and not. The BAR rather than red words is the
+channel because `--destructive` as text measures 3.76 on a dusk card and 4.43 on a dawn
+one, under WCAG 2.2 SC 1.4.3's 4.5 for the sizes a row sets; as a graphical object the same
+colour needs 3:1 and clears it on every theme.
 
 **Rows GROW to fill the leftover rather than leaving a dead 40%** (rule 6). A row's height
 is `list ÷ rows shown`, clamped between the tier's floor and a ceiling past which a row is
