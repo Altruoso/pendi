@@ -2,7 +2,7 @@
 // gets this threaded in through `WidgetContext.todos`. Every write is optimistic,
 // with a toast and a reload on failure.
 import { toast } from 'svelte-sonner';
-import type { Todo } from '@pendi/types';
+import { staleDoneTodos, type ClearDoneAfter, type Todo } from '@pendi/types';
 import { api } from './api.js';
 import {
 	applyTodoPatch,
@@ -76,6 +76,32 @@ class TodosData {
 			toast.error("Couldn't delete that.");
 			await this.load();
 		}
+	};
+
+	/** Delete finished to-dos — every one of them, or just the ones a plate set to
+	 *  clear itself has stopped carrying ({@link staleDoneTodos}).
+	 *
+	 *  NOT optimistic. The others here take one row back on failure; this takes a
+	 *  pile, and a plate that emptied and then half-refilled is worse than one that
+	 *  empties a moment late. */
+	clearDone = async (only?: Todo[]) => {
+		const finished = (only ?? this.items).filter((t) => t.status === 'done');
+		if (!finished.length) return;
+		const gone = new Set(finished.map((t) => t.id));
+		try {
+			await Promise.all(finished.map((t) => api.deleteTodo(t.id)));
+			this.items = this.items.filter((t) => !gone.has(t.id));
+		} catch {
+			toast.error("Couldn't clear all of them.");
+			await this.load();
+		}
+	};
+
+	/** What the user asked their plate to keep, applied. Silent by design: this
+	 *  runs on load, and a toast for housekeeping nobody just asked for is noise. */
+	sweepDone = async (after: ClearDoneAfter | undefined) => {
+		const stale = staleDoneTodos(this.items, after);
+		if (stale.length) await this.clearDone(stale);
 	};
 }
 
