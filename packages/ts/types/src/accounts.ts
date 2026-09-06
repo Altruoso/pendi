@@ -3,6 +3,28 @@
 
 import { z } from "zod";
 
+/**
+ * How long a display name may be. A name is free text that comes back out in an
+ * email subject, a push notification title and a one-line header slot, none of
+ * which has a second line to give it.
+ */
+export const MAX_NAME_LEN = 80;
+
+/**
+ * A display name as it may be STORED. {@link SignupRequest} rejects an
+ * over-long one so the form can say so; this one takes whatever actually
+ * arrives — an OAuth provider's idea of a name, a direct POST to the auth
+ * route — and makes it storable, because a door that cannot refuse still must
+ * not write a newline into an email subject.
+ *
+ * It does NOT filter markup. `<` is a character in a name, and every surface
+ * that renders one escapes it.
+ */
+export const displayName = (name: unknown): string =>
+  typeof name === "string"
+    ? name.replace(/\s+/g, " ").trim().slice(0, MAX_NAME_LEN)
+    : "";
+
 /** A public user account (never includes the password hash). */
 export const User = z.object({
   id: z.string(),
@@ -23,7 +45,7 @@ export type Credentials = z.infer<typeof Credentials>;
 
 /** Sign-up request (account step of onboarding). */
 export const SignupRequest = z.object({
-  name: z.string().min(1),
+  name: z.string().trim().min(1).max(MAX_NAME_LEN),
   email: z.email(),
   password: z.string().min(8, "At least 8 characters"),
 });

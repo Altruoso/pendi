@@ -8,7 +8,15 @@
 	import type { Todo } from '@pendi/types';
 	import { Checkbox } from '@pendi/ui/checkbox';
 	import * as DropdownMenu from '@pendi/ui/dropdown-menu';
-	import { EllipsisVertical, ListTodo, Pencil, Plus, Timer, Trash2 } from '@lucide/svelte';
+	import {
+		CheckCheck,
+		EllipsisVertical,
+		ListTodo,
+		Pencil,
+		Plus,
+		Timer,
+		Trash2
+	} from '@lucide/svelte';
 	import WidgetShell from '../../widget-shell.svelte';
 	import {
 		ROW_GAP_PX,
@@ -78,11 +86,21 @@
 	const open = $derived(todos.filter((t) => t.status === 'open'));
 	const today = new Date().toISOString().slice(0, 10);
 
+	/** Past its deadline and still open — the one state on the plate that a person
+	 *  cannot act on later, so it outranks the number they gave it. */
+	const overdue = (t: Todo): boolean => t.status === 'open' && !!t.deadline && t.deadline < today;
+
 	const ordered = $derived(
 		[...todos].sort((a, b) => {
 			const da = a.status === 'done',
 				db = b.status === 'done';
 			if (da !== db) return da ? 1 : -1;
+			// Before priority, not after it: a P2 three days late is more pressing
+			// than a P1 due next week, and on a tile that fits three rows this is the
+			// difference between seeing it and not.
+			const oa = overdue(a),
+				ob = overdue(b);
+			if (oa !== ob) return oa ? -1 : 1;
 			const pa = a.priority ?? 2,
 				pb = b.priority ?? 2;
 			if (pa !== pb) return pa - pb;
@@ -96,6 +114,7 @@
 	/** The header carries the count so the tile needs no badge beside it — one
 	 *  truncatable line instead of a line plus chrome (rule 5). */
 	const headerTitle = $derived(open.length ? `${open.length} on your plate` : 'On your plate');
+	const doneTotal = $derived(todos.length - open.length);
 
 	let editorOpen = $state(false);
 	let editorTodo = $state<Todo | null>(null);
@@ -420,8 +439,11 @@
 			(menu ? TAP_MIN_PX + ROW_GAP_PX : 0);
 		const roomy = titleW >= TITLE_MIN_PX;
 		/** A done to-do is a nice thing to see and a poor use of the two rows a
-		 *  264 × 124 strip has, so it waits for the balanced card. */
-		const list = full ? ordered : openOrdered;
+		 *  264 × 124 strip has, so below `card` it gives way to an OPEN one. It only
+		 *  gives way to one, though: with nothing open it is competing with an empty
+		 *  box, and dropping it makes a plate of finished work read as a plate that
+		 *  never had any — the same widget listing six items one size up. */
+		const list = full || open.length === 0 ? ordered : openOrdered;
 		// Where the add control lives. From `card` up the shell header holds it
 		// (16 px there against 40 px for a bar) — EXCEPT on an empty plate, where the
 		// one thing to do is add the first to-do and a bare `+` glyph is a poor
@@ -439,12 +461,12 @@
 		// `rich` has the width for a phrase). Its PRESENCE is decided without its own
 		// height, so it can never be the reason it is needed.
 		const focusFoot = rich && ctx.todos.focusCount > 0;
-		const countFoot = !named && open.length > 0;
+		const countFoot = !named && list.length > 0;
 		// "+N more" is a fact about the list and costs a row of the list to say, so
 		// it waits for a box with rows to spare: a 264 × 124 strip fits FOUR titles
 		// or three and a line saying two are missing, and rule 2 takes the four.
 		const overflows = full && list.length > rowsIn(box, { reserve: addRes, rowPx: rowBase });
-		const doneCount = full ? todos.length - open.length : 0;
+		const doneCount = full ? doneTotal : 0;
 		const footRes = countFoot || overflows || focusFoot || doneCount > 0 ? FOOT_PX + ROW_GAP_PX : 0;
 
 		const listH = box.h - addRes - footRes;
@@ -467,7 +489,9 @@
 		const addHere = bodyAdd || (!editing && full && slack >= ADD_PX + ROW_GAP_PX);
 		const more = list.length - n;
 		const foot = countFoot
-			? `${open.length} on your plate`
+			? open.length > 0
+				? `${open.length} on your plate`
+				: 'All done'
 			: [
 					more > 0 ? `+${more} more` : null,
 					doneCount > 0 ? `${doneCount} done` : null,
@@ -573,7 +597,7 @@
 	 * having no deadline at all.
 	 */
 	function rowPlan(t: Todo, boxW: number, l: Ladder, step = TITLE_SM) {
-		const markInRow = l.chipMax === 0;
+		const markInRow = l.chipMax === 0 || overdue(t);
 		const supply = sublines(t);
 		let chips = chipsFor(t, l.chipMax, l.tap);
 		for (;;) {
@@ -657,6 +681,20 @@
 
 {#snippet headerControls(box: ContentBox)}
 	{@render focusControl()}
+	<!-- Only where there is something to clear — a condition about the LIST, not
+	     about the box, which is the shell's own exception to gating inside a
+	     snippet. Finished work only: the plate has one bulk delete and it is the
+	     harmless one, so this needs no confirming step the plate page also skips. -->
+	{#if doneTotal > 0}
+		<button
+			type="button"
+			class="grid size-9 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+			aria-label="Clear {doneTotal} finished to-do{doneTotal === 1 ? '' : 's'}"
+			onclick={() => ctx.todos.clearDone()}
+		>
+			<CheckCheck class="size-4" />
+		</button>
+	{/if}
 	{#if !ladderFor(box).addHere}
 		<button
 			type="button"
@@ -689,7 +727,11 @@
 	<li class="flex min-w-0 shrink-0 items-center gap-2 rounded-lg {l.padCls}" style="height:{h}px">
 		{@render urgencyMark(mark, h)}
 		<span class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-			<span class="{plan.clamp} {h >= 30 ? 'text-sm' : 'text-xs'}">{t.title}</span>
+			<span
+				class="{plan.clamp} {h >= 30 ? 'text-sm' : 'text-xs'} {t.status === 'done'
+					? 'text-muted-foreground line-through'
+					: ''}">{t.title}</span
+			>
 			{#each plan.subs as s, i (i)}
 				<span class="truncate text-[11px] leading-4 text-muted-foreground">{s}</span>
 			{/each}
@@ -747,10 +789,17 @@
 				>{c.label}</span
 			>
 		{/each}
-		{#if l.chipMax === 0}
+		{#if l.chipMax === 0 || overdue(t)}
 			<!-- No width for a pill, so the chip becomes the mark — the same one the info
 			     rows wear. Without it a 1×2 phone tile, the board's default placement for
-			     this widget, carries no urgency signal at all. -->
+			     this widget, carries no urgency signal at all.
+
+			     PAST ITS DEADLINE KEEPS THE BAR BESIDE THE CHIPS TOO. `--destructive` as
+			     TEXT measures 3.76 on a dusk card and 4.43 on a dawn one — under WCAG 2.2
+			     SC 1.4.3's 4.5 for the 10px the chip is set in. The same colour as a
+			     GRAPHICAL OBJECT needs 3:1 and clears it on every theme (3.34 worst), so
+			     the bar is the channel that can actually carry "late" and the chip beside
+			     it is the word saying which kind of late. -->
 			{@render urgencyMark(mark, h)}
 		{/if}
 		{#if l.menu}

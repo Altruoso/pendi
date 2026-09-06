@@ -1,5 +1,12 @@
 import { expect, test, type Page, type APIRequestContext } from '@playwright/test';
-import { expectDayView, mintSession, MOCK_PASSWORD, seedProfile, formLogin } from './helpers';
+import {
+	expectDayView,
+	mintSession,
+	MOCK_PASSWORD,
+	seedProfile,
+	formLogin,
+	useBoardToday
+} from './helpers';
 
 // The adaptive shell chrome end to end: switching between mobile- and
 // desktop-type dashboards must swap the bottom nav pill for the sidebar (and
@@ -11,6 +18,9 @@ const pill = (page: Page) => page.locator('nav[aria-label="Primary"]');
 const sidebar = (page: Page) => page.locator('aside', { hasText: 'Pendi' });
 
 async function loginOnboarded(page: Page, request: APIRequestContext): Promise<void> {
+	// The board switcher this suite drives lives on the BOARD, and Today opens on
+	// the timeline unless somebody asks for the board.
+	await useBoardToday(page);
 	const { token, email } = await mintSession(request, { name: 'Shell User' });
 	await seedProfile(request, token);
 	await formLogin(page, email, MOCK_PASSWORD);
@@ -70,25 +80,24 @@ test.describe('shell chrome: sidebar ↔ bottom pill', () => {
 		await expect(sidebar(page)).toBeVisible();
 	});
 
-	test('a fresh explicit pick beats a stale pin across breakpoints', async ({ page, request }) => {
+	test('an explicit pick holds across a breakpoint crossing', async ({ page, request }) => {
 		await loginOnboarded(page, request);
-		// Fresh at desktop width: the seeded desktop Home board is active. Pick
-		// the phone board here — an explicit desktop-width pin on the phone board.
+		// Fresh at desktop width: the seeded desktop Home board is active. Picking
+		// the phone board here is the explicit choice the rest of this test protects.
 		await expect(sidebar(page)).toBeVisible();
 		await openSwitcher(page, 'Home');
 		await page.getByRole('button', { name: 'Home mobile' }).click();
 		await expect(pill(page)).toBeVisible();
 
-		// In the tablet band, explicitly pick the desktop board again (newest pick).
+		// Both crossings, and the pill is the assertion at each: left to the width
+		// alone, 900 and 1280 both resolve to a wide board and the SIDEBAR. Resizing
+		// used to snap back to whatever the width implied and lose the pick.
 		await page.setViewportSize({ width: 900, height: 800 });
-		await openSwitcher(page, 'Home');
-		await page.getByRole('button', { name: 'Home desktop' }).click();
-		await expect(sidebar(page)).toBeVisible();
+		await expect(pill(page)).toBeVisible();
+		await expect(sidebar(page)).toHaveCount(0);
 
-		// Maximizing used to snap back to the stale desktop-width pin (phone board,
-		// pill); the fresher pick must survive the crossing.
 		await page.setViewportSize({ width: 1280, height: 720 });
-		await expect(sidebar(page)).toBeVisible();
-		await expect(pill(page)).toHaveCount(0);
+		await expect(pill(page)).toBeVisible();
+		await expect(sidebar(page)).toHaveCount(0);
 	});
 });

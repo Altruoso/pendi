@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { ClockTime, TaskAppeal, Weekday } from "./core.js";
 import { ExamSlot, ExamSlotInput } from "./pursuits.js";
+import { CLEAR_DONE_MS, type ClearDoneAfter } from "./time-slices.js";
 
 /**
  * P0–P3, where **0 is the MOST important** — an urgency multiplier that runs
@@ -319,4 +320,28 @@ export function journalPreview(content: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 200);
+}
+
+/**
+ * The finished to-dos a plate set to {@link ClearDoneAfter} should no longer be
+ * carrying — the ONE reading of that setting, so the board and the plate page
+ * cannot come to different answers about the same to-do.
+ *
+ * A done to-do with no `completedAt` is never swept. The field is derived at the
+ * repository on the write that finished it, so absent means the row predates
+ * that and there is no instant to measure from; guessing one deletes work whose
+ * age nobody knows.
+ */
+export function staleDoneTodos(
+  todos: readonly Todo[],
+  after: ClearDoneAfter | undefined,
+  now: number = Date.now(),
+): Todo[] {
+  const keepMs = after ? CLEAR_DONE_MS[after] : null;
+  if (keepMs === null) return [];
+  return todos.filter((t) => {
+    if (t.status !== "done" || !t.completedAt) return false;
+    const at = Date.parse(t.completedAt);
+    return Number.isFinite(at) && now - at >= keepMs;
+  });
 }

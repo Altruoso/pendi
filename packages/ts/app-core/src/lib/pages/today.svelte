@@ -97,6 +97,10 @@
 	let view = $state<View>('auth');
 	let plan = $state<GeneratedDayPlan | null>(null);
 	let profile = $state<OnboardingProfile | null>(null);
+	/** The plate's own load, kept so the auto-clear sweep can wait for it — the
+	 *  profile that says what to clear arrives on a different await than the list. */
+	let plateLoad: Promise<void> | null = null;
+	let platePruned = false;
 	let started = false;
 
 	const tz = getLocalTimeZone();
@@ -324,6 +328,7 @@
 				update: todosData.update,
 				toggle: todosData.toggle,
 				remove: todosData.remove,
+				clearDone: () => void todosData.clearDone(),
 				startFocus: (t) => {
 					pomoTodo = t;
 					pomoOpen = true;
@@ -562,6 +567,13 @@
 			return;
 		}
 		profile = loaded;
+		// Once a session, and only once both halves are here: the profile says how
+		// long a finished to-do stays, and the plate is what that applies to. A day
+		// switch rebuilds the PLAN, which is no reason to sweep the plate again.
+		if (!platePruned) {
+			platePruned = true;
+			void plateLoad?.then(() => todosData.sweepDone(loaded.plate?.clearDoneAfter));
+		}
 		try {
 			const result = await api.generateDayPlan(loaded, dateStr, {
 				health: health.snapshotForPlanning(),
@@ -1095,7 +1107,7 @@
 				/* malformed date param: stay on today */
 			}
 		}
-		void todosData.load();
+		plateLoad = todosData.load();
 		void projectsData.load();
 		await auth.restore();
 		// Logged out → the product demo IS the front door. On-device has no account but

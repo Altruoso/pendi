@@ -5,6 +5,7 @@ import { SubscriptionRepository, UserRepository } from '@pendi/data';
 import type { BillingPrice, SubscriptionRecord } from '@pendi/types';
 import { CacheService } from '../cache/cache.service';
 import { MAIL_SENDER, type MailSender } from '../mail/mail.interface';
+import { escapeHtml } from '../mail/escape';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EntitlementService } from '@pendi/billing';
 import { BillingManagementService } from './billing-management.service';
@@ -147,12 +148,4 @@ function priceLabel(price: BillingPrice): string {
   const amount = Number.isInteger(major) ? String(major) : major.toFixed(2);
   const sym = price.currency === 'USD' ? '$' : `${price.currency} `;
   return `${sym}${amount}/${price.interval === 'year' ? 'yr' : 'mo'}`;
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }

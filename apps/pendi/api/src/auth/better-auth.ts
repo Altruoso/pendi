@@ -5,6 +5,8 @@ import { surrealAdapter } from '@pendi/surreal-better-auth';
 import { importPKCS8, SignJWT } from 'jose';
 import type { Surreal } from 'surrealdb';
 import type { MailSender } from '../mail/mail.interface';
+import { emailHtml } from '../mail/templates';
+import { displayName } from '@pendi/types';
 import { duplicateSignupNotice } from './duplicate-signup-notice.plugin';
 import { verificationClaim } from './verification-claim.plugin';
 
@@ -88,21 +90,6 @@ function redirectTo(rawUrl: string, target: string): string {
   const u = new URL(rawUrl);
   u.searchParams.set('callbackURL', target);
   return u.toString();
-}
-
-function emailHtml(
-  heading: string,
-  intro: string,
-  cta: { url: string; label: string },
-): string {
-  return `<div style="font-family: 'Inter', system-ui, sans-serif; max-width: 480px; margin: 0 auto; color: #2a2620;">
-    <h1 style="font-size: 20px;">${heading}</h1>
-    <p style="color: #6b645a; line-height: 1.6;">${intro}</p>
-    <p style="margin: 24px 0;">
-      <a href="${cta.url}" style="background: #d98a3d; color: #fff; padding: 10px 18px; border-radius: 10px; text-decoration: none;">${cta.label}</a>
-    </p>
-    <p style="color: #9a9186; font-size: 13px;">If you didn't request this, you can safely ignore this email.</p>
-  </div>`;
 }
 
 /**
@@ -263,11 +250,26 @@ export function createAuth(deps: AuthDeps) {
       },
     },
     databaseHooks: {
+      // A name arrives from three doors — the signup form, an OAuth provider,
+      // and Better Auth's own `/update-user` — and only the first validates one
+      // (`SignupRequest`). It comes back out in an email subject and a push
+      // title, so what is STORED is normalized here, at the row every door
+      // writes through. Escaping is separate and belongs to the HTML surfaces.
       user: {
         create: {
+          before: async (user) => ({
+            data: { name: displayName(user.name) },
+          }),
           after: async (user) => {
             deps.onUserCreated?.(user.id);
           },
+        },
+        // A partial update that does not touch the name leaves it alone.
+        update: {
+          before: async (user) =>
+            typeof user.name === 'string'
+              ? { data: { name: displayName(user.name) } }
+              : undefined,
         },
       },
       // A suspended account cannot mint a new session, by any provider. Active

@@ -285,6 +285,10 @@ export interface WidgetContext {
 		) => void;
 		toggle: (todo: Todo, done: boolean) => void;
 		remove: (todo: Todo) => void;
+		/** Delete every FINISHED to-do, the plate page's "Clear all" by another
+		 *  door. Open ones are never in scope, whatever the caller passes, because
+		 *  there is one bulk delete on the plate and it is the harmless one. */
+		clearDone: () => void;
 		startFocus: (todo: Todo | null) => void;
 	};
 	/** Active projects + their steps, threaded in by the app so the keyless

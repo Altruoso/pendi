@@ -426,6 +426,31 @@ export function profileAge(p: { dob?: string; age: number }): number {
 export const DELETE_ACCOUNT_PHRASE = "delete my account";
 
 /** Record of the user's signup-time consent — proof of acceptance for GDPR. */
+/**
+ * How long a finished to-do stays on the plate before Pendi takes it off.
+ *
+ * "never" and ABSENT are the same answer — nothing is cleared for anyone who
+ * has not asked — and they stay distinguishable so a person who turned this off
+ * reads differently from one who never saw it.
+ */
+export const ClearDoneAfter = z.enum(["never", "day", "week", "month"]);
+export type ClearDoneAfter = z.infer<typeof ClearDoneAfter>;
+
+/** How long each choice keeps a finished to-do; `null` is "until it is cleared
+ *  by hand". Days, because a plate is a daily object and an hour-grained answer
+ *  is a promise no client that sweeps on open can keep. */
+export const CLEAR_DONE_MS: Record<ClearDoneAfter, number | null> = {
+  never: null,
+  day: 24 * 60 * 60 * 1000,
+  week: 7 * 24 * 60 * 60 * 1000,
+  month: 30 * 24 * 60 * 60 * 1000,
+};
+
+export const PlatePrefs = z.object({
+  clearDoneAfter: ClearDoneAfter.optional(),
+});
+export type PlatePrefs = z.infer<typeof PlatePrefs>;
+
 export const Consent = z.object({
   acceptedAt: z.iso.datetime(),
   privacyVersion: z.string(),
@@ -535,6 +560,9 @@ export const OnboardingProfile = z.object({
   /** Pendi's own read of the user — NOT the user's `bio`. Surfaced to the model
    *  each turn so it doesn't re-ask what it knows. See {@link Understanding}. */
   understanding: Understanding.optional(),
+  /** How the plate keeps itself. Absent = nothing is ever cleared for the user,
+   *  which is what every plate did before this existed. */
+  plate: PlatePrefs.optional(),
   /** Did the user FINISH the onboarding wizard? The row can exist before the
    *  wizard is done (the chat-fill accelerator saves it early), so mere
    *  existence must NOT count as onboarded. The app gate treats `false` — and

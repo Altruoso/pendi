@@ -174,6 +174,34 @@ export async function expectDayView(page: Page, opts: { ready?: boolean } = {}):
 	// The day-navigation header renders for every authenticated day state.
 	await expect(page.getByRole('button', { name: 'Previous day' })).toBeVisible();
 	if (opts.ready) {
-		await expect(page.getByRole('button', { name: /Your day/ })).toBeVisible();
+		// The donut draws off `dayModel`, which is null unless the view is READY and
+		// the plan carries a balance — so it is the one thing that cannot also
+		// render over the no-profile empty state or a day still being shaped.
+		// Timeline Today only (its `lg` rail); a board test wants `useBoardToday`.
+		await expect(
+			page.getByRole('img', { name: /How this day's 24 hours are shaped/ })
+		).toBeVisible();
 	}
+}
+
+/**
+ * Render Today as the widget BOARD rather than the timeline.
+ *
+ * Today opens on the day itself and the board is the opt-in (#208), so a test
+ * about the board has to ask for it. `addInitScript` and not `page.evaluate`:
+ * `app.html`'s boot script reads this before the app mounts, so writing it after
+ * a load is one reload too late. Merged rather than replaced, so it does not
+ * quietly reset every other pref on each navigation.
+ */
+export async function useBoardToday(page: Page): Promise<void> {
+	await page.addInitScript(() => {
+		const KEY = 'pendi_prefs';
+		let stored: Record<string, unknown> = {};
+		try {
+			stored = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, unknown>;
+		} catch {
+			/* malformed prefs — the app drops them too */
+		}
+		localStorage.setItem(KEY, JSON.stringify({ ...stored, todayView: 'advanced' }));
+	});
 }
