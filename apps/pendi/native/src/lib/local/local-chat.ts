@@ -14,6 +14,7 @@ import type {
 	ChatCommitResult,
 	ChatMessage,
 	ChatStreamEvent,
+	ClientClock,
 	HealthSnapshot
 } from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
@@ -23,8 +24,8 @@ import { makeLocalToolCtx } from './local-tool-ctx';
 
 type Engine = typeof import('@pendi/engine');
 
-/** The user's wall clock, shipped with the turn (mirrors PendiClient). */
-function clientClock() {
+/** The user's wall clock (mirrors PendiClient). */
+function clientClock(): ClientClock {
 	const now = new Date();
 	const pad = (n: number) => String(n).padStart(2, '0');
 	return {
@@ -86,10 +87,11 @@ export function makeLocalChat(
 		}
 		const resolvedHealth =
 			health ?? (await repos.healthSnapshots.get(LOCAL_USER).catch(() => null)) ?? undefined;
-		const ctx = makeLocalToolCtx(repos, engine, core, profile, resolvedHealth, fetchImpl);
+		const clock = clientClock();
+		const ctx = makeLocalToolCtx(repos, engine, core, profile, resolvedHealth, fetchImpl, clock);
 		const [history, context] = await Promise.all([
 			repos.chatMessages.history(LOCAL_USER, HISTORY_LIMIT),
-			buildContextBlock(ctx, clientClock())
+			buildContextBlock(ctx, clock)
 		]);
 		const client = createBrowserAnthropic({ apiKey: byok.anthropic!, fetch: fetchImpl });
 
@@ -175,7 +177,8 @@ export function makeLocalChat(
 		await turnInFlight;
 		const profile = await repos.profiles.get(LOCAL_USER);
 		if (!profile) throw new Error('Set up your profile first.');
-		const ctx = makeLocalToolCtx(repos, engine, core, profile, undefined, fetchImpl);
+		const health = (await repos.healthSnapshots.get(LOCAL_USER).catch(() => null)) ?? undefined;
+		const ctx = makeLocalToolCtx(repos, engine, core, profile, health, fetchImpl, clientClock());
 		// Force the tool's own write flag (apply:true for update_exam_plan, else
 		// confirm:true) — a blind confirm:true would break that tool's schema.
 		const outcome = await runLlmTool(commit.tool, ctx, commitInputFor(commit.tool, commit.input));

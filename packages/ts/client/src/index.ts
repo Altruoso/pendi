@@ -2646,13 +2646,19 @@ export class PendiClient {
 
   /** Commits just this card's form, not the whole turn's batch.
    *
-   *  `client` is for a caller running somewhere other than where the user is —
-   *  a bot host in another zone. Absent, the server reads the clock it has. */
+   *  `client` is the wall clock the commit is stamped with. Absent, this
+   *  process's own is sent, which is right only for a caller running where the
+   *  user is. `null` sends none — for a caller that knows it is somewhere else
+   *  and could not resolve the user's zone, where the server reading the zone
+   *  it holds beats being told the wrong one. */
   async commitToolCard(
     commit: ChatCommitRequest,
-    client?: ClientClock,
+    client?: ClientClock | null,
   ): Promise<ChatCommitResult> {
-    const body: ChatCommitBody = { ...commit, ...(client ? { client } : {}) };
+    const body: ChatCommitBody = {
+      ...commit,
+      ...(client === null ? {} : { client: client ?? processClock() }),
+    };
     return ChatCommitResult.parse(await this.post(`/chat/commit`, body));
   }
 
@@ -3102,9 +3108,11 @@ export class PendiClient {
   /**
    * One conversational turn, streamed.
    *
-   * `opts.client` overrides the wall clock the turn is stamped with, for a
-   * caller running somewhere other than where the user is — a bot host in
-   * another zone. Absent, this process's own clock is sent.
+   * `opts.client` is the wall clock the turn is stamped with. Absent, this
+   * process's own is sent, which is right only for a caller running where the
+   * user is. `null` sends none — for a caller that knows it is somewhere else
+   * and could not resolve the user's zone, where the server reading the zone it
+   * holds beats being told the wrong one.
    *
    * `opts.lookups` says whether THIS caller can answer a mid-turn `lookup`
    * event — the media search the server delegates back over the stream, to be
@@ -3117,7 +3125,11 @@ export class PendiClient {
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
-    opts?: { onboarding?: boolean; lookups?: boolean; client?: ClientClock },
+    opts?: {
+      onboarding?: boolean;
+      lookups?: boolean;
+      client?: ClientClock | null;
+    },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -3125,9 +3137,8 @@ export class PendiClient {
     });
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
-    // The user's actual wall clock, so "right now" is never a question the
-    // assistant has to ask.
-    const client = opts?.client ?? processClock();
+    const client =
+      opts?.client === null ? undefined : (opts?.client ?? processClock());
     const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,

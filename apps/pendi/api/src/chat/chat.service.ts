@@ -328,12 +328,13 @@ export class ChatService {
     userId: string,
     tool: string,
     input: Record<string, unknown>,
+    clock?: ClientClock,
     health?: HealthSnapshot,
   ): Promise<{ summary: string; card?: ChatCard; planUpdated: boolean }> {
     const prev = this.commitLocks.get(userId) ?? Promise.resolve();
     const run = prev
       .catch(() => {})
-      .then(() => this.runCommit(userId, tool, input, health));
+      .then(() => this.runCommit(userId, tool, input, clock, health));
     const guard = run.catch(() => {});
     this.commitLocks.set(userId, guard);
     void guard.finally(() => {
@@ -347,6 +348,7 @@ export class ChatService {
     userId: string,
     tool: string,
     input: Record<string, unknown>,
+    clock?: ClientClock,
     health?: HealthSnapshot,
   ): Promise<{ summary: string; card?: ChatCard; planUpdated: boolean }> {
     // Only the mutating tools that PREVIEW may be committed this way. A read,
@@ -360,7 +362,7 @@ export class ChatService {
       health ??
       (await this.healthSnapshots.get(userId).catch(() => null)) ??
       undefined;
-    const ctx = this.toolCtx(userId, profile, resolvedHealth);
+    const ctx = this.toolCtx(userId, profile, resolvedHealth, clock);
     // `commitInputFor` forces the tool's OWN write flag; a blind `confirm: true`
     // would clobber the `confirm` OBJECT some tools take and fail their schema.
     const outcome = await runLlmTool(tool, ctx, commitInputFor(tool, input));

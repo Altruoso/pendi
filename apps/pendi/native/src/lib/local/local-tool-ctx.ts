@@ -1,5 +1,10 @@
 import { PortUnavailableError, type ToolCtx } from '@pendi/agent';
-import type { ClassifyGameResponse, HealthSnapshot, OnboardingProfile } from '@pendi/types';
+import type {
+	ClassifyGameResponse,
+	ClientClock,
+	HealthSnapshot,
+	OnboardingProfile
+} from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
 import {
 	AnilistClient,
@@ -39,7 +44,8 @@ export function makeLocalToolCtx(
 	core: LocalCore,
 	profile: OnboardingProfile,
 	health?: HealthSnapshot,
-	fetchImpl: typeof globalThis.fetch = globalThis.fetch
+	fetchImpl: typeof globalThis.fetch = globalThis.fetch,
+	clock?: ClientClock
 ): ToolCtx {
 	// Media providers for search_media + get_watch_backlog's sync (AniList and
 	// Open Library keyless, TMDB via the BYOK key, IGDB via the BYOK Twitch
@@ -73,6 +79,7 @@ export function makeLocalToolCtx(
 		userId: LOCAL_USER,
 		profile,
 		health,
+		clock,
 
 		plans: {
 			generateForDate: (_userId, date, opts) =>
