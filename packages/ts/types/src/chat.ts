@@ -113,6 +113,22 @@ export const ChatCard = z.discriminatedUnion("kind", [
 ]);
 export type ChatCard = z.infer<typeof ChatCard>;
 
+/**
+ * The caller's own wall clock, so the day a turn writes is the user's day and
+ * not the receiving process's. ABSENT on any request that carries it means the
+ * caller could not read one, and the receiver falls back to the zone it holds
+ * for that user, then to its own clock.
+ */
+export const ClientClock = z.object({
+  /** "YYYY-MM-DD HH:MM" in `timezone`. */
+  localTime: z.string().max(40),
+  /** The weekday spelled out ("Monday") — for the prompt, never parsed. */
+  weekday: z.string().max(20),
+  /** IANA zone id. */
+  timezone: z.string().max(60),
+});
+export type ClientClock = z.infer<typeof ClientClock>;
+
 /** Confirm one previewed change: re-run its exact tool with confirm forced on.
  *  Bound to the caller's own account server-side, so it can only touch their
  *  own data — the same reach the chat itself already has. */
@@ -121,6 +137,20 @@ export const ChatCommitRequest = z.object({
   input: z.record(z.string(), z.unknown()),
 });
 export type ChatCommitRequest = z.infer<typeof ChatCommitRequest>;
+
+/**
+ * The BODY of `POST /chat/commit`: the frozen call plus whatever the caller
+ * knows about its own clock.
+ *
+ * The clock is deliberately NOT part of {@link ChatCommitRequest}: that shape
+ * is the frozen call a preview card stores, compared by value when the commit
+ * arrives, so it carries only what identifies the call. ABSENT `client` leaves
+ * the receiver on whatever clock it already has.
+ */
+export const ChatCommitBody = ChatCommitRequest.extend({
+  client: ClientClock.optional(),
+});
+export type ChatCommitBody = z.infer<typeof ChatCommitBody>;
 
 export const ChatCommitResult = z.object({
   summary: z.string(),

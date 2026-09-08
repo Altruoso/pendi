@@ -22,6 +22,7 @@ import {
   ChatCommitResult,
   ChatMessage,
   ChatStreamEvent,
+  type ClientClock,
   RealtimeEvent,
   ConversationSummary,
   Message,
@@ -214,6 +215,7 @@ import {
   IntegrationLinkRequestInfo,
   IntegrationLookupResponse,
   type ApproveIntegrationLinkRequest,
+  type ChatCommitBody,
   type ChatPlatformKind,
 } from "@pendi/types";
 
@@ -225,6 +227,18 @@ function sendPayload(b: SendMessageBody): Record<string, unknown> {
     ...(b.attachments?.length ? { attachments: b.attachments } : {}),
     ...(b.replyToIds?.length ? { replyToIds: b.replyToIds } : {}),
     ...(b.clientMsgId ? { clientMsgId: b.clientMsgId } : {}),
+  };
+}
+
+/** This process's own wall clock — right for a caller running where the user
+ *  is, wrong for one running anywhere else. */
+function processClock(): ClientClock {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    localTime: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    weekday: now.toLocaleDateString("en", { weekday: "long" }),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
 }
 
@@ -2630,9 +2644,16 @@ export class PendiClient {
     await this.del(`/chat`);
   }
 
-  /** Commits just this card's form, not the whole turn's batch. */
-  async commitToolCard(commit: ChatCommitRequest): Promise<ChatCommitResult> {
-    return ChatCommitResult.parse(await this.post(`/chat/commit`, commit));
+  /** Commits just this card's form, not the whole turn's batch.
+   *
+   *  `client` is for a caller running somewhere other than where the user is —
+   *  a bot host in another zone. Absent, the server reads the clock it has. */
+  async commitToolCard(
+    commit: ChatCommitRequest,
+    client?: ClientClock,
+  ): Promise<ChatCommitResult> {
+    const body: ChatCommitBody = { ...commit, ...(client ? { client } : {}) };
+    return ChatCommitResult.parse(await this.post(`/chat/commit`, body));
   }
 
   /** Durable: a reopened chat shows the card settled rather than re-offering
@@ -3081,6 +3102,10 @@ export class PendiClient {
   /**
    * One conversational turn, streamed.
    *
+   * `opts.client` overrides the wall clock the turn is stamped with, for a
+   * caller running somewhere other than where the user is — a bot host in
+   * another zone. Absent, this process's own clock is sent.
+   *
    * `opts.lookups` says whether THIS caller can answer a mid-turn `lookup`
    * event — the media search the server delegates back over the stream, to be
    * run on the user's own IP with no key. It defaults to true because every app
@@ -3092,7 +3117,7 @@ export class PendiClient {
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
-    opts?: { onboarding?: boolean; lookups?: boolean },
+    opts?: { onboarding?: boolean; lookups?: boolean; client?: ClientClock },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -3102,13 +3127,7 @@ export class PendiClient {
     if (token) headers.set("authorization", `Bearer ${token}`);
     // The user's actual wall clock, so "right now" is never a question the
     // assistant has to ask.
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const client = {
-      localTime: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-      weekday: now.toLocaleDateString("en", { weekday: "long" }),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    };
+    const client = opts?.client ?? processClock();
     const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,
