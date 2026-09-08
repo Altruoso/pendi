@@ -11,6 +11,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import type { ChatMessage, ChatToolUse } from "@pendi/types";
 import type { ToolCtx } from "./ports.js";
 import type { ChatSink } from "./events.js";
+import { localDay } from "./clock.js";
 import { PERSONA } from "./persona.js";
 import { CHAT_TOOLS, runLlmTool } from "./tools/index.js";
 import { toolFailureReason } from "./tools/tool-error.js";
@@ -102,6 +103,25 @@ const WEB_SEARCH_TOOL: Anthropic.ToolUnion = {
   max_uses: WEB_SEARCH_MAX_USES,
 };
 
+/** The `YYYY-MM-DD` `iso` fell on in `zone`. `localDay(ctx)` answers what day
+ *  it is NOW and so cannot date a past instant; with no zone to read one in,
+ *  the instant goes undated rather than dated in UTC. */
+function dayIn(iso: string, zone: string | undefined): string | undefined {
+  if (!zone) return undefined;
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(at);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Folded into a user message rather than pushed as one: a standalone message
+ *  between an assistant `tool_use` and its `tool_result` is a provider error. */
+const dayStamp = (day: string, isToday: boolean) =>
+  `[server note: sent ${isToday ? `today, ${day}` : `on ${day}`} — the user's local date.]\n\n`;
+
 /**
  * Run one agentic turn for `message`. Emits `text`/`tool_start`/`tool_result`/
  * `plan_updated` through the sink, always closing with `done` (and `error`
@@ -134,6 +154,12 @@ export async function runChatTurn(
     );
     const messages: Anthropic.MessageParam[] = [];
     let pendingToolNote = "";
+    // A replayed thread reads as one undated sitting, so mark where the day
+    // CHANGES — and always the live message, so today sits beside the thing
+    // being answered and not only in the system block.
+    const today = localDay(ctx);
+    const zone = ctx.clock?.timezone ?? ctx.profile?.location?.timezone;
+    let stampedDay = today;
     history.forEach((m, i) => {
       if (m.role === "assistant") {
         if (rawEligible.has(i)) {
@@ -152,14 +178,23 @@ export async function runChatTurn(
             .join("; ")}. Their effects are already applied.]\n\n`;
         }
       } else {
+        const day = dayIn(m.createdAt, zone);
+        let dayNote = "";
+        if (day && day !== stampedDay) {
+          dayNote = dayStamp(day, day === today);
+          stampedDay = day;
+        }
         messages.push({
           role: "user",
-          content: `${pendingToolNote}${m.text || "…"}`,
+          content: `${dayNote}${pendingToolNote}${m.text || "…"}`,
         });
         pendingToolNote = "";
       }
     });
-    messages.push({ role: "user", content: `${pendingToolNote}${message}` });
+    messages.push({
+      role: "user",
+      content: `${dayStamp(today, true)}${pendingToolNote}${message}`,
+    });
     // Everything pushed past this point is this turn's raw record.
     const rawStart = messages.length;
 
