@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { LlmTool } from "./types";
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation, saveProfileAndRebuild } from "./life-profile";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the appeal chips ("Not my thing" / "Love it") on commitments,
@@ -128,7 +129,7 @@ export const setTaskAppealTool: LlmTool = {
       return {
         result: { ok: true, label: hit.label },
         summary: `Marked "${hit.label}" ${said}`,
-        mutatedDate: todayInTz(),
+        mutatedDate: localDay(ctx),
         card: anchorCard("commitment", "updated", hit.label, fields, hit.id),
       };
     }
@@ -161,7 +162,7 @@ export const setTaskAppealTool: LlmTool = {
     return {
       result: { ok: true, label: goal.label },
       summary: `Marked "${goal.label}" ${said}`,
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: anchorCard("practice", "updated", goal.label, fields),
     };
   },

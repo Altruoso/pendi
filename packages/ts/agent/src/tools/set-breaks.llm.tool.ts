@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import {
   DEFAULT_BREAK_MIN,
   essentialsToBreaks,
@@ -13,6 +13,7 @@ import {
   saveProfileAndRebuild,
 } from "./life-profile";
 import { CLOCK, type LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the Breaks editor (Life › You) field for field — the same list, the
@@ -152,7 +153,7 @@ export const setBreaksTool: LlmTool = {
       result: { ok: true },
       summary: req.remove ? `Removed ${next.label}` : `Updated ${next.label}`,
       // Breaks reshape today's base schedule → refresh the Today view.
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: req.remove
         ? removedCard("profile", next.label)
         : anchorCard("profile", "updated", "Breaks", fields),

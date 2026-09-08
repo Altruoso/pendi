@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { Commitment } from "@pendi/types";
 import { CLOCK, type LlmTool } from "./types";
 import {
@@ -17,6 +17,7 @@ import {
   sameLabel,
   saveProfileAndRebuild,
 } from "./life-profile";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the Life page's commitment editor 1:1 (You → Your world → Commitments):
@@ -189,7 +190,7 @@ export const upsertCommitmentTool: LlmTool = {
         idx === -1
           ? `Added commitment "${next.label}"`
           : `Updated commitment "${next.label}"`,
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: anchorCard(
         "commitment",
         idx === -1 ? "created" : "updated",

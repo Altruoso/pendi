@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the step editor 1:1 (docs/PROJECTS.md): batch-add steps to an
@@ -126,7 +127,7 @@ export const addProjectStepsTool: LlmTool = {
     return {
       result: { ok: true, steps: created },
       summary: `Added ${created.length} step${created.length === 1 ? "" : "s"} to the project`,
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: anchorCard(
         "project",
         "updated",

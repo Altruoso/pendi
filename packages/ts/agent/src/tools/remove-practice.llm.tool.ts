@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { LlmTool } from "./types";
 import { previewCard, removedCard, row } from "./cards";
 import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
+import { localDay } from "../clock.js";
 
 const Input = z.object({
   label: z.string().min(1),
@@ -68,7 +69,7 @@ export const removePracticeTool: LlmTool = {
     return {
       result: { ok: true },
       summary: `Removed practice "${found.label}"`,
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: removedCard("practice", found.label),
     };
   },

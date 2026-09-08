@@ -1,6 +1,7 @@
-import { buildBaseSchedule, todayInTz } from "@pendi/engine";
+import { buildBaseSchedule } from "@pendi/engine";
 import type { ChatCard, OnboardingProfile } from "@pendi/types";
 import type { ToolCtx, ToolOutcome } from "./types";
+import { localDay } from "../clock.js";
 
 /**
  * The Life page's profile-embedded entities (commitments, practices,
@@ -17,7 +18,7 @@ export async function saveProfileAndRebuild(
   const saved = (await ctx.profiles.save(ctx.userId, profile)) ?? profile;
   await ctx.plans.appendVersion(ctx.userId, {
     blocks: buildBaseSchedule(saved),
-    validFrom: todayInTz(),
+    validFrom: localDay(ctx),
     priority: 0,
     source: "profile",
   });

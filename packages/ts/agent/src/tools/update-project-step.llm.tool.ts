@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { UpdateProjectStepRequest } from "@pendi/types";
-import { todayInTz } from "@pendi/engine";
+
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import { DATE, type LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the step editor + the timeline's per-step hands 1:1
@@ -197,7 +198,7 @@ export const updateProjectStepTool: LlmTool = {
       result: { ok: true, id: updated.id, status: updated.status },
       summary: `Updated step "${updated.title}" (${bits.join(", ")})`,
       // The mirror recomputes on read; today's plan is the visible one.
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: anchorCard("project", "updated", updated.title, fields, req.stepId),
     };
   },

@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the step row's log popover + done checkbox 1:1 (docs/PROJECTS.md).
@@ -112,7 +113,7 @@ export const logProjectStepTool: LlmTool = {
         ? `Marked "${step?.title ?? "the step"}" done`
         : `Logged ${req.deltaMin} min on "${step?.title ?? "the step"}"`,
       // The day mirrors the timeline: logged work reflows today's sessions.
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: anchorCard(
         "project",
         "updated",

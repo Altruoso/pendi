@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { today } from "@pendi/engine";
+
 import { previewCard, removedCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 export const removeRecurringBlockTool: LlmTool = {
   declaration: {
@@ -26,7 +27,8 @@ export const removeRecurringBlockTool: LlmTool = {
     const req = z
       .object({ uid: z.string().min(1), confirm: z.boolean().optional() })
       .parse(input);
-    const version = await ctx.plans.getSchedule(ctx.userId, today());
+    const day = localDay(ctx);
+    const version = await ctx.plans.getSchedule(ctx.userId, day);
     if (!version) throw new Error("No standing schedule yet");
     const target = version.blocks.find((b) => b.uid === req.uid);
     if (!target) throw new Error(`No recurring block with uid ${req.uid}`);
@@ -43,14 +45,14 @@ export const removeRecurringBlockTool: LlmTool = {
     // appendVersion also prunes the profile source (commitment/goal/meal).
     await ctx.plans.appendVersion(ctx.userId, {
       blocks: version.blocks.filter((b) => b.uid !== req.uid),
-      validFrom: today(),
+      validFrom: day,
       validUntil: null,
       source: "llm",
     });
     return {
       result: { ok: true },
       summary: `Removed ${req.uid} from the standing schedule`,
-      mutatedDate: today(),
+      mutatedDate: day,
       card: removedCard("block", target.title),
     };
   },

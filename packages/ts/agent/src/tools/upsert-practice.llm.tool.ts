@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { Goal } from "@pendi/types";
 import type { LlmTool } from "./types";
 import { anchorCard, fmtDays, fmtList, previewCard, row } from "./cards";
@@ -10,6 +10,7 @@ import {
   sameLabel,
   saveProfileAndRebuild,
 } from "./life-profile";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the Life page's practices editor 1:1 (You → Cultivate → Recurring
@@ -214,7 +215,7 @@ export const upsertPracticeTool: LlmTool = {
       summary: creating
         ? `Added practice "${next.label}"`
         : `Updated practice "${next.label}"`,
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: anchorCard(
         "practice",
         creating ? "created" : "updated",
