@@ -13,7 +13,6 @@ import {
   saveProfileAndRebuild,
 } from "./life-profile";
 import { CLOCK, type LlmTool } from "./types";
-import { localDay } from "../clock.js";
 
 /**
  * Mirrors the Breaks editor (Life › You) field for field — the same list, the
@@ -148,12 +147,15 @@ export const setBreaksTool: LlmTool = {
 
     const essentials: Essentials = { ...(profile.essentials ?? {}), breaks };
     // Breaks feed the base schedule → rebuild, mirroring POST /profile.
-    await saveProfileAndRebuild(ctx, { ...profile, essentials });
+    const { day } = await saveProfileAndRebuild(ctx, {
+      ...profile,
+      essentials,
+    });
     return {
       result: { ok: true },
       summary: req.remove ? `Removed ${next.label}` : `Updated ${next.label}`,
       // Breaks reshape today's base schedule → refresh the Today view.
-      mutatedDate: localDay(ctx),
+      mutatedDate: day,
       card: req.remove
         ? removedCard("profile", next.label)
         : anchorCard("profile", "updated", "Breaks", fields),

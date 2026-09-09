@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { LlmTool } from "./types";
 import { fmtDays, fmtWindow, previewCard, removedCard, row } from "./cards";
 import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
-import { localDay } from "../clock.js";
 
 const Input = z.object({
   label: z.string().min(1),
@@ -60,11 +59,14 @@ export const removeCommitmentTool: LlmTool = {
       };
     }
     const next = commitments.filter((c) => !sameLabel(c.label, req.label));
-    await saveProfileAndRebuild(ctx, { ...profile, commitments: next });
+    const { day } = await saveProfileAndRebuild(ctx, {
+      ...profile,
+      commitments: next,
+    });
     return {
       result: { ok: true },
       summary: `Removed commitment "${found.label}"`,
-      mutatedDate: localDay(ctx),
+      mutatedDate: day,
       card: removedCard("commitment", found.label),
     };
   },

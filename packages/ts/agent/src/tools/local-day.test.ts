@@ -6,6 +6,7 @@ import type { ToolCtx } from "./types";
 import { logTrackerTool } from "./log-tracker.llm.tool";
 import { logCycleActualsTool } from "./log-cycle-actuals.llm.tool";
 import { markWatchedTool } from "./mark-watched.llm.tool";
+import { removeCommitmentTool } from "./remove-commitment.llm.tool";
 import { removeRecurringBlockTool } from "./remove-recurring-block.llm.tool";
 import { updateRecurringBlockTool } from "./update-recurring-block.llm.tool";
 
@@ -247,5 +248,61 @@ describe("a confirmation held across midnight", () => {
     });
 
     expect(updateProgress.mock.calls[0][3]).toEqual({ captureDay: IST_DAY });
+  });
+});
+
+describe("one operation decides the day once", () => {
+  /**
+   * The write and the refresh it announces have to name the same day. Reading
+   * the clock again on the far side of the save is how they came apart: the
+   * version lands on the day the save started and the app is sent to the day
+   * it finished.
+   */
+  it("reports the day it wrote, even when the save crosses midnight", async () => {
+    // 23:59 in Kolkata, with the save landing two minutes into the next day.
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 7, 10, 18, 29, 0));
+    try {
+      const appendVersion = vi.fn(
+        async (_userId: string, _version: { validFrom: string }) => {
+          vi.setSystemTime(Date.UTC(2026, 7, 10, 18, 31, 0));
+          return {};
+        },
+      );
+      const profile = {
+        name: "Sam",
+        location: { timezone: "Asia/Kolkata" },
+        commitments: [
+          {
+            id: "c1",
+            label: "Studio shift",
+            type: "work",
+            days: [1, 2, 3],
+            start: "09:00",
+            end: "17:00",
+          },
+        ],
+        goals: [],
+      };
+      const ctx = ctxWith({
+        clock: undefined,
+        profile,
+        profiles: {
+          get: async () => profile,
+          save: async (_userId: string, next: unknown) => next,
+        },
+        plans: { appendVersion },
+      } as unknown as Partial<ToolCtx>);
+
+      const out = await removeCommitmentTool.run(ctx, {
+        label: "Studio shift",
+        confirm: true,
+      });
+
+      expect(appendVersion.mock.calls[0]?.[1].validFrom).toBe("2026-08-10");
+      expect(out.mutatedDate).toBe(appendVersion.mock.calls[0]?.[1].validFrom);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

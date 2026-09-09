@@ -17,7 +17,6 @@ import {
   sameLabel,
   saveProfileAndRebuild,
 } from "./life-profile";
-import { localDay } from "../clock.js";
 
 /**
  * Mirrors the Life page's commitment editor 1:1 (You → Your world → Commitments):
@@ -172,7 +171,10 @@ export const upsertCommitmentTool: LlmTool = {
     }
     if (idx === -1) commitments.push(next);
     else commitments[idx] = next;
-    await saveProfileAndRebuild(ctx, { ...profile, commitments });
+    const { day } = await saveProfileAndRebuild(ctx, {
+      ...profile,
+      commitments,
+    });
     const unfilledOptional = [
       ...(req.type === undefined ? ["type"] : []),
       ...(req.location === undefined ? ["location"] : []),
@@ -190,7 +192,7 @@ export const upsertCommitmentTool: LlmTool = {
         idx === -1
           ? `Added commitment "${next.label}"`
           : `Updated commitment "${next.label}"`,
-      mutatedDate: localDay(ctx),
+      mutatedDate: day,
       card: anchorCard(
         "commitment",
         idx === -1 ? "created" : "updated",

@@ -10,7 +10,6 @@ import {
   sameLabel,
   saveProfileAndRebuild,
 } from "./life-profile";
-import { localDay } from "../clock.js";
 
 /**
  * Mirrors the Life page's practices editor 1:1 (You → Cultivate → Recurring
@@ -199,7 +198,7 @@ export const upsertPracticeTool: LlmTool = {
     }
     if (creating) goals.push(next);
     else goals[idx] = next;
-    await saveProfileAndRebuild(ctx, { ...profile, goals });
+    const { day } = await saveProfileAndRebuild(ctx, { ...profile, goals });
     const unfilledOptional = [
       ...(req.preferredWindow ? [] : ["preferredWindow"]),
       ...(req.commuteMin == null ? ["commuteMin"] : []),
@@ -215,7 +214,7 @@ export const upsertPracticeTool: LlmTool = {
       summary: creating
         ? `Added practice "${next.label}"`
         : `Updated practice "${next.label}"`,
-      mutatedDate: localDay(ctx),
+      mutatedDate: day,
       card: anchorCard(
         "practice",
         creating ? "created" : "updated",

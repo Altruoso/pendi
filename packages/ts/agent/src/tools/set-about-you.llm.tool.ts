@@ -7,7 +7,6 @@ import {
   saveProfileAndRebuild,
 } from "./life-profile";
 import { CLOCK, type LlmTool } from "./types";
-import { localDay } from "../clock.js";
 
 /**
  * Mirrors the "About you" group in Life > Me: the DAY-SHAPING personal fields
@@ -101,12 +100,12 @@ export const setAboutYouTool: LlmTool = {
         : {}),
     };
     // wake/sleep shape the base schedule → rebuild, mirroring POST /profile.
-    await saveProfileAndRebuild(ctx, next);
+    const { day } = await saveProfileAndRebuild(ctx, next);
     return {
       result: { ok: true },
       summary: "Updated your about-you details",
       // wake/sleep reshape today's base schedule → refresh the Today view.
-      ...(req.wake || req.sleep ? { mutatedDate: localDay(ctx) } : {}),
+      ...(req.wake || req.sleep ? { mutatedDate: day } : {}),
       card: anchorCard("profile", "updated", "About you", fields),
     };
   },

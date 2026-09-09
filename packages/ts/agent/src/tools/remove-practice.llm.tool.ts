@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { LlmTool } from "./types";
 import { previewCard, removedCard, row } from "./cards";
 import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
-import { localDay } from "../clock.js";
 
 const Input = z.object({
   label: z.string().min(1),
@@ -65,11 +64,14 @@ export const removePracticeTool: LlmTool = {
       };
     }
     const next = goals.filter((g) => !sameLabel(g.label, req.label));
-    await saveProfileAndRebuild(ctx, { ...profile, goals: next });
+    const { day } = await saveProfileAndRebuild(ctx, {
+      ...profile,
+      goals: next,
+    });
     return {
       result: { ok: true },
       summary: `Removed practice "${found.label}"`,
-      mutatedDate: localDay(ctx),
+      mutatedDate: day,
       card: removedCard("practice", found.label),
     };
   },
