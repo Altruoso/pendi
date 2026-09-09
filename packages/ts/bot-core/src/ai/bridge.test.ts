@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PendiAiError, PendiApiError } from "@pendi/client";
-import type { ChatStreamEvent } from "@pendi/types";
+import type { ChatStreamEvent, ClientClock } from "@pendi/types";
+import type { ZoneContext } from "../ctx";
 import { DISCORD_LIMITS } from "../limits";
 import type { Reply, ReplyCapabilities } from "../replies";
 import {
@@ -10,6 +11,7 @@ import {
   fakeCtx,
   scripted,
 } from "../testing/fakes";
+import { nowMinutes, today } from "../time";
 import { commitStored, dismissStored, runAiTurn } from "./bridge";
 
 /** A platform that has actually declared what it draws. The default fixture
@@ -22,20 +24,23 @@ function ctxWithStream(
   events: ChatStreamEvent[],
   extra = {},
   caps?: ReplyCapabilities,
+  zone?: ZoneContext,
 ) {
   const port = new RecordingReplyPort();
-  const seen: { lookups?: boolean } = {};
+  const seen: { lookups?: boolean; client?: ClientClock } = {};
   const ctx = fakeCtx({
     reply: port,
     ...(caps ? { caps } : {}),
+    ...(zone ? { zone } : {}),
     api: fakeClient({
       chatStream: ((
         _msg: string,
         _sig?: AbortSignal,
         _health?: unknown,
-        opts?: { lookups?: boolean },
+        opts?: { lookups?: boolean; client?: ClientClock },
       ) => {
         seen.lookups = opts?.lookups;
+        seen.client = opts?.client;
         return scripted(events);
       }) as never,
       ...extra,
@@ -44,6 +49,23 @@ function ctxWithStream(
   return { ctx, port, seen };
 }
 
+/** Somebody standing in `timezone` at `atMs`, wherever the bot host is. */
+function standingIn(timezone: string | undefined, atMs: number): ZoneContext {
+  const at = new Date(atMs);
+  return {
+    ...(timezone ? { timezone } : {}),
+    today: () => today(timezone, at),
+    nowMin: () => nowMinutes(timezone, at),
+    nowMs: () => atMs,
+    shouldMentionGuess: () => false,
+  };
+}
+
+/** 23:30 UTC: already Wednesday in Auckland, still Tuesday afternoon in
+ *  Honolulu. No host is in both zones, so a turn stamped with the host's clock
+ *  cannot answer for both people. */
+const ACROSS_MIDNIGHT_MS = Date.parse("2026-08-11T23:30:00.000Z");
+
 describe("runAiTurn", () => {
   it("tells the server this caller cannot answer lookups", async () => {
     // Not politeness: without `lookups: false` the server waits on an answer a
@@ -51,6 +73,47 @@ describe("runAiTurn", () => {
     const { ctx, seen } = ctxWithStream([{ type: "done" }]);
     await runAiTurn(ctx, "hello");
     expect(seen.lookups).toBe(false);
+  });
+
+  it("stamps the turn with the person's wall clock, not the host's", async () => {
+    const auckland = ctxWithStream(
+      [{ type: "done" }],
+      {},
+      undefined,
+      standingIn("Pacific/Auckland", ACROSS_MIDNIGHT_MS),
+    );
+    await runAiTurn(auckland.ctx, "add this for today");
+    expect(auckland.seen.client).toEqual({
+      localTime: "2026-08-12 11:30",
+      weekday: "Wednesday",
+      timezone: "Pacific/Auckland",
+    });
+
+    const honolulu = ctxWithStream(
+      [{ type: "done" }],
+      {},
+      undefined,
+      standingIn("Pacific/Honolulu", ACROSS_MIDNIGHT_MS),
+    );
+    await runAiTurn(honolulu.ctx, "add this for today");
+    expect(honolulu.seen.client).toEqual({
+      localTime: "2026-08-11 13:30",
+      weekday: "Tuesday",
+      timezone: "Pacific/Honolulu",
+    });
+  });
+
+  it("sends no clock when no zone resolved", async () => {
+    // The server then falls back to the zone it holds for this person, which is
+    // a better answer than the bot host's.
+    const { ctx, seen } = ctxWithStream(
+      [{ type: "done" }],
+      {},
+      undefined,
+      standingIn(undefined, ACROSS_MIDNIGHT_MS),
+    );
+    await runAiTurn(ctx, "hello");
+    expect(seen.client).toBeUndefined();
   });
 
   it("accumulates text deltas into one finished answer", async () => {
@@ -586,10 +649,14 @@ describe("commitStored / dismissStored", () => {
 
     const first = await commitStored(ctx, nonce);
     expect(first.text).toContain("Added Gym at 18:00");
-    expect(commitToolCard).toHaveBeenCalledWith({
-      tool: "add_event",
-      input: { a: 1 },
-    });
+    expect(commitToolCard).toHaveBeenCalledWith(
+      { tool: "add_event", input: { a: 1 } },
+      {
+        localTime: "2026-08-11 10:00",
+        weekday: "Tuesday",
+        timezone: "Asia/Kolkata",
+      },
+    );
 
     // Single-use: a double tap must not commit twice.
     const second = await commitStored(ctx, nonce);
@@ -622,6 +689,46 @@ describe("commitStored / dismissStored", () => {
     );
     expect((await dismissStored(ctx, nonce)).text).toContain("already settled");
     expect(dismissToolCard).toHaveBeenCalledOnce();
+  });
+
+  it("commits against the person's wall clock, not the host's", async () => {
+    const commitToolCard = vi.fn(async () => ({
+      summary: "Added Gym at 18:00",
+      planUpdated: false,
+    }));
+    const ctx = fakeCtx({
+      api: fakeClient({ commitToolCard } as never),
+      zone: standingIn("Pacific/Auckland", ACROSS_MIDNIGHT_MS),
+    });
+    const nonce = await ctx.store.put({ tool: "add_event", input: { a: 1 } });
+
+    await commitStored(ctx, nonce);
+    expect(commitToolCard).toHaveBeenCalledWith(
+      { tool: "add_event", input: { a: 1 } },
+      {
+        localTime: "2026-08-12 11:30",
+        weekday: "Wednesday",
+        timezone: "Pacific/Auckland",
+      },
+    );
+  });
+
+  it("commits with no clock when no zone resolved", async () => {
+    const commitToolCard = vi.fn(async () => ({
+      summary: "Done",
+      planUpdated: false,
+    }));
+    const ctx = fakeCtx({
+      api: fakeClient({ commitToolCard } as never),
+      zone: standingIn(undefined, ACROSS_MIDNIGHT_MS),
+    });
+    const nonce = await ctx.store.put({ tool: "t", input: {} });
+
+    await commitStored(ctx, nonce);
+    expect(commitToolCard).toHaveBeenCalledWith(
+      { tool: "t", input: {} },
+      undefined,
+    );
   });
 
   it("answers a missing nonce warmly rather than throwing", async () => {

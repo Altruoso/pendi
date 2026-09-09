@@ -9,6 +9,8 @@
 // zone database; adding a dependency to format nine characters would be a poor
 // trade for a package meant to be embedded.
 
+import type { ClientClock } from "@pendi/types";
+
 /**
  * Today, as `YYYY-MM-DD`, in `timezone`.
  *
@@ -85,6 +87,32 @@ export function nowMinutes(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The person's wall clock, for a request that carries one, or undefined when no
+ * zone resolved.
+ *
+ * Undefined is a real answer and the right one: absent, the receiver falls back
+ * to the zone it holds for that user, which beats stamping the request with the
+ * clock of whichever host the bot happens to run on.
+ */
+export function clientClock(
+  timezone?: string,
+  now: Date = new Date(),
+): ClientClock | undefined {
+  const minutes = nowMinutes(timezone, now);
+  if (!timezone || minutes === undefined) return undefined;
+  const hh = String(Math.floor(minutes / 60)).padStart(2, "0");
+  const mm = String(minutes % 60).padStart(2, "0");
+  return {
+    localTime: `${today(timezone, now)} ${hh}:${mm}`,
+    weekday: new Intl.DateTimeFormat("en", {
+      timeZone: timezone,
+      weekday: "long",
+    }).format(now),
+    timezone,
+  };
 }
 
 /** `HH:MM` for an instant in a zone — how a plan block's ISO datetime becomes

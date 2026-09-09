@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   addDays,
+  clientClock,
   clockAt,
   nowMinutes,
   offsetMinutesFor,
@@ -97,6 +98,51 @@ describe("clockAt", () => {
 
   it("returns empty for an unparseable instant rather than NaN:NaN", () => {
     expect(clockAt("not-a-date", "UTC")).toBe("");
+  });
+});
+
+describe("clientClock", () => {
+  it("reads the same instant as one wall clock in the person's zone", () => {
+    expect(
+      clientClock("Asia/Kolkata", new Date("2026-08-11T04:30:00Z")),
+    ).toEqual({
+      localTime: "2026-08-11 10:00",
+      weekday: "Tuesday",
+      timezone: "Asia/Kolkata",
+    });
+  });
+
+  it("names the day the person is in, not the one the host is in", () => {
+    // 23:30 UTC is already Wednesday in Auckland and still Tuesday afternoon in
+    // Honolulu. No host is in both, so a clock read off the host cannot pass
+    // this pair.
+    const at = new Date("2026-08-11T23:30:00Z");
+    expect(clientClock("Pacific/Auckland", at)).toEqual({
+      localTime: "2026-08-12 11:30",
+      weekday: "Wednesday",
+      timezone: "Pacific/Auckland",
+    });
+    expect(clientClock("Pacific/Honolulu", at)).toEqual({
+      localTime: "2026-08-11 13:30",
+      weekday: "Tuesday",
+      timezone: "Pacific/Honolulu",
+    });
+  });
+
+  it("reads local midnight as 00:00 on the new day", () => {
+    expect(
+      clientClock("Asia/Kolkata", new Date("2026-08-11T18:30:00Z")),
+    ).toEqual({
+      localTime: "2026-08-12 00:00",
+      weekday: "Wednesday",
+      timezone: "Asia/Kolkata",
+    });
+  });
+
+  it("is undefined without a usable zone, rather than confidently wrong", () => {
+    const at = new Date("2026-08-11T23:30:00Z");
+    expect(clientClock(undefined, at)).toBeUndefined();
+    expect(clientClock("Not/AZone", at)).toBeUndefined();
   });
 });
 
