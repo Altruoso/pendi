@@ -70,7 +70,8 @@ export async function runAiTurn(ctx: BotCtx, query: string): Promise<Reply> {
   try {
     for await (const ev of ctx.api.chatStream(query, ctx.signal, undefined, {
       lookups: false,
-      client: clientClock(ctx.zone.timezone, new Date(ctx.zone.nowMs())),
+      client:
+        clientClock(ctx.zone.timezone, new Date(ctx.zone.nowMs())) ?? null,
     })) {
       switch (ev.type) {
         case "text":
@@ -316,7 +317,7 @@ export async function commitStored(ctx: BotCtx, nonce: string): Promise<Reply> {
   if (!payload) return { text: copy.ai.cardGone() };
   const result = await ctx.api.commitToolCard(
     payload as { tool: string; input: Record<string, unknown> },
-    clientClock(ctx.zone.timezone, new Date(ctx.zone.nowMs())),
+    clientClock(ctx.zone.timezone, new Date(ctx.zone.nowMs())) ?? null,
   );
   const lines = [copy.ai.committed(result.summary)];
   // `planUpdated` is a bare boolean — A plan moved, never WHICH day's — so the

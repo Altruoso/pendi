@@ -103,9 +103,10 @@ describe("runAiTurn", () => {
     });
   });
 
-  it("sends no clock when no zone resolved", async () => {
-    // The server then falls back to the zone it holds for this person, which is
-    // a better answer than the bot host's.
+  it("says it has no clock when no zone resolved", async () => {
+    // Explicitly none, not merely absent: absent means "stamp me with the
+    // caller's clock", and the caller is a host the user has never been near.
+    // The server then falls back to the zone it holds for this person.
     const { ctx, seen } = ctxWithStream(
       [{ type: "done" }],
       {},
@@ -113,7 +114,7 @@ describe("runAiTurn", () => {
       standingIn(undefined, ACROSS_MIDNIGHT_MS),
     );
     await runAiTurn(ctx, "hello");
-    expect(seen.client).toBeUndefined();
+    expect(seen.client).toBeNull();
   });
 
   it("accumulates text deltas into one finished answer", async () => {
@@ -713,7 +714,7 @@ describe("commitStored / dismissStored", () => {
     );
   });
 
-  it("commits with no clock when no zone resolved", async () => {
+  it("says it has no clock when committing with no zone resolved", async () => {
     const commitToolCard = vi.fn(async () => ({
       summary: "Done",
       planUpdated: false,
@@ -725,10 +726,7 @@ describe("commitStored / dismissStored", () => {
     const nonce = await ctx.store.put({ tool: "t", input: {} });
 
     await commitStored(ctx, nonce);
-    expect(commitToolCard).toHaveBeenCalledWith(
-      { tool: "t", input: {} },
-      undefined,
-    );
+    expect(commitToolCard).toHaveBeenCalledWith({ tool: "t", input: {} }, null);
   });
 
   it("answers a missing nonce warmly rather than throwing", async () => {

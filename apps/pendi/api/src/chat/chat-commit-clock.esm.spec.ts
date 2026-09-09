@@ -45,7 +45,7 @@ const PROFILE = {
   goals: [],
   // No timezone: the server holds nothing about where this user is, so the
   // request's own clock is the only thing that can name their day.
-  location: { label: 'Home' },
+  location: { label: 'Home' } as { label: string; timezone?: string },
   essentials: {},
 };
 
@@ -80,7 +80,7 @@ function scriptedClient(queue: ScriptedMessage[]) {
   };
 }
 
-function build() {
+function build(profile: typeof PROFILE = PROFILE) {
   const logged: Array<{ id: string; date?: string }> = [];
   const trackers = {
     list: async () => [TRACKER],
@@ -115,7 +115,7 @@ function build() {
       recordUsage: () => {},
     },
     {},
-    { get: async () => PROFILE },
+    { get: async () => profile },
     {
       history: async () => [],
       append: async () => {},
@@ -215,15 +215,20 @@ describe('confirming a card writes the day the card showed', () => {
     expect(logged).toEqual([{ id: 't1', date: shown }]);
   });
 
-  it('leaves a caller that sends no clock on the server day', async () => {
-    const { controller, logged } = build();
+  it('falls back to the zone it holds when a caller sends no clock', async () => {
+    // What an older app does. The person is still in Kolkata; the server knows
+    // it from their profile even though nothing about this request says so.
+    const { controller, logged } = build({
+      ...PROFILE,
+      location: { label: 'Home', timezone: 'Asia/Kolkata' },
+    });
 
     await controller.commit(
       { tool: 'log_tracker', input: { ...LOG_INPUT, confirm: true } },
       'u1',
     );
 
-    expect(logged).toEqual([{ id: 't1', date: SERVER_DAY }]);
+    expect(logged).toEqual([{ id: 't1', date: USER_DAY }]);
   });
 
   it('rejects a malformed clock like any other malformed input', async () => {
