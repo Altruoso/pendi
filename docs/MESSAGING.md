@@ -217,6 +217,13 @@ one form per click — never the whole batch. The commit endpoint binds the call
 to the caller's own account server-side, so it can only ever touch their own
 data: the same reach the conversation already had.
 
+The body also carries the caller's own clock, the way a turn does, so a card
+that showed a day writes that day even when the confirm is held past midnight
+or lands on a server in another zone. Sending none is a real answer, not an
+omission: the server then reads the zone it holds for the person, which is what
+an older app does and what a caller running somewhere else — a bot host that
+could not resolve the user's zone — should say rather than stamping its own.
+
 Cards from before this existed have no `commit` and fall back to the older
 "reply yes" path.
 

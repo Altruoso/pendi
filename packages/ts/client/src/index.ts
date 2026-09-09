@@ -23,6 +23,7 @@ import {
   ChatMessage,
   ChatStreamEvent,
   type ClientClock,
+  processClock,
   RealtimeEvent,
   ConversationSummary,
   Message,
@@ -230,17 +231,14 @@ function sendPayload(b: SendMessageBody): Record<string, unknown> {
   };
 }
 
-/** This process's own wall clock — right for a caller running where the user
- *  is, wrong for one running anywhere else. */
-function processClock(): ClientClock {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return {
-    localTime: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-    weekday: now.toLocaleDateString("en", { weekday: "long" }),
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-  };
-}
+/**
+ * The clock a chat request is stamped with. Absent sends this process's own,
+ * which is the user's only when the caller runs where they are. `null` sends
+ * none: for a caller that knows it is elsewhere and could not resolve the
+ * user's zone, where the server reading the zone it holds beats being told the
+ * wrong one.
+ */
+type ClockArg = ClientClock | null;
 
 export type { ConnectivityMode } from "@pendi/types";
 
@@ -2644,15 +2642,15 @@ export class PendiClient {
     await this.del(`/chat`);
   }
 
-  /** Commits just this card's form, not the whole turn's batch.
-   *
-   *  `client` is for a caller running somewhere other than where the user is —
-   *  a bot host in another zone. Absent, the server reads the clock it has. */
+  /** Commits just this card's form, not the whole turn's batch. */
   async commitToolCard(
     commit: ChatCommitRequest,
-    client?: ClientClock,
+    client?: ClockArg,
   ): Promise<ChatCommitResult> {
-    const body: ChatCommitBody = { ...commit, ...(client ? { client } : {}) };
+    const body: ChatCommitBody = {
+      ...commit,
+      ...(client === null ? {} : { client: client ?? processClock() }),
+    };
     return ChatCommitResult.parse(await this.post(`/chat/commit`, body));
   }
 
@@ -3102,10 +3100,6 @@ export class PendiClient {
   /**
    * One conversational turn, streamed.
    *
-   * `opts.client` overrides the wall clock the turn is stamped with, for a
-   * caller running somewhere other than where the user is — a bot host in
-   * another zone. Absent, this process's own clock is sent.
-   *
    * `opts.lookups` says whether THIS caller can answer a mid-turn `lookup`
    * event — the media search the server delegates back over the stream, to be
    * run on the user's own IP with no key. It defaults to true because every app
@@ -3117,7 +3111,11 @@ export class PendiClient {
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
-    opts?: { onboarding?: boolean; lookups?: boolean; client?: ClientClock },
+    opts?: {
+      onboarding?: boolean;
+      lookups?: boolean;
+      client?: ClockArg;
+    },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -3125,9 +3123,8 @@ export class PendiClient {
     });
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
-    // The user's actual wall clock, so "right now" is never a question the
-    // assistant has to ask.
-    const client = opts?.client ?? processClock();
+    const client =
+      opts?.client === null ? undefined : (opts?.client ?? processClock());
     const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,

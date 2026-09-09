@@ -129,6 +129,18 @@ export const ClientClock = z.object({
 });
 export type ClientClock = z.infer<typeof ClientClock>;
 
+/** This process's own reading of {@link ClientClock} — the user's clock only
+ *  when the caller runs where the user is. A server answering for someone
+ *  elsewhere must resolve their zone instead of calling this. */
+export function processClock(now: Date = new Date()): ClientClock {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    localTime: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
+    weekday: now.toLocaleDateString("en", { weekday: "long" }),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+}
+
 /** Confirm one previewed change: re-run its exact tool with confirm forced on.
  *  Bound to the caller's own account server-side, so it can only touch their
  *  own data — the same reach the chat itself already has. */
