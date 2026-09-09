@@ -1,6 +1,7 @@
-import { buildBaseSchedule, todayInTz } from "@pendi/engine";
+import { buildBaseSchedule } from "@pendi/engine";
 import type { ChatCard, OnboardingProfile } from "@pendi/types";
 import type { ToolCtx, ToolOutcome } from "./types";
+import { localDay } from "../clock.js";
 
 /**
  * The Life page's profile-embedded entities (commitments, practices,
@@ -13,15 +14,19 @@ import type { ToolCtx, ToolOutcome } from "./types";
 export async function saveProfileAndRebuild(
   ctx: ToolCtx,
   profile: OnboardingProfile,
-): Promise<OnboardingProfile> {
+): Promise<{ profile: OnboardingProfile; day: string }> {
   const saved = (await ctx.profiles.save(ctx.userId, profile)) ?? profile;
+  // The caller reports this same day as the one whose plan changed. Reading it
+  // again after the writes below would be a second clock, free to land on the
+  // far side of midnight from the version it is naming.
+  const day = localDay(ctx);
   await ctx.plans.appendVersion(ctx.userId, {
     blocks: buildBaseSchedule(saved),
-    validFrom: todayInTz(),
+    validFrom: day,
     priority: 0,
     source: "profile",
   });
-  return saved;
+  return { profile: saved, day };
 }
 
 /** Fresh read-modify-write base — never trust the turn-start snapshot. */

@@ -22,6 +22,8 @@ import {
   ChatCommitResult,
   ChatMessage,
   ChatStreamEvent,
+  type ClientClock,
+  processClock,
   RealtimeEvent,
   ConversationSummary,
   Message,
@@ -214,6 +216,7 @@ import {
   IntegrationLinkRequestInfo,
   IntegrationLookupResponse,
   type ApproveIntegrationLinkRequest,
+  type ChatCommitBody,
   type ChatPlatformKind,
 } from "@pendi/types";
 
@@ -227,6 +230,15 @@ function sendPayload(b: SendMessageBody): Record<string, unknown> {
     ...(b.clientMsgId ? { clientMsgId: b.clientMsgId } : {}),
   };
 }
+
+/**
+ * The clock a chat request is stamped with. Absent sends this process's own,
+ * which is the user's only when the caller runs where they are. `null` sends
+ * none: for a caller that knows it is elsewhere and could not resolve the
+ * user's zone, where the server reading the zone it holds beats being told the
+ * wrong one.
+ */
+type ClockArg = ClientClock | null;
 
 export type { ConnectivityMode } from "@pendi/types";
 
@@ -2631,8 +2643,15 @@ export class PendiClient {
   }
 
   /** Commits just this card's form, not the whole turn's batch. */
-  async commitToolCard(commit: ChatCommitRequest): Promise<ChatCommitResult> {
-    return ChatCommitResult.parse(await this.post(`/chat/commit`, commit));
+  async commitToolCard(
+    commit: ChatCommitRequest,
+    client?: ClockArg,
+  ): Promise<ChatCommitResult> {
+    const body: ChatCommitBody = {
+      ...commit,
+      ...(client === null ? {} : { client: client ?? processClock() }),
+    };
+    return ChatCommitResult.parse(await this.post(`/chat/commit`, body));
   }
 
   /** Durable: a reopened chat shows the card settled rather than re-offering
@@ -3092,7 +3111,11 @@ export class PendiClient {
     message: string,
     signal?: AbortSignal,
     health?: HealthSnapshot,
-    opts?: { onboarding?: boolean; lookups?: boolean },
+    opts?: {
+      onboarding?: boolean;
+      lookups?: boolean;
+      client?: ClockArg;
+    },
   ): AsyncGenerator<ChatStreamEvent> {
     const headers = new Headers({
       "content-type": "application/json",
@@ -3100,15 +3123,8 @@ export class PendiClient {
     });
     const token = this.currentToken();
     if (token) headers.set("authorization", `Bearer ${token}`);
-    // The user's actual wall clock, so "right now" is never a question the
-    // assistant has to ask.
-    const now = new Date();
-    const pad = (n: number) => String(n).padStart(2, "0");
-    const client = {
-      localTime: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-      weekday: now.toLocaleDateString("en", { weekday: "long" }),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    };
+    const client =
+      opts?.client === null ? undefined : (opts?.client ?? processClock());
     const res = await this.fetchImpl(`${this.resolveBaseUrl()}/chat`, {
       method: "POST",
       headers,

@@ -1,6 +1,6 @@
 import { UpdateExamPlanRequest } from "@pendi/types";
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { ExamSlot } from "@pendi/types";
 import type { LlmTool } from "./types";
 import { needsConfirmation, sameLabel } from "./life-profile";
@@ -12,6 +12,7 @@ import {
   previewCard,
   row,
 } from "./cards";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the exam plan dialog's edit + confirm-slot actions (Life page →
@@ -289,7 +290,7 @@ export const updateExamPlanTool: LlmTool = {
             ),
           }
         : {}),
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
     };
   },
 };

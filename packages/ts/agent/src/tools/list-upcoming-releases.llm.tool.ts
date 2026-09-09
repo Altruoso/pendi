@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { addDays, today } from "@pendi/engine";
+import { addDays } from "@pendi/engine";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 export const listUpcomingReleasesTool: LlmTool = {
   declaration: {
@@ -18,10 +19,11 @@ export const listUpcomingReleasesTool: LlmTool = {
     const { days } = z
       .object({ days: z.number().int().min(1).max(30).default(7) })
       .parse(input ?? {});
+    const from = localDay(ctx);
     const releases = await ctx.releases.forUser(
       ctx.userId,
-      today(),
-      addDays(today(), days),
+      from,
+      addDays(from, days),
     );
     return {
       result: releases,

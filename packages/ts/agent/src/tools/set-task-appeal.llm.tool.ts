@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { LlmTool } from "./types";
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation, saveProfileAndRebuild } from "./life-profile";
@@ -119,7 +119,7 @@ export const setTaskAppealTool: LlmTool = {
       // Appeal is stamped onto blocks at base-schedule build time, so the
       // save must rebuild — a bare profiles.save leaves standing blocks
       // wearing yesterday's mark.
-      await saveProfileAndRebuild(ctx, {
+      const { day } = await saveProfileAndRebuild(ctx, {
         ...profile,
         commitments: profile.commitments.map((c) =>
           c === hit ? { ...c, appeal: value } : c,
@@ -128,7 +128,7 @@ export const setTaskAppealTool: LlmTool = {
       return {
         result: { ok: true, label: hit.label },
         summary: `Marked "${hit.label}" ${said}`,
-        mutatedDate: todayInTz(),
+        mutatedDate: day,
         card: anchorCard("commitment", "updated", hit.label, fields, hit.id),
       };
     }
@@ -152,7 +152,7 @@ export const setTaskAppealTool: LlmTool = {
         `Mark "${goal.label}" ${said}?`,
       );
     }
-    await saveProfileAndRebuild(ctx, {
+    const { day } = await saveProfileAndRebuild(ctx, {
       ...profile,
       goals: profile.goals.map((g) =>
         g === goal ? { ...g, appeal: value } : g,
@@ -161,7 +161,7 @@ export const setTaskAppealTool: LlmTool = {
     return {
       result: { ok: true, label: goal.label },
       summary: `Marked "${goal.label}" ${said}`,
-      mutatedDate: todayInTz(),
+      mutatedDate: day,
       card: anchorCard("practice", "updated", goal.label, fields),
     };
   },

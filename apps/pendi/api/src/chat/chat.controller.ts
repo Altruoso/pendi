@@ -12,8 +12,10 @@ import {
 import type { Response } from 'express';
 import { z } from 'zod';
 import {
+  ChatCommitBody,
   ChatCommitRequest,
   ChatLookupResult,
+  ClientClock,
   HealthSnapshot,
   type ChatCapabilities,
   type ChatCommitResult,
@@ -30,13 +32,7 @@ import { ClientLookupBroker } from './client-lookup.broker';
 const ChatRequest = z.object({
   message: z.string().min(1).max(4000),
   /** The browser's wall clock — so "right now" never needs asking. */
-  client: z
-    .object({
-      localTime: z.string().max(40),
-      weekday: z.string().max(20),
-      timezone: z.string().max(60),
-    })
-    .optional(),
+  client: ClientClock.optional(),
   /** Request-scoped: it shapes the turn and is never persisted. */
   health: HealthSnapshot.optional(),
   onboarding: z.boolean().optional(),
@@ -106,13 +102,14 @@ export class ChatController {
     @Body() body: unknown,
     @CurrentUserId() userId: string,
   ): Promise<ChatCommitResult> {
-    const parsed = ChatCommitRequest.safeParse(body);
+    const parsed = ChatCommitBody.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues);
     try {
       return await this.chat.commitTool(
         userId,
         parsed.data.tool,
         parsed.data.input,
+        parsed.data.client,
       );
     } catch (err) {
       throw new BadRequestException((err as Error).message);

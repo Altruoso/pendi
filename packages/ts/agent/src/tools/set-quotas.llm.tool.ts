@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { today } from "@pendi/engine";
+
 import { anchorCard, fmtDays, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 const hours = (min?: number) =>
   min != null ? `${Math.round(min / 6) / 10}h` : undefined;
@@ -100,7 +101,7 @@ export const setQuotasTool: LlmTool = {
     return {
       result: { ok: true, quotas },
       summary: `Quotas set: ${bits.join(", ") || `review day ${quotas.weekAnchor}`} (per cycle)`,
-      mutatedDate: today(),
+      mutatedDate: localDay(ctx),
       card: anchorCard("quotas", "updated", "Cycle quotas", fields),
     };
   },

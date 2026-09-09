@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { today } from "@pendi/engine";
+
 import { previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 const Input = z.object({
   pursuitId: z.string().min(1),
@@ -54,7 +55,7 @@ export const cancelFinishPushTool: LlmTool = {
     return {
       result: { ok: true },
       summary: "Cancelled the finish push — paused blocks are back",
-      mutatedDate: today(),
+      mutatedDate: localDay(ctx),
     };
   },
 };

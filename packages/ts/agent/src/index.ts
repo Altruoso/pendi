@@ -5,6 +5,7 @@
  * builder, and streaming loop are added on top of this contract.
  */
 export * from "./ports.js";
+export * from "./clock.js";
 export * from "./events.js";
 export * from "./providers.js";
 export * from "./persona.js";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { LlmTool } from "./types";
 import { previewCard, removedCard, row } from "./cards";
 import { freshProfile, sameLabel, saveProfileAndRebuild } from "./life-profile";
@@ -64,11 +64,14 @@ export const removePracticeTool: LlmTool = {
       };
     }
     const next = goals.filter((g) => !sameLabel(g.label, req.label));
-    await saveProfileAndRebuild(ctx, { ...profile, goals: next });
+    const { day } = await saveProfileAndRebuild(ctx, {
+      ...profile,
+      goals: next,
+    });
     return {
       result: { ok: true },
       summary: `Removed practice "${found.label}"`,
-      mutatedDate: todayInTz(),
+      mutatedDate: day,
       card: removedCard("practice", found.label),
     };
   },

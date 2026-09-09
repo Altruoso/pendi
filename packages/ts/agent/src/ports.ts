@@ -57,6 +57,7 @@ import type {
   StopFocusRequest,
   StopFocusResponse,
   MutualFreeWindow,
+  ClientClock,
 } from "@pendi/types";
 
 export interface PlansPort {
@@ -334,11 +335,7 @@ export interface WeatherPort {
   ): Promise<WeatherSummary | undefined>;
 }
 
-export interface ClientClock {
-  localTime: string; // "YYYY-MM-DD HH:MM"
-  weekday: string;
-  timezone: string;
-}
+export type { ClientClock };
 
 /** Everything a tool's `run` can touch. */
 export interface ToolCtx {
@@ -346,8 +343,8 @@ export interface ToolCtx {
   profile: OnboardingProfile;
   health?: HealthSnapshot;
   /** Present when the runtime knows it. The server's containers run UTC, so
-   *  their local DAY can differ — a tool stamping a per-day capture reads this
-   *  FIRST and falls back to process-local time. */
+   *  their local DAY can differ from the user's — a tool resolves a day with
+   *  `localDay(ctx)` rather than reading this, or the process clock, itself. */
   clock?: ClientClock;
   plans: PlansPort;
   overrides: OverridesPort;
