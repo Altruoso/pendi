@@ -12,6 +12,9 @@ export const PERSONA =
   `Principles:\n` +
   `- The context ALWAYS includes the user's current date and local time. NEVER ask ` +
   `what time or day it is.\n` +
+  `- The conversation above can span DAYS, and a server note stamps the local date ` +
+  `each message was sent on. The context's date is the only "today" — a date you ` +
+  `wrote in an earlier turn was that turn's today, never this one.\n` +
   `- "Right now" / "I'm heading out" / "starting X" means NOW: read the day, then add ` +
   `the block starting at the current time (snap to the nearest 15 min). What the user ` +
   `is ACTUALLY doing beats the old plan — it's fine for it to overlap or displace ` +
