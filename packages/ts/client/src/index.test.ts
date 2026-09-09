@@ -91,3 +91,85 @@ describe("the reads that DO resolve null, and why each one may", () => {
     await expect(api.getLibraryItem("l-1")).rejects.toThrow();
   });
 });
+
+/**
+ * What each arm of a chat clock argument puts on the wire.
+ *
+ * A bot host and a phone call the same two methods, and only one of them is
+ * standing where the user is. Absent and `null` therefore have to reach the
+ * server as different requests, which is the part no caller-side test can see:
+ * bot-core asserts what it passed in, not what was sent.
+ */
+function clientRecording(reply: () => Response): {
+  api: PendiClient;
+  bodies: Record<string, unknown>[];
+} {
+  const bodies: Record<string, unknown>[] = [];
+  const api = new PendiClient({
+    baseUrl: "https://api.test",
+    fetch: (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")));
+      return Promise.resolve(reply());
+    },
+  });
+  return { api, bodies };
+}
+
+const committed = () =>
+  new Response(JSON.stringify({ summary: "Done", planUpdated: false }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+
+const streamDone = () =>
+  new Response("event: done\ndata: {}\n\n", {
+    status: 200,
+    headers: { "content-type": "text/event-stream" },
+  });
+
+const ELSEWHERE = {
+  localTime: "2026-08-12 11:30",
+  weekday: "Wednesday",
+  timezone: "Pacific/Auckland",
+};
+
+describe("absent and null are different requests", () => {
+  it("stamps a commit with this process's clock when none is given", async () => {
+    const { api, bodies } = clientRecording(committed);
+    await api.commitToolCard({ tool: "add_event", input: {} });
+    expect(bodies[0]?.client).toMatchObject({
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+  });
+
+  it("sends a commit with no clock at all when told there is none", async () => {
+    const { api, bodies } = clientRecording(committed);
+    await api.commitToolCard({ tool: "add_event", input: {} }, null);
+    expect(bodies[0]).not.toHaveProperty("client");
+  });
+
+  it("sends the clock it was handed, over its own", async () => {
+    const { api, bodies } = clientRecording(committed);
+    await api.commitToolCard({ tool: "add_event", input: {} }, ELSEWHERE);
+    expect(bodies[0]?.client).toEqual(ELSEWHERE);
+  });
+
+  it("stamps a turn with this process's clock when none is given", async () => {
+    const { api, bodies } = clientRecording(streamDone);
+    for await (const _ of api.chatStream("hi", undefined, undefined, {
+      lookups: false,
+    }));
+    expect(bodies[0]?.client).toMatchObject({
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+  });
+
+  it("sends a turn with no clock at all when told there is none", async () => {
+    const { api, bodies } = clientRecording(streamDone);
+    for await (const _ of api.chatStream("hi", undefined, undefined, {
+      lookups: false,
+      client: null,
+    }));
+    expect(bodies[0]).not.toHaveProperty("client");
+  });
+});

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { anchorCard, fmtDays, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import { CLOCK, type LlmTool } from "./types";
-import { today } from "@pendi/engine";
+import { localDay } from "../clock.js";
 
 const Input = z.object({
   uid: z.string().min(1),
@@ -50,7 +50,8 @@ export const updateRecurringBlockTool: LlmTool = {
   },
   async run(ctx, input) {
     const req = Input.parse(input);
-    const version = await ctx.plans.getSchedule(ctx.userId, today());
+    const day = localDay(ctx);
+    const version = await ctx.plans.getSchedule(ctx.userId, day);
     if (!version) throw new Error("No standing schedule yet");
     const target = version.blocks.find((b) => b.uid === req.uid);
     if (!target) throw new Error(`No recurring block with uid ${req.uid}`);
@@ -88,7 +89,7 @@ export const updateRecurringBlockTool: LlmTool = {
     );
     await ctx.plans.appendVersion(ctx.userId, {
       blocks,
-      validFrom: today(),
+      validFrom: day,
       validUntil: null,
       source: "llm",
     });
@@ -120,7 +121,7 @@ export const updateRecurringBlockTool: LlmTool = {
     return {
       result: { ok: true },
       summary: `Updated the standing schedule for ${req.uid}`,
-      mutatedDate: today(),
+      mutatedDate: day,
       card: anchorCard("block", "updated", nextTitle, fields, req.uid),
     };
   },

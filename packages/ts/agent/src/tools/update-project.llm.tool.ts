@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { UpdateProjectRequest } from "@pendi/types";
-import { todayInTz } from "@pendi/engine";
+
 import { anchorCard, fmtDays, fmtList, previewCard, row } from "./cards";
 import { needsConfirmation, needsFields } from "./life-profile";
 import { pairingLabel, resolvePairing } from "./project-block";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the project editor's frame fields 1:1 (docs/PROJECTS.md): deadline,
@@ -152,7 +153,7 @@ export const updateProjectTool: LlmTool = {
       result: { ok: true, id: updated.id, status: updated.status },
       summary: `Updated "${updated.title}" (${bits.join(", ")})`,
       // The day mirrors the timeline: pace/date/status changes reflow today.
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: anchorCard("project", "updated", updated.title, fields, updated.id),
     };
   },

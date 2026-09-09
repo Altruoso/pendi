@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { Commitment } from "@pendi/types";
 import { CLOCK, type LlmTool } from "./types";
 import {
@@ -171,7 +171,10 @@ export const upsertCommitmentTool: LlmTool = {
     }
     if (idx === -1) commitments.push(next);
     else commitments[idx] = next;
-    await saveProfileAndRebuild(ctx, { ...profile, commitments });
+    const { day } = await saveProfileAndRebuild(ctx, {
+      ...profile,
+      commitments,
+    });
     const unfilledOptional = [
       ...(req.type === undefined ? ["type"] : []),
       ...(req.location === undefined ? ["location"] : []),
@@ -189,7 +192,7 @@ export const upsertCommitmentTool: LlmTool = {
         idx === -1
           ? `Added commitment "${next.label}"`
           : `Updated commitment "${next.label}"`,
-      mutatedDate: todayInTz(),
+      mutatedDate: day,
       card: anchorCard(
         "commitment",
         idx === -1 ? "created" : "updated",

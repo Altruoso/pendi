@@ -1,6 +1,6 @@
-import { today } from "@pendi/engine";
 import { pursuitContextFor } from "@pendi/engine";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 export const listPursuitsTool: LlmTool = {
   declaration: {
@@ -12,7 +12,7 @@ export const listPursuitsTool: LlmTool = {
   async run(ctx) {
     const list = await ctx.pursuits.list(ctx.userId);
     return {
-      result: pursuitContextFor(list, today()) ?? [],
+      result: pursuitContextFor(list, localDay(ctx)) ?? [],
       summary: `Read ${list.filter((p) => p.status === "active").length} active pursuit(s)`,
     };
   },

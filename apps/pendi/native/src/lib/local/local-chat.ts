@@ -16,23 +16,13 @@ import type {
 	ChatStreamEvent,
 	HealthSnapshot
 } from '@pendi/types';
+import { processClock } from '@pendi/types';
 import type { PendiRepositories } from '@pendi/data';
 import { byok } from '../byok.svelte';
 import { LOCAL_USER, type LocalCore } from './local-core';
 import { makeLocalToolCtx } from './local-tool-ctx';
 
 type Engine = typeof import('@pendi/engine');
-
-/** The user's wall clock, shipped with the turn (mirrors PendiClient). */
-function clientClock() {
-	const now = new Date();
-	const pad = (n: number) => String(n).padStart(2, '0');
-	return {
-		localTime: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`,
-		weekday: now.toLocaleDateString('en', { weekday: 'long' }),
-		timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
-	};
-}
 
 /**
  * The on-device chat surface — the same four methods PendiClient exposes, but
@@ -86,10 +76,11 @@ export function makeLocalChat(
 		}
 		const resolvedHealth =
 			health ?? (await repos.healthSnapshots.get(LOCAL_USER).catch(() => null)) ?? undefined;
-		const ctx = makeLocalToolCtx(repos, engine, core, profile, resolvedHealth, fetchImpl);
+		const clock = processClock();
+		const ctx = makeLocalToolCtx(repos, engine, core, profile, resolvedHealth, fetchImpl, clock);
 		const [history, context] = await Promise.all([
 			repos.chatMessages.history(LOCAL_USER, HISTORY_LIMIT),
-			buildContextBlock(ctx, clientClock())
+			buildContextBlock(ctx, clock)
 		]);
 		const client = createBrowserAnthropic({ apiKey: byok.anthropic!, fetch: fetchImpl });
 
@@ -175,7 +166,8 @@ export function makeLocalChat(
 		await turnInFlight;
 		const profile = await repos.profiles.get(LOCAL_USER);
 		if (!profile) throw new Error('Set up your profile first.');
-		const ctx = makeLocalToolCtx(repos, engine, core, profile, undefined, fetchImpl);
+		const health = (await repos.healthSnapshots.get(LOCAL_USER).catch(() => null)) ?? undefined;
+		const ctx = makeLocalToolCtx(repos, engine, core, profile, health, fetchImpl, processClock());
 		// Force the tool's own write flag (apply:true for update_exam_plan, else
 		// confirm:true) — a blind confirm:true would break that tool's schema.
 		const outcome = await runLlmTool(commit.tool, ctx, commitInputFor(commit.tool, commit.input));

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { Goal } from "@pendi/types";
 import type { LlmTool } from "./types";
 import { anchorCard, fmtDays, fmtList, previewCard, row } from "./cards";
@@ -198,7 +198,7 @@ export const upsertPracticeTool: LlmTool = {
     }
     if (creating) goals.push(next);
     else goals[idx] = next;
-    await saveProfileAndRebuild(ctx, { ...profile, goals });
+    const { day } = await saveProfileAndRebuild(ctx, { ...profile, goals });
     const unfilledOptional = [
       ...(req.preferredWindow ? [] : ["preferredWindow"]),
       ...(req.commuteMin == null ? ["commuteMin"] : []),
@@ -214,7 +214,7 @@ export const upsertPracticeTool: LlmTool = {
       summary: creating
         ? `Added practice "${next.label}"`
         : `Updated practice "${next.label}"`,
-      mutatedDate: todayInTz(),
+      mutatedDate: day,
       card: anchorCard(
         "practice",
         creating ? "created" : "updated",

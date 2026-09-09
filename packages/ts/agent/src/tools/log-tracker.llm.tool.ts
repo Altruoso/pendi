@@ -1,33 +1,16 @@
 import { z } from "zod";
+import { localDay } from "../clock.js";
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
-import { DATE, type LlmTool, type ToolCtx } from "./types";
+import { DATE, type LlmTool } from "./types";
 
 const Input = z.object({
   trackerId: z.string().min(1).optional(),
   name: z.string().min(1).max(80).optional(),
   delta: z.number().finite().min(-10000).max(10000),
   date: z.string().regex(DATE).optional(),
-  tz: z.number().int().optional(),
   confirm: z.boolean().optional(),
 });
-
-/**
- * The local day this log belongs to.
- *
- * Resolved HERE and then sent explicitly, so the day the preview card shows is
- * the day the write lands on — otherwise a confirmation held across midnight
- * would file the number under a different date than the one the person read.
- *
- * The clock the turn shipped is preferred because it is the user's own. Failing
- * that, `tz` is the `getTimezoneOffset()` convention: minutes UTC is AHEAD of
- * local, so it is positive WEST of UTC and subtracting it walks the clock home.
- */
-function localDay(ctx: ToolCtx, tz?: number): string {
-  const fromClock = ctx.clock?.localTime?.slice(0, 10);
-  if (fromClock && DATE.test(fromClock)) return fromClock;
-  return new Date(Date.now() - (tz ?? 0) * 60_000).toISOString().slice(0, 10);
-}
 
 export const logTrackerTool: LlmTool = {
   declaration: {
@@ -47,11 +30,6 @@ export const logTrackerTool: LlmTool = {
           description: "Signed change. Negative undoes an earlier log.",
         },
         date: { type: "string", description: "YYYY-MM-DD. Omit for today." },
-        tz: {
-          type: "integer",
-          description:
-            "The user's getTimezoneOffset() in minutes (positive west of UTC). Only used when `date` is omitted.",
-        },
         confirm: {
           type: "boolean",
           description:
@@ -113,7 +91,7 @@ export const logTrackerTool: LlmTool = {
       };
     }
 
-    const day = req.date ?? localDay(ctx, req.tz);
+    const day = req.date ?? localDay(ctx);
     const unit = target.unit ? ` ${target.unit}` : "";
     const before = target.data.counts[day] ?? 0;
     const after = Math.max(0, before + req.delta);
@@ -124,14 +102,16 @@ export const logTrackerTool: LlmTool = {
       ...row("Now", `${before}${unit} → ${after}${unit}`),
     ];
     if (!req.confirm) {
-      return needsConfirmation(
-        previewCard("tracker", "update", target.name, fields),
-        `Log ${change} on "${target.name}" for ${day}?`,
-      );
+      return {
+        ...needsConfirmation(
+          previewCard("tracker", "update", target.name, fields),
+          `Log ${change} on "${target.name}" for ${day}?`,
+        ),
+        // The day the card SHOWS is the day its Confirm writes, even if the
+        // person answers it after midnight.
+        commitInput: { date: day },
+      };
     }
-    // `date` goes out explicitly even when the user did not name one: the day
-    // was decided above and shown, so letting the server re-derive it would be
-    // a second opinion nobody asked for.
     const out = await ctx.trackers.log(ctx.userId, target.id, {
       delta: req.delta,
       date: day,

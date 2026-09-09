@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import {
   DEFAULT_BREAK_MIN,
   essentialsToBreaks,
@@ -147,12 +147,15 @@ export const setBreaksTool: LlmTool = {
 
     const essentials: Essentials = { ...(profile.essentials ?? {}), breaks };
     // Breaks feed the base schedule → rebuild, mirroring POST /profile.
-    await saveProfileAndRebuild(ctx, { ...profile, essentials });
+    const { day } = await saveProfileAndRebuild(ctx, {
+      ...profile,
+      essentials,
+    });
     return {
       result: { ok: true },
       summary: req.remove ? `Removed ${next.label}` : `Updated ${next.label}`,
       // Breaks reshape today's base schedule → refresh the Today view.
-      mutatedDate: todayInTz(),
+      mutatedDate: day,
       card: req.remove
         ? removedCard("profile", next.label)
         : anchorCard("profile", "updated", "Breaks", fields),

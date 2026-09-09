@@ -1,9 +1,10 @@
 import { UpdatePursuitRequest } from "@pendi/types";
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { LlmTool } from "./types";
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
+import { localDay } from "../clock.js";
 
 /**
  * Mirrors the pursuit editor's frame fields (Life page → You → Cultivate). Progress
@@ -132,7 +133,7 @@ export const updatePursuitTool: LlmTool = {
       summary: `Updated pursuit "${updated.title}" (${Object.keys(req.patch).join(", ")})`,
       card: anchorCard("pursuit", "updated", updated.title, fields, updated.id),
       // Suggested sessions follow the pursuit's frame; today may reflow.
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
     };
   },
 };

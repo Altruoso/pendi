@@ -1,13 +1,10 @@
-import {
-  resolveWatchedPatch,
-  seriesCanAutoComplete,
-  today,
-} from "@pendi/engine";
+import { resolveWatchedPatch, seriesCanAutoComplete } from "@pendi/engine";
 import { MediaKind } from "@pendi/types";
 import { z } from "zod";
 import { mediaCard, previewCard, row } from "./cards";
 import { needsConfirmation, sameLabel } from "./life-profile";
-import type { LlmTool } from "./types";
+import { DATE, type LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 const Input = z
   .object({
@@ -18,6 +15,9 @@ const Input = z
     upTo: z.number().int().min(1).max(20000).optional(),
     unwatch: z.array(z.number().int().min(1)).max(500).optional(),
     completed: z.boolean().optional(),
+    /** Not offered to the model: the day is the tool's to resolve, and this
+     *  carries the resolved one from a preview into its Confirm. */
+    captureDay: z.string().regex(DATE).optional(),
     confirm: z.boolean().optional(),
   })
   .refine(
@@ -183,18 +183,23 @@ export const markWatchedTool: LlmTool = {
               : undefined,
       ),
     ];
+    const captureDay = req.captureDay ?? localDay(ctx);
     if (!req.confirm) {
-      return needsConfirmation(
-        previewCard("media", "update", found.title, fields, found.imageUrl),
-        `Update "${found.title}" — ${asked.join(" · ")}?`,
-      );
+      return {
+        ...needsConfirmation(
+          previewCard("media", "update", found.title, fields, found.imageUrl),
+          `Update "${found.title}" — ${asked.join(" · ")}?`,
+        ),
+        // The day the person was watching on is the day this counts towards,
+        // even if they answer the card after midnight.
+        commitInput: { captureDay },
+      };
     }
     const updated = await ctx.trackedMedia.updateProgress(
       ctx.userId,
       found.id,
       resolved,
-      // The ambient "episodes watched/day" counter buckets on the USER's day.
-      { captureDay: ctx.clock?.localTime.slice(0, 10) ?? today() },
+      { captureDay },
     );
     if (!updated) {
       return {

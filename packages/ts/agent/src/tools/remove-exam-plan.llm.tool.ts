@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { LlmTool } from "./types";
 import { previewCard, removedCard, row } from "./cards";
 import { sameLabel } from "./life-profile";
+import { localDay } from "../clock.js";
 
 const Input = z
   .object({
@@ -87,7 +88,7 @@ export const removeExamPlanTool: LlmTool = {
       result: { ok: true, id: plan.id, label: plan.label },
       summary: `Removed the "${plan.label}" prep plan — its practice blocks and reminders went with it`,
       // The plan's standing study/coaching blocks leave the timeline today.
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: removedCard("exam", plan.label),
     };
   },

@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { today } from "@pendi/engine";
+
 import { anchorCard, previewCard, row } from "./cards";
 import { needsConfirmation } from "./life-profile";
 import type { LlmTool } from "./types";
+import { localDay } from "../clock.js";
 
 const Input = z
   .object({
@@ -43,7 +44,7 @@ export const logCycleActualsTool: LlmTool = {
   },
   async run(ctx, input) {
     const req = Input.parse(input);
-    const date = req.date ?? today();
+    const date = req.date ?? localDay(ctx);
     const title = `Time logged for ${date}`;
     if (!req.confirm) {
       const fields = [

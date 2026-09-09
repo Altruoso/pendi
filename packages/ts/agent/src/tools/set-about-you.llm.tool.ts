@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import { anchorCard, previewCard, row } from "./cards";
 import {
   freshProfile,
@@ -100,12 +100,12 @@ export const setAboutYouTool: LlmTool = {
         : {}),
     };
     // wake/sleep shape the base schedule → rebuild, mirroring POST /profile.
-    await saveProfileAndRebuild(ctx, next);
+    const { day } = await saveProfileAndRebuild(ctx, next);
     return {
       result: { ok: true },
       summary: "Updated your about-you details",
       // wake/sleep reshape today's base schedule → refresh the Today view.
-      ...(req.wake || req.sleep ? { mutatedDate: todayInTz() } : {}),
+      ...(req.wake || req.sleep ? { mutatedDate: day } : {}),
       card: anchorCard("profile", "updated", "About you", fields),
     };
   },

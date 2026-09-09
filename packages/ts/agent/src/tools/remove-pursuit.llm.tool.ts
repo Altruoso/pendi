@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { todayInTz } from "@pendi/engine";
+
 import type { LlmTool } from "./types";
 import { previewCard, removedCard, row } from "./cards";
 import { sameLabel } from "./life-profile";
+import { localDay } from "../clock.js";
 
 const Input = z
   .object({
@@ -103,7 +104,7 @@ export const removePursuitTool: LlmTool = {
       result: { ok: true, id: pursuit.id, title: pursuit.title },
       summary: `Removed pursuit "${pursuit.title}"`,
       // Suggested sessions (and any finish-push blocks) leave today with it.
-      mutatedDate: todayInTz(),
+      mutatedDate: localDay(ctx),
       card: removedCard("pursuit", pursuit.title),
     };
   },
