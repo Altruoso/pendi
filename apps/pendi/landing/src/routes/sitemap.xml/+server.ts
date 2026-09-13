@@ -21,6 +21,7 @@ export function GET() {
 	const urls = [
 		'/',
 		'/faq',
+		'/support',
 		'/compare',
 		...RIVALS.map((r) => `/compare/${r.slug}`),
 		...AUDIENCES.map((a) => `/for/${a.slug}`)

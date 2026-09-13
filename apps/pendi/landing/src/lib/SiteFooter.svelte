@@ -62,6 +62,11 @@
 			</p>
 			<nav class="flex items-center gap-4" aria-label="Legal and community">
 				<a
+					href="/support"
+					class="underline-offset-4 transition-colors hover:text-foreground hover:underline"
+					>Support</a
+				>
+				<a
 					href={TESTFLIGHT_URL}
 					target="_blank"
 					rel="noreferrer"
