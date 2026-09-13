@@ -13,6 +13,9 @@ export const ORIGIN = 'https://pendi.io';
 /** The real app. */
 export const APP_URL = 'https://app.pendi.io';
 
+/** Where people can reach Pendi's owners for help and feedback. */
+export const SUPPORT_EMAIL = 'support@altruoso.com';
+
 /** Community, and where Android testing access is handed out. */
 export const DISCORD_URL = 'https://discord.gg/bgsWmRRMjZ';
 
