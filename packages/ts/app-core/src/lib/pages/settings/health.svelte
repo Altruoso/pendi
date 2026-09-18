@@ -132,7 +132,7 @@
 				</div>
 			</div>
 			<Button class="h-9" onclick={connect} disabled={busy}>
-				{busy ? 'Connecting…' : 'Connect'}
+				{busy ? 'Please wait…' : 'Continue'}
 			</Button>
 		</section>
 	{:else if health.status === 'connected'}
