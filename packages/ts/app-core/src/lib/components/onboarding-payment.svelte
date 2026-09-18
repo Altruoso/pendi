@@ -43,6 +43,7 @@
 	} from '$lib/store-purchase.js';
 	import type { ManageClientKind } from '$lib/manage-routing.js';
 	import SubscriptionBlock from './billing/subscription-block.svelte';
+	import SubscriptionLegal from './billing/subscription-legal.svelte';
 
 	// The Pendi AI trial screen, reached from onboarding's post-setup slot and from
 	// the chat-fill banner's tap.
@@ -503,6 +504,9 @@
 					</p>
 				</div>
 			{:else}
+				<SubscriptionLegal
+					platform={storeClient ? (offer?.platform ?? devicePlatform) : undefined}
+				/>
 				{#if storeClient && offerFailed}
 					<!-- A retry, never a web-checkout fallback (anti-steering). -->
 					<Notice variant="warning">

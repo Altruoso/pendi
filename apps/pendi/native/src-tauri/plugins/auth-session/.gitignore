@@ -1,0 +1,6 @@
+/target
+/Cargo.lock
+/.tauri
+/ios/.build
+/ios/.tauri
+/ios/Package.resolved

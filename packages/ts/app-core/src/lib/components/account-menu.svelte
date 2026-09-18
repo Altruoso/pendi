@@ -198,12 +198,6 @@
 				void logout();
 				break;
 			case 'health-connect':
-				// HealthKit's authorization prompt is presented by the SYSTEM rather than
-				// through our plugin's sheet sequencing, so it silently no-ops if it fires
-				// while the account sheet is still dismissing — hence the longer beat than
-				// the deferrals above.
-				setTimeout(() => void connectHealth(), 650);
-				break;
 			case 'health-setup':
 			case 'health':
 				void goto(resolve('/settings/health'));
@@ -237,16 +231,6 @@
 		})();
 	});
 
-	let connectingHealth = $state(false);
-	async function connectHealth() {
-		connectingHealth = true;
-		try {
-			const ok = await health.connect();
-			if (ok) toast.success('Health connected — your days will tune to your sleep.');
-		} finally {
-			connectingHealth = false;
-		}
-	}
 	function openHealthSettings() {
 		open = false;
 		void goto(resolve('/settings/health'));
@@ -361,13 +345,12 @@
 		{#if health.status === 'available'}
 			<button
 				type="button"
-				onclick={connectHealth}
-				disabled={connectingHealth}
+				onclick={openHealthSettings}
 				class="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
 			>
 				<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
 				<span class="min-w-0">
-					{connectingHealth ? 'Connecting…' : 'Connect health data'}
+					Connect health data
 					<span class="block text-xs text-muted-foreground"> Shape days around your sleep </span>
 				</span>
 			</button>

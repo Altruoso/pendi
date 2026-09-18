@@ -29,9 +29,10 @@ export interface AppRuntime {
 	 *  the native shell routes this through the Tauri HTTP plugin instead. */
 	assetBytes?(url: string): Promise<ArrayBuffer>;
 	onAuthInvalid?(): void;
-	/** Undefined on web, where social sign-in navigates the current tab; the
-	 *  native shell opens the system browser so OAuth returns via a deep link. */
+	/** Undefined on web, where external links navigate the current tab. */
 	openExternal?(url: string): Promise<void> | void;
+	/** Native OAuth presentation. Absent falls back to openExternal or web navigation. */
+	openAuth?(url: string): Promise<void> | void;
 	/** THE single communications layer: the remote client by default, the native
 	 *  shell's embedded-store adapter for a local profile. Call `resetApi()` after
 	 *  changing what this returns. */
@@ -139,6 +140,7 @@ export const runtime = {
 	assetBytes: (url: string): Promise<ArrayBuffer> => (current.assetBytes ?? defaultAssetBytes)(url),
 	authInvalid: () => current.onAuthInvalid?.(),
 	openExternal: (): AppRuntime['openExternal'] => current.openExternal,
+	openAuth: (): AppRuntime['openAuth'] => current.openAuth ?? current.openExternal,
 	createApi: (): PendiApi | undefined => current.createApi?.(),
 	wipeLocal: (): AppRuntime['wipeLocal'] => current.wipeLocal,
 	health: (): HealthBridge | undefined => current.health,

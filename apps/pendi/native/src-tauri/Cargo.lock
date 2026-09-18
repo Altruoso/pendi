@@ -165,6 +165,7 @@ dependencies = [
  "surrealdb",
  "tauri",
  "tauri-build",
+ "tauri-plugin-auth-session",
  "tauri-plugin-barcode-scanner",
  "tauri-plugin-biometric",
  "tauri-plugin-deep-link",
@@ -6769,6 +6770,14 @@ dependencies = [
  "serde_json",
  "tauri-utils",
  "walkdir",
+]
+
+[[package]]
+name = "tauri-plugin-auth-session"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]
