@@ -13,6 +13,7 @@ import { nativeNotificationsBridge } from './notifications-bridge';
 import { DEFAULT_API_URL } from './api';
 import { IS_MOBILE } from './platform';
 import { treeStudioHandoff } from './tree-handoff';
+import { openAuthSession } from './auth-session';
 
 let localApi: PendiApi | null = null;
 
@@ -68,9 +69,8 @@ export async function initNativeRuntime(): Promise<void> {
 		},
 		fetchImpl: () => f,
 		assetBytes: nativeAssetBytes,
-		// OAuth runs in the system browser (the webview can't navigate to an
-		// external site), returning via the pendi:// deep link.
 		openExternal: (url) => openUrl(url),
+		openAuth: openAuthSession,
 		// Mobile can't run the FloraSynth engine (the vendored library ships only
 		// desktop binaries — a macOS dylib + a Linux/glibc .so, neither loadable on
 		// iOS or Android), so growing a tree hands off to the hosted web studio

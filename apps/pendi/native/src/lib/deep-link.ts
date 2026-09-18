@@ -1,7 +1,3 @@
-// Catch the OAuth return trip. Social sign-in (Discord, Google) opens the system
-// browser; the server's bridge bounces it to `pendi://auth/callback#token=…`, and
-// the OS hands that URL to the running app via tauri-plugin-deep-link. We adopt
-// the token (sign-in) or refresh the linked state (linking) and route onward.
 import { isTauri } from '@tauri-apps/api/core';
 import { onOpenUrl, getCurrent } from '@tauri-apps/plugin-deep-link';
 import { goto } from '$app/navigation';
@@ -48,7 +44,7 @@ function seenTreeItem(item: string): boolean {
 	}
 }
 
-async function handle(raw: string): Promise<void> {
+export async function handleDeepLink(raw: string): Promise<void> {
 	let u: URL;
 	try {
 		u = new URL(raw);
@@ -157,12 +153,12 @@ export async function initDeepLinks(): Promise<void> {
 	if (!isTauri()) return;
 	// Links delivered while the app is already running.
 	await onOpenUrl((urls) => {
-		if (urls[0]) void handle(urls[0]);
+		if (urls[0]) void handleDeepLink(urls[0]);
 	});
 	// Launched cold via a deep link.
 	try {
 		const current = await getCurrent();
-		if (current?.[0]) await handle(current[0]);
+		if (current?.[0]) await handleDeepLink(current[0]);
 	} catch {
 		// getCurrent isn't available in every context — ignore.
 	}

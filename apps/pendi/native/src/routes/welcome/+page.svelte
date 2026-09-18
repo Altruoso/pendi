@@ -42,8 +42,6 @@
 	let githubBusy = $state(false);
 	let appleBusy = $state(false);
 
-	// Social sign-in opens the system browser; the pendi:// deep link finishes it
-	// (handled in the root layout), so there's nothing to await back here.
 	async function signInDiscord() {
 		error = '';
 		discordBusy = true;
@@ -52,8 +50,6 @@
 		} catch (e) {
 			error = e instanceof Error ? e.message : 'Could not start Discord sign-in.';
 		} finally {
-			// Native opens the system browser and returns (the deep link finishes
-			// sign-in), so clear here — otherwise the button stays disabled forever.
 			discordBusy = false;
 		}
 	}
