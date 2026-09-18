@@ -31,6 +31,7 @@
 	} from '$lib/store-purchase.js';
 	import { storeDisplayName, type ManageClientKind } from '$lib/manage-routing.js';
 	import SubscriptionBlock from './subscription-block.svelte';
+	import SubscriptionLegal from './subscription-legal.svelte';
 
 	// A warm upsell for the hosted-AI paywall — never a raw "unavailable". AI is a
 	// feature, never a gate: the deterministic app already works, and this only
@@ -338,7 +339,10 @@
 			</div>
 		{/if}
 
-		<Button class="mt-5" onclick={trial} disabled={starting}>
+		<div class="mt-5">
+			<SubscriptionLegal platform={storeClient ? (offer?.platform ?? devicePlatform) : undefined} />
+		</div>
+		<Button onclick={trial} disabled={starting}>
 			{starting ? (storeClient ? 'Waiting for the store…' : 'Opening…') : ctaLabel}
 		</Button>
 		<!-- The uncertainty-killer sits UNDER the button, where the hesitation
