@@ -363,14 +363,8 @@ class AuthStore {
 		return `/api/oauth/bridge?redirect=${encodeURIComponent(target)}`;
 	}
 
-	/**
-	 * Start "Continue with <provider>". A webview cannot be navigated to an
-	 * external site, so native asks Better Auth for the URL (`disableRedirect`),
-	 * opens it in the system browser, and lets the deep link bring the token
-	 * home; web just navigates the tab and returns through the bridge.
-	 */
 	private async signInSocial(provider: SocialProvider, friendly: string): Promise<void> {
-		const open = runtime.openExternal();
+		const open = runtime.openAuth();
 		if (open) {
 			const scheme = 'pendi://auth/callback';
 			const { data, error } = await getAuthClient().signIn.social({
@@ -423,7 +417,7 @@ class AuthStore {
 	/** Linking to the already-signed-in account: the session exists, so the return
 	 *  trip only refreshes the settings view. */
 	private async linkSocial(provider: SocialProvider, friendly: string): Promise<void> {
-		const open = runtime.openExternal();
+		const open = runtime.openAuth();
 		if (open) {
 			const { data, error } = await getAuthClient().linkSocial({
 				provider,

@@ -1,0 +1,5 @@
+identifier = "auth-session"
+description = "Present social sign-in within the iOS app."
+platforms = ["iOS"]
+windows = ["main"]
+permissions = ["auth-session:allow-authenticate"]

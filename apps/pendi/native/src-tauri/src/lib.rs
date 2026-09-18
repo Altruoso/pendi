@@ -24,8 +24,6 @@ pub fn run() {
     }
 
     let builder = builder
-        // Discord OAuth: open the system browser (opener) and receive the
-        // pendi://auth/callback#token=… return trip (deep-link).
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
@@ -35,6 +33,9 @@ pub fn run() {
         // events). All-platform init with an honest desktop stub; push
         // registration is mobile-only at the JS layer.
         .plugin(tauri_plugin_push_notifications::init());
+
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_auth_session::init());
 
     // Mobile-only plugins: QR scanning for device link, biometric unlock,
     // health data (HealthKit / Health Connect) for the energy model, and native
