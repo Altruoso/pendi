@@ -8,4 +8,4 @@ links = "tauri-plugin-auth-session"
 tauri-plugin = { version = "2", features = ["build"] }
 
 [dependencies]
-tauri = { version = "2", default-features = false }
+tauri = { version = "2" }
