@@ -118,7 +118,7 @@ export class ModelHubService implements OnApplicationBootstrap {
     // typo: it tracks the newest revision where the dated ids pin one.
     const orCatalog = (
       config.get<string>('PENDI_OPENROUTER_MODELS')?.trim() ||
-      'openai/gpt-oss-120b,google/gemini-2.5-flash-lite,moonshotai/kimi-k2.6,z-ai/glm-5.2,~deepseek/deepseek-v4-flash-latest,deepseek/deepseek-v4-pro'
+      'openai/gpt-oss-120b,google/gemini-2.5-flash-lite,moonshotai/kimi-k2.6,z-ai/glm-5.2,~deepseek/deepseek-v4-flash-latest,deepseek/deepseek-v4.1-flash,deepseek/deepseek-v4-pro'
     )
       .split(',')
       .map((m) => m.trim())
