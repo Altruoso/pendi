@@ -192,10 +192,11 @@
 				onValueChange={(v) => onRoutePick(key, r, v)}
 				disabled={busy}
 			>
-				<Select.Trigger class="h-9 w-80" aria-label={`Route for ${key}`}>
-					{r.provider
-						? `${r.provider} · ${customModel[key] ? 'Custom…' : r.model || 'model'}`
-						: noneLabel}
+				{@const label = r.provider
+					? `${r.provider} · ${customModel[key] ? 'Custom…' : r.model || 'model'}`
+					: noneLabel}
+				<Select.Trigger class="h-9 w-96 max-w-full" title={label} aria-label={`Route for ${key}`}>
+					<span class="min-w-0 truncate">{label}</span>
 				</Select.Trigger>
 				<Select.Content>
 					<Select.Item value="default" label={noneLabel} />
