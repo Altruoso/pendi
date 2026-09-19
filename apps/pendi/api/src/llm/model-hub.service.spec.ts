@@ -245,6 +245,7 @@ describe('ModelHubService', () => {
         // The `~` is part of the id — an alias following the newest V4 Flash.
         // Pinned so a future reader cannot "fix" it as a typo.
         '~deepseek/deepseek-v4-flash-latest',
+        'deepseek/deepseek-v4.1-flash',
         'deepseek/deepseek-v4-pro',
       ]),
     );
