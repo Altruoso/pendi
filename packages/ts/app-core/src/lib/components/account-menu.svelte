@@ -112,6 +112,12 @@
 		return () => clearInterval(id);
 	});
 
+	const healthEntry = $derived(
+		health.status === 'paused'
+			? { label: 'Resume health reading', detail: 'Pick your sleep back up' }
+			: { label: 'Connect health data', detail: 'Shape days around your sleep' }
+	);
+
 	// The same menu as native sheet rows, mapping 1:1 to the web `accountMenu` body
 	// below — the two must stay in step. Reactive, so the sheet re-presents when the
 	// avatar, the reminder count or the health status changes.
@@ -135,11 +141,11 @@
 			{ id: 'projects', label: 'Projects', sfSymbol: 'folder' }
 		];
 		if (health.visible) {
-			if (health.status === 'available')
+			if (health.status === 'available' || health.status === 'paused')
 				rows.push({
 					id: 'health-connect',
-					label: 'Connect health data',
-					detail: 'Shape days around your sleep',
+					label: healthEntry.label,
+					detail: healthEntry.detail,
 					sfSymbol: 'heart'
 				});
 			else if (health.status === 'setup-required')
@@ -342,7 +348,7 @@
 	<div class="my-1 border-t"></div>
 
 	{#if health.visible}
-		{#if health.status === 'available'}
+		{#if health.status === 'available' || health.status === 'paused'}
 			<button
 				type="button"
 				onclick={openHealthSettings}
@@ -350,8 +356,8 @@
 			>
 				<HeartPulse class="size-4 shrink-0 text-muted-foreground" />
 				<span class="min-w-0">
-					Connect health data
-					<span class="block text-xs text-muted-foreground"> Shape days around your sleep </span>
+					{healthEntry.label}
+					<span class="block text-xs text-muted-foreground">{healthEntry.detail}</span>
 				</span>
 			</button>
 			<div class="my-1 border-t"></div>

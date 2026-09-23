@@ -40,6 +40,15 @@
 		}
 	}
 
+	async function resume() {
+		busy = true;
+		try {
+			await health.resume();
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function refreshNow() {
 		busy = true;
 		try {
@@ -134,6 +143,27 @@
 			<Button class="h-9" onclick={connect} disabled={busy}>
 				{busy ? 'Please wait…' : 'Continue'}
 			</Button>
+		</section>
+	{:else if health.status === 'paused'}
+		<section class="space-y-3 rounded-xl border p-4">
+			<div class="flex items-start gap-3">
+				<HeartPulse class="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+				<div class="space-y-0.5">
+					<p class="font-medium">Health reading is off</p>
+					<p class="text-sm text-muted-foreground">
+						Resuming picks up the access you already gave. What Pendi may read stays yours to change
+						in {sourceName}.
+					</p>
+				</div>
+			</div>
+			<div class="flex flex-wrap gap-2">
+				<Button class="h-9" onclick={resume} disabled={busy}>
+					{busy ? 'Please wait…' : 'Resume health reading'}
+				</Button>
+				<Button variant="outline" class="h-9" onclick={() => health.openSettings()}>
+					<ExternalLink class="size-4" /> Open {sourceName}
+				</Button>
+			</div>
 		</section>
 	{:else if health.status === 'connected'}
 		<section class="space-y-4 rounded-xl border p-4">

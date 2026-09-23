@@ -32,11 +32,16 @@ export type HealthStatus =
 	| 'idle' // before init(), and forever on web (no bridge)
 	| 'unsupported' // device/platform can't provide health data
 	| 'setup-required' // Android: Health Connect missing or needs an update
-	| 'available' // supported, user hasn't connected yet
+	| 'available' // supported, access never requested
+	| 'paused' // iOS: access requested before, reading turned off
 	| 'connected'; // user enabled it; snapshot may still be empty (iOS opacity)
 
 interface Persisted {
 	enabled: boolean;
+	/** HealthKit shows its sheet only on the FIRST request for a set of types and
+	 *  gives no way to read that back, so surviving a disconnect is the only way
+	 *  we can tell "never asked" from "asked, then turned off". */
+	requested?: boolean;
 	lastFetchedAt?: number;
 	snapshot?: HealthSnapshot;
 }
@@ -70,13 +75,18 @@ class HealthStore {
 	remote = $state(false);
 
 	private enabled = false;
+	private requested = false;
 	private reqId = 0;
 	private initialized = false;
 
 	get visible(): boolean {
-		return (
-			this.status === 'available' || this.status === 'connected' || this.status === 'setup-required'
-		);
+		return this.status !== 'idle' && this.status !== 'unsupported';
+	}
+
+	/** Android re-asks and reports the real grant set, so it keeps the first-run
+	 *  flow; only iOS needs the resume path. */
+	private get resumable(): boolean {
+		return this.requested && this.platform === 'ios';
 	}
 
 	/** Call once from the shell after initRuntime() — safe to re-call. */
@@ -94,6 +104,8 @@ class HealthStore {
 
 		const persisted = loadPersisted();
 		this.enabled = persisted.enabled;
+		// An install that connected before this flag existed has still been asked.
+		this.requested = persisted.requested ?? persisted.enabled;
 		this.snapshot = persisted.snapshot ?? null;
 		this.lastFetchedAt = persisted.lastFetchedAt ?? null;
 
@@ -114,7 +126,7 @@ class HealthStore {
 			return;
 		}
 
-		this.status = this.enabled ? 'connected' : 'available';
+		this.status = this.enabled ? 'connected' : this.resumable ? 'paused' : 'available';
 		if (this.enabled) {
 			void this.syncPermissions();
 			void this.refresh();
@@ -137,11 +149,15 @@ class HealthStore {
 		if (!bridge || this.status === 'unsupported') return false;
 		try {
 			const res = await bridge.requestPermissions({ read: METRICS });
+			this.requested = true;
 			this.permissionState = res.state;
 			this.grantedMetrics = res.granted;
 			// Android tells the truth — an empty grant set is a decline. iOS
 			// can't (state 'unknown'), so an accepted sheet counts as connected.
-			if (res.state === 'exact' && res.granted.length === 0) return false;
+			if (res.state === 'exact' && res.granted.length === 0) {
+				this.persist();
+				return false;
+			}
 			this.enabled = true;
 			this.status = 'connected';
 			this.persist();
@@ -158,11 +174,24 @@ class HealthStore {
 		this.enabled = false;
 		this.snapshot = null;
 		this.lastFetchedAt = null;
-		if (this.status === 'connected') this.status = 'available';
-		if (typeof localStorage !== 'undefined') localStorage.removeItem(KEY);
+		if (this.status === 'connected') this.status = this.resumable ? 'paused' : 'available';
+		this.persist();
 		if (runtime.mode() !== 'on-device') {
 			void api.deleteHealthSnapshot().catch(() => {});
 		}
+	}
+
+	/** Read again with the access already granted. Asking HealthKit a second time
+	 *  for types it has already decided returns without presenting anything, so
+	 *  this must not route through `connect()`. */
+	async resume(): Promise<boolean> {
+		if (!runtime.health() || this.status !== 'paused') return false;
+		this.enabled = true;
+		this.status = 'connected';
+		this.persist();
+		await this.syncPermissions();
+		await this.refresh({ force: true });
+		return true;
 	}
 
 	private async syncPermissions(): Promise<void> {
@@ -328,6 +357,7 @@ class HealthStore {
 		if (typeof localStorage === 'undefined') return;
 		const data: Persisted = {
 			enabled: this.enabled,
+			requested: this.requested,
 			lastFetchedAt: this.lastFetchedAt ?? undefined,
 			snapshot: this.snapshot ?? undefined
 		};
