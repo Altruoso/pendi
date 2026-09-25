@@ -216,11 +216,14 @@ cat keystore.properties              # storeFile → your real jks?
 ```bash
 cd apps/pendi/native
 
-PROD_ENABLED=true \
-PROD_URL=https://your-hosted-api.example \
-NDK_HOME="$ANDROID_HOME/ndk/<your-ndk-version>" \
-pnpm tauri android build --aab
+PROD_ENABLED=true PROD_URL=https://app.pendi.io/api pnpm tauri android build --aab
 ```
+
+Prefix `NDK_HOME="$ANDROID_HOME/ndk/<your-ndk-version>"` if your shell doesn't
+already export it. The inline `PROD_*` overrides `.env` for this one run; a plain
+`build` bakes `.env`'s `PUBLIC_API_URL` verbatim, which is the dev tunnel.
+Billing needs nothing here: a store build buys through Play Billing, and the
+web checkout's settings live on the API server, not in the app.
 
 > No `--target` → Tauri builds all four ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`,
 > `x86_64`) into one universal bundle. Play splits it per device, so the extra
@@ -231,6 +234,14 @@ pnpm tauri android build --aab
 ```bash
 ls apps/pendi/native/src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
 # → …/bundle/universalRelease/app-universal-release.aab
+```
+
+Confirm the prod API is what got baked in before uploading:
+
+```bash
+grep -rhoE 'https?://[a-z0-9.-]+/api' \
+  apps/pendi/native/src-tauri/gen/android/app/build/ | sort -u
+# → https://app.pendi.io/api   (a tunnel host means the PROD_* prefix was missed)
 ```
 
 Upload that `.aab` to a Play Console testing/production track.
