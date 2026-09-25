@@ -18,6 +18,7 @@ import type {
   CycleActuals,
   ExternalEvent,
   HealthSnapshot,
+  LateReleasePolicy,
   MediaRelease,
   OverridePatch,
   Project,
@@ -95,6 +96,7 @@ import {
   WEEKDAY_ORDER,
   type Interval,
   daysOfRrule,
+  wallOf,
 } from "./time.js";
 import {
   kindForNatures,
@@ -804,7 +806,8 @@ function toPlanBlock(
 
 /** Options for per-day expansion. */
 export interface ExpandOptions {
-  /** Today's tracked-media releases — at most one gets a suggested watch slot. */
+  /** Tracked-media releases from yesterday through tomorrow; the engine
+   *  decides which are this day's by the user's wall clock. */
   releases?: MediaRelease[];
   /**
    * Compact device-health summary (docs/ENERGY_MODEL.md §2b) — calibrates
@@ -1522,25 +1525,191 @@ function floorAtNow(from: number, wake: number, nowMin?: number): number {
   return nowMin != null && nowMin >= wake ? Math.max(from, nowMin) : from;
 }
 
-/** Place at most one suggested watch block for today's releases in free evening time. */
-function placeReleaseBlock(
+const WATCH_SLOT_MIN = 45;
+/** An ordinary night's watch window closes where wind-down begins. A fixed
+ *  boundary on purpose: tomorrow's plan judges "was that last night's?" by the
+ *  same number, and cannot see tonight's placed blocks. */
+const watchUntil = (sleep: number): number => sleep - 60;
+/** Staying up, the window closes at the next wake. */
+const stayUpUntil = (wake: number): number => wake + 1440;
+
+interface ReleaseCandidate {
+  r: MediaRelease;
+  /** Minute in the day's unfolded frame from which it can be watched. */
+  at: number;
+  /** Out since before this day's wake. */
+  since: "today" | "earlier";
+}
+
+/** Where a release falls for `date`, or null when this is not the day to
+ *  place it: one that landed after last night's window is today's, and one
+ *  that fit last night's window was last night's. docs/SCHEDULING.md. */
+function releaseCandidate(
+  r: MediaRelease,
+  date: string,
+  wake: number,
+  sleep: number,
+  policy: LateReleasePolicy | undefined,
+  timeZone?: string,
+): ReleaseCandidate | null {
+  const wall = wallOf(r.releaseAt, timeZone);
+  if (!wall) return { r, at: 0, since: "earlier" };
+  if (wall.date === date && wall.minute >= wake) {
+    return { r, at: wall.minute, since: "today" };
+  }
+  if (wall.date === addDaysISO(date, 1)) {
+    return wall.minute < wake
+      ? { r, at: wall.minute + 1440, since: "today" }
+      : null;
+  }
+  const lastNight =
+    wall.date === date
+      ? wall.minute + 1440
+      : wall.date === addDaysISO(date, -1) && wall.minute >= wake
+        ? wall.minute
+        : null;
+  if (lastNight == null) return null;
+  const lastNightUntil =
+    policy === "stay_up" ? stayUpUntil(wake) : watchUntil(sleep);
+  return lastNight + WATCH_SLOT_MIN > lastNightUntil
+    ? { r, at: 0, since: "earlier" }
+    : null;
+}
+
+/** The largest run of the earliest candidates that shares one free slot
+ *  opening after every release it names. */
+function pickWatchSlot(
+  candidates: ReleaseCandidate[],
+  busy: Interval[],
+  from: number,
+  until: number,
+): { named: ReleaseCandidate[]; slot: Interval } | null {
+  for (let n = candidates.length; n > 0; n--) {
+    const slot = firstFreeSlot(
+      busy,
+      Math.max(from, candidates[n - 1].at),
+      until,
+      WATCH_SLOT_MIN,
+    );
+    if (slot) return { named: candidates.slice(0, n), slot };
+  }
+  return null;
+}
+
+/** Suggested watch blocks for tracked releases: one in free evening time,
+ *  never before the releases it names are out, and under `stay_up` one more
+ *  past bedtime for what landed too late for the first. What lands too late
+ *  for any slot is said in the notes. docs/SCHEDULING.md. */
+function placeReleaseBlocks(
   blocks: PlanBlock[],
   profile: OnboardingProfile,
   date: string,
   curve: number[],
-  effectiveSleepMin: number,
   releases?: MediaRelease[],
   nowMin?: number,
-): PlanBlock | null {
-  if (!releases?.length) return null;
+): { blocks: PlanBlock[]; notes: string[] } {
+  if (!releases?.length) return { blocks: [], notes: [] };
   const { wake, sleep, unfold } = awakeWindow(profile);
   const L = sleep - wake;
   const from = floorAtNow(wake + Math.round(L * 0.55), wake, nowMin);
-  const until = Math.min(effectiveSleepMin, sleep + 120) - 15; // leave wind-down rim
-  const slot = firstFreeSlot(busyIntervalsOf(blocks, unfold), from, until, 45);
-  if (!slot) return null;
+  const policy = profile.media?.lateRelease;
+  const timeZone = profile.location?.timezone;
+  let rest = releases
+    .flatMap((r) => {
+      const c = releaseCandidate(r, date, wake, sleep, policy, timeZone);
+      return c ? [c] : [];
+    })
+    .sort((a, b) => a.at - b.at);
+  const placed: PlanBlock[] = [];
+  const busy = busyIntervalsOf(blocks, unfold);
+  let until = watchUntil(sleep);
+  const evening = pickWatchSlot(rest, busy, from, until);
+  if (evening) {
+    const block = releaseBlock(evening.named, evening.slot, date, curve, null);
+    placed.push(block);
+    rest = rest.slice(evening.named.length);
+    busy.push([
+      evening.slot[0],
+      evening.slot[0] + durationMin(block.start, block.end),
+    ]);
+    busy.sort((a, b) => a[0] - b[0]);
+  }
+  if (policy === "stay_up" && rest.length) {
+    until = stayUpUntil(wake);
+    const late = pickWatchSlot(rest, busy, from, until);
+    if (late) {
+      const last = late.named[late.named.length - 1];
+      const landedLate = last.at + WATCH_SLOT_MIN > watchUntil(sleep);
+      placed.push(
+        releaseBlock(late.named, late.slot, date, curve, {
+          suffix: "-late",
+          at: landedLate ? clock(last.at) : null,
+        }),
+      );
+      rest = rest.slice(late.named.length);
+    }
+  }
+  const out = rest.filter((x) => x.at < 1440 + wake);
+  const late = out.filter((x) => x.at + WATCH_SLOT_MIN > until);
+  const noRoom = out.filter((x) => x.at + WATCH_SLOT_MIN <= until);
+  const tooLateNow = from + WATCH_SLOT_MIN > until;
+  return {
+    blocks: placed,
+    notes: [
+      ...(late.length ? [lateReleaseNote(late, policy)] : []),
+      ...(noRoom.length ? [noRoomNote(noRoom, tooLateNow)] : []),
+    ],
+  };
+}
 
+function releaseNames(rs: ReleaseCandidate[]): string {
+  const names = rs
+    .slice(0, 3)
+    .map((x) => `${x.r.title} ${x.r.label}`)
+    .join(", ");
+  return `${names}${rs.length > 3 ? "…" : ""}`;
+}
+
+/** Fits the window, but no free 45 minutes tonight — or none left by now. */
+function noRoomNote(rs: ReleaseCandidate[], tooLateNow: boolean): string {
+  const why = tooLateNow ? "too late tonight to start" : "tonight is full";
+  if (rs.length > 1) {
+    return `${releaseNames(rs)} — ${why}, and they'll keep.`;
+  }
+  const [x] = rs;
+  return x.since === "today"
+    ? `${releaseNames(rs)} — out at ${clock(x.at)}, and ${why} — it'll keep.`
+    : `${releaseNames(rs)} is out, and ${why} — it'll keep.`;
+}
+
+function lateReleaseNote(
+  late: ReleaseCandidate[],
+  policy: LateReleasePolicy | undefined,
+): string {
+  const names = releaseNames(late);
+  if (policy === "stay_up") {
+    return late.length === 1
+      ? `${names} lands at ${clock(late[0].at)}, too close to morning — it's on tomorrow evening.`
+      : `${names} land too close to morning — they're on tomorrow evening.`;
+  }
+  const lands =
+    late.length === 1
+      ? `${names} lands at ${clock(late[0].at)} tonight, after your usual wind-down — it's on tomorrow evening.`
+      : `${names} land after your usual wind-down tonight — they're on tomorrow evening.`;
+  return policy
+    ? lands
+    : `${lands} Rather stay up for late releases? Say so under Playlist in Life.`;
+}
+
+function releaseBlock(
+  named: ReleaseCandidate[],
+  slot: Interval,
+  date: string,
+  curve: number[],
+  stayingUp: { suffix: string; at: string | null } | null,
+): PlanBlock {
   const dur = Math.min(60, slot[1] - slot[0]);
+  const releases = named.map((x) => x.r);
   const first = releases[0];
   const more = releases.length - 1;
   const title =
@@ -1549,22 +1718,31 @@ function placeReleaseBlock(
     .slice(0, 3)
     .map((r) => `${r.title} ${r.label}`)
     .join(", ");
+  const rest = releases.length > 3 ? "…" : "";
+  const allToday = named.every((x) => x.since === "today");
+  const recommendation = stayingUp
+    ? stayingUp.at === null
+      ? more > 0
+        ? `${names}${rest} — the evening was full, so here's a later slot.`
+        : `"${first.title}" ${first.label} is out — the evening was full, so here's a later slot.`
+      : more > 0
+        ? `${names}${rest} — you're staying up for late releases, so tonight's are here.`
+        : `"${first.title}" ${first.label} lands at ${stayingUp.at} — you're staying up for it, so this is its slot.`
+    : more > 0
+      ? `${allToday ? "Fresh today" : "Out and waiting"}: ${names}${rest} — pick one and enjoy it properly.`
+      : allToday
+        ? `"${first.title}" ${first.label} is out today — this slot fits it nicely.`
+        : `"${first.title}" ${first.label} landed last night — this evening's the one for it.`;
   return {
-    id: `${date}-release`,
+    id: `${date}-release${stayingUp?.suffix ?? ""}`,
     uid: `release-${slug(`${first.provider}-${first.externalId}-${first.label}`)}`,
     recurring: false,
     title,
     start: isoAt(date, slot[0]),
-    end: isoAt(
-      date,
-      Math.min(slot[0] + dur, slot[0] < 1440 ? 1439 : slot[0] + dur),
-    ),
+    end: isoAt(date, endMinFor(slot[0], dur)),
     kind: "personal",
     energy: bandFor(energyAt(curve, slot[0] % 1440)),
-    recommendation:
-      more > 0
-        ? `Fresh today: ${names}${releases.length > 3 ? "…" : ""} — pick one and enjoy it properly.`
-        : `"${first.title}" ${first.label} is out today — this slot fits it nicely.`,
+    recommendation,
     activityType: "leisure",
     category: "play",
     interest: first.title,
@@ -2493,19 +2671,15 @@ export function expandSchedule(
   );
   if (pursuitBlock) blocks.push(pursuitBlock);
 
-  // A fresh episode/chapter/patch gets one suggested slot in free evening time.
-  const releaseBlock = placeReleaseBlock(
+  const release = placeReleaseBlocks(
     blocks,
     profile,
     date,
     baseline,
-    resolution.effectiveSleepMin,
     opts.releases,
     opts.nowMin,
   );
-  if (releaseBlock && !excluded.has(releaseBlock.uid)) {
-    blocks.push(releaseBlock);
-  }
+  for (const b of release.blocks) if (!excluded.has(b.uid)) blocks.push(b);
 
   // A rusty eternal practice (forgetting curve over its own logged sessions)
   // earns a gentle review session — the spaced-practice backing for skills
@@ -2644,6 +2818,7 @@ export function expandSchedule(
       ...examPractice.notes,
       ...projectPlacement.notes,
       ...detected.notes,
+      ...release.notes,
       ...caffeineNotes(blocks, resolution.effectiveSleepMin, profile),
       ...quotaNotes(profile, quota),
     ],

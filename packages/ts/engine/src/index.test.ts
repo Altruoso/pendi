@@ -8,6 +8,7 @@ import {
   type DayOverride,
   type Goal,
   type Commitment,
+  type MediaRelease,
   type Project,
   type ProjectStep,
   precisionFor,
@@ -27,7 +28,7 @@ import {
   resolveSchedule,
   expandSchedule,
 } from "./index.js";
-import { daysOfRrule } from "./time.js";
+import { addDays, daysOfRrule } from "./time.js";
 
 const workCommitment: Commitment = {
   id: "c-work",
@@ -1011,9 +1012,13 @@ describe("weather + amenity substitution", () => {
 
 describe("release suggestions", () => {
   it("a tracked release gets one suggested evening watch slot", () => {
+    const utc: OnboardingProfile = {
+      ...profile,
+      location: { label: "Reykjavik", timezone: "UTC" },
+    };
     const plan = expandSchedule(
-      buildBaseSchedule(profile),
-      profile,
+      buildBaseSchedule(utc),
+      utc,
       DATE,
       undefined,
       [],
@@ -1069,6 +1074,339 @@ describe("release suggestions", () => {
   it("no releases → no suggestion block", () => {
     const plan = expandSchedule(buildBaseSchedule(profile), profile, DATE);
     expect(plan.blocks.some((b) => b.uid.startsWith("release-"))).toBe(false);
+  });
+
+  describe("the slot never opens before the episode is out", () => {
+    const utcProfile: OnboardingProfile = {
+      ...profile,
+      location: { label: "Reykjavik", timezone: "UTC" },
+    };
+    const release = (
+      releaseAt: string,
+      over: Partial<MediaRelease> = {},
+    ): MediaRelease => ({
+      provider: "tvmaze",
+      externalId: "9",
+      kind: "tv",
+      title: "Severance",
+      label: "S2E3",
+      releaseAt,
+      ...over,
+    });
+    const planWith = (p: OnboardingProfile, releases: MediaRelease[]) =>
+      expandSchedule(buildBaseSchedule(p), p, DATE, undefined, [], {
+        releases,
+      }).blocks.find((b) => b.uid.startsWith("release-"));
+
+    it("a 20:00 release is placed at or after 20:00, not in the default evening gap", () => {
+      const early = planWith(utcProfile, [release(`${DATE}T12:00:00Z`)]);
+      const late = planWith(utcProfile, [release(`${DATE}T20:00:00Z`)]);
+      expect(minutesOf(early!.start)).toBeLessThan(20 * 60);
+      expect(minutesOf(late!.start)).toBeGreaterThanOrEqual(20 * 60);
+    });
+
+    it("the release minute is read in the user's zone, not UTC", () => {
+      const ny: OnboardingProfile = {
+        ...profile,
+        location: { label: "New York", timezone: "America/New_York" },
+      };
+      // 22:00Z is 18:00 in New York (EDT) in June.
+      const rel = planWith(ny, [release(`${DATE}T22:00:00Z`)]);
+      expect(minutesOf(rel!.start)).toBeGreaterThanOrEqual(18 * 60);
+      expect(minutesOf(rel!.start)).toBeLessThan(20 * 60);
+    });
+
+    const fullPlan = (p: OnboardingProfile, releases: MediaRelease[]) =>
+      expandSchedule(buildBaseSchedule(p), p, DATE, undefined, [], {
+        releases,
+      });
+    const withPolicy = (
+      lateRelease: "stay_up" | "next_evening",
+    ): OnboardingProfile => ({ ...utcProfile, media: { lateRelease } });
+
+    it("a release after bedtime gets no slot today, and the day says so and where to choose", () => {
+      const plan = fullPlan(utcProfile, [release(`${DATE}T23:30:00Z`)]);
+      expect(plan.blocks.some((b) => b.uid.startsWith("release-"))).toBe(false);
+      const note = plan.conflictNotes.find((n) => /Severance/.test(n));
+      expect(note).toMatch(/23:30/);
+      expect(note).toMatch(/tomorrow evening/);
+      expect(note).toMatch(/stay up/i);
+    });
+
+    it("a chosen next_evening defers the same way without re-asking", () => {
+      const plan = fullPlan(withPolicy("next_evening"), [
+        release(`${DATE}T23:30:00Z`),
+      ]);
+      expect(plan.blocks.some((b) => b.uid.startsWith("release-"))).toBe(false);
+      const note = plan.conflictNotes.find((n) => /Severance/.test(n));
+      expect(note).toMatch(/tomorrow evening/);
+      expect(note).not.toMatch(/stay up/i);
+    });
+
+    it("stay_up places the slot at the release time, past bedtime, with no deferral note", () => {
+      const plan = fullPlan(withPolicy("stay_up"), [
+        release(`${DATE}T23:30:00Z`),
+      ]);
+      const rel = plan.blocks.find((b) => b.uid.startsWith("release-"))!;
+      expect(minutesOf(rel.start)).toBe(23 * 60 + 30);
+      expect(rel.end.slice(0, 10)).toBe(DATE);
+      expect(minutesOf(rel.end)).toBe(30);
+      expect(rel.recommendation).toMatch(/staying up/);
+      expect(plan.conflictNotes.some((n) => /Severance/.test(n))).toBe(false);
+    });
+
+    it("a release that landed after last night's window is today's evening under next_evening only", () => {
+      const yesterday = addDays(DATE, -1);
+      const late = release(`${yesterday}T23:30:00Z`);
+      const deferred = planWith(utcProfile, [late]);
+      expect(deferred).toBeTruthy();
+      expect(minutesOf(deferred!.start)).toBeGreaterThanOrEqual(15 * 60);
+      expect(planWith(withPolicy("stay_up"), [late])).toBeUndefined();
+    });
+
+    it("yesterday's ordinary release is not placed again today", () => {
+      expect(
+        planWith(utcProfile, [release(`${addDays(DATE, -1)}T12:00:00Z`)]),
+      ).toBeUndefined();
+    });
+
+    it("stay_up keeps an in-window show in the evening and gives the late one its own slot", () => {
+      const plan = fullPlan(withPolicy("stay_up"), [
+        release(`${DATE}T17:00:00Z`, { title: "Early", externalId: "1" }),
+        release(`${DATE}T23:30:00Z`, { title: "Late", externalId: "2" }),
+      ]);
+      const rels = plan.blocks.filter((b) => b.uid.startsWith("release-"));
+      expect(rels).toHaveLength(2);
+      const early = rels.find((b) => b.interest === "Early")!;
+      const late = rels.find((b) => b.interest === "Late")!;
+      expect(minutesOf(early.start)).toBeGreaterThanOrEqual(17 * 60);
+      expect(minutesOf(early.start)).toBeLessThan(23 * 60);
+      expect(minutesOf(late.start)).toBe(23 * 60 + 30);
+      expect(early.id).not.toBe(late.id);
+      expect(early.recommendation).not.toMatch(/staying up/);
+    });
+
+    it("a release that landed last night is not called 'out today'", () => {
+      const rel = planWith(utcProfile, [
+        release(`${addDays(DATE, -1)}T23:30:00Z`),
+      ]);
+      expect(rel!.recommendation).toMatch(/last night/);
+      expect(rel!.recommendation).not.toMatch(/out today/);
+    });
+
+    it("under stay_up a release too close to morning waits for tomorrow evening, and gets it", () => {
+      const smallHours = release(`${addDays(DATE, 1)}T06:30:00Z`);
+      const tonight = fullPlan(withPolicy("stay_up"), [smallHours]);
+      expect(tonight.blocks.some((b) => b.uid.startsWith("release-"))).toBe(
+        false,
+      );
+      expect(tonight.conflictNotes.find((n) => /Severance/.test(n))).toMatch(
+        /tomorrow evening/,
+      );
+      const tomorrow = addDays(DATE, 1);
+      const p = withPolicy("stay_up");
+      const next = expandSchedule(
+        buildBaseSchedule(p),
+        p,
+        tomorrow,
+        undefined,
+        [],
+        {
+          releases: [smallHours],
+        },
+      );
+      expect(next.blocks.some((b) => b.uid.startsWith("release-"))).toBe(true);
+    });
+
+    // Every five minutes from mid-afternoon to the next wake, for both answers.
+    const WIND_DOWN_MIN = 22 * 60;
+    const NEXT_WAKE_MIN = 24 * 60 + 7 * 60;
+    /** Hundreds of whole-day plans; a shared CI runner needs the headroom. */
+    const SWEEP = { timeout: 60_000 };
+    for (const policy of ["next_evening", "stay_up"] as const) {
+      it(
+        `every release lands exactly once and never without a word (${policy})`,
+        SWEEP,
+        () => {
+          const p = withPolicy(policy);
+          const base = buildBaseSchedule(p);
+          const tomorrow = addDays(DATE, 1);
+          const isRelease = (b: PlanBlock) => b.uid.startsWith("release-");
+          const planOn = (date: string, rel: MediaRelease) =>
+            expandSchedule(base, p, date, undefined, [], {
+              releases: [rel],
+            });
+          for (let m = 15 * 60; m < NEXT_WAKE_MIN; m += 5) {
+            const day = m < 1440 ? DATE : tomorrow;
+            const hh = String(Math.floor((m % 1440) / 60)).padStart(2, "0");
+            const mm = String(m % 60).padStart(2, "0");
+            const rel = release(`${day}T${hh}:${mm}:00Z`);
+            // The API hands a release to every plan within a day of it.
+            const plans = [-1, 0, 1, 2].map((d) =>
+              planOn(addDays(DATE, d), rel),
+            );
+            const [, tonight, next] = plans;
+            const placedTonight = tonight.blocks.filter(isRelease);
+            const note = tonight.conflictNotes.find((n) => /Severance/.test(n));
+            const placedTomorrow = next.blocks.some(isRelease);
+            const label = `${policy} ${day}T${hh}:${mm}`;
+            const placements = plans
+              .map((plan) => plan.blocks.filter(isRelease).length)
+              .reduce((a, b) => a + b, 0);
+            expect(placements, `${label}: placed ${placements} times`).toBe(1);
+            const fitsEvening = m + 45 <= WIND_DOWN_MIN;
+            const fitsStayUp = m + 45 <= NEXT_WAKE_MIN;
+            if (fitsEvening || (policy === "stay_up" && fitsStayUp)) {
+              expect(placedTonight.length, label).toBe(1);
+              expect(
+                minutesOf(placedTonight[0].start) + (m >= 1440 ? 1440 : 0),
+                label,
+              ).toBeGreaterThanOrEqual(m);
+              expect(note, label).toBeUndefined();
+              expect(placedTomorrow, `${label}: placed twice`).toBe(false);
+            } else {
+              expect(placedTonight.length, label).toBe(0);
+              expect(note, label).toMatch(/tomorrow evening/);
+              expect(placedTomorrow, `${label}: promised tomorrow`).toBe(true);
+            }
+          }
+        },
+      );
+    }
+
+    it("a wind-down moved earlier never turns into a promise tomorrow cannot keep", () => {
+      const earlyWindDown: DayOverride[] = [
+        {
+          id: "wd",
+          date: DATE,
+          uid: "wind-down",
+          op: "modify",
+          patch: { startLocal: "21:00" },
+          source: "llm",
+          createdAt: "2026-06-09T00:00:00Z",
+        },
+      ];
+      const rel = release(`${DATE}T20:30:00Z`);
+      const plan = expandSchedule(
+        buildBaseSchedule(utcProfile),
+        utcProfile,
+        DATE,
+        undefined,
+        earlyWindDown,
+        { releases: [rel] },
+      );
+      const placedTonight = plan.blocks.some((b) =>
+        b.uid.startsWith("release-"),
+      );
+      const note = plan.conflictNotes.find((n) => /Severance/.test(n));
+      const placedTomorrow = expandSchedule(
+        buildBaseSchedule(utcProfile),
+        utcProfile,
+        addDays(DATE, 1),
+        undefined,
+        [],
+        { releases: [rel] },
+      ).blocks.some((b) => b.uid.startsWith("release-"));
+      expect(placedTonight || Boolean(note)).toBe(true);
+      if (note && /tomorrow evening/.test(note))
+        expect(placedTomorrow).toBe(true);
+      else expect(placedTomorrow).toBe(false);
+    });
+
+    it("under stay_up a release that merely found the evening full is not told it landed late", () => {
+      const filled: DayOverride[] = [
+        {
+          id: "a1",
+          date: DATE,
+          uid: "evt-long",
+          op: "add",
+          patch: {
+            title: "Long evening",
+            startLocal: "15:00",
+            durationMin: 420,
+          },
+          source: "llm",
+          createdAt: "2026-06-09T00:00:00Z",
+        },
+      ];
+      const p = withPolicy("stay_up");
+      const plan = expandSchedule(
+        buildBaseSchedule(p),
+        p,
+        DATE,
+        undefined,
+        filled,
+        {
+          releases: [release(`${DATE}T17:00:00Z`)],
+        },
+      );
+      const rel = plan.blocks.find((b) => b.uid.startsWith("release-"))!;
+      expect(rel.id).toBe(`${DATE}-release-late`);
+      expect(rel.recommendation).toMatch(/evening was full/);
+      expect(rel.recommendation).not.toMatch(/staying up/);
+    });
+
+    it("a release with no free evening left is noted as waiting, not promised tomorrow", () => {
+      const filled: DayOverride[] = [
+        {
+          id: "a1",
+          date: DATE,
+          uid: "evt-long",
+          op: "add",
+          patch: {
+            title: "Long evening",
+            startLocal: "15:00",
+            durationMin: 420,
+          },
+          source: "llm",
+          createdAt: "2026-06-09T00:00:00Z",
+        },
+      ];
+      const plan = expandSchedule(
+        buildBaseSchedule(utcProfile),
+        utcProfile,
+        DATE,
+        undefined,
+        filled,
+        { releases: [release(`${DATE}T17:00:00Z`)] },
+      );
+      expect(plan.blocks.some((b) => b.uid.startsWith("release-"))).toBe(false);
+      const note = plan.conflictNotes.find((n) => /Severance/.test(n));
+      expect(note).toMatch(/tonight is full/);
+      expect(note).not.toMatch(/tomorrow evening/);
+    });
+
+    it("a past-midnight release counts as last night's under stay_up and as today's otherwise", () => {
+      const smallHours = release(`${DATE}T01:00:00Z`);
+      expect(planWith(withPolicy("stay_up"), [smallHours])).toBeUndefined();
+      expect(planWith(utcProfile, [smallHours])).toBeTruthy();
+    });
+
+    it("tomorrow's release gets no slot today", () => {
+      expect(
+        planWith(utcProfile, [release(`${addDays(DATE, 1)}T12:00:00Z`)]),
+      ).toBeUndefined();
+    });
+
+    it("a late release drops off rather than costing the earlier one its slot", () => {
+      const rel = planWith(utcProfile, [
+        release(`${DATE}T23:30:00Z`, { title: "Late", externalId: "2" }),
+        release(`${DATE}T17:00:00Z`, { title: "Early", externalId: "1" }),
+      ]);
+      expect(rel!.recommendation).toMatch(/Early/);
+      expect(rel!.recommendation).not.toMatch(/Late/);
+      expect(minutesOf(rel!.start)).toBeGreaterThanOrEqual(17 * 60);
+    });
+
+    it("two releases that both fit are named together, after the later one", () => {
+      const rel = planWith(utcProfile, [
+        release(`${DATE}T17:00:00Z`, { title: "Early", externalId: "1" }),
+        release(`${DATE}T20:00:00Z`, { title: "Later", externalId: "2" }),
+      ]);
+      expect(rel!.recommendation).toMatch(/Early/);
+      expect(rel!.recommendation).toMatch(/Later/);
+      expect(minutesOf(rel!.start)).toBeGreaterThanOrEqual(20 * 60);
+    });
   });
 });
 

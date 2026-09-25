@@ -453,8 +453,11 @@ describe("the two invariants every accepted parse must hold", () => {
    *  everything would pass them silently — which is exactly the vacuous green
    *  the DOOR_CASES guard was rewritten to stop. */
   const MIN_ACCEPTED = ZONES.length * MOMENTS.length * INPUTS.length * 0.8;
+  /** Both sweeps below run every triple; beside other suites on a shared CI
+   *  runner that has passed 5s. */
+  const SWEEP = { timeout: 30_000 };
 
-  it("never resolves to an instant that has already passed", () => {
+  it("never resolves to an instant that has already passed", SWEEP, () => {
     let accepted = 0;
     for (const { zone, iso, input, now } of frames()) {
       const r = parseWhen(input, now);
@@ -468,19 +471,23 @@ describe("the two invariants every accepted parse must hold", () => {
     expect(accepted).toBeGreaterThan(MIN_ACCEPTED);
   });
 
-  it("always echoes exactly what the stored instant reads back as", () => {
-    let accepted = 0;
-    for (const { zone, iso, input, now } of frames()) {
-      const r = parseWhen(input, now);
-      if (!r.ok) continue;
-      accepted++;
-      expect(
-        localOf(r.instant, zone),
-        `${input} @ ${iso} ${zone ?? "UTC"} echoes a moment it did not store`,
-      ).toEqual({ date: r.date, minutes: r.minutes });
-    }
-    expect(accepted).toBeGreaterThan(MIN_ACCEPTED);
-  });
+  it(
+    "always echoes exactly what the stored instant reads back as",
+    SWEEP,
+    () => {
+      let accepted = 0;
+      for (const { zone, iso, input, now } of frames()) {
+        const r = parseWhen(input, now);
+        if (!r.ok) continue;
+        accepted++;
+        expect(
+          localOf(r.instant, zone),
+          `${input} @ ${iso} ${zone ?? "UTC"} echoes a moment it did not store`,
+        ).toEqual({ date: r.date, minutes: r.minutes });
+      }
+      expect(accepted).toBeGreaterThan(MIN_ACCEPTED);
+    },
+  );
 });
 
 describe("nowFrom", () => {

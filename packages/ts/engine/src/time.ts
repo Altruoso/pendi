@@ -90,6 +90,51 @@ export function todayInTz(timeZone?: string): string {
   }
 }
 
+/** Wall-clock date and minute-of-day of an ISO instant in `timeZone` (the
+ *  system zone when absent or invalid, as {@link todayInTz}); null for an
+ *  unparsable instant. */
+export function wallOf(
+  iso: string,
+  timeZone?: string,
+): { date: string; minute: number } | null {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return null;
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = wallFormatter(timeZone).formatToParts(new Date(ms));
+  } catch {
+    parts = wallFormatter().formatToParts(new Date(ms)); // invalid zone id
+  }
+  const get = (t: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === t)?.value ?? "00";
+  // hourCycle h23 still emits "24" for midnight in some ICU builds.
+  const hour = Number(get("hour")) % 24;
+  return {
+    date: `${get("year")}-${get("month")}-${get("day")}`,
+    minute: hour * 60 + Number(get("minute")),
+  };
+}
+
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function wallFormatter(timeZone?: string): Intl.DateTimeFormat {
+  const key = timeZone ?? "";
+  let fmt = wallFormatters.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      ...(timeZone ? { timeZone } : {}),
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    wallFormatters.set(key, fmt);
+  }
+  return fmt;
+}
+
 /** Alias of {@link addDaysISO} — ISO date `n` days after `iso`. */
 export const addDays = addDaysISO;
 

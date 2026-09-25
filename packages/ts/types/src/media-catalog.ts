@@ -30,6 +30,17 @@ export const MediaRelease = z.object({
 });
 export type MediaRelease = z.infer<typeof MediaRelease>;
 
+/** What the day does with a release that lands after wind-down. Absent on the
+ *  profile behaves as `next_evening` and the day's notes invite the choice.
+ *  docs/SCHEDULING.md. */
+export const LateReleasePolicy = z.enum(["next_evening", "stay_up"]);
+export type LateReleasePolicy = z.infer<typeof LateReleasePolicy>;
+
+export const MediaPrefs = z.object({
+  lateRelease: LateReleasePolicy.optional(),
+});
+export type MediaPrefs = z.infer<typeof MediaPrefs>;
+
 /**
  * The things it's worth having stopped by a certain hour, derived from when
  * this person actually sleeps. A KEYED LIST rather than a field per habit:

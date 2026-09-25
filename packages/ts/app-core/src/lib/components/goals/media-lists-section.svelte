@@ -2,17 +2,21 @@
 	import { onMount } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { toast } from 'svelte-sonner';
+	import type { SuperForm } from 'sveltekit-superforms';
 	import {
+		LateReleasePolicy,
 		relativeDayLabel,
 		type MediaKind,
 		type MediaRelease,
 		type MediaSearchResult,
+		type OnboardingProfile,
 		type TrackedMedia
 	} from '@pendi/types';
 	import * as Select from '@pendi/ui/select';
 	import * as Collapsible from '@pendi/ui/collapsible';
 	import { Input } from '@pendi/ui/input';
 	import { Button } from '@pendi/ui/button';
+	import { Label } from '@pendi/ui/label';
 	import ListRow from '@pendi/ui/list-row';
 	import ResponsiveModal from '@pendi/ui/responsive-modal';
 	import SegmentedControl from '@pendi/ui/segmented-control';
@@ -39,16 +43,35 @@
 	import { computeBacklog, unitOf } from './media-backlog.js';
 	import MediaDetailDialog from './media-detail-dialog.svelte';
 
-	// The watch/read/game lists. Releases land on the timeline the day they drop.
+	// The watch/read/game lists. Releases land on the timeline once they are out.
 	let {
+		form,
 		pursuitMediaIds = new Set<string>(),
 		onPromote,
 		sectionOpen = $bindable(false)
 	}: {
+		form: SuperForm<OnboardingProfile>;
 		pursuitMediaIds?: Set<string>;
 		onPromote?: (t: TrackedMedia) => void;
 		sectionOpen?: boolean;
 	} = $props();
+	const { form: formData } = form;
+
+	// Written straight into the shared profile form; the Life page autosaves it.
+	const lateRelease = $derived($formData.media?.lateRelease);
+	const LATE_LABEL: Record<LateReleasePolicy, string> = {
+		next_evening: 'Catch it next evening',
+		stay_up: 'Stay up for it'
+	};
+	const LATE_BLURB: Record<LateReleasePolicy | 'unset', string> = {
+		unset: 'Until you choose, anything that lands after your wind-down goes on the next evening.',
+		next_evening: 'Anything that lands after your wind-down goes on the next evening.',
+		stay_up:
+			'Anything that lands after your wind-down gets its slot that night, as long as there is time before you wake.'
+	};
+	function setLateRelease(next: LateReleasePolicy) {
+		$formData.media = { ...$formData.media, lateRelease: next };
+	}
 
 	let mediaQuery = $state('');
 	let mediaKind = $state<MediaKind>('anime');
@@ -694,6 +717,31 @@
 					</div>
 				{/if}
 
+				{#if media.tracked.length}
+					<div
+						class="flex min-h-9 flex-col gap-3 rounded-lg border p-3 sm:flex-row sm:items-center sm:justify-between"
+					>
+						<div class="space-y-0.5">
+							<Label for="late-release" class="text-sm font-medium">Late releases</Label>
+							<p class="text-xs text-muted-foreground">{LATE_BLURB[lateRelease ?? 'unset']}</p>
+						</div>
+						<Select.Root
+							type="single"
+							value={lateRelease ?? ''}
+							onValueChange={(v) => v && setLateRelease(v as LateReleasePolicy)}
+						>
+							<Select.Trigger id="late-release" class="w-full shrink-0 sm:w-52"
+								>{lateRelease ? LATE_LABEL[lateRelease] : 'Your call'}</Select.Trigger
+							>
+							<Select.Content>
+								{#each LateReleasePolicy.options as o (o)}
+									<Select.Item value={o} label={LATE_LABEL[o]} />
+								{/each}
+							</Select.Content>
+						</Select.Root>
+					</div>
+				{/if}
+
 				{#if trackingTiles.length}
 					<div class="space-y-2">
 						{@render shelfHeader(
@@ -804,7 +852,7 @@
 				{#if !media.tracked.length}
 					<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 						Track shows, manga, games or books. New episodes and chapters get a slot on your
-						timeline the day they drop, and anything with an ending can become a pursuit.
+						timeline once they are out, and anything with an ending can become a pursuit.
 					</p>
 				{:else if !tracking.length && !completed.length && !backlogSeries.length && !releases.length}
 					<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
