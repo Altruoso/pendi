@@ -1221,50 +1221,57 @@ describe("release suggestions", () => {
     // Every five minutes from mid-afternoon to the next wake, for both answers.
     const WIND_DOWN_MIN = 22 * 60;
     const NEXT_WAKE_MIN = 24 * 60 + 7 * 60;
+    /** Hundreds of whole-day plans; a shared CI runner needs the headroom. */
+    const SWEEP = { timeout: 60_000 };
     for (const policy of ["next_evening", "stay_up"] as const) {
-      it(`every release lands exactly once and never without a word (${policy})`, () => {
-        const p = withPolicy(policy);
-        const tomorrow = addDays(DATE, 1);
-        const isRelease = (b: PlanBlock) => b.uid.startsWith("release-");
-        const planOn = (date: string, rel: MediaRelease) =>
-          expandSchedule(buildBaseSchedule(p), p, date, undefined, [], {
-            releases: [rel],
-          });
-        for (let m = 15 * 60; m < NEXT_WAKE_MIN; m += 5) {
-          const day = m < 1440 ? DATE : tomorrow;
-          const hh = String(Math.floor((m % 1440) / 60)).padStart(2, "0");
-          const mm = String(m % 60).padStart(2, "0");
-          const rel = release(`${day}T${hh}:${mm}:00Z`);
-          const tonight = planOn(DATE, rel);
-          const placedTonight = tonight.blocks.filter(isRelease);
-          const note = tonight.conflictNotes.find((n) => /Severance/.test(n));
-          const placedTomorrow = planOn(tomorrow, rel).blocks.some(isRelease);
-          const label = `${policy} ${day}T${hh}:${mm}`;
-          // The API hands a release to every plan within a day of it.
-          const placements = [-1, 0, 1, 2]
-            .map(
-              (d) =>
-                planOn(addDays(DATE, d), rel).blocks.filter(isRelease).length,
-            )
-            .reduce((a, b) => a + b, 0);
-          expect(placements, `${label}: placed ${placements} times`).toBe(1);
-          const fitsEvening = m + 45 <= WIND_DOWN_MIN;
-          const fitsStayUp = m + 45 <= NEXT_WAKE_MIN;
-          if (fitsEvening || (policy === "stay_up" && fitsStayUp)) {
-            expect(placedTonight.length, label).toBe(1);
-            expect(
-              minutesOf(placedTonight[0].start) + (m >= 1440 ? 1440 : 0),
-              label,
-            ).toBeGreaterThanOrEqual(m);
-            expect(note, label).toBeUndefined();
-            expect(placedTomorrow, `${label}: placed twice`).toBe(false);
-          } else {
-            expect(placedTonight.length, label).toBe(0);
-            expect(note, label).toMatch(/tomorrow evening/);
-            expect(placedTomorrow, `${label}: promised tomorrow`).toBe(true);
+      it(
+        `every release lands exactly once and never without a word (${policy})`,
+        SWEEP,
+        () => {
+          const p = withPolicy(policy);
+          const base = buildBaseSchedule(p);
+          const tomorrow = addDays(DATE, 1);
+          const isRelease = (b: PlanBlock) => b.uid.startsWith("release-");
+          const planOn = (date: string, rel: MediaRelease) =>
+            expandSchedule(base, p, date, undefined, [], {
+              releases: [rel],
+            });
+          for (let m = 15 * 60; m < NEXT_WAKE_MIN; m += 5) {
+            const day = m < 1440 ? DATE : tomorrow;
+            const hh = String(Math.floor((m % 1440) / 60)).padStart(2, "0");
+            const mm = String(m % 60).padStart(2, "0");
+            const rel = release(`${day}T${hh}:${mm}:00Z`);
+            // The API hands a release to every plan within a day of it.
+            const plans = [-1, 0, 1, 2].map((d) =>
+              planOn(addDays(DATE, d), rel),
+            );
+            const [, tonight, next] = plans;
+            const placedTonight = tonight.blocks.filter(isRelease);
+            const note = tonight.conflictNotes.find((n) => /Severance/.test(n));
+            const placedTomorrow = next.blocks.some(isRelease);
+            const label = `${policy} ${day}T${hh}:${mm}`;
+            const placements = plans
+              .map((plan) => plan.blocks.filter(isRelease).length)
+              .reduce((a, b) => a + b, 0);
+            expect(placements, `${label}: placed ${placements} times`).toBe(1);
+            const fitsEvening = m + 45 <= WIND_DOWN_MIN;
+            const fitsStayUp = m + 45 <= NEXT_WAKE_MIN;
+            if (fitsEvening || (policy === "stay_up" && fitsStayUp)) {
+              expect(placedTonight.length, label).toBe(1);
+              expect(
+                minutesOf(placedTonight[0].start) + (m >= 1440 ? 1440 : 0),
+                label,
+              ).toBeGreaterThanOrEqual(m);
+              expect(note, label).toBeUndefined();
+              expect(placedTomorrow, `${label}: placed twice`).toBe(false);
+            } else {
+              expect(placedTonight.length, label).toBe(0);
+              expect(note, label).toMatch(/tomorrow evening/);
+              expect(placedTomorrow, `${label}: promised tomorrow`).toBe(true);
+            }
           }
-        }
-      });
+        },
+      );
     }
 
     it("a wind-down moved earlier never turns into a promise tomorrow cannot keep", () => {

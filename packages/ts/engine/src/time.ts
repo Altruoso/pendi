@@ -115,16 +115,25 @@ export function wallOf(
   };
 }
 
-const wallFormatter = (timeZone?: string) =>
-  new Intl.DateTimeFormat("en-US", {
-    ...(timeZone ? { timeZone } : {}),
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
+const wallFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function wallFormatter(timeZone?: string): Intl.DateTimeFormat {
+  const key = timeZone ?? "";
+  let fmt = wallFormatters.get(key);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      ...(timeZone ? { timeZone } : {}),
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    wallFormatters.set(key, fmt);
+  }
+  return fmt;
+}
 
 /** Alias of {@link addDaysISO} — ISO date `n` days after `iso`. */
 export const addDays = addDaysISO;
