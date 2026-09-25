@@ -105,6 +105,22 @@ end, location? }`. Days and hours come from the profile (no Mon–Fri / 9–5
   moving something it does not own — no time is invented and none is dropped —
   it is the user's own statement about their calendars being honoured. `accepted`
   and `distinct` only stop the question.
+- **A late release is the user's call, not the engine's.** Tracked releases
+  get one suggested watch slot in free evening time, never before the releases
+  it names are out (read on the user's wall clock — `wallOf`). One that lands
+  after the evening watch window follows `profile.media.lateRelease`: `stay_up`
+  gives it a second slot, the first free one from its release time that night,
+  past bedtime, so an earlier show keeps its evening; `next_evening` places it
+  the next evening and says so in `conflictNotes`. One that fits the window but
+  finds no free slot is noted as keeping, with no promise about tomorrow. The
+  window's edge is a fixed hour before the profile's sleep on both days — a
+  late-night override or a pushed wind-down does not widen it — because
+  tomorrow's plan cannot see tonight's placed blocks and must reach the same
+  answer. Absent behaves as `next_evening` and the note also says where to
+  choose — nothing keeps a person up that they never asked for, and nothing
+  decides for them silently. The plan fetches releases from yesterday through
+  tomorrow so both answers can be honoured; the engine picks the day. The
+  control lives on the Playlist section of the Life tab.
 
 ## Endpoints
 

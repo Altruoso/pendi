@@ -257,8 +257,9 @@ export class PlansService {
     const nextWakeOverride = wakeOverrideOf(
       await this.overrides.byDate(userId, addDays(date, 1)).catch(() => []),
     );
+    // Yesterday through tomorrow; the engine picks each release's day.
     const releases = await this.releases
-      .forUser(userId, date, date)
+      .forUser(userId, addDays(date, -1), addDays(date, 1))
       .catch(() => []);
     // docs/GOALS.md — a near-finish pursuit may earn a suggested evening session.
     const pursuits = await this.pursuits.listByUser(userId).catch(() => []);

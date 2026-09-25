@@ -375,6 +375,7 @@
 						<RhythmsSection {profile} />
 						<div bind:this={playlistEl}>
 							<MediaListsSection
+								{form}
 								{pursuitMediaIds}
 								onPromote={promoteFromList}
 								bind:sectionOpen={playlistOpen}

@@ -9,6 +9,7 @@ import {
 } from "@internationalized/date";
 import { z } from "zod";
 import { CycleInfo, GeoLocation } from "./accounts.js";
+import { MediaPrefs } from "./media-catalog.js";
 import { ClockTime, NatureTag, Sex, TaskAppeal, Weekday } from "./core.js";
 
 /** A scheduled obligation — not just "work" (school, class, appointment, shift…). */
@@ -563,6 +564,8 @@ export const OnboardingProfile = z.object({
   /** How the plate keeps itself. Absent = nothing is ever cleared for the user,
    *  which is what every plate did before this existed. */
   plate: PlatePrefs.optional(),
+  /** How the day treats tracked releases — see {@link MediaPrefs}. */
+  media: MediaPrefs.optional(),
   /** Did the user FINISH the onboarding wizard? The row can exist before the
    *  wizard is done (the chat-fill accelerator saves it early), so mere
    *  existence must NOT count as onboarded. The app gate treats `false` — and
