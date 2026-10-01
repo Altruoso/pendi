@@ -92,8 +92,10 @@ POST /billing/iap/validate { platform:"android", fetchToken, productId }
 
 ## App review
 
-Same policy as iOS: the IAP button is the real purchase; reviewers get an
-**admin access code** (comp path) in the review notes. No sandbox grants.
+Same policy as iOS: the IAP button is the only unlock on a store client, which
+shows no access-code entry. Reviewers get a demo account with its **sandbox
+allowance** on (Pendi admin → the user's billing panel), so a license-tester
+purchase unlocks Pendi AI against production.
 
 ## Testing checklist (dev smoke panel)
 

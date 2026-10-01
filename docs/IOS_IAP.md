@@ -76,10 +76,14 @@ StoreKit 2 (iOS 15+; Android = Google Play Billing, see ANDROID_IAP.md)
    USD, product id recorded in `config:billing.providerRefs.appstore`
    (#97's admin pricing table).
 2. **Intro offer**: 7-day free trial on that subscription.
-3. **Offer/promo codes**: generate App Store offer codes for reviewers; put a
-   #97 access code in the App Review notes so reviewers get full AI without a
-   card (the entitlement gate degrades non-purchasers to the Free floor — the
-   app never hard-locks).
+3. **App Review access**: a store client shows no access-code entry (guideline
+   3.1.1 rejects any unlock that isn't In-App Purchase), so never put a #97
+   access code in the review notes. Give reviewers a demo account and turn on
+   its **sandbox allowance** (Pendi admin → the user's billing panel) so their
+   sandbox purchase unlocks Pendi AI against production. Don't comp that
+   account: an entitled account never sees the paywall, so the reviewer can't
+   exercise the purchase. App Store offer codes stay fine — they redeem through
+   the store and arrive via `onPurchaseUpdated`.
 4. **RevenueCat**: app + entitlement `pendi_ai` attached to the product;
    server-side App Store Connect API key in RC. (All server wiring is #97.)
    Configure **App Store Server Notifications** in App Store Connect pointed at

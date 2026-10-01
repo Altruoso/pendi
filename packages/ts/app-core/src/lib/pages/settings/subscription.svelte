@@ -173,7 +173,11 @@
 
 <header class="mb-8 space-y-1">
 	<h1 class="font-display text-2xl font-semibold tracking-tight">Subscription</h1>
-	<p class="text-sm text-muted-foreground">Your Pendi AI plan, billing, and access codes.</p>
+	<p class="text-sm text-muted-foreground">
+		{isStoreClient()
+			? 'Your Pendi AI plan and billing.'
+			: 'Your Pendi AI plan, billing, and access codes.'}
+	</p>
 </header>
 
 {#if local}
