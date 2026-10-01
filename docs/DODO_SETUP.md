@@ -158,8 +158,10 @@ the test card → redirected to `/onboarding/return`. The `subscription.active` 
 
 ### 5.2 Access-code bypass (reviewers/testers, no card)
 
-Admin dashboard → Billing → issue a `free_forever` code. In onboarding, "Have an
-access code?" → redeem → a `comp` entitlement is granted, AI unlocks, no card.
+Admin dashboard → Billing → issue a `free_forever` code. In onboarding on the
+web, "Have an access code?" → redeem → a `comp` entitlement is granted, AI
+unlocks, no card. Store clients (iOS/Android) show no code entry; a code
+redeemed on the web carries over when that account signs in there.
 
 ### 5.3 Cancellation
 

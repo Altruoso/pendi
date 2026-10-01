@@ -494,10 +494,10 @@
 		<div class="space-y-2.5">
 			{#if blocked}
 				<!-- Deliberately no buy CTA: the block card above carries the one manage
-				     affordance, and skip/code keep working. -->
+				     affordance, and skip keeps working. -->
 			{:else if storeUnavailable}
 				<!-- Nothing transient to retry, and a store client never falls back to web
-				     checkout (anti-steering). Skip and the access code remain. -->
+				     checkout (anti-steering). Skip remains. -->
 				<div class="rounded-xl border p-4 text-center">
 					<p class="text-sm text-muted-foreground">
 						Subscriptions aren't available in this version of the app yet.
@@ -574,38 +574,41 @@
 				{/if}
 			{/if}
 
-			<Collapsible.Root bind:open={codeOpen} class="pt-1">
-				<Collapsible.Trigger
-					class="mx-auto flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-				>
-					<KeyRound class="size-3" /> Have an access code?
-				</Collapsible.Trigger>
-				<Collapsible.Content class="pt-3">
-					<form
-						class="flex items-center gap-2"
-						onsubmit={(e) => {
-							e.preventDefault();
-							void redeem();
-						}}
+			<!-- App Store 3.1.1 / Play payments: a store client unlocks only through its store. -->
+			{#if !storeClient}
+				<Collapsible.Root bind:open={codeOpen} class="pt-1">
+					<Collapsible.Trigger
+						class="mx-auto flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
 					>
-						<Input
-							bind:value={code}
-							placeholder="Access code"
-							autocomplete="off"
-							aria-label="Access code"
-							class="h-9"
-						/>
-						<Button
-							type="submit"
-							variant="secondary"
-							size="sm"
-							disabled={!code.trim() || redeeming}
+						<KeyRound class="size-3" /> Have an access code?
+					</Collapsible.Trigger>
+					<Collapsible.Content class="pt-3">
+						<form
+							class="flex items-center gap-2"
+							onsubmit={(e) => {
+								e.preventDefault();
+								void redeem();
+							}}
 						>
-							{redeeming ? 'Checking…' : 'Redeem'}
-						</Button>
-					</form>
-				</Collapsible.Content>
-			</Collapsible.Root>
+							<Input
+								bind:value={code}
+								placeholder="Access code"
+								autocomplete="off"
+								aria-label="Access code"
+								class="h-9"
+							/>
+							<Button
+								type="submit"
+								variant="secondary"
+								size="sm"
+								disabled={!code.trim() || redeeming}
+							>
+								{redeeming ? 'Checking…' : 'Redeem'}
+							</Button>
+						</form>
+					</Collapsible.Content>
+				</Collapsible.Root>
+			{/if}
 		</div>
 
 		<div class="flex justify-center border-t pt-5">

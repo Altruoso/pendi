@@ -64,7 +64,7 @@
 	let offerFailed = $state(false);
 	// A store client whose store cannot sell here at all is a steady state, not a
 	// failure: no purchase CTA, no retry lie, and NEVER a web-checkout fallback
-	// (anti-steering). The access-code path stays.
+	// (anti-steering).
 	let storeUnavailable = $state(false);
 	// The client half of the manage-affordance matrix for the block state.
 	let devicePlatform = $state<'ios' | 'android' | undefined>(undefined);
@@ -374,31 +374,34 @@
 		{/if}
 	{/if}
 
-	<Collapsible.Root bind:open={codeOpen} class="mt-4 w-full max-w-xs">
-		<Collapsible.Trigger
-			class="mx-auto flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
-		>
-			<KeyRound class="size-3" /> Have an access code?
-		</Collapsible.Trigger>
-		<Collapsible.Content class="pt-3">
-			<form
-				class="flex items-center gap-2"
-				onsubmit={(e) => {
-					e.preventDefault();
-					void redeem();
-				}}
+	<!-- App Store 3.1.1 / Play payments: a store client unlocks only through its store. -->
+	{#if !storeClient}
+		<Collapsible.Root bind:open={codeOpen} class="mt-4 w-full max-w-xs">
+			<Collapsible.Trigger
+				class="mx-auto flex items-center gap-1.5 text-xs text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline"
 			>
-				<Input
-					bind:value={code}
-					placeholder="Access code"
-					autocomplete="off"
-					aria-label="Access code"
-					class="h-9"
-				/>
-				<Button type="submit" variant="secondary" size="sm" disabled={!code.trim() || redeeming}>
-					{redeeming ? 'Checking…' : 'Redeem'}
-				</Button>
-			</form>
-		</Collapsible.Content>
-	</Collapsible.Root>
+				<KeyRound class="size-3" /> Have an access code?
+			</Collapsible.Trigger>
+			<Collapsible.Content class="pt-3">
+				<form
+					class="flex items-center gap-2"
+					onsubmit={(e) => {
+						e.preventDefault();
+						void redeem();
+					}}
+				>
+					<Input
+						bind:value={code}
+						placeholder="Access code"
+						autocomplete="off"
+						aria-label="Access code"
+						class="h-9"
+					/>
+					<Button type="submit" variant="secondary" size="sm" disabled={!code.trim() || redeeming}>
+						{redeeming ? 'Checking…' : 'Redeem'}
+					</Button>
+				</form>
+			</Collapsible.Content>
+		</Collapsible.Root>
+	{/if}
 </div>
