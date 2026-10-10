@@ -45,6 +45,11 @@
 	<string>Pendi uses the microphone to record voice messages and to dictate what you type in chat.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Pendi uses speech recognition to turn what you say into text when you dictate a message.</string>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIRequiredDeviceCapabilities</key>
