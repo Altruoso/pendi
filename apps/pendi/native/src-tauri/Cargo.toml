@@ -23,7 +23,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 local-mode = ["dep:surrealdb", "dep:tokio"]
 
 [build-dependencies]
-tauri-build = { version = "2.6.2", features = [] }
+tauri-build = { version = "2.7.2", features = [] }
 
 [dependencies]
 serde_json = "1.0"
@@ -38,7 +38,7 @@ tokio = { version = "1", features = ["sync"], optional = true }
 # Tree Studio native engine: dynamically load the vendored FloraSynth library and
 # call its C ABI (the wasm engine can't run in the Apple WKWebView). See src/tree.rs.
 libloading = "0.8"
-tauri = { version = "2.11.2", features = [] }
+tauri = { version = "2.12.3", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-store = "2"
 tauri-plugin-http = "2"
