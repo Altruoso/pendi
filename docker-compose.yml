@@ -322,9 +322,12 @@ services:
   # here (community MinIO only honors the env var) to allow browser/webview
   # PUT + GET directly against :9000.
   #   S3 API → http://localhost:9000   console → http://localhost:9001
+  # MinIO no longer publishes pullable images (minio/minio and quay.io both
+  # refuse anonymous pulls), so this is pgsty/minio, a community build of the
+  # same server. Pinned by digest; bump tag and digest together.
   minio:
     container_name: pendi-minio
-    image: minio/minio:latest
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-pendi-access-key}

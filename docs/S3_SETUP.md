@@ -23,7 +23,9 @@ prefix — the prod IAM policy below must cover it, or its uploads 403** (see st
 
 ## Dev — MinIO (default, zero config)
 
-`docker compose up` starts a `minio` service:
+`docker compose up` starts a `minio` service (the `pgsty/minio` community build of
+MinIO, since upstream no longer publishes images; pinned by digest in
+`docker-compose.yml`):
 
 - S3 API: `http://localhost:9000`
 - Console: `http://localhost:9001` (login with `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`)
