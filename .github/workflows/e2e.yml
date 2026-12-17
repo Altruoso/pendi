@@ -20,7 +20,9 @@ env:
 jobs:
   e2e:
     name: Onboarding E2E (Playwright)
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.58 ships no browser build for ubuntu-latest (26.04).
+    # Move this with the @playwright/test version in apps/pendi/web.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Layer the CI override so every `docker compose` call below uses ephemeral,
     # in-memory stateful services (see docker-compose.ci.yml). The dev stack's
