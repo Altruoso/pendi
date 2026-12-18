@@ -60,7 +60,7 @@
 			"versionCode": 1019
 		},
 		"iOS": {
-        	"bundleVersion": "2.1.5",
+			"bundleVersion": "2.2.3",
         	"minimumSystemVersion": "15.0"
    		}
 	}

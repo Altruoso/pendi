@@ -1,0 +1,4 @@
+# Apple fetches this path with no extension, so Pages would serve it as
+# application/octet-stream and the association would never verify.
+/.well-known/apple-app-site-association
+  Content-Type: application/json

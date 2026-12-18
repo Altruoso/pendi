@@ -1,0 +1,13 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["XQJ8T58NV4.io.pendi.app"],
+        "components": [
+          { "/": "/link" },
+          { "/": "/link/*" }
+        ]
+      }
+    ]
+  }
+}
